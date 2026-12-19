@@ -266,6 +266,26 @@ fn x18_is_reserved_on_macos_and_windows_arm64_but_not_linux_arm64() {
     assert!(x18_reserved(NativeTarget::macos_arm64()));
     assert!(x18_reserved(NativeTarget::windows_arm64()));
 
+    // Baseline AArch64 codegen uses SP-relative fixed frames without dedicating
+    // x27 (dispatch), x28 (metering), or x29 (frame pointer), leaving x19..=x29
+    // allocatable across all hosted ARM64 targets.
+    for target in [
+        NativeTarget::linux_arm64(),
+        NativeTarget::macos_arm64(),
+        NativeTarget::windows_arm64(),
+    ] {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let model = environment.physical().model();
+        let reserved = environment.reservations().reserved_units();
+        for name in ["x27", "x28", "x29"] {
+            let view = model.view_named(name).unwrap();
+            assert!(
+                view.units.iter().all(|unit| !reserved.contains(unit)),
+                "{target:?} must leave {name} allocatable in baseline profile"
+            );
+        }
+    }
+
     let windows = baseline_target_register_environment(NativeTarget::windows_arm64()).unwrap();
     let linux = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
     assert_ne!(

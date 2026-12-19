@@ -38,8 +38,8 @@ const AARCH64_SP: u8 = 31;
 const X86_CALLEE_SAVED_MASK: u32 =
     (1 << 3) | (1 << 5) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15);
 
-/// Universal callee-saved GPRs on AArch64 (`x19..=x28`).
-const AARCH64_CALLEE_SAVED_MASK: u32 = 0x1ff8_0000;
+/// Universal callee-saved GPRs on AArch64 (`x19..=x29`).
+const AARCH64_CALLEE_SAVED_MASK: u32 = 0x3ff8_0000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SlotKey {

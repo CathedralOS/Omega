@@ -1396,3 +1396,147 @@ fn failed_domain_isolates_disjoint_physical_unit_classes_and_retains_cross_class
         vec_domain.direct_pressure.iter().map(|&(r, _)| r).collect();
     assert_eq!(vec_direct, vec![VirtualRegisterId(1), VirtualRegisterId(5)]);
 }
+
+#[test]
+fn callee_saved_shortage_prefers_constrained_competitor_over_caller_saved_temp() {
+    use register_homes::{
+        AllocationConstraintSummary, FunctionAllocationLegality, VirtualRegisterAllocationLegality,
+    };
+    use selected_instructions::{
+        LiveRangeFragment, LiveRangeOccurrence, LiveRangePoint, LiveRangePosition,
+        VirtualRegisterLiveRange,
+    };
+
+    let environment = register_environment::baseline_target_register_environment(
+        target::NativeTarget::macos_arm64(),
+    )
+    .expect("baseline macos_arm64 register environment");
+    let physical = environment.physical();
+    let model = physical.model();
+    let x0 = model.view_named("x0").expect("x0").id;
+    let x19 = model.view_named("x19").expect("x19").id;
+    let x20 = model.view_named("x20").expect("x20").id;
+    let gpr64 = model.view_named("x0").expect("x0").class;
+
+    let make_range = |id: u32, start: u32, end: u32, extra_occ: bool| {
+        let mut occurrences = vec![
+            LiveRangeOccurrence {
+                point: LiveRangePoint(start),
+                position: LiveRangePosition::Instruction {
+                    block: 0,
+                    instruction: start,
+                },
+                kind: selected_instructions::LiveRangeOccurrenceKind::Def,
+                operand: None,
+            },
+            LiveRangeOccurrence {
+                point: LiveRangePoint(end),
+                position: LiveRangePosition::Instruction {
+                    block: 0,
+                    instruction: end,
+                },
+                kind: selected_instructions::LiveRangeOccurrenceKind::Use,
+                operand: None,
+            },
+        ];
+        if extra_occ {
+            occurrences.push(LiveRangeOccurrence {
+                point: LiveRangePoint(start + 1),
+                position: LiveRangePosition::Instruction {
+                    block: 0,
+                    instruction: start + 1,
+                },
+                kind: selected_instructions::LiveRangeOccurrenceKind::Use,
+                operand: None,
+            });
+        }
+        VirtualRegisterLiveRange {
+            virtual_register: VirtualRegisterId(id),
+            fragments: vec![LiveRangeFragment {
+                block: 0,
+                start: LiveRangePoint(start),
+                end: LiveRangePoint(end),
+            }],
+            occurrences,
+            edge_connectors: Vec::new(),
+        }
+    };
+
+    // v0 (failed) and v1 (constrained competitor) cross a call and are restricted
+    // to callee-saved views {x19, x20}. v1 has an extra occurrence (3 total).
+    // v2 is a short caller-saved temp with {x0, x19, x20} and only 2 occurrences
+    // (extra_occurrences = 0). Spilling v2 cannot free x19/x20 for v0, so v1
+    // must be chosen ahead of v2.
+    let ranges = FunctionLiveRanges {
+        function: 0,
+        block_count: 1,
+        virtual_registers: vec![
+            make_range(0, 0, 10, false),
+            make_range(1, 0, 10, true),
+            make_range(2, 2, 6, false),
+        ],
+        interference: vec![
+            selected_instructions::VirtualRegisterInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(1),
+            },
+            selected_instructions::VirtualRegisterInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(2),
+            },
+            selected_instructions::VirtualRegisterInterference {
+                lower: VirtualRegisterId(1),
+                higher: VirtualRegisterId(2),
+            },
+        ],
+        edge_transfers: Vec::new(),
+    };
+
+    let make_legality = |id: u32, candidates: Vec<register_model::RegisterViewId>| {
+        VirtualRegisterAllocationLegality {
+            virtual_register: VirtualRegisterId(id),
+            class: gpr64,
+            candidate_views: candidates,
+            constraints: AllocationConstraintSummary::default(),
+        }
+    };
+    let legality = FunctionAllocationLegality {
+        function: 0,
+        virtual_registers: vec![
+            make_legality(0, vec![x19, x20]),
+            make_legality(1, vec![x19, x20]),
+            make_legality(2, vec![x0, x19, x20]),
+        ],
+    };
+
+    let index = BatchFunctionIndex::with_function_legality_depths_and_focus(
+        &ranges,
+        None,
+        Some(&legality),
+        Some(physical),
+        None,
+        None,
+    );
+    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(0));
+    let roster = FunctionRoster::new(
+        0,
+        vec![(0, VirtualRegisterId(1)), (0, VirtualRegisterId(2))],
+    );
+    let failure = crate::allocation::RegisterHomeError::NoCompatibleHome {
+        function: 0,
+        register: 0,
+    };
+
+    assert_eq!(
+        select_roster_candidate(&failure, &roster, Some(&domain)),
+        Some((0, VirtualRegisterId(1))),
+        "constrained callee-saved competitor v1 must be spilled before wide-domain temp v2"
+    );
+
+    // Fallback: once constrained competitors are exhausted, wide-domain v2 remains selectable.
+    let fallback_roster = FunctionRoster::new(0, vec![(0, VirtualRegisterId(2))]);
+    assert_eq!(
+        select_roster_candidate(&failure, &fallback_roster, Some(&domain)),
+        Some((0, VirtualRegisterId(2)))
+    );
+}
