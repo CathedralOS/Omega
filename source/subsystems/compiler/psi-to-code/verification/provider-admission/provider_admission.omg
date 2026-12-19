@@ -1,6 +1,8 @@
-// Canonical facade entrypoints for the native_provider_admission package.
-// Wires all 3 direct sibling modules (admission_and_handles,
-// installation_and_bindings, task_stack_and_entries).
+// Provider admission verification entry point (`native_provider_admission`).
+//
+// Directory map:
+// - Root: `provider_admission.omg` (entry facade), `admission_and_handles.omg`, `installation_and_bindings.omg`, `task_stack_and_entries.omg`
+// - Subpackages: `authority/`, `callback-entries/`, `cohorts/`, `fixed-activations/`, `stack-contribution/`, `static-interrupts/`, `task-activations/`
 
 use admission_and_handles.omg as ah;
 use installation_and_bindings.omg as ib;

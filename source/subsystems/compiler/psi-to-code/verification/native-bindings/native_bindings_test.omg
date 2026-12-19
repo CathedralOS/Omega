@@ -6,7 +6,7 @@ use bindings.omg as bd;
 use function_field.omg as ff;
 use function_field_provenance.omg as ffp;
 use provenance.omg as prov;
-use native_bindings_entrypoints.omg as nbe;
+use native_bindings.omg as nbe;
 
 public trait NativeBindingsTests {
     machine run()

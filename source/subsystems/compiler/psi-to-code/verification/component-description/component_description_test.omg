@@ -2,7 +2,7 @@ use records.omg as r;
 use verification.omg as ver;
 use wire_format.omg as wf;
 use permission_and_assumption_index.omg as pai;
-use component_description_entrypoints.omg as cde;
+use component_description.omg as cde;
 use {component_description_retained_plan}/retained_plan.omg as rp;
 
 public data ComponentDescriptionTestBufs [copy] {

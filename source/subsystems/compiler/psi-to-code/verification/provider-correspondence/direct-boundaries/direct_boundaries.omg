@@ -1,5 +1,8 @@
-// Package facade wiring all 3 `backend_direct_boundaries` modules
-// (`bindings`, `schemas`, `scoped_selection`) behind a single package entrypoint.
+// Direct boundaries correspondence entry point (`backend_direct_boundaries`).
+//
+// Directory map:
+// - `direct_boundaries.omg`: entry facade
+// - `bindings.omg`, `schemas.omg`, `scoped_selection.omg`: direct binding, schema, and scoped-selection checks
 
 use bindings.omg as bnd;
 use schemas.omg as sch;

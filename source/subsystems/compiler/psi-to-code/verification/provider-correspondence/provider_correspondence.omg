@@ -8,7 +8,7 @@
 // - Sub-package: `direct-boundaries/` (`backend_direct_boundaries`)
 
 use {compiler_foundation}/graphs/reach.omg;
-use {backend_direct_boundaries}/direct_boundaries_entrypoints.omg as db_entry;
+use {backend_direct_boundaries}/direct_boundaries.omg as db_entry;
 use {backend_direct_boundaries}/schemas.omg as db_schemas;
 use bodies.omg as bd;
 use boundary.omg as bnd;

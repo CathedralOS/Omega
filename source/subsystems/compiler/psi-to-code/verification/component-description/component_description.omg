@@ -1,5 +1,8 @@
-// Unified entrypoints for all 4 direct `component_description` modules:
-// `permission_and_assumption_index`, `records`, `verification`, and `wire_format`.
+// Component description verification entry point (`component_description`).
+//
+// Directory map:
+// - Root: `component_description.omg` (entry facade), `permission_and_assumption_index.omg`, `records.omg`, `verification.omg`, `wire_format.omg`
+// - `retained-plan/`: retained plan subpackage
 
 use permission_and_assumption_index.omg as pai;
 use records.omg as r;

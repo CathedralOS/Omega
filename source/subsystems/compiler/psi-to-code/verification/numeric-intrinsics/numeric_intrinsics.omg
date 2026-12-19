@@ -1,5 +1,8 @@
-// Unified entrypoints for all 5 `numeric_intrinsics` modules:
-// `admission`, `catalog`, `direct`, `selection`, and `signature`.
+// Numeric intrinsics verification entry point (`numeric_intrinsics`).
+//
+// Directory map:
+// - `numeric_intrinsics.omg`: entry facade
+// - `admission.omg`, `catalog.omg`, `direct.omg`, `selection.omg`, `signature.omg`: intrinsic admission, catalog, selection, and signatures
 
 use admission.omg as adm;
 use catalog.omg as cat;

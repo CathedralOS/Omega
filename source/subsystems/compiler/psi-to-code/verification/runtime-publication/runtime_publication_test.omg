@@ -1,6 +1,6 @@
 use publication.omg as pub_mod;
 use runtime_provisions.omg as rp;
-use runtime_publication_entrypoints.omg as entrypoints;
+use runtime_publication.omg as entrypoints;
 
 public trait RuntimePublicationTests {
     machine run()

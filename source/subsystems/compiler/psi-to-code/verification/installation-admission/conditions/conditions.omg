@@ -1,5 +1,8 @@
-// Canonical facade entrypoints for the installation_conditions package.
-// Wires all 3 sibling modules (environment, interrupt_stack, review).
+// Installation admission conditions entry point (`installation_conditions`).
+//
+// Directory map:
+// - `conditions.omg`: entry facade
+// - `environment.omg`, `interrupt_stack.omg`, `review.omg`: environment, interrupt-stack, and review condition checks
 
 use {backend_target}/target_profile.omg as tp;
 use environment.omg as env;
