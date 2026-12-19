@@ -73,7 +73,7 @@ machine walk(
                 },
                 // A copy may select an entire nested record. The checked
                 // offset is relative to the source, before this copy.
-                write.kind == |structural|::OP_STRUCTURAL_LEAF_COPY -> {
+                |scalar|::record_copy(write.kind) -> {
                     transition {
                         write.left != place -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
                         field >= write.constant -> invalid,

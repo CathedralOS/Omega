@@ -1,3 +1,4 @@
+use codecs/structural/structural_stores.omg as stores;
 use codecs/machines/record_requirements.omg as record_rules;
 use codecs/machines/integer_predicates.omg as predicates;
 use codecs/machines/record_results.omg as returns;
@@ -77,6 +78,12 @@ public machine case_constructor(
     kind == |structural|::OP_ESTABLISH_SCALAR_CASE || kind == |structural|::OP_ESTABLISH_STRUCTURAL_CASE
 }
 
+public machine record_copy(
+    kind: u8
+) -> bool {
+    kind == |structural|::OP_STRUCTURAL_LEAF_COPY || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE
+}
+
 public machine local_move(
     kind: u8
 ) -> bool {
@@ -106,9 +113,8 @@ public machine local_record_operation(
     kind: u8
 ) -> bool {
     kind == |structural|::OP_BYTE_SEQUENCE_READ || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
-        || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || local_constructor(kind) || local_move(kind) || kind == |structural|::OP_STRUCTURAL_LEAF_COPY
-        || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind)
-        || reference_operation(kind) || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP
+        || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || local_constructor(kind) || local_move(kind) || record_copy(kind) || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
+        || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind) || reference_operation(kind) || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP
 }
 
 public machine direct_call(
@@ -1367,8 +1373,9 @@ machine write_successor(
 machine unit_operation(
     kind: u8
 ) -> bool {
-    kind == |structural|::OP_RELEASE_REFERENCE || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || kind == UNIT_CALL || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE
-        || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
+    kind == |structural|::OP_RELEASE_REFERENCE || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE
+        || kind == UNIT_CALL || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE
+        || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
 }
 
 machine storage_operation(
@@ -2166,10 +2173,22 @@ machine read_operands(
                 _ -> home.count > 0
             }
         },
-        op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> {
-            op.left = locals.vacant;
-            op.right = |local_records|::move_local(bytes, pos, locals);
-            op.right != 0
+        op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE -> {
+            mutable store: |stores|::StructuralStore;
+            transition |local_records|::read_store(bytes, pos, locals, @mutable store) && store.destination > 0 && store.destination <= locals.slots.length {
+                false -> false,
+                true -> {
+                    op.left = store.destination;
+                    op.right = store.value.place;
+                    transition op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE {
+                        false -> true,
+                        true -> {
+                            op.constant = locals.slots[store.destination - 1].count;
+                            entry || |sets|::contains (locals.addressed, store.destination)
+                        }
+                    }
+                }
+            }
         },
         // Access the loan only through its current referent until release.
         op.kind == |structural|::OP_RELEASE_REFERENCE -> {
