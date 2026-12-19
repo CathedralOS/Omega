@@ -26,6 +26,7 @@
 // mechanism leaf is reported as an evidence gap and fails closed.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 pub mod closure;
 mod physical;

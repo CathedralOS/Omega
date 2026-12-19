@@ -2351,7 +2351,112 @@ fn collect_legalized_exact_tokens(
                         right_value: Some(count),
                     });
                 }
-                _ => continue,
+                LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
+                | LegalizedScalarInstructionKind::StaticInterrupt { .. }
+                | LegalizedScalarInstructionKind::AccessLifecycle { .. }
+                | LegalizedScalarInstructionKind::EstablishActivationClaim { .. }
+                | LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }
+                | LegalizedScalarInstructionKind::SplitActivationClaim { .. }
+                | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
+                | LegalizedScalarInstructionKind::SplitRun { .. }
+                | LegalizedScalarInstructionKind::MergeRun { .. }
+                | LegalizedScalarInstructionKind::InitializeByteRun { .. }
+                | LegalizedScalarInstructionKind::EstablishRunSlice { .. }
+                | LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. }
+                | LegalizedScalarInstructionKind::ProgramImageAddress { .. }
+                | LegalizedScalarInstructionKind::MachineAddress { .. }
+                | LegalizedScalarInstructionKind::ObserveStorageLocation { .. }
+                | LegalizedScalarInstructionKind::ActivateTaskRegister { .. }
+                | LegalizedScalarInstructionKind::ReloadSegmentDescriptors { .. }
+                | LegalizedScalarInstructionKind::ReadSegmentSelector { .. }
+                | LegalizedScalarInstructionKind::ReadTaskRegister { .. }
+                | LegalizedScalarInstructionKind::GlobalDescriptorTable { .. }
+                | LegalizedScalarInstructionKind::FxState { .. }
+                | LegalizedScalarInstructionKind::RegisterAccess { .. }
+                | LegalizedScalarInstructionKind::PortWrite { .. }
+                | LegalizedScalarInstructionKind::AccessorScalarAccess { .. }
+                | LegalizedScalarInstructionKind::AtomicFence { .. }
+                | LegalizedScalarInstructionKind::SelectMachine { .. }
+                | LegalizedScalarInstructionKind::FloatResultPolicy { .. }
+                | LegalizedScalarInstructionKind::AtomicAccess { .. }
+                | LegalizedScalarInstructionKind::IeeeFloatCompare { .. }
+                | LegalizedScalarInstructionKind::IeeeFloatClassify { .. }
+                | LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
+                | LegalizedScalarInstructionKind::EstablishByteSequenceConcatenation { .. }
+                | LegalizedScalarInstructionKind::PackedIntegerUnary { .. }
+                | LegalizedScalarInstructionKind::PackedIntegerBinary { .. }
+                | LegalizedScalarInstructionKind::PackedFloatUnary { .. }
+                | LegalizedScalarInstructionKind::PackedFloatBinary { .. }
+                | LegalizedScalarInstructionKind::PackedIntegerTernary { .. }
+                | LegalizedScalarInstructionKind::PackedFloatTernary { .. }
+                | LegalizedScalarInstructionKind::EstablishStructuralArray { .. }
+                | LegalizedScalarInstructionKind::EstablishScalarArray { .. }
+                | LegalizedScalarInstructionKind::EstablishRecord { .. }
+                | LegalizedScalarInstructionKind::EstablishZeroedStructural { .. }
+                | LegalizedScalarInstructionKind::EstablishStructuralLocal { .. }
+                | LegalizedScalarInstructionKind::EstablishCase { .. }
+                | LegalizedScalarInstructionKind::EstablishAccessReference { .. }
+                | LegalizedScalarInstructionKind::ElementViewFixedArray { .. }
+                | LegalizedScalarInstructionKind::BorrowAt { .. }
+                | LegalizedScalarInstructionKind::UpgradeMutability { .. }
+                | LegalizedScalarInstructionKind::EstablishReference { .. }
+                | LegalizedScalarInstructionKind::ReleaseReference { .. }
+                | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
+                | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
+                | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
+                | LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
+                | LegalizedScalarInstructionKind::StructuralByteSequenceFieldRead { .. }
+                | LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength { .. }
+                | LegalizedScalarInstructionKind::ByteSequenceStore { .. }
+                | LegalizedScalarInstructionKind::StructuralByteSequenceFieldStore { .. }
+                | LegalizedScalarInstructionKind::StructuralByteViewFieldStore { .. }
+                | LegalizedScalarInstructionKind::StructuralByteSequenceFieldByteStore { .. }
+                | LegalizedScalarInstructionKind::StructuralCaseMembership { .. }
+                | LegalizedScalarInstructionKind::StructuralLeafCopy { .. }
+                | LegalizedScalarInstructionKind::StoreStructuralField { .. }
+                | LegalizedScalarInstructionKind::DecomposeStructuralValue { .. }
+                | LegalizedScalarInstructionKind::EstablishTrivialAffineLocal { .. }
+                | LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { .. }
+                | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
+                | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
+                | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
+                | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
+                | LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
+                | LegalizedScalarInstructionKind::ByteSequenceSubslice { .. }
+                | LegalizedScalarInstructionKind::ByteSequenceWrite { .. }
+                | LegalizedScalarInstructionKind::ByteSequenceRead { .. }
+                | LegalizedScalarInstructionKind::ByteSequenceLength { .. }
+                | LegalizedScalarInstructionKind::ByteSequencePredicate { .. }
+                | LegalizedScalarInstructionKind::ByteSequenceEqual { .. }
+                | LegalizedScalarInstructionKind::EstablishElementView { .. }
+                | LegalizedScalarInstructionKind::ElementViewWrite { .. }
+                | LegalizedScalarInstructionKind::ElementViewSubslice { .. }
+                | LegalizedScalarInstructionKind::ElementViewRead { .. }
+                | LegalizedScalarInstructionKind::ElementViewLength { .. }
+                | LegalizedScalarInstructionKind::Constant(_)
+                | LegalizedScalarInstructionKind::BooleanNot { .. }
+                | LegalizedScalarInstructionKind::IntegerWiden { .. }
+                | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+                | LegalizedScalarInstructionKind::IntegerExactCast { .. }
+                | LegalizedScalarInstructionKind::Call(_)
+                | LegalizedScalarInstructionKind::BoundarySettlement(_)
+                | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
+                | LegalizedScalarInstructionKind::SaturatingBinary { .. }
+                | LegalizedScalarInstructionKind::TrappingBinary { .. }
+                | LegalizedScalarInstructionKind::TrappingConvert { .. }
+                | LegalizedScalarInstructionKind::WrappingRemainder { .. }
+                | LegalizedScalarInstructionKind::WrappingDivide { .. }
+                | LegalizedScalarInstructionKind::WrappingAdd { .. }
+                | LegalizedScalarInstructionKind::WrappingSubtract { .. }
+                | LegalizedScalarInstructionKind::WrappingMultiply { .. }
+                | LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
+                | LegalizedScalarInstructionKind::WrappingShiftRight { .. }
+                | LegalizedScalarInstructionKind::BitwiseAnd { .. }
+                | LegalizedScalarInstructionKind::BitwiseOr { .. }
+                | LegalizedScalarInstructionKind::BitwiseXor { .. }
+                | LegalizedScalarInstructionKind::BitwiseNot { .. }
+                | LegalizedScalarInstructionKind::BitOp { .. }
+                | LegalizedScalarInstructionKind::Compare { .. } => continue,
             }
             let record = tokens.last().expect("exact instruction");
             let key = proof_key(record);
@@ -2768,7 +2873,104 @@ fn collect_backed_non_exact_facts(
                     )),
                     ElementViewRegion::WholeCollection => None,
                 },
-                _ => None,
+                LegalizedScalarInstructionKind::EstablishElementView {
+                    accepted_fact: None,
+                    ..
+                }
+                | LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
+                | LegalizedScalarInstructionKind::StaticInterrupt { .. }
+                | LegalizedScalarInstructionKind::AccessLifecycle { .. }
+                | LegalizedScalarInstructionKind::EstablishActivationClaim { .. }
+                | LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }
+                | LegalizedScalarInstructionKind::SplitActivationClaim { .. }
+                | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
+                | LegalizedScalarInstructionKind::SplitRun { .. }
+                | LegalizedScalarInstructionKind::MergeRun { .. }
+                | LegalizedScalarInstructionKind::InitializeByteRun { .. }
+                | LegalizedScalarInstructionKind::EstablishRunSlice { .. }
+                | LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. }
+                | LegalizedScalarInstructionKind::ProgramImageAddress { .. }
+                | LegalizedScalarInstructionKind::MachineAddress { .. }
+                | LegalizedScalarInstructionKind::ObserveStorageLocation { .. }
+                | LegalizedScalarInstructionKind::ActivateTaskRegister { .. }
+                | LegalizedScalarInstructionKind::ReloadSegmentDescriptors { .. }
+                | LegalizedScalarInstructionKind::ReadSegmentSelector { .. }
+                | LegalizedScalarInstructionKind::ReadTaskRegister { .. }
+                | LegalizedScalarInstructionKind::GlobalDescriptorTable { .. }
+                | LegalizedScalarInstructionKind::FxState { .. }
+                | LegalizedScalarInstructionKind::RegisterAccess { .. }
+                | LegalizedScalarInstructionKind::PortWrite { .. }
+                | LegalizedScalarInstructionKind::AccessorScalarAccess { .. }
+                | LegalizedScalarInstructionKind::AtomicFence { .. }
+                | LegalizedScalarInstructionKind::SelectMachine { .. }
+                | LegalizedScalarInstructionKind::FloatResultPolicy { .. }
+                | LegalizedScalarInstructionKind::AtomicAccess { .. }
+                | LegalizedScalarInstructionKind::IeeeFloatCompare { .. }
+                | LegalizedScalarInstructionKind::IeeeFloatClassify { .. }
+                | LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
+                | LegalizedScalarInstructionKind::PackedIntegerUnary { .. }
+                | LegalizedScalarInstructionKind::PackedIntegerBinary { .. }
+                | LegalizedScalarInstructionKind::PackedFloatUnary { .. }
+                | LegalizedScalarInstructionKind::PackedFloatBinary { .. }
+                | LegalizedScalarInstructionKind::PackedIntegerTernary { .. }
+                | LegalizedScalarInstructionKind::PackedFloatTernary { .. }
+                | LegalizedScalarInstructionKind::EstablishStructuralArray { .. }
+                | LegalizedScalarInstructionKind::EstablishScalarArray { .. }
+                | LegalizedScalarInstructionKind::EstablishRecord { .. }
+                | LegalizedScalarInstructionKind::EstablishZeroedStructural { .. }
+                | LegalizedScalarInstructionKind::EstablishStructuralLocal { .. }
+                | LegalizedScalarInstructionKind::EstablishCase { .. }
+                | LegalizedScalarInstructionKind::EstablishAccessReference { .. }
+                | LegalizedScalarInstructionKind::BorrowAt { .. }
+                | LegalizedScalarInstructionKind::UpgradeMutability { .. }
+                | LegalizedScalarInstructionKind::EstablishReference { .. }
+                | LegalizedScalarInstructionKind::ReleaseReference { .. }
+                | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
+                | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
+                | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
+                | LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
+                | LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength { .. }
+                | LegalizedScalarInstructionKind::StructuralByteViewFieldStore { .. }
+                | LegalizedScalarInstructionKind::StructuralCaseMembership { .. }
+                | LegalizedScalarInstructionKind::StructuralLeafCopy { .. }
+                | LegalizedScalarInstructionKind::StoreStructuralField { .. }
+                | LegalizedScalarInstructionKind::DecomposeStructuralValue { .. }
+                | LegalizedScalarInstructionKind::EstablishTrivialAffineLocal { .. }
+                | LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { .. }
+                | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
+                | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
+                | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
+                | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
+                | LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
+                | LegalizedScalarInstructionKind::ByteSequenceLength { .. }
+                | LegalizedScalarInstructionKind::ByteSequencePredicate { .. }
+                | LegalizedScalarInstructionKind::ByteSequenceEqual { .. }
+                | LegalizedScalarInstructionKind::ElementViewLength { .. }
+                | LegalizedScalarInstructionKind::Constant(_)
+                | LegalizedScalarInstructionKind::BooleanNot { .. }
+                | LegalizedScalarInstructionKind::IntegerWiden { .. }
+                | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+                | LegalizedScalarInstructionKind::IntegerExactCast { .. }
+                | LegalizedScalarInstructionKind::Call(_)
+                | LegalizedScalarInstructionKind::BoundarySettlement(_)
+                | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
+                | LegalizedScalarInstructionKind::SaturatingBinary { .. }
+                | LegalizedScalarInstructionKind::TrappingBinary { .. }
+                | LegalizedScalarInstructionKind::TrappingConvert { .. }
+                | LegalizedScalarInstructionKind::WrappingAdd { .. }
+                | LegalizedScalarInstructionKind::WrappingSubtract { .. }
+                | LegalizedScalarInstructionKind::WrappingMultiply { .. }
+                | LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
+                | LegalizedScalarInstructionKind::WrappingShiftRight { .. }
+                | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
+                | LegalizedScalarInstructionKind::ExactShiftRight { .. }
+                | LegalizedScalarInstructionKind::ExactBinary { .. }
+                | LegalizedScalarInstructionKind::BitwiseAnd { .. }
+                | LegalizedScalarInstructionKind::BitwiseOr { .. }
+                | LegalizedScalarInstructionKind::BitwiseXor { .. }
+                | LegalizedScalarInstructionKind::BitwiseNot { .. }
+                | LegalizedScalarInstructionKind::BitOp { .. }
+                | LegalizedScalarInstructionKind::Compare { .. } => None,
             };
             if let Some((obligation, accepted_fact, kind)) = backed_entry {
                 backed.push(BackedNonExactFact {
@@ -2877,7 +3079,7 @@ fn restore_operands(
     record.left_value.is_some() && record.right_value.is_some()
 }
 
-fn extract_selected_exact_instruction(
+fn extract_selected_exact_instruction_details(
     kind: SelectedInstructionKind,
 ) -> Option<(
     ExactArithmeticKind,
@@ -2885,7 +3087,11 @@ fn extract_selected_exact_instruction(
     AcceptedObligationFactIdentity,
     bool,
     Option<i128>,
+    Option<IntegerSign>,
 )> {
+    // Only the 13 Exact* variants out of the full target SelectedInstructionKind
+    // catalog carry exact-arithmetic obligation tokens.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         SelectedInstructionKind::ExactAddI64 {
             obligation,
@@ -2895,6 +3101,7 @@ fn extract_selected_exact_instruction(
             obligation,
             accepted_fact,
             false,
+            None,
             None,
         )),
         SelectedInstructionKind::ExactSubtractI64 {
@@ -2906,6 +3113,7 @@ fn extract_selected_exact_instruction(
             accepted_fact,
             false,
             None,
+            None,
         )),
         SelectedInstructionKind::ExactMultiplyI64 {
             obligation,
@@ -2915,6 +3123,7 @@ fn extract_selected_exact_instruction(
             obligation,
             accepted_fact,
             false,
+            None,
             None,
         )),
         SelectedInstructionKind::ExactAddI64Immediate {
@@ -2927,6 +3136,7 @@ fn extract_selected_exact_instruction(
             accepted_fact,
             true,
             integer_value_to_i128(immediate),
+            None,
         )),
         SelectedInstructionKind::ExactSubtractI64Immediate {
             immediate,
@@ -2938,6 +3148,7 @@ fn extract_selected_exact_instruction(
             accepted_fact,
             true,
             integer_value_to_i128(immediate),
+            None,
         )),
         SelectedInstructionKind::ExactMultiplyI64Immediate {
             immediate,
@@ -2949,12 +3160,9 @@ fn extract_selected_exact_instruction(
             accepted_fact,
             true,
             Some(i128::from(immediate)),
+            None,
         )),
         SelectedInstructionKind::ExactDivideU64 {
-            obligation,
-            accepted_fact,
-        }
-        | SelectedInstructionKind::ExactDivideI64 {
             obligation,
             accepted_fact,
         } => Some((
@@ -2963,12 +3171,20 @@ fn extract_selected_exact_instruction(
             accepted_fact,
             false,
             None,
+            Some(IntegerSign::Unsigned),
         )),
-        SelectedInstructionKind::ExactRemainderU64 {
+        SelectedInstructionKind::ExactDivideI64 {
             obligation,
             accepted_fact,
-        }
-        | SelectedInstructionKind::ExactRemainderI64 {
+        } => Some((
+            ExactArithmeticKind::Divide,
+            obligation,
+            accepted_fact,
+            false,
+            None,
+            Some(IntegerSign::Signed),
+        )),
+        SelectedInstructionKind::ExactRemainderU64 {
             obligation,
             accepted_fact,
         } => Some((
@@ -2977,6 +3193,18 @@ fn extract_selected_exact_instruction(
             accepted_fact,
             false,
             None,
+            Some(IntegerSign::Unsigned),
+        )),
+        SelectedInstructionKind::ExactRemainderI64 {
+            obligation,
+            accepted_fact,
+        } => Some((
+            ExactArithmeticKind::Remainder,
+            obligation,
+            accepted_fact,
+            false,
+            None,
+            Some(IntegerSign::Signed),
         )),
         SelectedInstructionKind::ExactShiftLeftI64 {
             obligation,
@@ -2987,12 +3215,9 @@ fn extract_selected_exact_instruction(
             accepted_fact,
             false,
             None,
+            None,
         )),
         SelectedInstructionKind::ExactShiftRightI64 {
-            obligation,
-            accepted_fact,
-        }
-        | SelectedInstructionKind::ExactShiftRightU64 {
             obligation,
             accepted_fact,
         } => Some((
@@ -3001,9 +3226,35 @@ fn extract_selected_exact_instruction(
             accepted_fact,
             false,
             None,
+            Some(IntegerSign::Signed),
+        )),
+        SelectedInstructionKind::ExactShiftRightU64 {
+            obligation,
+            accepted_fact,
+        } => Some((
+            ExactArithmeticKind::ShiftRight,
+            obligation,
+            accepted_fact,
+            false,
+            None,
+            Some(IntegerSign::Unsigned),
         )),
         _ => None,
     }
+}
+
+fn extract_selected_exact_instruction(
+    kind: SelectedInstructionKind,
+) -> Option<(
+    ExactArithmeticKind,
+    ObligationId,
+    AcceptedObligationFactIdentity,
+    bool,
+    Option<i128>,
+)> {
+    let (operator, obligation, accepted_fact, is_immediate, immediate, _) =
+        extract_selected_exact_instruction_details(kind)?;
+    Some((operator, obligation, accepted_fact, is_immediate, immediate))
 }
 
 /// Optimization can reuse a temporary for an exact result or materialize a
@@ -3041,7 +3292,6 @@ fn checked_exact_definition<'source>(
     key: ProofKey,
     kind: SelectedInstructionKind,
 ) -> Result<Option<&'source ExactDefinition>, &'static str> {
-    use SelectedInstructionKind::*;
     let start = definitions.partition_point(|row| proof_key(&row.token) < key);
     let Some(&definition) = definitions
         .get(start)
@@ -3057,14 +3307,10 @@ fn checked_exact_definition<'source>(
     {
         return Err("ambiguous exact definition");
     }
-    let selected_sign = match kind {
-        ExactDivideI64 { .. } | ExactRemainderI64 { .. } | ExactShiftRightI64 { .. } => {
-            IntegerSign::Signed
-        }
-        ExactDivideU64 { .. } | ExactRemainderU64 { .. } | ExactShiftRightU64 { .. } => {
-            IntegerSign::Unsigned
-        }
-        _ => return Ok(Some(definition)),
+    let Some(selected_sign) =
+        extract_selected_exact_instruction_details(kind).and_then(|(_, _, _, _, _, sign)| sign)
+    else {
+        return Ok(Some(definition));
     };
     let Some(integer) = definition.scalar_type.as_integer() else {
         return Err("non-integer exact result");
@@ -3575,7 +3821,144 @@ fn collect_module_obligations(
                         }
                     }
                 }
-                _ => {}
+                OperationKind::EstablishReference {
+                    storage:
+                        None
+                        | Some(ReferenceStorageView {
+                            window_end: None, ..
+                        }),
+                    ..
+                }
+                | OperationKind::EstablishElementView {
+                    region: ElementViewRegion::WholeCollection,
+                    ..
+                }
+                | OperationKind::WriteOnlyPrimitiveStore {
+                    range_obligation: None,
+                    ..
+                }
+                | OperationKind::EstablishPrimitiveLocal {
+                    range_obligation: None,
+                    ..
+                }
+                | OperationKind::AtomicAccess {
+                    resident_obligation: None,
+                    ..
+                }
+                | OperationKind::CpuSupports { .. }
+                | OperationKind::ActivateTaskRegister { .. }
+                | OperationKind::PackedIntegerUnary { .. }
+                | OperationKind::PackedIntegerBinary { .. }
+                | OperationKind::PackedIntegerTernary { .. }
+                | OperationKind::PackedFloatUnary { .. }
+                | OperationKind::PackedFloatBinary { .. }
+                | OperationKind::PackedFloatTernary { .. }
+                | OperationKind::ReadTaskRegister { .. }
+                | OperationKind::ReloadSegmentDescriptors { .. }
+                | OperationKind::ReadSegmentSelector { .. }
+                | OperationKind::ReadScalarApplication { .. }
+                | OperationKind::EstablishNativeCodeLayout { .. }
+                | OperationKind::MachineAddress { .. }
+                | OperationKind::BorrowAt { .. }
+                | OperationKind::UpgradeMutability { .. }
+                | OperationKind::StorageAddress { .. }
+                | OperationKind::StorageAlignment { .. }
+                | OperationKind::FixedArrayLength { .. }
+                | OperationKind::GlobalDescriptorTable { .. }
+                | OperationKind::FxState { .. }
+                | OperationKind::EstablishAccessReference { .. }
+                | OperationKind::ReleaseReference { .. }
+                | OperationKind::EstablishScalarArray { .. }
+                | OperationKind::EstablishActivationClaim { .. }
+                | OperationKind::ReleaseActivationClaim { .. }
+                | OperationKind::SplitActivationClaim { .. }
+                | OperationKind::MergeActivationClaim { .. }
+                | OperationKind::EstablishStructuralArray { .. }
+                | OperationKind::EstablishZeroedStructural { .. }
+                | OperationKind::EstablishStructuralLocal { .. }
+                | OperationKind::PrimitiveScalarRead { .. }
+                | OperationKind::StructuralByteSequenceFieldLength { .. }
+                | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+                | OperationKind::ByteSequenceStore { .. }
+                | OperationKind::StructuralByteSequenceFieldStore { .. }
+                | OperationKind::StructuralByteViewFieldStore { .. }
+                | OperationKind::StructuralByteSequenceFieldRead { .. }
+                | OperationKind::StructuralScalarFieldStore { .. }
+                | OperationKind::MoveStructuralField { .. }
+                | OperationKind::StoreStructuralField { .. }
+                | OperationKind::StructuralCaseMembership { .. }
+                | OperationKind::MoveStructuralValue { .. }
+                | OperationKind::DecomposeStructuralValue { .. }
+                | OperationKind::TransformContent { .. }
+                | OperationKind::StructuralLeafCopy { .. }
+                | OperationKind::StructuralCaseLeafCopy { .. }
+                | OperationKind::EstablishByteSequenceConcatenation { .. }
+                | OperationKind::EstablishByteSequenceLiteral { .. }
+                | OperationKind::ByteSequenceLength { .. }
+                | OperationKind::ByteSequenceRead { .. }
+                | OperationKind::ByteSequenceWrite { .. }
+                | OperationKind::ByteSequenceSubslice { .. }
+                | OperationKind::ByteSequencePredicate { .. }
+                | OperationKind::ByteSequenceEqual { .. }
+                | OperationKind::EstablishMutableElementView { .. }
+                | OperationKind::ElementViewLength { .. }
+                | OperationKind::ElementViewRead { .. }
+                | OperationKind::ElementViewSubslice { .. }
+                | OperationKind::ElementViewFixedArray { .. }
+                | OperationKind::ElementViewWrite { .. }
+                | OperationKind::EstablishTrivialAffineLocal { .. }
+                | OperationKind::SelectMachine { .. }
+                | OperationKind::CallMachine { .. }
+                | OperationKind::Call { .. }
+                | OperationKind::CallUnit { .. }
+                | OperationKind::CallStructuralScalar { .. }
+                | OperationKind::CallStructural { .. }
+                | OperationKind::CallStructuralWithScalarArguments { .. }
+                | OperationKind::BoundaryCall { .. }
+                | OperationKind::PortWrite { .. }
+                | OperationKind::RegisterAccess { .. }
+                | OperationKind::IntegerConstant { .. }
+                | OperationKind::BooleanConstant { .. }
+                | OperationKind::IeeeFloatConstant { .. }
+                | OperationKind::FloatResultPolicy { .. }
+                | OperationKind::IeeeFloatCompare { .. }
+                | OperationKind::ScalarRepresentationView { .. }
+                | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | OperationKind::BooleanStructuralField { .. }
+                | OperationKind::ScalarStructuralField { .. }
+                | OperationKind::BooleanNot { .. }
+                | OperationKind::BooleanEqual { .. }
+                | OperationKind::IntegerEqual { .. }
+                | OperationKind::IntegerLessThan { .. }
+                | OperationKind::IntegerLessOrEqual { .. }
+                | OperationKind::IntegerBitwiseNot { .. }
+                | OperationKind::IntegerBitOp { .. }
+                | OperationKind::IntegerWiden { .. }
+                | OperationKind::IntegerExactCast { .. }
+                | OperationKind::IntegerBitwiseAnd { .. }
+                | OperationKind::IntegerBitwiseOr { .. }
+                | OperationKind::IntegerBitwiseXor { .. }
+                | OperationKind::WrappingIntegerShiftLeft { .. }
+                | OperationKind::WrappingIntegerShiftRight { .. }
+                | OperationKind::ExactIntegerShiftLeft { .. }
+                | OperationKind::ExactIntegerShiftRight { .. }
+                | OperationKind::ExactIntegerAdd { .. }
+                | OperationKind::ExactIntegerSubtract { .. }
+                | OperationKind::ExactIntegerMultiply { .. }
+                | OperationKind::ExactIntegerDivide { .. }
+                | OperationKind::ExactIntegerRemainder { .. }
+                | OperationKind::WrappingIntegerDivide { .. }
+                | OperationKind::WrappingIntegerRemainder { .. }
+                | OperationKind::SaturatingIntegerDivide { .. }
+                | OperationKind::SaturatingIntegerRemainder { .. }
+                | OperationKind::WrappingIntegerAdd { .. }
+                | OperationKind::SaturatingIntegerAdd { .. }
+                | OperationKind::WrappingIntegerSubtract { .. }
+                | OperationKind::SaturatingIntegerSubtract { .. }
+                | OperationKind::WrappingIntegerMultiply { .. }
+                | OperationKind::SaturatingIntegerMultiply { .. }
+                | OperationKind::TrappingInteger { .. }
+                | OperationKind::AtomicFence { .. } => {}
             }
         }
     }
@@ -3702,7 +4085,46 @@ fn scalar_operand(term: &ScalarTerm) -> Option<ContractOperand> {
         ScalarTerm::Integer { value, .. } => integer_to_i128(*value).map(ContractOperand::Constant),
         ScalarTerm::Boolean(flag) => Some(ContractOperand::Constant(i128::from(*flag))),
         ScalarTerm::IntegerWiden { operand, .. } => scalar_operand(operand),
-        _ => None,
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => None,
     }
 }
 
@@ -3713,7 +4135,12 @@ fn math_operand(term: &IntegerMathTerm) -> Option<ContractOperand> {
             math_literal_to_i128(*literal).map(ContractOperand::Constant)
         }
         IntegerMathTerm::Embed(inner) => scalar_operand(inner),
-        _ => None,
+        IntegerMathTerm::Add(_, _)
+        | IntegerMathTerm::Subtract(_, _)
+        | IntegerMathTerm::Multiply(_, _)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(_, _)
+        | IntegerMathTerm::Remainder(_, _) => None,
     }
 }
 
@@ -3810,7 +4237,26 @@ fn ingest_proposition(
                 orders,
             );
         }
-        _ => {}
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => {}
     }
 }
 
@@ -3830,7 +4276,46 @@ fn ingest_boolean_scalar(
             (left, right, ValueOrder::LESS_OR_EQUAL)
         }
         ScalarTerm::IntegerEqual { left, right, .. } => (left, right, ValueOrder::EQUAL),
-        _ => return,
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => return,
     };
     let effective_order = if expected_flag {
         base_order

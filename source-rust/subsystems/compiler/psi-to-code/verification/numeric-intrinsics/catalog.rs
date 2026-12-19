@@ -49,8 +49,19 @@ const fn nearest_directed_fma(
     )
 }
 
-const fn format_bearing_builtin(
+const fn with_boundary_format(
+    operation: target_vocabulary::IeeeFloatArithmeticOperation,
+    boundary_format: Option<semantic_vocabulary::IeeeFloatFormat>,
+) -> Option<NearestIeeeFloatArithmeticRealization> {
+    let Some(format) = boundary_format else {
+        return None;
+    };
+    Some(nearest_arithmetic(operation, format))
+}
+
+const fn builtin_realization(
     function: BuiltinFunction,
+    boundary_format: Option<semantic_vocabulary::IeeeFloatFormat>,
 ) -> Option<NearestIeeeFloatArithmeticRealization> {
     use language_core::BuiltinFunction as Function;
     use semantic_vocabulary::IeeeFloatFormat::{Binary32, Binary64};
@@ -58,6 +69,9 @@ const fn format_bearing_builtin(
     use target_vocabulary::IeeeFloatBinaryOperation as Binary;
     use target_vocabulary::IeeeFloatRoundingDirection as Rounding;
 
+    // Format-bearing builtins (e.g. `FloatAddTowardZeroF32`) already fix
+    // their width; polymorphic builtins (`FloatMinimum`, `FloatIsNan`,
+    // etc.) require `boundary_format` from the Psi boundary declaration.
     Some(match function {
         Function::FloatClassifyF32 => nearest_arithmetic(Arithmetic::Classify, Binary32),
         Function::FloatClassifyF64 => nearest_arithmetic(Arithmetic::Classify, Binary64),
@@ -181,7 +195,105 @@ const fn format_bearing_builtin(
         Function::FloatMultiplyThenAddF64 => {
             nearest_arithmetic(Arithmetic::MultiplyThenAdd, Binary64)
         }
-        _ => return None,
+        Function::FloatMinimum => {
+            return with_boundary_format(Arithmetic::Minimum, boundary_format);
+        }
+        Function::FloatMaximum => {
+            return with_boundary_format(Arithmetic::Maximum, boundary_format);
+        }
+        Function::FloatSquareRoot => {
+            return with_boundary_format(Arithmetic::SquareRoot, boundary_format);
+        }
+        Function::FloatIsNan => return with_boundary_format(Arithmetic::IsNan, boundary_format),
+        Function::FloatIsInfinite => {
+            return with_boundary_format(Arithmetic::IsInfinite, boundary_format);
+        }
+        Function::FloatIsFinite => {
+            return with_boundary_format(Arithmetic::IsFinite, boundary_format);
+        }
+        Function::FloatIsNormal => {
+            return with_boundary_format(Arithmetic::IsNormal, boundary_format);
+        }
+        Function::FloatIsSubnormal => {
+            return with_boundary_format(Arithmetic::IsSubnormal, boundary_format);
+        }
+        // Non-float and host/privileged builtins are not admitted here.
+        Function::AsmHlt
+        | Function::AsmPortOut
+        | Function::AsmPortIn
+        | Function::AsmLoadFence
+        | Function::AsmStoreFence
+        | Function::AsmFullFence
+        | Function::AsmAarch64LoadFence
+        | Function::AsmAarch64StoreFence
+        | Function::AsmAarch64FullFence
+        | Function::AsmDisableInterrupts
+        | Function::AsmEnableInterrupts
+        | Function::AsmSnapshotFlags
+        | Function::AsmRestoreFlags
+        | Function::AsmReadMsr
+        | Function::AsmWriteMsr
+        | Function::AsmReadCr0
+        | Function::AsmReadCr2
+        | Function::AsmReadCr3
+        | Function::AsmReadCr4
+        | Function::AsmWriteCr0
+        | Function::AsmWriteCr3
+        | Function::AsmWriteCr4
+        | Function::AsmSerialize
+        | Function::AsmInstructionSyncBarrier
+        | Function::AsmSpinPause
+        | Function::AsmYieldHint
+        | Function::AsmNop
+        | Function::AsmWaitForEvent
+        | Function::AsmWaitForInterrupt
+        | Function::AsmSendEvent
+        | Function::AsmSendEventLocal
+        | Function::AsmWriteBackInvalidate
+        | Function::AsmInvalidate
+        | Function::AsmWriteBackNoInvalidate
+        | Function::AsmReadSctlrEl1
+        | Function::AsmReadTcrEl1
+        | Function::AsmReadTtbr0El1
+        | Function::AsmReadTtbr1El1
+        | Function::AsmReadMairEl1
+        | Function::AsmReadVbarEl1
+        | Function::AsmReadTpidrEl1
+        | Function::AsmReadEsrEl1
+        | Function::AsmReadFarEl1
+        | Function::AsmWriteSctlrEl1
+        | Function::AsmWriteTcrEl1
+        | Function::AsmWriteTtbr0El1
+        | Function::AsmWriteTtbr1El1
+        | Function::AsmWriteMairEl1
+        | Function::AsmWriteVbarEl1
+        | Function::AsmWriteTpidrEl1
+        | Function::ContentOld
+        | Function::ContentSeparate
+        | Function::IntegerEmbed
+        | Function::AsmStoreGdtr
+        | Function::AsmLoadGdtr
+        | Function::AddressOf
+        | Function::CodeLayout
+        | Function::QuotientLift
+        | Function::QuotientDefine
+        | Function::LevelMaximum
+        | Function::LevelSuccessor
+        | Function::ContentResidual
+        | Function::AsmInterruptReturn
+        | Function::AsmSystemReturn
+        | Function::AsmFxSave64
+        | Function::AsmFxRstor64
+        | Function::AsmSwapGs
+        | Function::AsmSoftwareInterrupt
+        | Function::AsmPortIn16
+        | Function::AsmPortOut16
+        | Function::AsmPortIn32
+        | Function::AsmPortOut32
+        | Function::AsmReadTsc
+        | Function::CpuPause
+        | Function::PrefetchReadT0
+        | Function::PrefetchReadNta => return None,
     })
 }
 
@@ -204,7 +316,7 @@ const fn numeric_float_format(
         native_intrinsics::CompilerNumericType::F64 => {
             Some(semantic_vocabulary::IeeeFloatFormat::Binary64)
         }
-        _ => None,
+        native_intrinsics::CompilerNumericType::Integer(_) => None,
     }
 }
 
@@ -253,28 +365,7 @@ pub const fn catalog_realization(
             (operation, ieee_format(format))
         }
         CompilerIntrinsicExecutionIdentity::BuiltinFunction(function) => {
-            // Format-bearing builtins (e.g. `FloatAddTowardZeroF32`) already fix
-            // their width; polymorphic builtins (`FloatMinimum`, `FloatIsNan`,
-            // etc.) require `boundary_format` from the Psi boundary declaration.
-            if let Some(execution) = format_bearing_builtin(function) {
-                return Some(execution);
-            }
-
-            let operation = match function {
-                BuiltinFunction::FloatMinimum => Arithmetic::Minimum,
-                BuiltinFunction::FloatMaximum => Arithmetic::Maximum,
-                BuiltinFunction::FloatSquareRoot => Arithmetic::SquareRoot,
-                BuiltinFunction::FloatIsNan => Arithmetic::IsNan,
-                BuiltinFunction::FloatIsInfinite => Arithmetic::IsInfinite,
-                BuiltinFunction::FloatIsFinite => Arithmetic::IsFinite,
-                BuiltinFunction::FloatIsNormal => Arithmetic::IsNormal,
-                BuiltinFunction::FloatIsSubnormal => Arithmetic::IsSubnormal,
-                _ => return None,
-            };
-            let Some(format) = boundary_format else {
-                return None;
-            };
-            (operation, format)
+            return builtin_realization(function, boundary_format);
         }
         CompilerIntrinsicExecutionIdentity::NamedFloatNegation(format) => {
             (Arithmetic::Negate, ieee_format(format))
@@ -318,14 +409,38 @@ pub const fn catalog_realization(
                         ArithmeticDomain::Exact => IeeeFloatToIntegerDomain::Exact,
                         ArithmeticDomain::Saturating => IeeeFloatToIntegerDomain::Saturating,
                         ArithmeticDomain::Trapping => IeeeFloatToIntegerDomain::Trapping,
-                        _ => return None,
+                        ArithmeticDomain::Wrapping => return None,
                     };
                     (Arithmetic::TruncateToInteger { target, domain }, format)
                 }
                 _ => return None,
             }
         }
-        _ => return None,
+        // Non-float compiler intrinsics require separate host or physical admission.
+        CompilerIntrinsicExecutionIdentity::FixedActivation(_)
+        | CompilerIntrinsicExecutionIdentity::StaticInterrupt(_)
+        | CompilerIntrinsicExecutionIdentity::HostedExitProcessI32
+        | CompilerIntrinsicExecutionIdentity::TaskRegisterActivate
+        | CompilerIntrinsicExecutionIdentity::TaskRegisterRead
+        | CompilerIntrinsicExecutionIdentity::SegmentReload(_)
+        | CompilerIntrinsicExecutionIdentity::SegmentRead(_)
+        | CompilerIntrinsicExecutionIdentity::HostedWriteByteI32
+        | CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart
+        | CompilerIntrinsicExecutionIdentity::WasmMemoryGrow
+        | CompilerIntrinsicExecutionIdentity::WasmAtomicWait32
+        | CompilerIntrinsicExecutionIdentity::WasmAtomicWait64
+        | CompilerIntrinsicExecutionIdentity::WasmAtomicNotify
+        | CompilerIntrinsicExecutionIdentity::AlphaConsoleReadByte
+        | CompilerIntrinsicExecutionIdentity::AlphaConsoleWriteByte
+        | CompilerIntrinsicExecutionIdentity::ProgramStorageEntry
+        | CompilerIntrinsicExecutionIdentity::AccessLifecycle(_)
+        | CompilerIntrinsicExecutionIdentity::EmptyRunRelease
+        | CompilerIntrinsicExecutionIdentity::RunPartition(_)
+        | CompilerIntrinsicExecutionIdentity::RunSlice(_)
+        | CompilerIntrinsicExecutionIdentity::ByteRun(_)
+        | CompilerIntrinsicExecutionIdentity::ZeroedRun
+        | CompilerIntrinsicExecutionIdentity::AccessorScalarAccess { .. }
+        | CompilerIntrinsicExecutionIdentity::PrimitiveIntegerComparison { .. } => return None,
     };
     Some(NearestIeeeFloatArithmeticRealization {
         operation,

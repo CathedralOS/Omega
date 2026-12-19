@@ -23,6 +23,7 @@
 // lookup) and in `direct.rs` (x86 AVX/FMA3 deployment feature checks).
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 mod catalog;
 mod direct;
 pub use catalog::catalog_realization;

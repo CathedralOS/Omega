@@ -371,20 +371,18 @@ fn resolve_register_for_chain(
                 if word.bits() != Some(64) || word.is_address() {
                     return None;
                 }
-                let valid_def = match def_inst.kind {
-                    SelectedInstructionKind::CopyI64 => true,
-                    SelectedInstructionKind::Load64Frame {
-                        slot:
-                            selected_instructions::FrameStorageSlotId::Local(
+                let valid_def = matches!(def_inst.kind, SelectedInstructionKind::CopyI64)
+                    || matches!(
+                        def_inst.kind,
+                        SelectedInstructionKind::Load64Frame {
+                            slot: selected_instructions::FrameStorageSlotId::Local(
                                 selected_instructions::LocalStorageSlotId::Inlined { .. },
                             ),
-                        byte_offset: load_offset,
-                    }
-                    | SelectedInstructionKind::Load64 {
-                        byte_offset: load_offset,
-                    } => load_offset == byte_offset,
-                    _ => false,
-                };
+                            byte_offset: load_offset,
+                        } | SelectedInstructionKind::Load64 {
+                            byte_offset: load_offset,
+                        } if load_offset == byte_offset
+                    );
                 if !valid_def {
                     return None;
                 }
