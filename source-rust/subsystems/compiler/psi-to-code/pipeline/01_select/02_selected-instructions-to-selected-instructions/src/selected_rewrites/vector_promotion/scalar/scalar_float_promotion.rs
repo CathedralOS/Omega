@@ -496,9 +496,24 @@ impl<'a> ScalarFloatKeys<'a> {
 }
 
 fn has_fixed_or_tied(inst: &SelectedInstruction) -> bool {
-    inst.operands
+    inst.operands.iter().any(|o| {
+        o.fixed_view.is_some()
+            || o.tied_to.is_some()
+            || (o.access != RegisterOperandAccess::Def && o.early_clobber)
+    })
+}
+
+fn row_preserves_implicit_effects(
+    inst: &SelectedInstruction,
+    target_row: &RegisterInstructionConstraint,
+) -> bool {
+    inst.implicit_defs
         .iter()
-        .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+        .all(|u| target_row.implicit_defs.contains(u))
+        && inst
+            .implicit_uses
+            .iter()
+            .all(|u| target_row.implicit_uses.contains(u))
 }
 
 fn alloc_gpr64_vreg(
@@ -2200,6 +2215,7 @@ pub(super) fn promote_scalar_floats(
                         let mut rewrote_b2f = false;
                         if let Some(&existing_xmm) = gpr_to_xmm.get(&(gpr, double))
                             && let Some((copy_key, copy_row)) = sf.copy_128
+                            && row_preserves_implicit_effects(&inst, copy_row)
                             && (flags_allow_new_clobber || !row_clobbers_flags(copy_row))
                         {
                             inst.kind = SelectedInstructionKind::PackedCopy128Reg;
@@ -2219,6 +2235,7 @@ pub(super) fn promote_scalar_floats(
                             && let Some(&(vec_vreg, lane)) = pending_vec_lanes.get(&gpr)
                             && lane > 0
                             && let Some((shuf_key, shuf_row)) = sf.shuffle_u32x4
+                            && row_preserves_implicit_effects(&inst, shuf_row)
                             && (flags_allow_new_clobber || !row_clobbers_flags(shuf_row))
                         {
                             inst.kind =
@@ -2238,8 +2255,25 @@ pub(super) fn promote_scalar_floats(
                         } else if let Some(&load) = pending_loads.get(&gpr)
                             && load.double == double
                             && !is_multi_def(xmm)
+                            && !inst.provenance.has_any_obligations()
                             && inst.provenance.work_settles_only_claimed_sites()
                             && let PendingScalarAddr::Offset { base, byte_offset } = load.addr
+                            && row_preserves_implicit_effects(
+                                &inst,
+                                if double {
+                                    sf.load_64_row
+                                } else {
+                                    sf.load_32_row
+                                },
+                            )
+                            && {
+                                let mut merged = inst.provenance.clone();
+                                cleanup::merge_provenance_into(
+                                    &mut merged,
+                                    out[load.out_idx].provenance.clone(),
+                                );
+                                merged.work_settles_only_claimed_sites()
+                            }
                             && (flags_allow_new_clobber
                                 || !row_clobbers_flags(if double {
                                     sf.load_64_row
@@ -2326,6 +2360,7 @@ pub(super) fn promote_scalar_floats(
                         let mut rewrote_b2f = false;
                         if let Some(&existing_f) = gpr_to_f64.get(&(gpr, double))
                             && let Some((copy_key, copy_row)) = sf.copy_float64
+                            && row_preserves_implicit_effects(&inst, copy_row)
                             && (flags_allow_new_clobber || !row_clobbers_flags(copy_row))
                         {
                             inst.kind = SelectedInstructionKind::CopyFloat64;
@@ -2346,6 +2381,7 @@ pub(super) fn promote_scalar_floats(
                                 }
                             }
                             && let Some((v2f_key, v2f_row)) = sf.vec128_to_float64
+                            && row_preserves_implicit_effects(&inst, v2f_row)
                             && (flags_allow_new_clobber
                                 || (!row_clobbers_flags(v2f_row)
                                     && !row_clobbers_flags(if double {
@@ -2498,6 +2534,7 @@ pub(super) fn promote_scalar_floats(
                         let dst = inst.operands[2].virtual_register;
                         if let Some((shuf_key, shuf_row)) = sf.shuffle_u32x4
                             && let Some((vadd_key, vadd_row)) = sf.add_f32x4
+                            && row_preserves_implicit_effects(&inst, sf.binary_row)
                             && (!flags_live_here
                                 || (!row_clobbers_flags(shuf_row) && !row_clobbers_flags(vadd_row)))
                             && (flags_allow_new_clobber
@@ -2628,6 +2665,7 @@ pub(super) fn promote_scalar_floats(
                     SelectedInstructionKind::NearestIeeeFloatArithmetic { form }
                         if is_supported_binary(form.operation)
                             && inst.operands.len() == 3
+                            && row_preserves_implicit_effects(&inst, sf.binary_row)
                             && (!flags_live_here || !edge_materialization_clobbers_flags)
                             && (flags_allow_new_clobber
                                 || (!row_clobbers_flags(sf.binary_row)
@@ -2863,6 +2901,7 @@ pub(super) fn promote_scalar_floats(
                     SelectedInstructionKind::NearestIeeeFloatArithmetic { form }
                         if is_supported_unary(form.operation)
                             && inst.operands.len() == 2
+                            && row_preserves_implicit_effects(&inst, sf.unary_row)
                             && (!flags_live_here || !edge_materialization_clobbers_flags)
                             && (flags_allow_new_clobber
                                 || (!row_clobbers_flags(sf.unary_row)
@@ -2979,6 +3018,7 @@ pub(super) fn promote_scalar_floats(
                     SelectedInstructionKind::NearestIeeeFloatArithmetic { form }
                         if is_supported_compare(form.operation)
                             && inst.operands.len() == 3
+                            && row_preserves_implicit_effects(&inst, sf.compare_row)
                             && (!flags_live_here || !edge_materialization_clobbers_flags)
                             && (flags_allow_new_clobber || !row_clobbers_flags(sf.compare_row)) =>
                     {
@@ -3482,6 +3522,25 @@ pub(super) fn promote_scalar_floats(
 
         function.blocks[b_idx].instructions = out;
         if multi_block {
+            let term = terminator_instruction(&function.blocks[b_idx].terminator);
+            for op in &term.operands {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) {
+                    let vreg = op.virtual_register;
+                    if !gpr_to_xmm.is_empty() {
+                        gpr_to_xmm.remove(&(vreg, false));
+                        gpr_to_xmm.remove(&(vreg, true));
+                        gpr_to_xmm.retain(|_, &mut xmm| xmm != vreg);
+                    }
+                    if !gpr_to_f64.is_empty() {
+                        gpr_to_f64.remove(&(vreg, false));
+                        gpr_to_f64.remove(&(vreg, true));
+                        gpr_to_f64.retain(|_, &mut f| f != vreg);
+                    }
+                }
+            }
             exit_gpr_to_xmm[b_idx] = Some(gpr_to_xmm);
             exit_gpr_to_f64[b_idx] = Some(gpr_to_f64);
         }
@@ -4780,6 +4839,343 @@ mod frame_addr_worklist_tests {
         assert_eq!(
             obl_mid_func.blocks[0].instructions[0].provenance.work.len(),
             1
+        );
+    }
+
+    #[test]
+    fn nearest_float_promotion_refuses_dropping_implicit_defs_and_early_clobber_uses() {
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
+            SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+            SelectedInstructionKind, SelectedInstructionProvenance, SelectedTerminator,
+            VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+        };
+        use semantic_vocabulary::{BlockId, EdgeId, IeeeFloatFormat, ScalarType, ValueId};
+        use std::sync::Arc;
+
+        let env =
+            register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+                .unwrap();
+        let keys = env.selected_keys();
+        let packed_keys = PackedRegKeys::from_keys(&keys, &env).unwrap();
+        let vec128_class = env.constraint(packed_keys.load_128).unwrap().operands[1].class;
+        let farith_key = keys.ieee_float_arithmetic.unwrap();
+        let farith_row = env.constraint(farith_key).unwrap();
+        let ret_key = keys.return_unit;
+        let ret_row = env.constraint(ret_key).unwrap();
+        let gpr_class = farith_row.operands[0].class;
+        let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+        let form = selected_instructions::IeeeFloatArithmeticForm {
+            format: IeeeFloatFormat::Binary64,
+            operation: FloatOp::Add,
+        };
+        let extra_def_unit = env
+            .physical()
+            .model()
+            .view_named("condition_flags")
+            .unwrap()
+            .units[0];
+
+        let run = |extra_implicit_def: bool, early_clobber_use: bool| {
+            let mut ops = make_operands(
+                farith_row,
+                &[
+                    VirtualRegisterId(0),
+                    VirtualRegisterId(1),
+                    VirtualRegisterId(2),
+                ],
+            );
+            if early_clobber_use {
+                ops[0].early_clobber = true;
+            }
+            let mut implicit_defs = farith_row.implicit_defs.clone();
+            if extra_implicit_def {
+                implicit_defs.push(extra_def_unit);
+            }
+            let mut func = SelectedFunction {
+                contracts: Arc::new(SelectedFunctionContracts {
+                    machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: TerminalPsiProvenance::default(),
+                    structural: None,
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    local_storage_slots: Vec::new(),
+                    structural_block_parameters: Vec::new(),
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: VirtualRegisterId(0),
+                            scalar_type: f64_ty,
+                            class: gpr_class,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(1).unwrap(),
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(1),
+                            scalar_type: f64_ty,
+                            class: gpr_class,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(2).unwrap(),
+                                parameter_index: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(2),
+                            scalar_type: f64_ty,
+                            class: gpr_class,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(0),
+                                operand: 2,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::NearestIeeeFloatArithmetic { form },
+                        constraint: farith_key,
+                        operands: ops,
+                        implicit_uses: farith_row.implicit_uses.clone(),
+                        implicit_defs,
+                        clobbers: farith_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    }],
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(1),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: ret_key,
+                            operands: Vec::new(),
+                            implicit_uses: ret_row.implicit_uses.clone(),
+                            implicit_defs: ret_row.implicit_defs.clone(),
+                            clobbers: ret_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]
+                .into(),
+            };
+            let mut next_inst = 10u32;
+            let mut next_vreg = 10u32;
+            let mut next_val = 10u64;
+            let mut budget = VectorParameterBudget::new(env.target().architecture, 2);
+            let mut folded_groups = Vec::new();
+            promote_scalar_floats(
+                &mut func,
+                &env,
+                &keys,
+                &packed_keys,
+                vec128_class,
+                |_| false,
+                |_| false,
+                &mut next_inst,
+                &mut next_vreg,
+                &mut next_val,
+                &mut budget,
+                &mut folded_groups,
+            );
+            func.blocks[0]
+                .instructions
+                .iter()
+                .any(|i| matches!(i.kind, SelectedInstructionKind::ScalarFloatBinaryReg { .. }))
+        };
+
+        assert!(
+            run(false, false),
+            "unconstrained NearestIeeeFloatArithmetic should promote to ScalarFloatBinaryReg"
+        );
+        assert!(
+            !run(true, false),
+            "NearestIeeeFloatArithmetic carrying extra implicit_defs must not promote"
+        );
+        assert!(
+            !run(false, true),
+            "NearestIeeeFloatArithmetic with an early-clobber Use operand must not promote"
+        );
+    }
+
+    #[test]
+    fn bits_to_float_refuses_folding_pending_load_when_target_carries_obligations() {
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
+            SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+            SelectedInstructionKind, SelectedInstructionProvenance, SelectedTerminator,
+            VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+        };
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IeeeFloatFormat, IntegerSign, IntegerType, MachineId, ObligationId,
+            ScalarType, ValueId,
+        };
+        use std::sync::Arc;
+
+        let env =
+            register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+                .unwrap();
+        let keys = env.selected_keys();
+        let packed_keys = PackedRegKeys::from_keys(&keys, &env).unwrap();
+        let vec128_class = env.constraint(packed_keys.load_128).unwrap().operands[1].class;
+        let load64_key = keys.load64.unwrap();
+        let load64_row = env.constraint(load64_key).unwrap();
+        let b2f64_key = keys.bits_to_float64.unwrap();
+        let b2f64_row = env.constraint(b2f64_key).unwrap();
+        let ret_key = keys.return_unit;
+        let ret_row = env.constraint(ret_key).unwrap();
+        let gpr_class = load64_row.operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+
+        let run = |b2f_has_obligations: bool| {
+            let mut b2f_prov = SelectedInstructionProvenance::default();
+            if b2f_has_obligations {
+                b2f_prov.push_inlined_obligation(
+                    MachineId::new(2).unwrap(),
+                    ObligationId::new(9).unwrap(),
+                );
+            }
+            let mut func = SelectedFunction {
+                contracts: Arc::new(SelectedFunctionContracts {
+                    machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: TerminalPsiProvenance::default(),
+                    structural: None,
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    local_storage_slots: Vec::new(),
+                    structural_block_parameters: Vec::new(),
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: VirtualRegisterId(0),
+                            scalar_type: u64_ty,
+                            class: gpr_class,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(1).unwrap(),
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(1),
+                            scalar_type: u64_ty,
+                            class: gpr_class,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(0),
+                                operand: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(2),
+                            scalar_type: f64_ty,
+                            class: vec128_class,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(1),
+                                operand: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![
+                        SelectedInstruction {
+                            id: SelectedInstructionId(0),
+                            kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+                            constraint: load64_key,
+                            operands: make_operands(
+                                load64_row,
+                                &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                            ),
+                            implicit_uses: load64_row.implicit_uses.clone(),
+                            implicit_defs: load64_row.implicit_defs.clone(),
+                            clobbers: load64_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        SelectedInstruction {
+                            id: SelectedInstructionId(1),
+                            kind: SelectedInstructionKind::BitsToFloat64,
+                            constraint: b2f64_key,
+                            operands: make_operands(
+                                b2f64_row,
+                                &[VirtualRegisterId(1), VirtualRegisterId(2)],
+                            ),
+                            implicit_uses: b2f64_row.implicit_uses.clone(),
+                            implicit_defs: b2f64_row.implicit_defs.clone(),
+                            clobbers: b2f64_row.clobbers.clone(),
+                            provenance: b2f_prov,
+                        },
+                    ],
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(2),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: ret_key,
+                            operands: Vec::new(),
+                            implicit_uses: ret_row.implicit_uses.clone(),
+                            implicit_defs: ret_row.implicit_defs.clone(),
+                            clobbers: ret_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]
+                .into(),
+            };
+            let mut next_inst = 10u32;
+            let mut next_vreg = 10u32;
+            let mut next_val = 10u64;
+            let mut budget = VectorParameterBudget::new(env.target().architecture, 2);
+            let mut folded_groups = Vec::new();
+            promote_scalar_floats(
+                &mut func,
+                &env,
+                &keys,
+                &packed_keys,
+                vec128_class,
+                |_| false,
+                |_| false,
+                &mut next_inst,
+                &mut next_vreg,
+                &mut next_val,
+                &mut budget,
+                &mut folded_groups,
+            );
+            folded_groups.len()
+        };
+
+        assert_eq!(
+            run(false),
+            1,
+            "plain BitsToFloat64 should fold pending Load64 into PackedLoad64ZeroExtend"
+        );
+        assert_eq!(
+            run(true),
+            0,
+            "BitsToFloat64 carrying inlined_obligations must not absorb a pending Load64"
         );
     }
 }

@@ -728,6 +728,16 @@ fn analyze_function(
         Vec::new();
     let mut unknown_call_sites: FlatSet<semantic_vocabulary::InvocationSite> = FlatSet::new();
     let mut param_mutated_at_8: FlatSet<ParamPtrNode> = FlatSet::new();
+    // Any entry-fixed-view register that is non-SSA (redefined later) is omitted from
+    // `ptr_origin`, so stores or escapes through it before redefinition would otherwise
+    // miss mutation tracking. Conservatively mark its view mutated at offset 8.
+    for reg in &function.virtual_registers {
+        if let Some(view) = reg.entry_fixed_view
+            && !is_ssa(reg.id)
+        {
+            param_mutated_at_8.insert(ParamPtrNode::EntryView(view));
+        }
+    }
     let mut param_forwarded: FlatMap<ParamPtrNode, Vec<(usize, ParamPtrNode)>> = FlatMap::new();
     let mut direct_calls: Vec<DirectCallInfo> = Vec::new();
     let mut untracked_direct_callees: Vec<usize> = Vec::new();
@@ -1525,8 +1535,10 @@ pub(super) fn specialize_encoded_scalar_codecs(
         return;
     };
     if mat_row.operands.len() != 1
+        || mat_row.operands[0].class != gpr64_class
         || mat_row.operands[0].fixed_view.is_some()
         || mat_row.operands[0].tied_to.is_some()
+        || !mat_row.implicit_uses.is_empty()
         || !mat_row.implicit_defs.is_empty()
         || !mat_row.clobbers.is_empty()
     {
@@ -1569,6 +1581,8 @@ pub(super) fn specialize_encoded_scalar_codecs(
                             && idx < n
                         {
                             address_taken[idx] = true;
+                        } else {
+                            address_taken.fill(true);
                         }
                     }
                     SelectedInstructionKind::ImageAddress {
@@ -1744,6 +1758,9 @@ pub(super) fn specialize_encoded_scalar_codecs(
                     SelectedInstructionKind::LoadEncodedScalar
                         | SelectedInstructionKind::StoreEncodedScalar
                 ) && inst.operands.len() == 6
+                    && inst.operands[1].access == RegisterOperandAccess::Use
+                    && inst.operands[1].class == gpr64_class
+                    && !inst.operands[1].early_clobber
                     && !inst
                         .operands
                         .iter()
@@ -2144,68 +2161,101 @@ fn propagate_interprocedural_const_lattices(
         return lattices;
     }
 
-    // Collect stack-passed argument indices referenced by each internal callee so
-    // any caller missing an outgoing slot store (or stripped invocation_sites)
-    // widens that parameter to Top instead of silently contributing Bottom.
+    // Collect register and stack-passed parameter indices referenced by each internal
+    // callee so any caller missing an argument (or stripped invocation_sites) widens
+    // that parameter to Top instead of silently contributing Bottom.
+    let mut callee_entry_direct: Vec<Vec<RegisterViewId>> = vec![Vec::new(); n];
+    let mut callee_entry_deref8: Vec<Vec<RegisterViewId>> = vec![Vec::new(); n];
     let mut callee_incoming_direct8: Vec<Vec<u32>> = vec![Vec::new(); n];
     let mut callee_incoming_deref8: Vec<Vec<u32>> = vec![Vec::new(); n];
     for (callee_idx, analysis) in analyses.iter().enumerate() {
         if externally_callable[callee_idx] {
             continue;
         }
+        let mut entry_direct = Vec::new();
+        let mut entry_deref8 = Vec::new();
         let mut direct8 = Vec::new();
         let mut deref8 = Vec::new();
-        let record_src = |src: QwordSource, direct8: &mut Vec<u32>, deref8: &mut Vec<u32>| match src
-        {
+        let record_src = |src: QwordSource,
+                          entry_direct: &mut Vec<RegisterViewId>,
+                          entry_deref8: &mut Vec<RegisterViewId>,
+                          direct8: &mut Vec<u32>,
+                          deref8: &mut Vec<u32>| match src {
+            QwordSource::EntryDirect(v) => entry_direct.push(v),
+            QwordSource::EntryDeref8(v) => entry_deref8.push(v),
             QwordSource::IncomingDirect8(p) => direct8.push(p),
             QwordSource::IncomingDeref8(p) => deref8.push(p),
-            QwordSource::Const(_)
-            | QwordSource::EntryDirect(_)
-            | QwordSource::EntryDeref8(_)
-            | QwordSource::LocalSlot(_, _) => {}
+            QwordSource::Const(_) | QwordSource::LocalSlot(_, _) => {}
         };
-        let record_ptr =
-            |orig: PtrOriginKind, direct8: &mut Vec<u32>, deref8: &mut Vec<u32>| match orig {
-                PtrOriginKind::Incoming {
-                    parameter_index, ..
-                } => direct8.push(parameter_index),
-                PtrOriginKind::IncomingDeref {
-                    parameter_index, ..
-                } => deref8.push(parameter_index),
-                PtrOriginKind::Local { .. } | PtrOriginKind::EntryView { .. } => {}
-            };
+        let record_ptr = |orig: PtrOriginKind,
+                          entry_deref8: &mut Vec<RegisterViewId>,
+                          direct8: &mut Vec<u32>,
+                          deref8: &mut Vec<u32>| match orig {
+            PtrOriginKind::EntryView { view, .. } => entry_deref8.push(view),
+            PtrOriginKind::Incoming {
+                parameter_index, ..
+            } => direct8.push(parameter_index),
+            PtrOriginKind::IncomingDeref {
+                parameter_index, ..
+            } => deref8.push(parameter_index),
+            PtrOriginKind::Local { .. } => {}
+        };
         for (_, &src) in analysis.vreg_qword.iter() {
-            record_src(src, &mut direct8, &mut deref8);
+            record_src(
+                src,
+                &mut entry_direct,
+                &mut entry_deref8,
+                &mut direct8,
+                &mut deref8,
+            );
         }
         for (_, &orig) in analysis.ptr_origin.iter() {
-            record_ptr(orig, &mut direct8, &mut deref8);
+            record_ptr(orig, &mut entry_deref8, &mut direct8, &mut deref8);
         }
         for (_, &lat) in analysis.local_qwords.iter() {
             if let QwordLattice::Known(src) = lat {
-                record_src(src, &mut direct8, &mut deref8);
+                record_src(
+                    src,
+                    &mut entry_direct,
+                    &mut entry_deref8,
+                    &mut direct8,
+                    &mut deref8,
+                );
             }
         }
         for (_, &lat) in analysis.outgoing_qwords.iter() {
             if let QwordLattice::Known(src) = lat {
-                record_src(src, &mut direct8, &mut deref8);
+                record_src(
+                    src,
+                    &mut entry_direct,
+                    &mut entry_deref8,
+                    &mut direct8,
+                    &mut deref8,
+                );
             }
         }
         for (_, &maybe_orig) in analysis.outgoing_ptrs.iter() {
             if let Some(orig) = maybe_orig {
-                record_ptr(orig, &mut direct8, &mut deref8);
+                record_ptr(orig, &mut entry_deref8, &mut direct8, &mut deref8);
             }
         }
         for node in analysis.param_forwarded.keys() {
             match node {
+                ParamPtrNode::EntryView(v) => entry_deref8.push(v),
                 ParamPtrNode::IncomingDirect(p) => direct8.push(p),
                 ParamPtrNode::IncomingDeref(p) => deref8.push(p),
-                ParamPtrNode::EntryView(_) => {}
             }
         }
+        entry_direct.sort_unstable();
+        entry_direct.dedup();
+        entry_deref8.sort_unstable();
+        entry_deref8.dedup();
         direct8.sort_unstable();
         direct8.dedup();
         deref8.sort_unstable();
         deref8.dedup();
+        callee_entry_direct[callee_idx] = entry_direct;
+        callee_entry_deref8[callee_idx] = entry_deref8;
         callee_incoming_direct8[callee_idx] = direct8;
         callee_incoming_deref8[callee_idx] = deref8;
     }
@@ -2334,6 +2384,20 @@ fn propagate_interprocedural_const_lattices(
                             }
                         }
                     }
+                }
+            }
+            for &view in &callee_entry_direct[callee] {
+                if !call.reg_args.iter().any(|&(v, _)| v == view)
+                    && lattices.param_direct.join(callee, view, ConstLattice::Top)
+                {
+                    callee_changed = true;
+                }
+            }
+            for &view in &callee_entry_deref8[callee] {
+                if !call.reg_args.iter().any(|&(v, _)| v == view)
+                    && lattices.param_deref8.join(callee, view, ConstLattice::Top)
+                {
+                    callee_changed = true;
                 }
             }
             for &arg_idx in &callee_incoming_direct8[callee] {
@@ -2484,7 +2548,7 @@ mod view_mutation_worklist_tests {
         });
         analyses[entry_idx].direct_calls.push(DirectCallInfo {
             callee_idx: relay_count,
-            reg_args: vec![(v_tag, tag_vreg)],
+            reg_args: vec![(v0, arg_vreg), (v_tag, tag_vreg)],
             invocation_sites: Vec::new(),
         });
 
@@ -2505,17 +2569,20 @@ mod view_mutation_worklist_tests {
             let idx = relay_count - k;
             analyses[idx]
                 .vreg_qword
+                .insert(arg_vreg, QwordSource::EntryDirect(v0));
+            analyses[idx]
+                .vreg_qword
                 .insert(tag_vreg, QwordSource::EntryDirect(v_tag));
             if k + 1 < relay_count {
                 let fresh_view = RegisterViewId((k + 1) as u16);
                 analyses[idx].direct_calls.push(DirectCallInfo {
                     callee_idx: mid_idx,
-                    reg_args: vec![(fresh_view, tag_vreg)],
+                    reg_args: vec![(v0, arg_vreg), (fresh_view, tag_vreg)],
                     invocation_sites: Vec::new(),
                 });
                 analyses[idx].direct_calls.push(DirectCallInfo {
                     callee_idx: idx - 1,
-                    reg_args: vec![(v_tag, tag_vreg)],
+                    reg_args: vec![(v0, arg_vreg), (v_tag, tag_vreg)],
                     invocation_sites: Vec::new(),
                 });
             } else {
@@ -4502,6 +4569,204 @@ mod view_mutation_worklist_tests {
             build(false),
             (ConstLattice::Const(4), ConstLattice::Const(8)),
             "when all callers provide uniform outgoing slot stores, both resolve cleanly"
+        );
+    }
+
+    #[test]
+    fn non_ssa_entry_fixed_view_marks_view_mutated_at_offset_8() {
+        use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
+            SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+            SelectedInstructionKind, SelectedInstructionProvenance, SelectedOperand,
+            SelectedTerminator, VirtualRegister, VirtualRegisterOrigin,
+        };
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, ScalarType, ValueId,
+        };
+        use std::sync::Arc;
+
+        let view = RegisterViewId(3);
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let build = |redefine_entry_reg: bool| {
+            let mut insts = Vec::new();
+            if redefine_entry_reg {
+                insts.push(SelectedInstruction {
+                    id: SelectedInstructionId(0),
+                    kind: SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(0),
+                    },
+                    constraint: RegisterConstraintKey::instruction(0),
+                    operands: vec![SelectedOperand {
+                        operand: 0,
+                        virtual_register: VirtualRegisterId(0),
+                        access: RegisterOperandAccess::Def,
+                        class: RegisterClassId(0),
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    }],
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+            }
+            let func = SelectedFunction {
+                contracts: Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    local_storage_slots: Vec::new(),
+                    structural_block_parameters: Vec::new(),
+                    virtual_registers: vec![VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        scalar_type: u64_ty,
+                        class: RegisterClassId(0),
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: Some(view),
+                    }],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: selected_instructions::SelectedBlocks::from(vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: insts,
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(1),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: RegisterConstraintKey::instruction(1),
+                            operands: Vec::new(),
+                            implicit_uses: Vec::new(),
+                            implicit_defs: Vec::new(),
+                            clobbers: Vec::new(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]),
+            };
+            let machine_to_idx: FlatMap<MachineId, usize> = FlatMap::new();
+            super::analyze_function(&func, &machine_to_idx)
+        };
+
+        assert!(
+            build(true)
+                .param_mutated_at_8
+                .contains(&ParamPtrNode::EntryView(view)),
+            "non-SSA entry_fixed_view register must conservatively mark EntryView mutated at offset 8"
+        );
+        assert!(
+            !build(false)
+                .param_mutated_at_8
+                .contains(&ParamPtrNode::EntryView(view)),
+            "untouched SSA entry_fixed_view register must stay unmutated"
+        );
+    }
+
+    #[test]
+    fn missing_caller_register_arg_widens_entry_direct_and_deref8_to_top() {
+        let slot = test_local_slot(19);
+        let direct_view = RegisterViewId(0);
+        let deref_view = RegisterViewId(1);
+
+        let build = |include_missing_arg_caller: bool| {
+            let mut callee = empty_func_analysis();
+            callee
+                .vreg_qword
+                .insert(VirtualRegisterId(1), QwordSource::EntryDirect(direct_view));
+            callee
+                .vreg_qword
+                .insert(VirtualRegisterId(2), QwordSource::EntryDeref8(deref_view));
+
+            let mut caller1 = empty_func_analysis();
+            caller1
+                .vreg_qword
+                .insert(VirtualRegisterId(10), QwordSource::Const(4));
+            caller1
+                .local_qwords
+                .insert((slot, 8), QwordLattice::Known(QwordSource::Const(8)));
+            caller1.ptr_origin.insert(
+                VirtualRegisterId(11),
+                PtrOriginKind::Local { slot, offset: 0 },
+            );
+            caller1.direct_calls.push(DirectCallInfo {
+                callee_idx: 0,
+                reg_args: vec![
+                    (direct_view, VirtualRegisterId(10)),
+                    (deref_view, VirtualRegisterId(11)),
+                ],
+                invocation_sites: Vec::new(),
+            });
+
+            let mut analyses = vec![callee, caller1];
+            let mut externally_callable = vec![false, true];
+            if include_missing_arg_caller {
+                let mut caller2 = empty_func_analysis();
+                caller2.direct_calls.push(DirectCallInfo {
+                    callee_idx: 0,
+                    reg_args: Vec::new(),
+                    invocation_sites: Vec::new(),
+                });
+                analyses.push(caller2);
+                externally_callable.push(true);
+            }
+            let n = analyses.len();
+            let mut local_safe = super::FunctionSetBuckets::new(n);
+            local_safe.insert(1, slot);
+            let no_mutated: super::FunctionSetBuckets<ParamPtrNode> =
+                super::FunctionSetBuckets::new(0);
+            let lattices = propagate_interprocedural_const_lattices(
+                &analyses,
+                &externally_callable,
+                &local_safe,
+                &no_mutated,
+                MAX_INTERPROCEDURAL_WORKLIST_POPS,
+            );
+            (
+                resolve_qword(
+                    &analyses,
+                    &externally_callable,
+                    &local_safe,
+                    &no_mutated,
+                    &lattices,
+                    0,
+                    QwordSource::EntryDirect(direct_view),
+                    4,
+                ),
+                resolve_qword(
+                    &analyses,
+                    &externally_callable,
+                    &local_safe,
+                    &no_mutated,
+                    &lattices,
+                    0,
+                    QwordSource::EntryDeref8(deref_view),
+                    4,
+                ),
+            )
+        };
+
+        assert_eq!(
+            build(true),
+            (ConstLattice::Top, ConstLattice::Top),
+            "caller omitting register argument views must widen EntryDirect and EntryDeref8 to Top"
+        );
+        assert_eq!(
+            build(false),
+            (ConstLattice::Const(4), ConstLattice::Const(8)),
+            "when all callers pass uniform register arguments, both resolve cleanly"
         );
     }
 }
