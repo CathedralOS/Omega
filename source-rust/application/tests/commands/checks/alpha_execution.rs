@@ -300,12 +300,43 @@ fn alpha_matches_psi_for_ieee_float_fma() {
 }
 
 #[test]
-fn wide_u128_rejects_only_alpha_without_publishing_a_tape() {
+fn alpha_matches_psi_and_native_for_wide_128_and_saturating_arithmetic() {
     let Some(host) = TargetProfile::host_if_supported() else {
         return;
     };
-    let case = "alpha-u128-unsupported";
-    let directory = project::stage(case, &[("main.omg", WIDE_U128_ARGUMENT)]);
+    let case = "alpha-wide-128-and-saturating";
+    let directory = project::stage(case, &[("main.omg", WIDE_128_AND_SATURATING_ARITHMETIC)]);
+    let root = directory.path();
+    let psi = project::omega(
+        root,
+        &[
+            "run",
+            "--target",
+            "alpha_bootstrap",
+            "--psi-work-budget",
+            "100000",
+            "main.omg",
+        ],
+    );
+    assert_eq!(psi.status.code(), Some(0), "{case}: {psi:?}");
+    assert!(
+        psi.stdout.is_empty() && psi.stderr.is_empty(),
+        "{case}: {psi:?}"
+    );
+
+    let build = build_pair(root, host);
+    assert!(build.status.success(), "{case}: {build:?}");
+    check_native(case, root, host, false);
+    check_tape(case, root, false);
+}
+
+#[test]
+fn unsupported_wide_saturating_multiply_rejects_only_alpha_without_publishing_a_tape() {
+    let Some(host) = TargetProfile::host_if_supported() else {
+        return;
+    };
+    let case = "alpha-u128-sat-mul-unsupported";
+    let directory = project::stage(case, &[("main.omg", UNSUPPORTED_WIDE_U128_SATURATING_MUL)]);
     let root = directory.path();
     let result = build_pair(root, host);
     assert_eq!(result.status.code(), Some(1), "{result:?}");
@@ -558,14 +589,58 @@ machine main() crashes? Trap {
 }
 "#;
 
-const WIDE_U128_ARGUMENT: &str = r#"
-machine add_wide(a: u128, b: u128) -> u128 {
-    a +% b
+const WIDE_128_AND_SATURATING_ARITHMETIC: &str = r#"
+machine expect(cond: bool) crashes? Trap {
+    transition cond {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+
+machine add_wide_u(a: u128, b: u128) -> u128 { a +% b }
+machine mul_wide_i(a: i128, b: i128) -> i128 { a *% b }
+
+machine main() crashes? Trap {
+    // 128-bit unsigned and signed wrapping arithmetic, div/rem, shifts, bitwise ops, comparisons.
+    let a: u128 = 0x10000000000000001u128;
+    let b: u128 = 0x20000000000000002u128;
+    expect(add_wide_u(a, b) == 0x30000000000000003u128);
+    expect((b -% a) == a);
+    expect((a << 4u32) == 0x100000000000000010u128);
+    expect((b >> 1u32) == a);
+    expect((a | b) == 0x30000000000000003u128);
+    expect((a ^ b) == 0x30000000000000003u128);
+    expect((0x30000000000000003u128 & a) == a);
+    expect((1000000000000000000000u128 / 10000000000u128) == 100000000000u128);
+    expect((1000000000000000000007u128 % 10000000000u128) == 7u128);
+
+    let sa: i128 = -100000000000000000000i128;
+    let sb: i128 = 3i128;
+    expect(mul_wide_i(sa, sb) == -300000000000000000000i128);
+    expect((sa / sb) == -33333333333333333333i128);
+    expect((sa % sb) == -1i128);
+    expect(sa < 0i128 && (-sa) > 0i128);
+
+    // Saturating arithmetic across signed and unsigned scalar widths up to 64 bits.
+    mutable s8: i8 = 126i8;
+    s8 = s8 +| 10i8;
+    expect(s8 == 127i8);
+    expect((-120i8 -| 20i8) == -128i8);
+    expect((250u8 +| 20u8) == 255u8);
+    expect((5u8 -| 20u8) == 0u8);
+    expect((100i8 *| 5i8) == 127i8);
+    expect((100u64 *| 2u64) == 200u64);
+    expect((18446744073709551615u64 +| 1u64) == 18446744073709551615u64);
+}
+"#;
+
+const UNSUPPORTED_WIDE_U128_SATURATING_MUL: &str = r#"
+machine sat_mul_wide(a: u128, b: u128) -> u128 {
+    a *| b
 }
 
 machine main() crashes? Trap {
-    let value: u128 = add_wide(10u128, 32u128);
-    transition value == 42u128 {
+    transition sat_mul_wide(10u128, 2u128) == 20u128 {
         true -> {},
         false -> { crash Trap; }
     }
