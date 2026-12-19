@@ -61,14 +61,34 @@ pub(super) fn close_specializations(
                         Item::Conformance(conformance) => {
                             syntax.items.type_parameters(conformance.type_parameters)
                         }
-                        _ => &[],
+                        Item::Capability(_)
+                        | Item::Const(_)
+                        | Item::Data(_)
+                        | Item::Domain(_)
+                        | Item::Measure(_)
+                        | Item::Package(_)
+                        | Item::Proposition(_)
+                        | Item::Use(_)
+                        | Item::Machine(_)
+                        | Item::Trait(_)
+                        | Item::TypeAlias(_) => &[],
                     },
                     MachineBodySource::TraitDefault { trait_item, .. } => {
                         match syntax.items.item(trait_item) {
                             Item::Trait(definition) => {
                                 syntax.items.type_parameters(definition.type_parameters)
                             }
-                            _ => &[],
+                            Item::Capability(_)
+                            | Item::Conformance(_)
+                            | Item::Const(_)
+                            | Item::Data(_)
+                            | Item::Domain(_)
+                            | Item::Measure(_)
+                            | Item::Package(_)
+                            | Item::Proposition(_)
+                            | Item::Use(_)
+                            | Item::Machine(_)
+                            | Item::TypeAlias(_) => &[],
                         }
                     }
                     MachineBodySource::RootItem(_) => &[],
@@ -94,7 +114,7 @@ pub(super) fn close_specializations(
             MachineBodySource::TraitDefault { signature, .. } => {
                 syntax.items.state_signature(signature).default_body
             }
-            _ => None,
+            MachineBodySource::RootItem(_) | MachineBodySource::ConformanceMember { .. } => None,
         };
         machine_expressions.clear();
         let mut minimum_slot = u32::MAX;
@@ -660,10 +680,27 @@ pub(super) fn close_specializations(
                                                     } => syntax
                                                         .type_references
                                                         .type_reference_handles(*arguments),
-                                                    _ => &[],
+                                                    TypeReferenceNode::Reference { .. }
+                                                    | TypeReferenceNode::Constrained { .. }
+                                                    | TypeReferenceNode::FixedArray { .. }
+                                                    | TypeReferenceNode::Slice { .. }
+                                                    | TypeReferenceNode::StaticSelection(_)
+                                                    | TypeReferenceNode::ConstructorCarrier(_)
+                                                    | TypeReferenceNode::Callable { .. }
+                                                    | TypeReferenceNode::ConstExpression(_)
+                                                    | TypeReferenceNode::Named(_)
+                                                    | TypeReferenceNode::SomeOpening(_)
+                                                    | TypeReferenceNode::Unit => &[],
                                                 }
                                             }
-                                            _ => &[],
+                                            TypeParameterKind::Type
+                                            | TypeParameterKind::Implementation
+                                            | TypeParameterKind::Const { .. }
+                                            | TypeParameterKind::Value { .. }
+                                            | TypeParameterKind::Proof { .. }
+                                            | TypeParameterKind::Machine { .. }
+                                            | TypeParameterKind::Proposition { .. }
+                                            | TypeParameterKind::SomeType => &[],
                                         };
                                     for conf_tp in conf_tparams {
                                         let conf_tp_name = conf_tp.name.as_str(syntax);
@@ -719,7 +756,7 @@ pub(super) fn close_specializations(
                                                                 )
                                                             })
                                                     }
-                                                    _ => None,
+                                                    TypeReferenceNode::Reference { .. } | TypeReferenceNode::Constrained { .. } | TypeReferenceNode::FixedArray { .. } | TypeReferenceNode::Slice { .. } | TypeReferenceNode::Generic { .. } | TypeReferenceNode::StaticSelection(_) | TypeReferenceNode::ConstructorCarrier(_) | TypeReferenceNode::Callable { .. } | TypeReferenceNode::ConstExpression(_) | TypeReferenceNode::SomeOpening(_) | TypeReferenceNode::Unit => None,
                                                 }
                                                 .or_else(|| {
                                                     dense_index
@@ -1052,7 +1089,17 @@ pub(super) fn close_specializations(
                                     .items
                                     .type_parameters(conformance.type_parameters)
                                     .len(),
-                                _ => 0,
+                                Item::Capability(_)
+                                | Item::Const(_)
+                                | Item::Data(_)
+                                | Item::Domain(_)
+                                | Item::Measure(_)
+                                | Item::Package(_)
+                                | Item::Proposition(_)
+                                | Item::Use(_)
+                                | Item::Machine(_)
+                                | Item::Trait(_)
+                                | Item::TypeAlias(_) => 0,
                             },
                             MachineBodySource::RootItem(_)
                             | MachineBodySource::TraitDefault { .. } => 0,
@@ -1246,7 +1293,14 @@ fn match_conformance_trait_arg_pattern(
                 target_param_name,
             )
         }
-        _ => None,
+        TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::Named(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => None,
     }
 }
 
@@ -1255,6 +1309,32 @@ fn pack_type_reference_handle(handle: TypeReferenceHandle) -> u64 {
         return 0;
     }
     u64::from(handle.arena_index()) | (u64::from(handle.generation()) << 32)
+}
+
+fn prep_static_argument_has_constrained_descendant(
+    syntax: &SyntaxTrees,
+    argument: &syntax_trees::expression::StaticMachineArgument,
+) -> bool {
+    if argument.type_reference.is_valid()
+        && prep_type_reference_has_constrained_descendant(syntax, argument.type_reference)
+    {
+        return true;
+    }
+    let Some(application) = argument.application.as_deref() else {
+        return false;
+    };
+    if application
+        .arguments
+        .iter()
+        .any(|sub_arg| prep_static_argument_has_constrained_descendant(syntax, sub_arg))
+    {
+        return true;
+    }
+    application.member.is_valid()
+        && syntax
+            .expressions
+            .static_member(application.member)
+            .is_some_and(|member| prep_static_argument_has_constrained_descendant(syntax, member))
 }
 
 fn prep_type_reference_has_constrained_descendant(
@@ -1278,6 +1358,117 @@ fn prep_type_reference_has_constrained_descendant(
         | TypeReferenceNode::FixedArray { element_type, .. } => {
             prep_type_reference_has_constrained_descendant(syntax, *element_type)
         }
-        _ => false,
+        TypeReferenceNode::StaticSelection(argument)
+        | TypeReferenceNode::ConstructorCarrier(argument) => {
+            prep_static_argument_has_constrained_descendant(syntax, argument)
+        }
+        TypeReferenceNode::Callable { signature } => {
+            let signature = syntax.items.state_signature(*signature);
+            syntax
+                .items
+                .state_parameters(signature.parameters)
+                .iter()
+                .any(|&param_handle| {
+                    prep_type_reference_has_constrained_descendant(
+                        syntax,
+                        syntax.items.state_parameter(param_handle).type_reference,
+                    )
+                })
+                || prep_type_reference_has_constrained_descendant(syntax, signature.return_type)
+        }
+        TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::Named(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => false,
+    }
+}
+
+#[cfg(test)]
+mod constrained_descendant_tests {
+    use super::prep_type_reference_has_constrained_descendant;
+    use arena::{Handle, HandleSpan};
+    use syntax_trees::{
+        SyntaxTrees,
+        expression::{StaticMachineArgument, StaticSymbolApplication},
+        identifier::Identifier,
+        item::{StateParameterNode, StateSignature},
+        types::TypeReferenceNode,
+    };
+
+    #[test]
+    fn detects_constrained_descendants_inside_static_selections_and_callables() {
+        let mut syntax = SyntaxTrees::default();
+        let plain_u64 = syntax
+            .type_references
+            .insert_named(Identifier::generated("u64"));
+        let constrained_u64 = syntax
+            .type_references
+            .insert_constrained(plain_u64, HandleSpan::default());
+
+        let qualified_constrained = syntax.type_references.insert_unit();
+        syntax.type_references.replace_type_reference(
+            qualified_constrained,
+            TypeReferenceNode::StaticSelection(Box::new(StaticMachineArgument {
+                application: Some(Box::new(StaticSymbolApplication {
+                    member: Handle::invalid(),
+                    lifetime_arguments: Box::new([]),
+                    arguments: Box::new([StaticMachineArgument {
+                        type_reference: constrained_u64,
+                        ..StaticMachineArgument::default()
+                    }]),
+                })),
+                ..StaticMachineArgument::default()
+            })),
+        );
+        let qualified_plain = syntax.type_references.insert_unit();
+        syntax.type_references.replace_type_reference(
+            qualified_plain,
+            TypeReferenceNode::StaticSelection(Box::new(StaticMachineArgument {
+                application: Some(Box::new(StaticSymbolApplication {
+                    member: Handle::invalid(),
+                    lifetime_arguments: Box::new([]),
+                    arguments: Box::new([StaticMachineArgument {
+                        type_reference: plain_u64,
+                        ..StaticMachineArgument::default()
+                    }]),
+                })),
+                ..StaticMachineArgument::default()
+            })),
+        );
+        assert!(prep_type_reference_has_constrained_descendant(
+            &syntax,
+            qualified_constrained
+        ));
+        assert!(!prep_type_reference_has_constrained_descendant(
+            &syntax,
+            qualified_plain
+        ));
+
+        let param_handle = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: Identifier::generated("value"),
+                type_reference: constrained_u64,
+                is_const: false,
+                is_mutable: false,
+                relevance: Default::default(),
+            });
+        let param_list = syntax.items.append_state_parameter_handle(param_handle);
+        let callable_signature = syntax.items.insert_state_signature(&StateSignature {
+            parameters: HandleSpan::from_parts(param_list, 1),
+            return_type: plain_u64,
+            ..StateSignature::default()
+        });
+        let callable_constrained = syntax.type_references.insert_unit();
+        syntax.type_references.replace_type_reference(
+            callable_constrained,
+            TypeReferenceNode::Callable {
+                signature: callable_signature,
+            },
+        );
+        assert!(prep_type_reference_has_constrained_descendant(
+            &syntax,
+            callable_constrained
+        ));
     }
 }

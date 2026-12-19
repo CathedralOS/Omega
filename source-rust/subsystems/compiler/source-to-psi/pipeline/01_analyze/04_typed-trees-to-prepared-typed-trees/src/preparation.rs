@@ -6,6 +6,7 @@
 // owns the multi-pass preparation pipeline and its layout-query helper.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 mod side_table_preparation;
 

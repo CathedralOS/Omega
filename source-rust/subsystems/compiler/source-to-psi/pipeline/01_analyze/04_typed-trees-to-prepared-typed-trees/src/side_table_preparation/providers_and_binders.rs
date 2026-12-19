@@ -52,7 +52,22 @@ pub(super) fn finite_arguments(
                 }
                 values.push(literal.value_u64()?);
             }
-            _ => return None,
+            BinaryOperator::Add
+            | BinaryOperator::And
+            | BinaryOperator::BitwiseAnd
+            | BinaryOperator::BitwiseOr
+            | BinaryOperator::BitwiseXor
+            | BinaryOperator::Divide
+            | BinaryOperator::Greater
+            | BinaryOperator::GreaterOrEqual
+            | BinaryOperator::Less
+            | BinaryOperator::LessOrEqual
+            | BinaryOperator::Modulo
+            | BinaryOperator::Multiply
+            | BinaryOperator::NotEqual
+            | BinaryOperator::ShiftLeft
+            | BinaryOperator::ShiftRight
+            | BinaryOperator::Subtract => return None,
         }
     }
     values.sort_unstable();
@@ -239,7 +254,15 @@ pub(super) fn record_provider_bindings(
                 prepared.metrics.domain_checks_count =
                     prepared.metrics.domain_checks_count.saturating_add(1);
             }
-            _ => {}
+            Item::Const(_)
+            | Item::Data(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => {}
         }
     }
 }
@@ -354,7 +377,14 @@ impl<'input> ResolvedTraits<'input> {
                 }
                 symbol
             }
-            _ => return None,
+            TypeParameterKind::Type
+            | TypeParameterKind::Implementation
+            | TypeParameterKind::Const { .. }
+            | TypeParameterKind::Value { .. }
+            | TypeParameterKind::Proof { .. }
+            | TypeParameterKind::Machine { .. }
+            | TypeParameterKind::Proposition { .. }
+            | TypeParameterKind::SomeType => return None,
         };
         let (owner, ordinal) = self.resolved.trait_method(member)?;
         let definition = self.definition(owner.raw())?;
@@ -773,7 +803,13 @@ pub(super) fn written_type_head_name(
         TypeReferenceNode::Constrained { base_type, .. } => {
             written_type_head_name(syntax, *base_type)
         }
-        _ => None,
+        TypeReferenceNode::Reference { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Slice { .. }
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => None,
     }
 }
 
@@ -847,7 +883,20 @@ pub(super) fn eval_type_param_requires_expr(
                     !eq
                 })
             }
-            _ => None,
+            BinaryOperator::Add
+            | BinaryOperator::BitwiseAnd
+            | BinaryOperator::BitwiseOr
+            | BinaryOperator::BitwiseXor
+            | BinaryOperator::Divide
+            | BinaryOperator::Greater
+            | BinaryOperator::GreaterOrEqual
+            | BinaryOperator::Less
+            | BinaryOperator::LessOrEqual
+            | BinaryOperator::Modulo
+            | BinaryOperator::Multiply
+            | BinaryOperator::ShiftLeft
+            | BinaryOperator::ShiftRight
+            | BinaryOperator::Subtract => None,
         },
         ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
             eval_type_param_requires_expr(
@@ -859,7 +908,29 @@ pub(super) fn eval_type_param_requires_expr(
             )
             .map(|value| !value)
         }
-        _ => None,
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => None,
     }
 }
 
