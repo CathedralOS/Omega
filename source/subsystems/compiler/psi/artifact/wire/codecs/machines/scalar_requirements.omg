@@ -183,8 +183,8 @@ machine term(
                 },
                 depth == 0 -> {
                     let home: |homes|::Place = locals.slots[place - 1];
-                    transition tag.value == 35 && !|homes|::is_write_only(locals, place) && home.primitive && home.count == 1 && home.first < locals.parameter_fields
-                            && home.first < locals.scalars.length && |scalar|::same_type(ty, |scalar|::admitted_type(locals.scalars[home.first])) {
+                    transition tag.value == 35 && home.primitive && home.count == 1 && home.first < locals.parameter_fields && home.first < locals.scalars.length
+                            && |scalar|::same_type(ty, |scalar|::admitted_type(locals.scalars[home.first])) {
                         true -> Term::Field { place: place, slot: 0 },
                         false -> Term::Invalid
                     }

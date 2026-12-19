@@ -4547,11 +4547,16 @@ public machine test_field_terms_follow_the_parameter_declaration()
     locals.scalars[0] = |body|::scalar_type_to_wire(|body|::signed_type(64));
     require_true(read(@wire[..], @locals).relation == 0);
     locals.scalars[0] = |body|::scalar_type_to_wire(|body|::unsigned_type(64));
+    locals.slots[0].live = true;
+    locals.slots[0].multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    require_true(|homes|::readable_record(@locals, 1));
     locals.writable_parameters = |sets|::single(1);
-    require_true(read(@wire[..], @locals).relation == 0);
-    // The caller can prove a mutable formal's entry predicate before
-    // lending it. Later reads still cannot assume the pre-call value.
+    // Entry predicates are obligations of the caller. Proving one
+    // before lending the place never gives the borrower read access.
+    require_true(read(@wire[..], @locals).relation == goal.relation);
+    require_true(!|homes|::readable_record(@locals, 1));
     locals.readable_parameters = |sets|::single(1);
+    require_true(|homes|::readable_record(@locals, 1));
     require_true(read(@wire[..], @locals).relation == goal.relation);
 
     machine read(
@@ -5360,6 +5365,9 @@ public machine test_current_parameter_value_uses_the_last_store_on_each_exit()
     locals.writable_parameters = |sets|::single(1);
     let clause: |conditions|::Comparison = read(@wire[..], @locals);
     require_true(clause.relation == 4 && |conditions|::same(clause.right, |conditions|::Term::Field { place: 1, slot: 0 }));
+    locals.readable_parameters = |sets|::PlaceSet { .. };
+    require_true(|conditions|::same(read(@wire[..], @locals).right, clause.right));
+    locals.readable_parameters = |sets|::single(1);
     wire[34] = 43;
     require_true(read(@wire[..], @locals).relation == 0);
     wire[34] = 35;
@@ -5967,7 +5975,8 @@ public machine test_indexed_requirements_follow_only_the_original_span_and_index
     fixed[32] = 4;
     require_true(read(@fixed[..], @locals).relation == 0);
     locals.writable_parameters = |sets|::single(1);
-    require_true(read(@runtime[..], @locals).relation == 0);
+    require_true(|conditions|::same(read(@runtime[..], @locals).left, indexed));
+    require_true(!|homes|::readable_record(@locals, 1));
 
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
@@ -5980,6 +5989,9 @@ public machine test_indexed_requirements_follow_only_the_original_span_and_index
     mutable ops: [|body|::ScalarOperation; 1];
     require_true(|conditions|::same(|sources|::indexed(@table, @caller, @args[..0], @ops[..0], 1, 1, 4, 0, 1, 64), indexed));
     require_true(!|conditions|::same(|sources|::indexed(@table, @caller, @args[..0], @ops[..0], 1, 1, 4, 0, 2, 64), indexed));
+    table.records.rows[0].access = |tags|::ACCESS_WRITE_ONLY_BORROW;
+    require_true(|sources|::indexed(@table, @caller, @args[..0], @ops[..0], 1, 1, 4, 0, 1, 64) in |conditions|::Term::Invalid);
+    table.records.rows[0].access = |tags|::ACCESS_SHARED_BORROW;
     ops[0] = |body|::ScalarOperation {
         kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
         left: 1,
@@ -5996,4 +6008,70 @@ public machine test_indexed_requirements_follow_only_the_original_span_and_index
         mutable pos: |cursor|::Cursor;
         |conditions|::read(bytes, locals, 1, @mutable pos)
     }
+}
+
+public machine test_write_only_entry_is_proved_before_lending_and_consumed_by_the_call()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let word: |body|::ScalarType = |body|::unsigned_type(32);
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock { id: 1, op_count: 3, .. };
+    table.records.count = 2;
+    table.records.rows[0] = |inputs|::Input {
+        place: 1,
+        storage: 7,
+        count: 1,
+        access: |tags|::ACCESS_WRITE_ONLY_BORROW,
+        ..
+    };
+    table.records.rows[1] = table.records.rows[0];
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        block_count: 1,
+        operation_count: 3,
+        ..
+    };
+    mutable callee: |body|::ScalarBodyResult;
+    callee.ok = true;
+    callee.result.scalar_type = |body|::unit_result_type();
+    callee.layout.parameters.span = |inputs|::Span { first: 1, count: 1, fields: 1, .. };
+    callee.requirements.count = 1;
+    callee.requirements.rows[0] = |conditions|::Comparison {
+        relation: 4,
+        ty: word,
+        left: |conditions|::Term::Constant { bits: 0 },
+        right: |conditions|::Term::Field { place: 1, slot: 0 }
+    };
+    mutable ops: [|body|::ScalarOperation; 3];
+    ops[0] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_CONSTANT,
+        result: |body|::ScalarValue { id: 1, scalar_type: word },
+        result_interval: |body|::literal_range(0, word),
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1,
+        right: 1,
+        ..
+    };
+    ops[2] = |body|::ScalarOperation {
+        kind: |body|::UNIT_CALL,
+        record_arguments: |inputs|::Span { count: 1, fields: 1, .. },
+        requirements: |conditions|::Obligations { first: 1, count: 1 },
+        ..
+    };
+    ops[2].result.scalar_type = |body|::unit_result_type();
+    mutable bytes: [u8; 0];
+    mutable args: [u64; 0];
+    mutable params: [|body|::ScalarValue; 0];
+    require_true(|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..], @args[..], 2, false));
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 0, 0) in |conditions|::Term::Invalid);
+    ops[0].constant = 73;
+    ops[0].result_interval = |body|::literal_range(73, word);
+    require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..], @args[..], 2, false));
 }

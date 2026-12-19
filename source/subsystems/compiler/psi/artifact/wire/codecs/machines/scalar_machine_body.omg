@@ -6623,9 +6623,10 @@ public machine result_interval(
     // record field. A dynamic index carries a value ID instead.
     let projected: bool = op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || (op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
         && (op.runtime_index.field != 0 || (op.runtime_index.value == 0 && op.left != 0 && op.left <= body.layout.array_elements.length && body.layout.array_elements[op.left - 1].tag != 0)));
-    let left: |ranges|::ScalarInterval = match projected {
-        false -> |operand_ranges|::of_value(body, table, arguments, params, prior, op.left),
-        true -> {
+    let ty: ScalarType = op.result.scalar_type;
+    transition {
+        op.kind == INTEGER_CONSTANT -> literal_range(op.constant, ty),
+        projected -> {
             let slot: u64 = operation_block(table, body, prior.length, body.block_count);
             let count: u64 = match op.runtime_index.field != 0 {
                 true -> op.runtime_index.extent,
@@ -6644,7 +6645,7 @@ public machine result_interval(
                 |ranges|::ScalarInterval { .. }
             );
             let index: RuntimeIndex = op.runtime_index;
-            transition {
+            let known: |ranges|::ScalarInterval = match {
                 index.field == 0 || index.carrier.signed -> span,
                 _ -> {
                     let term: |conditions|::Term = |field_sources|::indexed(
@@ -6666,17 +6667,21 @@ public machine result_interval(
                         _ -> |ranges|::intersection(span, selected)
                     }
                 }
+            };
+            transition known.valid && same_type(known.ty, ty) {
+                true -> known,
+                false -> |ranges|::full_range(ty)
+            }
+        },
+        _ -> {
+            let left: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, prior, op.left);
+            let right: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, prior, op.right);
+            match {
+                native_checked_integer(op.kind) -> |ranges|::structural(op.kind, 0, left, right, ty),
+                op.kind == |structural|::OP_TRAPPING_INTEGER && op.constant <= 255 -> |ranges|::structural(op.kind, op.constant as u8, left, right, ty),
+                _ -> |ranges|::leaf(op, left, right)
             }
         }
-    };
-    let right: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, prior, op.right);
-    let ty: ScalarType = op.result.scalar_type;
-    match {
-        projected && left.valid && same_type(left.ty, ty) -> left,
-        op.kind == INTEGER_CONSTANT -> literal_range(op.constant, ty),
-        native_checked_integer(op.kind) -> |ranges|::structural(op.kind, 0, left, right, ty),
-        op.kind == |structural|::OP_TRAPPING_INTEGER && op.constant <= 255 -> |ranges|::structural(op.kind, op.constant as u8, left, right, ty),
-        _ -> |ranges|::leaf(op, left, right)
     }
 }
 
