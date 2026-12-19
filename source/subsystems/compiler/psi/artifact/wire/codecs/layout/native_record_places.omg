@@ -554,12 +554,13 @@ machine describe_view(
     }
 }
 
-// Embedded fixed-array fields inside records still use immutable backing.
+// Embedded fixed-array fields inside unrestricted records admit owned, shared,
+// and mutable borrows (all passed by backing address); write-only loans remain refused.
 machine array_access(
     access: u8,
     multiplicity: u8
 ) -> bool {
-    multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && (access == |tags|::ACCESS_OWNED || access == |tags|::ACCESS_SHARED_BORROW)
+    multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && (access == |tags|::ACCESS_OWNED || access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_MUTABLE_BORROW)
 }
 
 // Top-level fixed scalar arrays are passed by address, so mutable borrows
@@ -2522,7 +2523,7 @@ public machine array_field_position(
     element: u64
 ) -> u64 {
     transition {
-        place == 0 || place > locals.slots.length || !stable_record(locals, place) -> locals.scalars.length,
+        place == 0 || place > locals.slots.length || !readable_record(locals, place) -> locals.scalars.length,
         _ -> {
             let home: Place = locals.slots[place - 1];
             transition home.first < locals.first_member.length && home.case_count == 0 && home.extent == 0 {
