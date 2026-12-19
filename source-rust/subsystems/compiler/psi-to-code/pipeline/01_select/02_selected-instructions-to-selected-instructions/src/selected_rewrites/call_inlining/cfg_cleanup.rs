@@ -6,6 +6,37 @@
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
 
+fn merge_work_settlements(
+    target: &mut Vec<operation_evidence::provenance::WorkSettlement>,
+    extra: impl IntoIterator<Item = operation_evidence::provenance::WorkSettlement>,
+) {
+    for settlement in extra {
+        if let Some(existing) = target
+            .iter_mut()
+            .find(|existing| existing.site == settlement.site)
+        {
+            existing.units = existing.units.saturating_add(settlement.units);
+        } else {
+            target.push(settlement);
+        }
+    }
+}
+
+fn push_unique_op(
+    target: &mut Vec<semantic_vocabulary::OperationId>,
+    op: semantic_vocabulary::OperationId,
+) {
+    if !target.contains(&op) {
+        target.push(op);
+    }
+}
+
+fn instruction_blocks_work_or_obligation_motion(inst: &SelectedInstruction) -> bool {
+    inst.kind.is_call_or_barrier()
+        || inst.kind.effect().may_trap
+        || inst.provenance.has_any_obligations()
+}
+
 pub(crate) struct EdgeCopyRows<'a> {
     pub(crate) copy_i64_row: &'a RegisterInstructionConstraint, // Validated 2-operand GP copy constraint.
     pub(crate) copy_i64_class: RegisterClassId,
@@ -142,10 +173,37 @@ pub(crate) fn fold_edge_transfer_chains(
                     selected_instructions::SelectedValueTransport::Registers { .. }
                 )
             });
+            let a_has_terminator_settlement = function
+                .boundary_settlements
+                .iter()
+                .any(|s| s.block == a.id && (s.instruction_index as usize) >= a.instructions.len());
+            let a_work_sinks_across_e_barrier = !a_succ.work.is_empty()
+                && e.instructions
+                    .iter()
+                    .any(instruction_blocks_work_or_obligation_motion);
+            let a_work_all_claimed_by_edges = a_succ.work.iter().all(|settlement| {
+                matches!(
+                    settlement.site,
+                    operation_evidence::provenance::PsiProvenance::Edge(edge)
+                        if a_succ.psi_edge == Some(edge)
+                            || e_succ.psi_edge == Some(edge)
+                            || a_jump.provenance.edges.contains(&edge)
+                            || e_jump.provenance.edges.contains(&edge)
+                )
+            });
             // Edge work attaches to the first parameter copy, so work needs at least one binding.
-            if !e_jump.provenance.work.is_empty()
+            if a_has_terminator_settlement
+                || a_jump.provenance.has_any_obligations()
+                || !a_jump.provenance.operations.is_empty()
+                || !a_jump.provenance.values.is_empty()
+                || !e_succ.work.is_empty()
+                || !e_jump.provenance.work.is_empty()
+                || !e_jump.provenance.operations.is_empty()
+                || !e_jump.provenance.values.is_empty()
                 || e_jump.provenance.has_any_obligations()
-                || (!e_jump.provenance.edges.is_empty()
+                || a_work_sinks_across_e_barrier
+                || !a_work_all_claimed_by_edges
+                || ((!e_jump.provenance.edges.is_empty() || !a_jump.provenance.edges.is_empty())
                     && !has_register_binding
                     && !matches!(b.terminator, SelectedTerminator::Jump { .. }))
                 || (!a_succ.work.is_empty() && !has_register_binding)
@@ -275,12 +333,19 @@ pub(crate) fn fold_edge_transfer_chains(
         let a_id = function.blocks[a_idx].id;
         let b_id = function.blocks[b_idx].id;
         let e_id = function.blocks[e_idx].id;
-        let (a_edge, a_work) = {
-            let SelectedTerminator::Jump { successor, .. } = &function.blocks[a_idx].terminator
+        let (a_edge, a_work, a_jump_edges) = {
+            let SelectedTerminator::Jump {
+                instruction,
+                successor,
+            } = &function.blocks[a_idx].terminator
             else {
                 unreachable!("checked above")
             };
-            (successor.psi_edge, successor.work.clone())
+            (
+                successor.psi_edge,
+                successor.work.clone(),
+                instruction.provenance.edges.clone(),
+            )
         };
         let (e_provenance, e_succ) = let_else_jump(&function.blocks[e_idx].terminator);
         let e_inlined_machine = e_provenance.inlined_machine();
@@ -289,7 +354,9 @@ pub(crate) fn fold_edge_transfer_chains(
         let e_instructions = std::mem::take(&mut function.blocks[e_idx].instructions);
         let mut copies = Vec::with_capacity(bindings.len());
         let mut pending_work = Some(a_work);
-        let mut pending_e_edges = Some(e_provenance.into_data().edges);
+        let mut combined_jump_edges = a_jump_edges;
+        combined_jump_edges.extend(e_provenance.into_data().edges);
+        let mut pending_e_edges = Some(combined_jump_edges);
         let mut next_copy_id = first_id;
         for binding in &bindings {
             let selected_instructions::SelectedValueTransport::Registers {
@@ -315,7 +382,7 @@ pub(crate) fn fold_edge_transfer_chains(
             }
             if let Some(work) = pending_work.take().filter(|work| !work.is_empty()) {
                 provenance.edges.extend(a_edge);
-                provenance.work = work;
+                merge_work_settlements(&mut provenance.work, work);
             }
             if let Some(extra_edges) = pending_e_edges.take() {
                 provenance.edges.extend(extra_edges);
@@ -872,6 +939,20 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                         || !jump_inst.provenance.edges.is_empty()
                         || jump_inst.provenance.has_any_obligations()
                         || !successor.work.is_empty();
+                    let has_work_or_obligation_to_sink = !jump_inst.provenance.work.is_empty()
+                        || jump_inst.provenance.has_any_obligations()
+                        || !successor.work.is_empty();
+                    let b1_has_terminator_settlement = settlement_blocks.contains(b1.id.0)
+                        && function.boundary_settlements.iter().any(|s| {
+                            s.block == b1.id
+                                && (s.instruction_index as usize) >= b1.instructions.len()
+                        });
+                    let b2_blocks_sinking = has_work_or_obligation_to_sink
+                        && (settlement_blocks.contains(b2.id.0)
+                            || b2
+                                .instructions
+                                .iter()
+                                .any(instruction_blocks_work_or_obligation_motion));
                     let has_payload_to_transfer =
                         !jump_inst.provenance.is_empty() || !successor.work.is_empty();
                     let payload_ok = !has_payload_to_transfer
@@ -900,6 +981,8 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                         || pred_counts[b2_idx] != 1
                         || !source_ok
                         || block_param_blocks.contains(b2.id.0)
+                        || b1_has_terminator_settlement
+                        || b2_blocks_sinking
                         || !matches!(
                             b2.origin,
                             SelectedBlockOrigin::Source(_) | SelectedBlockOrigin::Operation { .. }
@@ -980,6 +1063,7 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                     if settlement.block == b2_id {
                         settlement.block = b1_id;
                         settlement.instruction_index += b1_orig_len;
+                        settlement_blocks.insert(b1_id.0);
                     }
                 }
                 removed[b2_idx] = true;
@@ -1758,16 +1842,17 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
             merged_succ.psi_edge = true_edge.psi_edge;
             merged_succ.structural_case = None;
             let mut merged_work = true_edge.work.clone();
-            merged_work.extend(merged_succ.work);
+            merge_work_settlements(&mut merged_work, merged_succ.work);
             merged_succ.work = merged_work;
             let mut combined_prov = cmp_inst.provenance.clone();
             for extra in &c_block.instructions[(cmp_idx + 1)..n] {
-                combined_prov
-                    .operations
-                    .extend(extra.provenance.operations.iter().copied());
-                combined_prov
-                    .work
-                    .extend(extra.provenance.work.iter().cloned());
+                for &op in &extra.provenance.operations {
+                    push_unique_op(&mut combined_prov.operations, op);
+                }
+                merge_work_settlements(
+                    &mut combined_prov.work,
+                    extra.provenance.work.iter().copied(),
+                );
             }
             if !combined_prov.work_settles_only_claimed_sites() {
                 continue;
@@ -1777,12 +1862,16 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
             // once rather than summing both mutually exclusive arms.
             for &dead_idx in &t_chain {
                 let dp = &terminator_instruction(&function.blocks[dead_idx].terminator).provenance;
-                jump_prov.operations.extend(dp.operations.iter().copied());
-                jump_prov.work.extend(dp.work.iter().cloned());
+                for &op in &dp.operations {
+                    push_unique_op(&mut jump_prov.operations, op);
+                }
+                merge_work_settlements(&mut jump_prov.work, dp.work.iter().copied());
             }
             for &dead_idx in &f_chain {
                 let dp = &terminator_instruction(&function.blocks[dead_idx].terminator).provenance;
-                jump_prov.operations.extend(dp.operations.iter().copied());
+                for &op in &dp.operations {
+                    push_unique_op(&mut jump_prov.operations, op);
+                }
             }
             if !jump_prov.work_settles_only_claimed_sites() {
                 continue;
@@ -5226,6 +5315,364 @@ mod tests {
                 SelectedTerminator::ConditionalBranch { .. }
             ),
             "float compare with unclaimed work site must not fold"
+        );
+    }
+
+    #[test]
+    fn fold_edge_transfer_and_merge_blocks_guard_provenance_and_sinking() {
+        use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+        use semantic_vocabulary::{ObligationId, OperationId};
+
+        let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let keys = env.selected_keys();
+        let copy_row = env.constraint(keys.copy_i64).unwrap();
+        let gpr_class = copy_row.operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let edge_copy_rows = EdgeCopyRows {
+            copy_i64_row: copy_row,
+            copy_i64_class: gpr_class,
+            copy_128: None,
+            copy_256: None,
+            copy_512: None,
+        };
+        let edge1 = EdgeId::new(1).unwrap();
+        let edge2 = EdgeId::new(2).unwrap();
+        let make_jump = |id: u32, provenance: SelectedInstructionProvenance| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind: SelectedInstructionKind::Jump,
+            constraint: keys.jump,
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance,
+        };
+        let make_return = |id: u32| SelectedTerminator::Return {
+            instruction: SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind: SelectedInstructionKind::ReturnUnit,
+                constraint: keys.return_unit,
+                operands: Vec::new(),
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            psi_return_edge: edge2,
+        };
+
+        // Helper for `fold_edge_transfer_chains` `FoldIntoA`: A -> E -> B with one binding `v1 <- v0`.
+        let build_chain = |a_jump_prov: SelectedInstructionProvenance,
+                           a_work: Vec<WorkSettlement>,
+                           e_insts: Vec<SelectedInstruction>,
+                           e_succ_work: Vec<WorkSettlement>| {
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    structural_block_parameters: Vec::new(),
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: VirtualRegisterId(0),
+                            class: gpr_class,
+                            scalar_type: u64_ty,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(1).unwrap(),
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(1),
+                            class: gpr_class,
+                            scalar_type: u64_ty,
+                            origin: VirtualRegisterOrigin::BlockParameter {
+                                source_value: ValueId::new(2).unwrap(),
+                                block: SelectedBlockId(2),
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![
+                    SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                        instructions: Vec::new(),
+                        terminator: SelectedTerminator::Jump {
+                            instruction: make_jump(1, a_jump_prov),
+                            successor: SelectedSuccessor {
+                                role: SelectedSuccessorRole::EdgeTransferContinuation,
+                                psi_edge: Some(edge1),
+                                block: SelectedBlockId(1),
+                                source_target: BlockId::new(2).unwrap(),
+                                bindings: Vec::new(),
+                                structural_bindings: Vec::new(),
+                                structural_case: None,
+                                work: a_work,
+                            },
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(1),
+                        origin: SelectedBlockOrigin::EdgeTransfer {
+                            edge: edge1,
+                            target: BlockId::new(2).unwrap(),
+                        },
+                        instructions: e_insts,
+                        terminator: SelectedTerminator::Jump {
+                            instruction: make_jump(2, SelectedInstructionProvenance::default()),
+                            successor: SelectedSuccessor {
+                                role: SelectedSuccessorRole::Semantic,
+                                psi_edge: Some(edge1),
+                                block: SelectedBlockId(2),
+                                source_target: BlockId::new(2).unwrap(),
+                                bindings: vec![SelectedValueBinding {
+                                    semantic: ValueBinding {
+                                        parameter: ValueId::new(2).unwrap(),
+                                        argument: ValueId::new(1).unwrap(),
+                                        scalar_type: u64_ty,
+                                    },
+                                    transport: SelectedValueTransport::Registers {
+                                        argument: VirtualRegisterId(0),
+                                        parameter: VirtualRegisterId(1),
+                                    },
+                                }],
+                                structural_bindings: Vec::new(),
+                                structural_case: None,
+                                work: e_succ_work,
+                            },
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(2),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                        instructions: Vec::new(),
+                        terminator: make_return(3),
+                    },
+                ]
+                .into(),
+            }
+        };
+
+        let plain_e_copy = SelectedInstruction {
+            id: SelectedInstructionId(4),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: keys.copy_i64,
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        // Positive case: clean chain with edge work on A->E folds and preserves valid claimed work.
+        let edge_work = vec![WorkSettlement {
+            site: PsiProvenance::Edge(edge1),
+            units: 1,
+        }];
+        let mut clean_chain = build_chain(
+            SelectedInstructionProvenance::default(),
+            edge_work.clone(),
+            vec![plain_e_copy.clone()],
+            Vec::new(),
+        );
+        fold_edge_transfer_chains(&mut clean_chain, &edge_copy_rows).unwrap();
+        assert_eq!(clean_chain.blocks.len(), 1);
+        assert!(
+            clean_chain.blocks[0]
+                .instructions
+                .iter()
+                .all(|inst| inst.provenance.work_settles_only_claimed_sites())
+        );
+
+        // Negative case 1: `e_succ.work` must not be silently dropped by `FoldIntoA`.
+        let mut with_e_work = build_chain(
+            SelectedInstructionProvenance::default(),
+            Vec::new(),
+            vec![plain_e_copy.clone()],
+            edge_work.clone(),
+        );
+        fold_edge_transfer_chains(&mut with_e_work, &edge_copy_rows).unwrap();
+        assert_eq!(
+            with_e_work.blocks.len(),
+            3,
+            "FoldIntoA must not drop e_succ.work"
+        );
+
+        // Negative case 2: `a_jump` inlined obligation must not be silently dropped by `FoldIntoA`.
+        let mut a_obl = SelectedInstructionProvenance::default();
+        a_obl.push_inlined_obligation(MachineId::new(9).unwrap(), ObligationId::new(3).unwrap());
+        let mut with_a_obl = build_chain(a_obl, Vec::new(), vec![plain_e_copy.clone()], Vec::new());
+        fold_edge_transfer_chains(&mut with_a_obl, &edge_copy_rows).unwrap();
+        assert_eq!(
+            with_a_obl.blocks.len(),
+            3,
+            "FoldIntoA must not drop a_jump inlined obligations"
+        );
+
+        // Negative case 3: `a_succ.work` must not sink across a barrier in `E`.
+        let mut with_e_barrier = build_chain(
+            SelectedInstructionProvenance::default(),
+            edge_work.clone(),
+            vec![SelectedInstruction {
+                id: SelectedInstructionId(4),
+                kind: SelectedInstructionKind::AtomicFence,
+                constraint: keys.jump,
+                operands: Vec::new(),
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }],
+            Vec::new(),
+        );
+        fold_edge_transfer_chains(&mut with_e_barrier, &edge_copy_rows).unwrap();
+        assert_eq!(
+            with_e_barrier.blocks.len(),
+            3,
+            "FoldIntoA must not sink a_succ.work across a barrier in E"
+        );
+
+        // Negative case 4: `a_succ.work` settling an unclaimed OperationId must not create invalid copy provenance.
+        let mut with_op_work = build_chain(
+            SelectedInstructionProvenance::default(),
+            vec![WorkSettlement {
+                site: PsiProvenance::Operation(OperationId::new(5).unwrap()),
+                units: 1,
+            }],
+            vec![plain_e_copy],
+            Vec::new(),
+        );
+        fold_edge_transfer_chains(&mut with_op_work, &edge_copy_rows).unwrap();
+        assert_eq!(
+            with_op_work.blocks.len(),
+            3,
+            "FoldIntoA must not attach unclaimed operation work onto edge copy"
+        );
+
+        // Helper for `merge_single_predecessor_blocks`: B0 -> B1 where B0->B1 carries work.
+        let build_merge =
+            |b1_insts: Vec<SelectedInstruction>,
+             b1_settlement: Option<SelectedBoundarySettlement>| {
+                SelectedFunction {
+                    contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                        machine: MachineId::new(1).unwrap(),
+                        attachment: None,
+                        provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                        structural: None,
+                        local_storage_slots: Vec::new(),
+                        outgoing_arguments: Vec::new(),
+                        calls: Vec::new(),
+                        normalized_foreign_calls: Vec::new(),
+                        memory_accesses: Vec::new(),
+                        boundary_settlements: b1_settlement.into_iter().collect(),
+                        structural_block_parameters: Vec::new(),
+                        virtual_registers: Vec::new(),
+                    }),
+                    entry_block: SelectedBlockId(0),
+                    blocks: vec![
+                        SelectedBlock {
+                            id: SelectedBlockId(0),
+                            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                            instructions: Vec::new(),
+                            terminator: SelectedTerminator::Jump {
+                                instruction: make_jump(1, SelectedInstructionProvenance::default()),
+                                successor: SelectedSuccessor {
+                                    role: SelectedSuccessorRole::Semantic,
+                                    psi_edge: Some(edge1),
+                                    block: SelectedBlockId(1),
+                                    source_target: BlockId::new(1).unwrap(),
+                                    bindings: Vec::new(),
+                                    structural_bindings: Vec::new(),
+                                    structural_case: None,
+                                    work: edge_work.clone(),
+                                },
+                            },
+                        },
+                        SelectedBlock {
+                            id: SelectedBlockId(1),
+                            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                            instructions: b1_insts,
+                            terminator: make_return(2),
+                        },
+                    ]
+                    .into(),
+                }
+            };
+
+        // Positive case: pure B1 allows merging and sinks work onto Return.
+        let mut merge_ok = build_merge(
+            vec![SelectedInstruction {
+                id: SelectedInstructionId(3),
+                kind: SelectedInstructionKind::CopyI64,
+                constraint: keys.copy_i64,
+                operands: Vec::new(),
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }],
+            None,
+        );
+        merge_single_predecessor_blocks(&mut merge_ok);
+        assert_eq!(merge_ok.blocks.len(), 1);
+
+        // Negative case 5: B1 with a barrier blocks sinking B0's edge work onto B1's terminator.
+        let mut merge_barrier = build_merge(
+            vec![SelectedInstruction {
+                id: SelectedInstructionId(3),
+                kind: SelectedInstructionKind::AtomicFence,
+                constraint: keys.jump,
+                operands: Vec::new(),
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }],
+            None,
+        );
+        merge_single_predecessor_blocks(&mut merge_barrier);
+        assert_eq!(
+            merge_barrier.blocks.len(),
+            2,
+            "merge_single_predecessor_blocks must not sink work across a barrier"
+        );
+
+        // Negative case 6: B1 with a boundary settlement blocks sinking B0's edge work past it.
+        let mut merge_settled = build_merge(
+            Vec::new(),
+            Some(SelectedBoundarySettlement {
+                block: SelectedBlockId(1),
+                instruction_index: 0,
+                settlement:
+                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                        edge: edge1,
+                        execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                            target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                        ),
+                        boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                        source: ValueId::new(1).unwrap(),
+                    },
+            }),
+        );
+        merge_single_predecessor_blocks(&mut merge_settled);
+        assert_eq!(
+            merge_settled.blocks.len(),
+            2,
+            "merge_single_predecessor_blocks must not sink work past a boundary settlement"
         );
     }
 }
