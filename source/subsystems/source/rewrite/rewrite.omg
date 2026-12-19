@@ -95,3 +95,12 @@ public machine rewrite_is_control_or_delimiter_byte(
 {
     |txn|::is_control_or_delimiter_byte(byte)
 }
+
+public machine rewrite_parse_manifest_entries_slice(
+    manifest_bytes: @[u8],
+    out_entries: @mutable [|txn|::ManifestEntryRow]
+) -> |txn|::ManifestParseSliceResult
+    reaches none
+{
+    |txn|::parse_manifest_entries_slice(manifest_bytes, out_entries)
+}

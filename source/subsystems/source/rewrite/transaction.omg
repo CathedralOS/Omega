@@ -52,6 +52,11 @@ public data ManifestWriteResult [copy] {
     next_offset: u64;
 }
 
+public data ManifestParseSliceResult [copy] {
+    status: u8;
+    entry_count: u64;
+}
+
 public data RewriteTransactionState [copy] {
     phase: u8;
     journal_exists: bool;
@@ -303,19 +308,24 @@ machine find_tab_in_range(
     }
 }
 
-public machine parse_manifest_entries(
+/// Parses `manifest_bytes` into an arbitrary caller-owned `out_entries` slice
+/// (removes the legacy `MAX_MANIFEST_ENTRIES = 64` cap).
+public machine parse_manifest_entries_slice(
     manifest_bytes: @[u8],
-    table: @mutable ManifestEntryTable
-) -> u8
+    out_entries: @mutable [ManifestEntryRow]
+) -> ManifestParseSliceResult
     reaches none
 {
-    table.entry_count = 0u64;
-    parse_lines_from(manifest_bytes, 0u64, table)
+    mutable parse_state: ManifestParseSliceResult = ManifestParseSliceResult { status: TXN_OK, entry_count: 0u64 };
+    let status: u8 = parse_lines_from(manifest_bytes, 0u64, out_entries, @mutable parse_state);
+    parse_state.status = status;
+    parse_state
 
     machine parse_lines_from(
         manifest_bytes: @[u8],
         line_start: u64,
-        table: @mutable ManifestEntryTable
+        out_entries: @mutable [ManifestEntryRow],
+        parse_state: @mutable ManifestParseSliceResult
     ) -> u8
         requires line_start <= manifest_bytes.length
         reaches none
@@ -341,7 +351,7 @@ public machine parse_manifest_entries(
                     false -> TXN_ERR_CORRUPT_MANIFEST,
                     true -> {
                         transition line_end == line_start {
-                            true -> parse_lines_from(manifest_bytes, next_line_start, table),
+                            true -> parse_lines_from(manifest_bytes, next_line_start, out_entries, parse_state),
                             _ -> {
                                 let tab_index: u64 = find_tab_in_range(manifest_bytes, line_start, line_end);
                                 transition tab_index == line_end {
@@ -353,18 +363,18 @@ public machine parse_manifest_entries(
                                         transition backup_valid && target_status == TXN_OK {
                                             false -> TXN_ERR_CORRUPT_MANIFEST,
                                             true -> {
-                                                let current_count: u64 = table.entry_count;
-                                                transition current_count < MAX_MANIFEST_ENTRIES {
+                                                let current_count: u64 = parse_state.entry_count;
+                                                transition current_count < out_entries.length {
                                                     false -> TXN_ERR_CAPACITY_EXCEEDED,
                                                     true -> {
-                                                        table.entries[current_count] = ManifestEntryRow {
+                                                        out_entries[current_count] = ManifestEntryRow {
                                                             backup_start: line_start,
                                                             backup_end: tab_index,
                                                             target_start: target_start,
                                                             target_end: line_end
                                                         };
-                                                        table.entry_count = current_count + 1u64;
-                                                        parse_lines_from(manifest_bytes, next_line_start, table)
+                                                        parse_state.entry_count = current_count + 1u64;
+                                                        parse_lines_from(manifest_bytes, next_line_start, out_entries, parse_state)
                                                     }
                                                 }
                                             }
@@ -378,6 +388,17 @@ public machine parse_manifest_entries(
             }
         }
     }
+}
+
+public machine parse_manifest_entries(
+    manifest_bytes: @[u8],
+    table: @mutable ManifestEntryTable
+) -> u8
+    reaches none
+{
+    let outcome: ManifestParseSliceResult = parse_manifest_entries_slice(manifest_bytes, @mutable table.entries[..]);
+    table.entry_count = outcome.entry_count;
+    outcome.status
 }
 
 // Initializes a commit transaction after verifying no unfinished journal exists,
