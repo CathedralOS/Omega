@@ -706,8 +706,22 @@ impl SideTableLoweredCompilation {
         mathematics: MathematicalSignature,
         forms: Vec<terminal_check_tables::compilation::GenericForms>,
     ) -> Self {
+        Self::with_mathematics_and_forms_and_purpose(
+            elaboration,
+            mathematics,
+            forms,
+            RootPurpose::Execution,
+        )
+    }
+
+    pub(crate) fn with_mathematics_and_forms_and_purpose(
+        elaboration: Elaboration,
+        mathematics: MathematicalSignature,
+        forms: Vec<terminal_check_tables::compilation::GenericForms>,
+        root_purpose: RootPurpose,
+    ) -> Self {
         let prepared = PreparedCompilation {
-            root_purpose: RootPurpose::Execution,
+            root_purpose,
             synchronization_providers: Vec::new(),
             closure: Ok(elaboration),
             further: Vec::new(),
