@@ -129,13 +129,22 @@ pub(crate) fn snapshot(
                 let address_instruction =
                     SelectedInstructionId((*next_instruction).try_into().map_err(|_| invalid())?);
                 *next_instruction += 1;
+                let frame_address_key = constraints.keys.frame_address.ok_or_else(invalid)?;
+                let pointer_class = crate::instruction_selection::selection::constraints::row(
+                    catalog,
+                    frame_address_key,
+                )?
+                .operands
+                .first()
+                .ok_or_else(invalid)?
+                .class;
                 let pointer = VirtualRegisterId(registers.len().try_into().map_err(|_| invalid())?);
                 registers.push(VirtualRegister {
                     id: pointer,
                     scalar_type: ScalarType::Integer(
                         IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| invalid())?,
                     ),
-                    class: destination_class,
+                    class: pointer_class,
                     origin: VirtualRegisterOrigin::AbiTransport {
                         instruction: address_instruction,
                         place,

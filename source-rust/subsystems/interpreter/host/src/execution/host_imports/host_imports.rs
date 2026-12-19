@@ -862,13 +862,16 @@ pub(super) fn bind<'host>(
                         &context.guest_arguments,
                     )
                 );
-                bind_admitted!(topology::SystemTopologyImport::admit(
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                    std::sync::Arc::clone(&linux_topology_files),
-                ));
+                bind_reviewed!(
+                    synchronous,
+                    topology::SystemTopologyImport::admit(
+                        program,
+                        declaration,
+                        binding,
+                        layouts,
+                        std::sync::Arc::clone(&linux_topology_files),
+                    )
+                );
                 bind_reviewed!(
                     descriptors,
                     filesystem::linux::LinuxFilesystemImport::admit(
@@ -961,12 +964,15 @@ pub(super) fn bind<'host>(
                     instance.bind_import(*slot, adapter)?;
                     continue;
                 }
-                bind_admitted!(c_integer_word::CIntegerWordImport::admit(
-                    program,
-                    declaration,
-                    binding,
-                    application,
-                ));
+                bind_reviewed!(
+                    synchronous,
+                    c_integer_word::CIntegerWordImport::admit(
+                        program,
+                        declaration,
+                        binding,
+                        application,
+                    )
+                );
                 bind_reviewed!(
                     synchronous,
                     allocation::AllocationImport::admit(
@@ -1017,12 +1023,15 @@ pub(super) fn bind<'host>(
                     installed.descriptors.push(*slot);
                     continue;
                 }
-                bind_admitted!(affine_transform::AffineTransformImport::admit(
-                    program,
-                    declaration,
-                    binding,
-                    application,
-                ));
+                bind_reviewed!(
+                    synchronous,
+                    affine_transform::AffineTransformImport::admit(
+                        program,
+                        declaration,
+                        binding,
+                        application,
+                    )
+                );
                 bind_admitted!(integer_division::IntegerDivisionImport::admit(
                     program,
                     declaration,
@@ -1041,12 +1050,15 @@ pub(super) fn bind<'host>(
                     binding,
                     layouts,
                 ));
-                bind_admitted!(network_address::NetworkAddressImport::admit(
-                    declaration,
-                    binding,
-                    application,
-                    std::sync::Arc::clone(addresses),
-                ));
+                bind_reviewed!(
+                    synchronous,
+                    network_address::NetworkAddressImport::admit(
+                        declaration,
+                        binding,
+                        application,
+                        std::sync::Arc::clone(addresses),
+                    )
+                );
                 // The admitted _setmode adapter updates only its private mode table.
                 bind_reviewed!(
                     synchronous,
