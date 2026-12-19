@@ -7000,6 +7000,16 @@ machine inferred_arg_from_type(
     }
 }
 
+// One cursor per level of the existing eight-level inference search.
+// Advancing the parent before descending lets a mismatch resume at the
+// next sibling without retaining a native call frame.
+data InferenceCursor [copy] {
+    formal_type: u32;
+    actual_type: u32;
+    next_child: u64;
+    present: bool;
+}
+
 machine match_generic_param(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -7008,32 +7018,115 @@ machine match_generic_param(
     caller: u32,
     param_symbol: u32,
     formal_type: u32,
-    actual_type: u32,
-    depth: u64
-) -> InferredStaticArg
-    terminates by (depth, 0u64)
-{
+    actual_type: u32
+) -> InferredStaticArg {
+    mutable path: [InferenceCursor; 8];
+    path[0] = InferenceCursor {
+        formal_type: formal_type,
+        actual_type: actual_type,
+        present: true,
+        ..
+    };
+    search(tables, resolved, typed, prepared, caller, param_symbol, @mutable path[..], 0u64, MAX_U64)
+
+    machine search(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        caller: u32,
+        param_symbol: u32,
+        path: @mutable [InferenceCursor],
+        level: u64,
+        fuel: u64
+    ) -> InferredStaticArg
+        terminates by fuel
+    {
+        transition {
+            level >= path.length || fuel == 0 -> InferredStaticArg { .. },
+            _ -> {
+                let cursor: InferenceCursor = path[level];
+                let direct: InferredStaticArg = match cursor.next_child == 0 {
+                    true -> match_current_param(tables, resolved, typed, prepared, caller, param_symbol, cursor.formal_type, cursor.actual_type),
+                    false -> InferredStaticArg { .. }
+                };
+                transition direct.found {
+                    true -> direct,
+                    false -> {
+                        let child: InferenceCursor = next_argument(typed, cursor);
+                        transition {
+                            level + 1 < path.length && child.present && cursor.next_child < MAX_U64 -> {
+                                path[level].next_child = cursor.next_child + 1;
+                                path[level + 1] = child;
+                                search(tables, resolved, typed, prepared, caller, param_symbol, path, level + 1, fuel - 1)
+                            },
+                            level == 0 -> InferredStaticArg { .. },
+                            _ -> search(tables, resolved, typed, prepared, caller, param_symbol, path, level - 1, fuel - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine next_argument(
+        typed: @|tside|::TypedSyntaxSideTable,
+        cursor: InferenceCursor
+    ) -> InferenceCursor {
+        let formal_type: u32 = cursor.formal_type;
+        let actual_type: u32 = cursor.actual_type;
+        let offset: u64 = cursor.next_child;
+        let kind: u8 = |tside|::type_kind(@typed.pool, formal_type);
+        transition {
+            formal_type == |tside|::TYPE_NONE || actual_type == |tside|::TYPE_NONE || kind != |tside|::type_kind(@typed.pool, actual_type) ->
+                InferenceCursor { .. },
+            offset == 0 && (kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY) ->
+                InferenceCursor {
+                    formal_type: |tside|::type_data_a(@typed.pool, formal_type),
+                    actual_type: |tside|::type_data_a(@typed.pool, actual_type),
+                    present: true,
+                    ..
+                },
+            kind == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_a(@typed.pool, formal_type) == |tside|::type_data_a(@typed.pool, actual_type) && |tside|::type_data_c(@typed.pool, formal_type) == |tside|::type_data_c(@typed.pool, actual_type) -> {
+                let formal_base: u64 = |tside|::type_data_b(@typed.pool, formal_type) as u64;
+                let actual_base: u64 = |tside|::type_data_b(@typed.pool, actual_type) as u64;
+                transition {
+                    offset >= (|tside|::type_data_c(@typed.pool, formal_type) as u64) -> InferenceCursor { .. },
+                    formal_base > typed.pool.args.length || offset >= typed.pool.args.length - formal_base -> InferenceCursor { .. },
+                    actual_base > typed.pool.args.length || offset >= typed.pool.args.length - actual_base -> InferenceCursor { .. },
+                    _ ->
+                        InferenceCursor {
+                            formal_type: typed.pool.args[formal_base + offset],
+                            actual_type: typed.pool.args[actual_base + offset],
+                            present: true,
+                            ..
+                        }
+                }
+            },
+            _ -> InferenceCursor { .. }
+        }
+    }
+}
+
+machine match_current_param(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    caller: u32,
+    param_symbol: u32,
+    formal_type: u32,
+    actual_type: u32
+) -> InferredStaticArg {
     let formal_kind: u8 = |tside|::type_kind(@typed.pool, formal_type);
     let actual_kind: u8 = |tside|::type_kind(@typed.pool, actual_type);
     transition {
-        depth == 0u64 || formal_type == |tside|::TYPE_NONE || actual_type == |tside|::TYPE_NONE -> InferredStaticArg { .. },
+        formal_type == |tside|::TYPE_NONE || actual_type == |tside|::TYPE_NONE -> InferredStaticArg { .. },
         formal_kind == |tside|::TY_KIND_GENERIC_PARAM ->
             match |tside|::type_data_a(@typed.pool, formal_type) == param_symbol {
                 true -> inferred_arg_from_type(resolved, typed, caller, actual_type),
                 false -> InferredStaticArg { .. }
             },
-        (formal_kind == |tside|::TY_KIND_REFERENCE && actual_kind == |tside|::TY_KIND_REFERENCE) || (formal_kind == |tside|::TY_KIND_SLICE && actual_kind == |tside|::TY_KIND_SLICE) ->
-            match_generic_param(
-                tables,
-                resolved,
-                typed,
-                prepared,
-                caller,
-                param_symbol,
-                |tside|::type_data_a(@typed.pool, formal_type),
-                |tside|::type_data_a(@typed.pool, actual_type),
-                depth - 1u64
-            ),
         formal_kind == |tside|::TY_KIND_ARRAY && actual_kind == |tside|::TY_KIND_ARRAY -> {
             let from_extent: InferredStaticArg = match |tside|::array_length(@typed.pool, formal_type) {
                 |tside|::FixedArrayLength::ConstParameter { symbol } if symbol == param_symbol ->
@@ -7092,77 +7185,9 @@ machine match_generic_param(
                 |tside|::FixedArrayLength::Expression { .. } -> InferredStaticArg { .. },
                 |tside|::FixedArrayLength::Missing -> InferredStaticArg { .. }
             };
-            transition from_extent.found {
-                true -> from_extent,
-                false ->
-                    match_generic_param(
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        caller,
-                        param_symbol,
-                        |tside|::type_data_a(@typed.pool, formal_type),
-                        |tside|::type_data_a(@typed.pool, actual_type),
-                        depth - 1u64
-                    )
-            }
+            from_extent
         },
-        formal_kind == |tside|::TY_KIND_GENERIC_INSTANCE && actual_kind == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_a(@typed.pool, formal_type) == |tside|::type_data_a(@typed.pool, actual_type) && |tside|::type_data_c(@typed.pool, formal_type) == |tside|::type_data_c(@typed.pool, actual_type) ->
-            match_instance_args(
-                tables,
-                resolved,
-                typed,
-                prepared,
-                caller,
-                param_symbol,
-                |tside|::type_data_b(@typed.pool, formal_type) as u64,
-                |tside|::type_data_b(@typed.pool, actual_type) as u64,
-                |tside|::type_data_c(@typed.pool, formal_type) as u64,
-                0u64,
-                depth - 1u64
-            ),
         _ -> InferredStaticArg { .. }
-    }
-
-    machine match_instance_args(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        caller: u32,
-        param_symbol: u32,
-        formal_base: u64,
-        actual_base: u64,
-        count: u64,
-        offset: u64,
-        depth: u64
-    ) -> InferredStaticArg
-        requires offset <= count
-        terminates by (depth, count - offset)
-    {
-        transition {
-            offset >= count -> InferredStaticArg { .. },
-            formal_base > typed.pool.args.length || offset >= typed.pool.args.length - formal_base -> InferredStaticArg { .. },
-            actual_base > typed.pool.args.length || offset >= typed.pool.args.length - actual_base -> InferredStaticArg { .. },
-            _ -> {
-                let candidate: InferredStaticArg = match_generic_param(
-                    tables,
-                    resolved,
-                    typed,
-                    prepared,
-                    caller,
-                    param_symbol,
-                    typed.pool.args[formal_base + offset],
-                    typed.pool.args[actual_base + offset],
-                    depth
-                );
-                transition candidate.found {
-                    true -> candidate,
-                    false -> match_instance_args(tables, resolved, typed, prepared, caller, param_symbol, formal_base, actual_base, count, offset + 1u64, depth)
-                }
-            }
-        }
     }
 }
 
@@ -7321,7 +7346,7 @@ machine infer_trailing_static_arguments(
                     false -> |tside|::TYPE_NONE
                 };
                 let formal_type: u32 = typed.pool.args[param_base + arg_index];
-                let candidate: InferredStaticArg = match_generic_param(tables, resolved, typed, prepared, caller, param_symbol, formal_type, actual_type, 8u64);
+                let candidate: InferredStaticArg = match_generic_param(tables, resolved, typed, prepared, caller, param_symbol, formal_type, actual_type);
                 transition candidate.found {
                     true -> candidate,
                     false -> scan_params(tables, resolved, typed, prepared, caller, param_symbol, param_base, arg_base, param_count, arg_index + 1u64)
