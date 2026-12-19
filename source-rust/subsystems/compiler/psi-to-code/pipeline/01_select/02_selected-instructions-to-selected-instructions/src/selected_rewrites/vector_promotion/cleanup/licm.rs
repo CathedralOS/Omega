@@ -267,6 +267,7 @@ pub(super) struct PtrOriginInfo {
     pub(super) escaped_locals: SmallSet<LocalStorageSlotId>,
     pub(super) escaped_incoming: SmallSet<(u32, u32)>,
     pub(super) escaped_owned_params: Vec<PlaceId>,
+    pub(super) escaped_mutable_params: Vec<PlaceId>,
     /// Canonical function-level pointer register for each `StructuralParam` place
     /// (either its entry `StructuralParameter` vreg or its `Incoming` `Load64` vreg),
     /// paired with `Some(def_block_idx)` if defined by an instruction or `None` if entry-live.
@@ -321,10 +322,13 @@ pub(super) fn build_pointer_origins(
     let mut escaped_locals: SmallSet<LocalStorageSlotId> = SmallSet::new();
     let mut escaped_incoming: SmallSet<(u32, u32)> = SmallSet::new();
     let mut escaped_owned_params: Vec<PlaceId> = Vec::new();
+    let mut escaped_mutable_params: Vec<PlaceId> = Vec::new();
     let mark_escaped = |root: LicmPtrRoot,
+                        is_edge_use: bool,
                         escaped_locals: &mut SmallSet<LocalStorageSlotId>,
                         escaped_incoming: &mut SmallSet<(u32, u32)>,
-                        escaped_owned_params: &mut Vec<PlaceId>| {
+                        escaped_owned_params: &mut Vec<PlaceId>,
+                        escaped_mutable_params: &mut Vec<PlaceId>| {
         match root {
             LicmPtrRoot::Local(s) => {
                 escaped_locals.insert(s);
@@ -341,6 +345,12 @@ pub(super) fn build_pointer_origins(
             } => {
                 push_unique_place(escaped_owned_params, place);
             }
+            LicmPtrRoot::StructuralParam {
+                place,
+                access: StructuralAccess::MutableBorrow,
+            } if !is_edge_use => {
+                push_unique_place(escaped_mutable_params, place);
+            }
             LicmPtrRoot::StructuralParam { .. }
             | LicmPtrRoot::ReadOnlyStatic { .. }
             | LicmPtrRoot::External(_) => {}
@@ -353,9 +363,11 @@ pub(super) fn build_pointer_origins(
                     if is_multi_def(r.id) {
                         mark_escaped(
                             LicmPtrRoot::StructuralParam { place, access },
+                            false,
                             &mut escaped_locals,
                             &mut escaped_incoming,
                             &mut escaped_owned_params,
+                            &mut escaped_mutable_params,
                         );
                     } else {
                         origins.insert(r.id, (LicmPtrRoot::StructuralParam { place, access }, 0));
@@ -469,9 +481,11 @@ pub(super) fn build_pointer_origins(
                     let Some(dst_op) = inst.operands.first() else {
                         mark_escaped(
                             root,
+                            false,
                             &mut escaped_locals,
                             &mut escaped_incoming,
                             &mut escaped_owned_params,
+                            &mut escaped_mutable_params,
                         );
                         continue;
                     };
@@ -480,9 +494,11 @@ pub(super) fn build_pointer_origins(
                         // An untracked multi-def address register can alias this slot anywhere.
                         mark_escaped(
                             root,
+                            false,
                             &mut escaped_locals,
                             &mut escaped_incoming,
                             &mut escaped_owned_params,
+                            &mut escaped_mutable_params,
                         );
                         continue;
                     }
@@ -527,9 +543,11 @@ pub(super) fn build_pointer_origins(
                         if is_multi_def(dst) {
                             mark_escaped(
                                 root,
+                                false,
                                 &mut escaped_locals,
                                 &mut escaped_incoming,
                                 &mut escaped_owned_params,
+                                &mut escaped_mutable_params,
                             );
                         } else {
                             origins.insert(dst, (root, 0));
@@ -600,9 +618,11 @@ pub(super) fn build_pointer_origins(
                 if !safe_use {
                     mark_escaped(
                         root,
+                        false,
                         &mut escaped_locals,
                         &mut escaped_incoming,
                         &mut escaped_owned_params,
+                        &mut escaped_mutable_params,
                     );
                 }
             }
@@ -612,9 +632,11 @@ pub(super) fn build_pointer_origins(
             if let Some(&(root, _)) = origins.get(&op.virtual_register) {
                 mark_escaped(
                     root,
+                    false,
                     &mut escaped_locals,
                     &mut escaped_incoming,
                     &mut escaped_owned_params,
+                    &mut escaped_mutable_params,
                 );
             }
         }
@@ -625,9 +647,11 @@ pub(super) fn build_pointer_origins(
                 {
                     mark_escaped(
                         root,
+                        true,
                         &mut escaped_locals,
                         &mut escaped_incoming,
                         &mut escaped_owned_params,
+                        &mut escaped_mutable_params,
                     );
                 }
             });
@@ -639,6 +663,7 @@ pub(super) fn build_pointer_origins(
         escaped_locals,
         escaped_incoming,
         escaped_owned_params,
+        escaped_mutable_params,
         param_root_vreg,
     }
 }
@@ -2186,10 +2211,9 @@ fn hoist_invariants(
                         && inst.implicit_uses.is_empty()
                         && inst.implicit_defs.is_empty()
                         && inst.clobbers.is_empty()
-                        && inst
-                            .operands
-                            .iter()
-                            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                        && inst.operands.iter().all(|o| {
+                            o.fixed_view.is_none() && o.tied_to.is_none() && !o.early_clobber
+                        })
                         && inst
                             .operands
                             .iter()
@@ -2383,10 +2407,9 @@ fn hoist_invariants(
                     let meta_without_prov_ok = implicit_uses_ok
                         && inst.implicit_defs.is_empty()
                         && (inst.clobbers.is_empty() || movable_shift == Some(inst.id))
-                        && inst
-                            .operands
-                            .iter()
-                            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                        && inst.operands.iter().all(|o| {
+                            o.fixed_view.is_none() && o.tied_to.is_none() && !o.early_clobber
+                        })
                         && inst
                             .operands
                             .iter()
@@ -5333,6 +5356,147 @@ mod tests {
         assert!(
             !hoist_loop_invariants(&mut with_copy_bytes, &env, vec_class, |_| 8, |_| false),
             "CopyBytes with an untracked endpoint must disqualify structural parameter promotion"
+        );
+
+        // Case 6: critical exit edge targeting an existing `EdgeTransfer` block must NOT split
+        // into an illegal `EdgeTransfer -> EdgeTransfer` chain.
+        let mut with_edge_transfer_exit = build_func(true, false, false);
+        let orig_exit_origin = SelectedBlockOrigin::EdgeTransfer {
+            edge: EdgeId::new(3).unwrap(),
+            target: BlockId::new(3).unwrap(),
+        };
+        with_edge_transfer_exit.blocks[2].origin = orig_exit_origin;
+        assert!(
+            !hoist_loop_invariants(
+                &mut with_edge_transfer_exit,
+                &env,
+                vec_class,
+                |_| 8,
+                |_| false
+            ),
+            "critical exit edge targeting an EdgeTransfer block must refuse scalar promotion"
+        );
+
+        // Case 7: escaped `@mutable` structural parameter (derived via WrappingAddI64 with a
+        // loop-variant offset and read through a sub-place memory_accesses row) must refuse
+        // loop scalar promotion.
+        let mut with_escaped_mut = build_func(false, false, false);
+        let add_reg_key = keys.add_i64;
+        let add_reg_row = env.constraint(add_reg_key).unwrap();
+        let derived_ptr = VirtualRegisterId(61);
+        let aliased_load = VirtualRegisterId(62);
+        let contracts_mut = Arc::make_mut(&mut with_escaped_mut.contracts);
+        contracts_mut.virtual_registers.extend([
+            VirtualRegister {
+                id: derived_ptr,
+                class: gpr_class,
+                scalar_type: u64_ty(),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(60),
+                    operand: 2,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: aliased_load,
+                class: gpr_class,
+                scalar_type: u64_ty(),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(61),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ]);
+        contracts_mut
+            .memory_accesses
+            .push(selected_instructions::SelectedMemoryAccess {
+                instruction: SelectedInstructionId(61),
+                origin: selected_instructions::SelectedMemoryAccessOrigin::Block(
+                    BlockId::new(2).unwrap(),
+                ),
+                place: PlaceId::new(777).unwrap(),
+                byte_offset: 0,
+                byte_count: 8,
+                role: selected_instructions::SelectedMemoryAccessRole::ReadPlace,
+            });
+        with_escaped_mut.blocks[1].instructions.insert(
+            3,
+            SelectedInstruction {
+                id: SelectedInstructionId(60),
+                kind: SelectedInstructionKind::WrappingAddI64,
+                constraint: add_reg_key,
+                operands: vec![
+                    op_from(add_reg_row, 0, VirtualRegisterId(0)),
+                    op_from(add_reg_row, 1, VirtualRegisterId(3)),
+                    op_from(add_reg_row, 2, derived_ptr),
+                ],
+                implicit_uses: add_reg_row.implicit_uses.clone(),
+                implicit_defs: add_reg_row.implicit_defs.clone(),
+                clobbers: add_reg_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        );
+        with_escaped_mut.blocks[1].instructions.insert(
+            4,
+            SelectedInstruction {
+                id: SelectedInstructionId(61),
+                kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+                constraint: load64_key,
+                operands: vec![
+                    op_from(load64_row, 0, derived_ptr),
+                    op_from(load64_row, 1, aliased_load),
+                ],
+                implicit_uses: load64_row.implicit_uses.clone(),
+                implicit_defs: load64_row.implicit_defs.clone(),
+                clobbers: load64_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        );
+        assert!(
+            !hoist_loop_invariants(&mut with_escaped_mut, &env, vec_class, |_| 8, |_| false),
+            "escaped @mutable structural parameter must refuse loop scalar promotion"
+        );
+
+        // Case 8: loop-internal `structural_bindings` reading the promoted `@mutable` parameter
+        // via `WholeValue` must disqualify promotion (no writeback runs on backedges).
+        let mut with_internal_sb = build_func(false, false, false);
+        if let SelectedTerminator::ConditionalBranch { when_nonzero, .. } =
+            &mut with_internal_sb.blocks[1].terminator
+        {
+            when_nonzero.structural_bindings.push(
+                selected_instructions::SelectedStructuralBinding {
+                    semantic: operation_operands::values::AbstractStructuralBinding {
+                        parameter: place_exit_param,
+                        argument: terminal_psi::StructuralArgument::whole(
+                            place_mut,
+                            StructuralAccess::MutableBorrow,
+                        ),
+                    },
+                    transport: selected_instructions::SelectedStructuralTransport::WholeValue {
+                        argument: VirtualRegisterId(0),
+                        source_byte_offset: 0,
+                        destination: dst_slot,
+                        byte_size: 8,
+                        alignment: 8,
+                    },
+                    source_indices: vec![],
+                },
+            );
+        }
+        assert!(
+            !hoist_loop_invariants(&mut with_internal_sb, &env, vec_class, |_| 8, |_| false),
+            "loop-internal WholeValue structural binding reading promoted param must disqualify promotion"
+        );
+
+        // Case 9: `early_clobber` operand on the loop load must disqualify promotion.
+        let mut with_early_clobber = build_func(false, false, false);
+        with_early_clobber.blocks[1].instructions[0].operands[1].early_clobber = true;
+        assert!(
+            !hoist_loop_invariants(&mut with_early_clobber, &env, vec_class, |_| 8, |_| false),
+            "early_clobber load operand must disqualify loop scalar promotion"
         );
     }
 }
