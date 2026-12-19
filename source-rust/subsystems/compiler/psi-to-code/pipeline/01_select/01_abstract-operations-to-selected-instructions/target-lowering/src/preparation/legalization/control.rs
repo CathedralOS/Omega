@@ -474,6 +474,12 @@ pub(crate) fn project(
         return Ok(result);
     }
     if let LegalizedScalarTerminator::Return(returned) = result {
+        if calls
+            .iter()
+            .any(|(owner, _)| owner.edge() != Some(returned.edge))
+        {
+            return Err(LegalizationError::custody());
+        }
         return Ok(LegalizedScalarTerminator::ReturnCleanup { returned, calls });
     }
     for (owner, call) in calls {
@@ -515,4 +521,71 @@ pub(crate) fn project(
         destination.push((owner, call));
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
+    use semantic_vocabulary::BlockId;
+    use target_operations::{TargetInstruction, TargetOperationMetadata};
+    use target_vocabulary::CallSiteOwner;
+
+    #[test]
+    fn return_cleanup_rejects_cleanup_call_owned_by_another_edge() {
+        let closed =
+            terminal_codec::ClosedTerminalModule::new(terminal_psi::TerminalModule::declarations())
+                .unwrap();
+        let types = crate::preparation::native_geometry::ModuleTypes::of(&closed);
+        let machine = MachineId::new(1).unwrap();
+        let return_edge = EdgeId::new(10).unwrap();
+        let foreign_edge = EdgeId::new(20).unwrap();
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::MicrosoftX64,
+            &CallSignature {
+                parameters: Vec::new(),
+                result: None,
+            },
+        )
+        .unwrap();
+        let make_block = |cleanup_edge: EdgeId| TargetControlBlock {
+            block: BlockId::new(1).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: vec![TargetInstruction {
+                source: None,
+                kind: TargetUnitOperation::CleanupCall {
+                    owner: CallSiteOwner::CleanupAction {
+                        edge: cleanup_edge,
+                        action_ordinal: 0,
+                    },
+                    callee: MachineId::new(2).unwrap(),
+                    call_plan: call_plan.clone(),
+                    arguments: Vec::new(),
+                    claim_transfers: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                },
+            }],
+            terminator: TargetControlTerminator::Return {
+                psi_edge: return_edge,
+                cleanup_actions: Vec::new(),
+            },
+            terminator_metadata: TargetOperationMetadata {
+                work: Vec::new(),
+                effect: operation_evidence::provenance::EffectLink {
+                    input: 0,
+                    output: 0,
+                },
+                ownership: Vec::new(),
+            },
+        };
+
+        // Positive: cleanup call on the return block's own edge succeeds.
+        assert!(matches!(
+            project(machine, &make_block(return_edge), &[], &[], &types),
+            Ok(LegalizedScalarTerminator::ReturnCleanup { .. })
+        ));
+        // Negative: cleanup call attributed to another edge fails closed.
+        assert!(project(machine, &make_block(foreign_edge), &[], &[], &types).is_err());
+    }
 }

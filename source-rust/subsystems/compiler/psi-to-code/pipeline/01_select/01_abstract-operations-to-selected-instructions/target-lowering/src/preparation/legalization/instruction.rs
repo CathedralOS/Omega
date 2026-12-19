@@ -104,6 +104,11 @@ pub(crate) fn project(
             calls,
             ..
         } => {
+            if !matches!(arguments.len(), 6 | 7) || selectors.len() != arguments.len() {
+                return Err(Error::instruction_metadata(
+                    "installation arguments or runtime index selectors disagree with admitted arity",
+                ));
+            }
             let mut indices = Vec::with_capacity(selectors.len());
             for selector in selectors {
                 indices.push(retained_operands(facts, machine, operation, selector)?);
@@ -130,6 +135,15 @@ pub(crate) fn project(
                 {
                     let mut semantic = arguments[arg_index].clone();
                     semantic.access = access;
+                    if target_arg.access != access
+                        || (target_arg.opened_referent.is_none()
+                            && (target_arg.place != semantic.place
+                                || target_arg.path != semantic.path))
+                    {
+                        return Err(Error::instruction_metadata(
+                            "installation helper call argument disagrees with scope operand",
+                        ));
+                    }
                     call_arguments.push(
                         legalized_operations::LegalizedScalarArgument::Structural {
                             semantic,
@@ -1472,6 +1486,161 @@ mod tests {
                 exact,
                 left,
                 right
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn install_static_interrupt_rejects_short_arguments_and_mismatched_helper_places() {
+        use calling_conventions::{
+            CallSignature, CallingPolicy, ValuePlacement, ValueShape, evaluate_call_plan,
+        };
+        use semantic_vocabulary::{BoundaryMachineId, PlaceId, StructuralTypeId};
+        use target_operations::{
+            InstallationCallRole, TargetInstallationCall, TargetInstruction,
+            TargetInstructionSource, TargetOperationMetadata, TargetStructuralArgument,
+            TargetStructuralArgumentSource, TargetUnitScalarHomeRequirement,
+        };
+        use terminal_psi::{StructuralAccess, StructuralArgument};
+
+        let closed =
+            terminal_codec::ClosedTerminalModule::new(terminal_psi::TerminalModule::declarations())
+                .unwrap();
+        let types = crate::preparation::native_geometry::ModuleTypes::of(&closed);
+        let machine = MachineId::new(1).unwrap();
+        let operation = OperationId::new(2).unwrap();
+        let target = target_operations::TargetOperationPlan {
+            psi: closed.identity(),
+            target: target::NativeTarget::linux_x64(),
+            profile: None,
+            entry: machine,
+            functions: Vec::new(),
+            native_callback_arguments: Vec::new(),
+            borrowed_storage_layouts: Default::default(),
+            publication: Default::default(),
+            proved_value_ranges: Default::default(),
+        };
+        let geometry =
+            crate::preparation::native_geometry::NativeGeometry::new(&[], target.target).unwrap();
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::MicrosoftX64,
+            &CallSignature {
+                parameters: Vec::new(),
+                result: None,
+            },
+        )
+        .unwrap();
+        let placement = ValuePlacement {
+            shape: ValueShape::integer(8, 8),
+            locations: Vec::new(),
+        };
+        let make_target_arg = |place: u64, access: StructuralAccess| TargetStructuralArgument {
+            opened_referent: None,
+            place: PlaceId::new(place).unwrap(),
+            access,
+            path: Vec::new(),
+            root_structural_type: StructuralTypeId::new(1).unwrap(),
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            shape: placement.shape,
+            source_byte_offset: 0,
+            fixed_array_length: None,
+            element_stride: None,
+            indices: Vec::new(),
+            source: TargetStructuralArgumentSource::Placement(placement.clone()),
+            destination: placement.clone(),
+        };
+        let make_install = |arg_count: u64, validate_place: u64| TargetInstruction {
+            source: Some(TargetInstructionSource {
+                operation,
+                result: Some(optimization_unit::ValueDefinition {
+                    value: ValueId::new(1).unwrap(),
+                    scalar_type: ScalarType::Boolean,
+                    site: optimization_unit::ValueDefinitionSite::Node {
+                        block: semantic_vocabulary::BlockId::new(1).unwrap(),
+                        node: 0,
+                    },
+                }),
+                metadata: TargetOperationMetadata {
+                    work: Vec::new(),
+                    effect: operation_evidence::provenance::EffectLink {
+                        input: 0,
+                        output: 0,
+                    },
+                    ownership: Vec::new(),
+                },
+            }),
+            kind: Operation::InstallStaticInterrupt {
+                psi_operation: operation,
+                boundary: BoundaryMachineId::new(1).unwrap(),
+                arguments: (1..=arg_count)
+                    .map(|id| {
+                        StructuralArgument::whole(
+                            PlaceId::new(id).unwrap(),
+                            StructuralAccess::SharedBorrow,
+                        )
+                    })
+                    .collect(),
+                indices: vec![Vec::new(); arg_count as usize],
+                calls: [
+                    TargetInstallationCall {
+                        role: InstallationCallRole::Validate,
+                        callee: MachineId::new(2).unwrap(),
+                        call_plan: call_plan.clone(),
+                        arguments: vec![make_target_arg(
+                            validate_place,
+                            StructuralAccess::SharedBorrow,
+                        )],
+                    },
+                    TargetInstallationCall {
+                        role: InstallationCallRole::Work,
+                        callee: MachineId::new(3).unwrap(),
+                        call_plan: call_plan.clone(),
+                        arguments: vec![make_target_arg(6, StructuralAccess::SharedBorrow)],
+                    },
+                ],
+                result_home: TargetUnitScalarHomeRequirement {
+                    defining_operation: operation,
+                    source_value: ValueId::new(1).unwrap(),
+                    scalar_type: ScalarType::Boolean,
+                    shape: ValueShape::integer(1, 1),
+                },
+            },
+        };
+
+        // Positive: 6 arguments with matching validate (arg 0 -> place 1) and work (arg 5 -> place 6).
+        assert!(
+            project(
+                machine,
+                &[],
+                &types,
+                &target,
+                &geometry,
+                &make_install(6, 1)
+            )
+            .is_ok()
+        );
+        // Negative 1: short argument list fails cleanly instead of panicking on index 5.
+        assert!(
+            project(
+                machine,
+                &[],
+                &types,
+                &target,
+                &geometry,
+                &make_install(2, 1)
+            )
+            .is_err()
+        );
+        // Negative 2: mismatched helper call place (place 99 != arg 0's place 1) fails closed.
+        assert!(
+            project(
+                machine,
+                &[],
+                &types,
+                &target,
+                &geometry,
+                &make_install(6, 99)
             )
             .is_err()
         );
