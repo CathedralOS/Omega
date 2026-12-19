@@ -1722,7 +1722,10 @@ public machine read_scalar_projection(
                 store -> {
                     let stored: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     transition {
-                        last != 0 || home.extent == 0 || |local_records|::is_shared(locals, place) -> false,
+                        |local_records|::is_shared(locals, place) || home.requirements.end != 0 -> false,
+                        last == 0 && home.extent == 0 -> false,
+                        last != 0 && (member.storage == 0 || member.nested || member.width == 0 || member.first >= home.count || member.width > home.count - member.first) ->
+                            false,
                         op.result.id != 0 || !same_type(op.result.scalar_type, unit_result_type()) -> false,
                         stored.status != |err|::CODEC_OK || stored.value == 0 -> false,
                         _ -> {
@@ -1732,8 +1735,14 @@ public machine read_scalar_projection(
                             op.runtime_index = RuntimeIndex {
                                 value: value,
                                 obligation: obligation,
-                                extent: home.extent,
-                                field: 0,
+                                extent: match last == 0 {
+                                    true -> home.extent,
+                                    false -> member.width
+                                },
+                                field: match last == 0 {
+                                    true -> 0,
+                                    false -> member.first +| 1
+                                },
                                 ..
                             };
                             true
@@ -1811,7 +1820,8 @@ public machine read_scalar_projection(
                 }
             }
         },
-        store -> false,
+        store && (|local_records|::is_shared(locals, place) || locals.slots[place - 1].requirements.end != 0 || op.result.id != 0 || !same_type(op.result.scalar_type, unit_result_type())) ->
+            false,
         !readable_field(locals, place, @path, entry) -> false,
         _ -> {
             let invalid: u64 = locals.scalars.length;
@@ -1829,9 +1839,24 @@ public machine read_scalar_projection(
             let ty: ScalarType = local_field_type(layout, place, index);
             // field_position checks the declared extent and returns a flat
             // position. A record array's slot count describes one element.
-            transition index < invalid && ty.tag != 0 && (observe || same_type(op.result.scalar_type, ty)) {
-                false -> false,
-                true -> {
+            transition {
+                index >= invalid || ty.tag == 0 -> false,
+                store -> {
+                    let stored: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    transition stored.status == |err|::CODEC_OK && stored.value != 0 {
+                        false -> false,
+                        true -> {
+                            pos.offset = reader.offset;
+                            op.left = place;
+                            op.right = stored.value;
+                            op.constant = index;
+                            op.kind = |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
+                            true
+                        }
+                    }
+                },
+                !observe && !same_type(op.result.scalar_type, ty) -> false,
+                _ -> {
                     pos.offset = reader.offset;
                     op.left = place;
                     op.constant = match observe {
@@ -2535,7 +2560,11 @@ machine read_operands(
             op.left = |local_records|::local_id(locals, source.value);
             source.ok && |local_records|::finish_reference(locals, op.left, false)
         },
-        op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED -> read_scalar_projection(bytes, pos, op, locals, layout, entry),
+        op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED -> {
+            let ok: bool = read_scalar_projection(bytes, pos, op, locals, layout, entry);
+            locals.ordered = locals.ordered || (ok && op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !entry && !locals.closed);
+            ok
+        },
         op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || op.kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE -> subslice(bytes, pos, op, locals, produced),
         op.kind == |structural|::OP_ELEMENT_VIEW_WRITE ->
             write_element_view(bytes, pos, op, locals) && (locals.open_reference == 0 || op.left == locals.open_reference),
@@ -2715,7 +2744,8 @@ machine read_operands(
                 false -> home.storage
             };
             transition {
-                !home.live || home.record_element != 0 || home.case_count != 0 || (op.right == 0 && home.element.tag == 0) -> false,
+                !home.live || (home.record_element != 0 && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) || home.case_count != 0 || (op.right == 0 && home.element.tag == 0) ->
+                    false,
                 home.primitive != (op.kind == |structural|::OP_ESTABLISH_PRIMITIVE_LOCAL) -> false,
                 op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> true,
                 op.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY -> {
@@ -5397,6 +5427,7 @@ machine check_array_reads(
             let slice: bool = operation.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
             let view_write: bool = operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE;
             let array_write: bool = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+            let field_store: bool = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
             let read: bool = slice || view || view_write || measure || observation || array_write || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ
                 || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
             let output: u64 = match operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY {
@@ -5406,13 +5437,23 @@ machine check_array_reads(
             let result: bool = output > 0 && output <= body.layout.array_elements.length && body.layout.array_elements[output - 1].tag != 0;
             let construct: bool = scalar_array_constructor(@operation) || result;
             let rows: bool = operation.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY;
-            let slot: u64 = match read || construct || takes_address || rows {
+            let slot: u64 = match read || construct || takes_address || rows || field_store {
                 true -> operation_block(table, body, index, body.block_count),
                 false -> 0
             };
             let runtime: RuntimeIndex = operation.runtime_index;
             let ok: bool = match {
                 slot >= MAX_BLOCKS -> false,
+                field_store -> {
+                    match slot < table.rows.length && table.rows[slot].id != body.entry_block && place >(body.layout.parameters.span.count as u64)
+                            && place <= definitions.storage.length {
+                        true -> {
+                            definitions.storage[place - 1] = true;
+                        },
+                        false -> {}
+                    };
+                    true
+                },
                 rows && !array_rows(table, body, definitions, slot, place, operation.constant) -> false,
                 takes_address && !storage_arguments(table, body, definitions, slot, args.first as u64, args.count as u64) -> false,
                 operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && operation.right > 0 && operation.right <= body.layout.array_elements.length && body.layout.array_elements[operation.right - 1].tag != 0 && !array_use(table, body, definitions, slot, operation.right, register_array(@body.layout, operation.right)) ->
@@ -5451,6 +5492,17 @@ machine check_array_reads(
                 },
                 view -> array_use(table, body, definitions, slot, operation.right, true),
                 runtime.field == 0 && !array_use(table, body, definitions, slot, place, array_write || runtime.value != 0) -> false,
+                array_write && runtime.field != 0 -> {
+                    match place >(body.layout.parameters.span.count as u64) && place <= definitions.storage.length {
+                        true -> {
+                            definitions.storage[place - 1] = true;
+                        },
+                        false -> {}
+                    };
+                    let carrier: ScalarType = visible_type(table, slot, params, body, ops, index, runtime.value);
+                    ops[index].runtime_index.carrier = carrier;
+                    fixed_integer(carrier) && carrier.width <= 64
+                },
                 measure -> {
                     ops[index].left = 0;
                     true
@@ -6543,7 +6595,9 @@ machine valid_ops(
                     false,
                 op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !same_qualified_type(visible_type(table, block_slot, params, body, ops, index, op.right), local_field_type(@body.layout, op.left, op.constant)) ->
                     false,
-                op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && (op.left == 0 || op.left > body.layout.array_elements.length || !same_qualified_type(visible_type(table, block_slot, params, body, ops, index, op.right), body.layout.array_elements[op.left - 1])) ->
+                op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && op.runtime_index.field == 0 && (op.left == 0 || op.left > body.layout.array_elements.length || !same_qualified_type(visible_type(table, block_slot, params, body, ops, index, op.right), body.layout.array_elements[op.left - 1])) ->
+                    false,
+                op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && op.runtime_index.field != 0 && !same_qualified_type(visible_type(table, block_slot, params, body, ops, index, op.right), local_field_type(@body.layout, op.left, op.runtime_index.field - 1)) ->
                     false,
                 op.kind == |structural|::OP_ELEMENT_VIEW_WRITE && (op.left == 0 || op.left > locals.slots.length || !locals.slots[op.left - 1].byte_view || !locals.slots[op.left - 1].view_mutable || !same_qualified_type(visible_type(table, block_slot, params, body, ops, index, op.right), view_scalar_type(locals.slots[op.left - 1]))) ->
                     false,

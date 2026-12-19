@@ -8367,3 +8367,116 @@ public machine test_affine_mutable_element_view_local_place_lifecycle()
     require_true(|homes|::finish_reference(@mutable locals, 1u64, false));
     require_true(|sets|::empty(locals.roots) && !locals.slots[0].live);
 }
+
+public machine test_projected_record_array_and_record_array_element_stores()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Record place 1 with 5 scalar slots: field 10 (u64) at slot 0, embedded array field 20 ([u8; 4]) at slots 1..5.
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.total = 5;
+    locals.member_count = 2;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        first: 0,
+        count: 5,
+        ..
+    };
+    locals.first_member[0] = 0;
+    locals.members[0] = |homes|::Member {
+        id: 1,
+        identity: 10,
+        first: 0,
+        width: 1,
+        next: 1,
+        child: 1,
+        ..
+    };
+    locals.members[1] = |homes|::Member {
+        id: 2,
+        identity: 20,
+        first: 1,
+        width: 4,
+        storage: 7,
+        next: 2,
+        child: 2,
+        ..
+    };
+    locals.copies = |sets|::single(1);
+    locals.closed = true;
+
+    mutable layout: |body|::FieldLayout;
+    layout.first[0] = 0;
+    layout.field_count = 5;
+    layout.fields[0] = |body|::unsigned_type(64);
+    layout.fields[1] = |body|::unsigned_type(8);
+    layout.fields[2] = |body|::unsigned_type(8);
+    layout.fields[3] = |body|::unsigned_type(8);
+    layout.fields[4] = |body|::unsigned_type(8);
+
+    // Fixed-index store to embedded record array: place=1, path_len=2, SEG_FIELD(1, id=20), SEG_FIXED_INDEX(2, idx=2), value=19.
+    // Wire sizes: place(8) + len(4) + [tag(1)+field_u32(4)] + [tag(1)+idx_u64(8)] + stored_id(8) = 34 bytes.
+    mutable fixed_rec_wire: [u8; 34];
+    fixed_rec_wire[0] = 1;
+    fixed_rec_wire[8] = 2;
+    fixed_rec_wire[12] = |places|::SEG_FIELD;
+    fixed_rec_wire[13] = 20;
+    fixed_rec_wire[17] = |paths|::SEG_FIXED_INDEX;
+    fixed_rec_wire[18] = 2;
+    fixed_rec_wire[26] = 19;
+
+    mutable pos: |cursor|::Cursor;
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+
+    // Negative twin: shared record parameter must reject fixed-index embedded array store.
+    locals.readable_parameters = |sets|::single(1);
+    require_true(!|body|::read_scalar_projection(@fixed_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+
+    // Positive: mutable record parameter admits fixed-index embedded array store, lowering to OP_STRUCTURAL_SCALAR_FIELD_STORE at flat slot 3.
+    locals.writable_parameters = |sets|::single(1);
+    pos.offset = 0;
+    require_true(|body|::read_scalar_projection(@fixed_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    require_true(pos.offset == fixed_rec_wire.length && op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.left == 1 && op.right == 19
+        && op.constant == 3);
+
+    // Negative twin: domain-constrained record must reject projected store without restoration proof.
+    locals.slots[0].requirements = |inputs|::RequirementSpan { start: 1, end: 5 };
+    op = |body|::ScalarOperation {
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+    pos.offset = 0;
+    require_true(!|body|::read_scalar_projection(@fixed_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    locals.slots[0].requirements = |inputs|::RequirementSpan { .. };
+
+    // Runtime-index store to embedded record array: place=1, path_len=2, SEG_FIELD(1, id=20), SEG_RUNTIME_INDEX(6, val=11, ob=13), stored=23.
+    // Wire sizes: place(8) + len(4) + [tag(1)+field_u32(4)] + [tag(1)+val_u64(8)+ob_u64(8)] + stored_id(8) = 42 bytes.
+    mutable dyn_rec_wire: [u8; 42];
+    dyn_rec_wire[0] = 1;
+    dyn_rec_wire[8] = 2;
+    dyn_rec_wire[12] = |places|::SEG_FIELD;
+    dyn_rec_wire[13] = 20;
+    dyn_rec_wire[17] = |places|::SEG_RUNTIME_INDEX;
+    dyn_rec_wire[18] = 11;
+    dyn_rec_wire[26] = 13;
+    dyn_rec_wire[34] = 23;
+
+    // Negative twin: shared record parameter must reject runtime-index embedded array store.
+    locals.writable_parameters = |sets|::PlaceSet { .. };
+    pos.offset = 0;
+    require_true(!|body|::read_scalar_projection(@dyn_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+
+    // Positive: mutable record parameter admits runtime-index embedded array store with member extent=4 and field=2 (slot 1 + 1).
+    locals.writable_parameters = |sets|::single(1);
+    pos.offset = 0;
+    require_true(|body|::read_scalar_projection(@dyn_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    require_true(pos.offset == dyn_rec_wire.length && op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && op.left == 1 && op.right == 23);
+    require_true(op.runtime_index.value == 11 && op.runtime_index.obligation == 13 && op.runtime_index.extent == 4 && op.runtime_index.field == 2);
+}
