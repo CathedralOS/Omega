@@ -346,6 +346,28 @@ pub(crate) fn establish(
         };
         Some(base)
     };
+    if completed.is_none()
+        && matches!(region, terminal_psi::ElementViewRegion::WholeCollection)
+        && accepted_fact.is_none()
+        && geometry.storage == terminal_semantics::CollectionStorage::Borrowed
+        && field_offset == 0
+        && indices.is_empty()
+        && descriptor == terminal_semantics::CollectionViewDescriptor::StoredLength
+        && element_count == terminal_semantics::CollectionExtent::StoredLength
+        && !crate::instruction_selection::selection::established_view_input::requires_descriptor(
+            function,
+            *destination,
+        )
+        && let Some(base) = base
+    {
+        builder.pending_provenance.operations.push(row.operation);
+        builder
+            .pending_provenance
+            .work
+            .extend(row.work.iter().cloned());
+        builder.transport.pointers.push((*destination, base));
+        return Ok(());
+    }
     let slot = LocalStorageSlotId::Structural {
         operation: row.operation,
         place: *destination,

@@ -712,7 +712,19 @@ pub(super) fn forward_local_slot_loads(
                             .copied()
                             .unwrap_or(true);
                     let needs_return_fixed = dst_return_fixed_uses > 0;
+                    let foreign_call_load_allowed =
+                        !inst_belongs_to_foreign_call(ctx.sorted_foreign_ops, inst)
+                            || (matches!(slot, LocalStorageSlotId::Structural { .. })
+                                && inst.provenance.values.is_empty()
+                                && matches!(
+                                    ctx.function
+                                        .virtual_registers
+                                        .get(dst.0 as usize)
+                                        .map(|vreg| vreg.origin),
+                                    Some(VirtualRegisterOrigin::AbiTransport { .. })
+                                ));
                     if can_forward
+                        && foreign_call_load_allowed
                         && let Some(entry) = stored.iter().copied().find(|entry| {
                             entry.slot == slot
                                 && entry.offset == total_off
@@ -734,7 +746,6 @@ pub(super) fn forward_local_slot_loads(
                                             .copied()
                                             .unwrap_or(true)))
                         })
-                        && !inst_belongs_to_foreign_call(ctx.sorted_foreign_ops, inst)
                     {
                         if ctx.substitutions.is_empty() {
                             ctx.substitutions
@@ -3261,6 +3272,404 @@ mod tests {
                 .iter()
                 .any(|i| i.kind == SelectedInstructionKind::ZeroBytes),
             "dead ZeroBytes before full-extent CopyBytes overwrite must be elided"
+        );
+    }
+
+    fn make_foreign_call_record(
+        call_instruction: SelectedInstructionId,
+        foreign_operation: OperationId,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+    ) -> selected_instructions::SelectedNormalizedForeignCall {
+        let target_profile = target::TargetProfile::LinuxX64;
+        let entry_plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+            calling_conventions::CallingPolicy::native_for_target(target_profile.native_target()),
+            &calling_conventions::CallSignature {
+                parameters: Vec::new(),
+                result: None,
+            },
+        )
+        .unwrap()
+        .plan()
+        .clone();
+        let locator = target::normalize_foreign_locator(
+            target::ForeignLocatorCandidate::ElfVersioned {
+                object: b"libc.so.6".to_vec(),
+                symbol: b"memcpy".to_vec(),
+                version: b"GLIBC_2.14".to_vec(),
+            },
+            target_profile,
+        )
+        .unwrap();
+        selected_instructions::SelectedNormalizedForeignCall {
+            instruction: call_instruction,
+            invocation_site: foreign_operation.into(),
+            call: target_vocabulary::LegalizedNormalizedForeignCall {
+                suspension_crossing: None,
+                boundary,
+                provider_execution: target_vocabulary::ExternalExecutionBinding::NativeBinding(
+                    target_vocabulary::NativeBindingExecution::from_commitments(
+                        [1; 32], [2; 32], [3; 32],
+                    )
+                    .unwrap(),
+                ),
+                binding: target_vocabulary::NormalizedForeignCallBinding {
+                    boundary_entry_plan: entry_plan,
+                    mechanism: target_vocabulary::NormalizedForeignCallMechanism::BuildImport {
+                        stack: target_vocabulary::NativeBindingStack::Hosted,
+                        locator,
+                        receipt: [1; 32],
+                        requirement_identity: "DarwinCopy::transfer".to_owned(),
+                    },
+                },
+                scalar_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                structural_indices: Vec::new(),
+                descriptor_input: None,
+                result: target_vocabulary::TargetBoundaryResult::Unit,
+                callbacks: Vec::new(),
+            },
+            effect: operation_evidence::provenance::EffectLink {
+                input: 1,
+                output: 2,
+            },
+            ownership: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn forwards_structural_abi_transport_load_for_normalized_foreign_call_and_elides_dead_store() {
+        let foreign_operation = OperationId::new(17).unwrap();
+        let boundary = semantic_vocabulary::BoundaryMachineId::new(3).unwrap();
+        let view_place = PlaceId::new(9).unwrap();
+        let slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(10).unwrap(),
+            place: view_place,
+        };
+        let foreign_provenance = SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![foreign_operation],
+                ..Default::default()
+            },
+        );
+        let mut load_inst = inst(
+            3,
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            vec![
+                op(0, 1, RegisterOperandAccess::Use),
+                op(1, 2, RegisterOperandAccess::Def),
+            ],
+        );
+        load_inst.provenance = foreign_provenance.clone();
+        let mut copy_inst = inst(
+            4,
+            SelectedInstructionKind::CopyI64,
+            vec![
+                op(0, 2, RegisterOperandAccess::Use),
+                op(1, 3, RegisterOperandAccess::Def),
+            ],
+        );
+        copy_inst.provenance = foreign_provenance.clone();
+        let mut call_inst = inst(
+            5,
+            SelectedInstructionKind::NormalizedForeignCall {
+                boundary,
+                ordinal: 0,
+            },
+            vec![SelectedOperand {
+                operand: 0,
+                virtual_register: VirtualRegisterId(3),
+                access: RegisterOperandAccess::Use,
+                class: gpr_class(),
+                fixed_view: Some(RegisterViewId(0)),
+                tied_to: None,
+                early_clobber: false,
+            }],
+        );
+        call_inst.provenance = foreign_provenance;
+
+        let instructions = vec![
+            inst(
+                0,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(0x1000),
+                },
+                vec![op(0, 0, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                1,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                vec![op(0, 1, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                2,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                vec![
+                    op(0, 1, RegisterOperandAccess::Use),
+                    op(1, 0, RegisterOperandAccess::Use),
+                ],
+            ),
+            load_inst,
+            copy_inst,
+            call_inst,
+        ];
+        let vregs = vec![
+            vreg(0, 0, u64_ty()),
+            vreg(1, 1, u64_ty()),
+            VirtualRegister {
+                id: VirtualRegisterId(2),
+                scalar_type: u64_ty(),
+                class: gpr_class(),
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: SelectedInstructionId(3),
+                    place: view_place,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(3),
+                scalar_type: u64_ty(),
+                class: gpr_class(),
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: SelectedInstructionId(4),
+                    place: view_place,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+        let mut func = make_view_function(instructions, vregs, Vec::new(), 0);
+        let contracts = std::sync::Arc::make_mut(&mut func.contracts);
+        contracts
+            .local_storage_slots
+            .push(selected_instructions::SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 8,
+                alignment: 8,
+            });
+        contracts
+            .normalized_foreign_calls
+            .push(make_foreign_call_record(
+                SelectedInstructionId(5),
+                foreign_operation,
+                boundary,
+            ));
+
+        cleanup(&mut func);
+
+        assert!(
+            !func.blocks[0]
+                .instructions
+                .iter()
+                .any(|instruction| matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::Load64 { .. }
+                )),
+            "structural AbiTransport Load64 for NormalizedForeignCall must be forwarded"
+        );
+        assert!(
+            !func.blocks[0]
+                .instructions
+                .iter()
+                .any(|instruction| matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::Store { .. }
+                )),
+            "now-dead Store to non-escaping structural slot must be elided"
+        );
+        let copy_after = func.blocks[0]
+            .instructions
+            .iter()
+            .find(|instruction| instruction.id == SelectedInstructionId(4))
+            .expect("CopyI64 feeding call argument must remain");
+        assert_eq!(
+            copy_after.operands[0].virtual_register,
+            VirtualRegisterId(0),
+            "CopyI64 must consume the forwarded address register directly"
+        );
+    }
+
+    #[test]
+    fn preserves_scalar_instruction_result_and_boundary_loads_for_normalized_foreign_call() {
+        let foreign_operation = OperationId::new(18).unwrap();
+        let boundary = semantic_vocabulary::BoundaryMachineId::new(4).unwrap();
+        let scalar_value = ValueId::new(42).unwrap();
+        let structural_slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(11).unwrap(),
+            place: PlaceId::new(11).unwrap(),
+        };
+        let boundary_slot = LocalStorageSlotId::Boundary {
+            operation: foreign_operation,
+        };
+        let mut scalar_load = inst(
+            3,
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            vec![
+                op(0, 1, RegisterOperandAccess::Use),
+                op(1, 2, RegisterOperandAccess::Def),
+            ],
+        );
+        scalar_load.provenance = SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![foreign_operation],
+                values: vec![scalar_value],
+                ..Default::default()
+            },
+        );
+        let mut boundary_load = inst(
+            6,
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            vec![
+                op(0, 3, RegisterOperandAccess::Use),
+                op(1, 4, RegisterOperandAccess::Def),
+            ],
+        );
+        boundary_load.provenance = SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![foreign_operation],
+                ..Default::default()
+            },
+        );
+        let mut call_inst = inst(
+            7,
+            SelectedInstructionKind::NormalizedForeignCall {
+                boundary,
+                ordinal: 0,
+            },
+            vec![],
+        );
+        call_inst.provenance = SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![foreign_operation],
+                ..Default::default()
+            },
+        );
+
+        let instructions = vec![
+            inst(
+                0,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(0x2000),
+                },
+                vec![op(0, 0, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                1,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(structural_slot),
+                    byte_offset: 0,
+                },
+                vec![op(0, 1, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                2,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                vec![
+                    op(0, 1, RegisterOperandAccess::Use),
+                    op(1, 0, RegisterOperandAccess::Use),
+                ],
+            ),
+            scalar_load,
+            inst(
+                4,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(boundary_slot),
+                    byte_offset: 0,
+                },
+                vec![op(0, 3, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                5,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                vec![
+                    op(0, 3, RegisterOperandAccess::Use),
+                    op(1, 0, RegisterOperandAccess::Use),
+                ],
+            ),
+            boundary_load,
+            call_inst,
+        ];
+        let vregs = vec![
+            vreg(0, 0, u64_ty()),
+            vreg(1, 1, u64_ty()),
+            VirtualRegister {
+                id: VirtualRegisterId(2),
+                scalar_type: u64_ty(),
+                class: gpr_class(),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(3),
+                    source_value: scalar_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            vreg(3, 4, u64_ty()),
+            VirtualRegister {
+                id: VirtualRegisterId(4),
+                scalar_type: u64_ty(),
+                class: gpr_class(),
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: SelectedInstructionId(6),
+                    place: PlaceId::new(12).unwrap(),
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+        let mut func = make_view_function(instructions, vregs, Vec::new(), 2);
+        let contracts = std::sync::Arc::make_mut(&mut func.contracts);
+        contracts
+            .local_storage_slots
+            .push(selected_instructions::SelectedLocalStorageSlot {
+                id: structural_slot,
+                byte_size: 8,
+                alignment: 8,
+            });
+        contracts
+            .local_storage_slots
+            .push(selected_instructions::SelectedLocalStorageSlot {
+                id: boundary_slot,
+                byte_size: 8,
+                alignment: 8,
+            });
+        contracts
+            .normalized_foreign_calls
+            .push(make_foreign_call_record(
+                SelectedInstructionId(7),
+                foreign_operation,
+                boundary,
+            ));
+
+        cleanup(&mut func);
+
+        assert!(
+            func.blocks[0]
+                .instructions
+                .iter()
+                .any(|instruction| instruction.id == SelectedInstructionId(3)),
+            "scalar InstructionResult Load64 pinned by NormalizedForeignCall must stay intact"
+        );
+        assert!(
+            func.blocks[0]
+                .instructions
+                .iter()
+                .any(|instruction| instruction.id == SelectedInstructionId(6)),
+            "Boundary-slot Load64 belonging to NormalizedForeignCall must stay intact"
         );
     }
 }
