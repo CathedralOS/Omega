@@ -294,7 +294,7 @@ pub(super) fn thread_boolean_joins(
         };
         if !j_term.operands.is_empty()
             || !j_term.clobbers.is_empty()
-            || !j_term.provenance.obligations.is_empty()
+            || j_term.provenance.has_any_obligations()
             || has_mem_access
                 .get(j_term.id.0 as usize)
                 .copied()
@@ -318,7 +318,7 @@ pub(super) fn thread_boolean_joins(
             || cmp.operands[0].access != RegisterOperandAccess::Use
             || cmp.operands[0].fixed_view.is_some()
             || cmp.operands[0].tied_to.is_some()
-            || !cmp.provenance.obligations.is_empty()
+            || cmp.provenance.has_any_obligations()
             || has_mem_access
                 .get(cmp.id.0 as usize)
                 .copied()
@@ -344,7 +344,10 @@ pub(super) fn thread_boolean_joins(
                 && inst.operands[0].tied_to.is_none()
                 && inst.operands[1].tied_to.is_none()
                 && inst.operands[1].virtual_register == cur
-                && inst.provenance.obligations.is_empty()
+                && inst.implicit_uses.is_empty()
+                && inst.implicit_defs.is_empty()
+                && inst.clobbers.is_empty()
+                && !inst.provenance.has_any_obligations()
                 && !has_mem_access
                     .get(inst.id.0 as usize)
                     .copied()
@@ -396,6 +399,8 @@ pub(super) fn thread_boolean_joins(
     }
 
     // Index join candidates densely by block position for O(1) predecessor lookup.
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let mut join_at_pos = vec![usize::MAX; function.blocks.len()];
     for (idx, join) in joins.iter().enumerate() {
         join_at_pos[join.j_pos] = idx;
@@ -479,7 +484,11 @@ pub(super) fn thread_boolean_joins(
                 && prev.operands[0].tied_to.is_none()
                 && prev.operands[1].tied_to.is_none()
                 && prev.operands[1].virtual_register == cur_reg
-                && prev.provenance.obligations.is_empty()
+                && prev.implicit_uses.is_empty()
+                && prev.implicit_defs.is_empty()
+                && prev.clobbers.is_empty()
+                && !prev.provenance.has_any_obligations()
+                && !origin_index.has_other(prev.id, cur_reg)
                 && !has_mem_access
                     .get(prev.id.0 as usize)
                     .copied()
@@ -519,7 +528,11 @@ pub(super) fn thread_boolean_joins(
                 || mat.operands[0].virtual_register != cur_reg
                 || mat.operands[0].fixed_view.is_some()
                 || mat.operands[0].tied_to.is_some()
-                || !mat.provenance.obligations.is_empty()
+                || !mat.implicit_uses.is_empty()
+                || !mat.implicit_defs.is_empty()
+                || !mat.clobbers.is_empty()
+                || mat.provenance.has_any_obligations()
+                || origin_index.has_other(mat.id, cur_reg)
                 || has_mem_access
                     .get(mat.id.0 as usize)
                     .copied()
@@ -572,18 +585,19 @@ pub(super) fn thread_boolean_joins(
         } = &mut function.blocks[p_pos].terminator
         {
             let mut combined_work = std::mem::take(&mut p_succ.work);
-            combined_work.extend(removed_work);
-            combined_work.extend(join.work.iter().cloned());
-            combined_work.extend(target_work);
+            merge_work_settlements(&mut combined_work, removed_work);
+            merge_work_settlements(&mut combined_work, join.work.iter().copied());
+            merge_work_settlements(&mut combined_work, target_work);
             new_succ.work = combined_work;
 
-            let mut extra = SelectedInstructionProvenanceData {
-                operations: removed_ops,
-                values: removed_vals,
-                edges: removed_edges,
-                obligations: Vec::new(),
-                work: Vec::new(),
-            };
+            let mut extra =
+                SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                    operations: removed_ops,
+                    values: removed_vals,
+                    edges: removed_edges,
+                    obligations: Vec::new(),
+                    work: Vec::new(),
+                });
             extra.edges.extend(p_succ.psi_edge);
             extra
                 .operations
@@ -593,7 +607,7 @@ pub(super) fn thread_boolean_joins(
                 .extend(join.prov_no_work.values.iter().copied());
             extra.edges.extend(join.prov_no_work.edges.iter().copied());
             extra.edges.extend(target_edge);
-            merge_provenance(&mut p_jump.provenance, extra);
+            merge_provenance(&mut p_jump.provenance, &extra);
             *p_succ = new_succ;
         }
         let _ = join.j_id;
@@ -629,7 +643,7 @@ pub(super) fn fuse_materialized_boolean_branches(
     use register_model::RegisterOperandAccess;
     use selected_instructions::{
         SelectedAddressBase, SelectedCaseDispatchSource, SelectedCasePayloadTransport,
-        SelectedInstructionProvenanceData, SelectedStructuralTransport,
+        SelectedStructuralTransport,
     };
 
     let vreg_count = function.virtual_registers.len();
@@ -827,6 +841,8 @@ pub(super) fn fuse_materialized_boolean_branches(
         table
     };
 
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let mut copy_chain: Vec<(usize, SelectedInstructionId, VirtualRegisterId)> = Vec::new();
     let mut any_fused = false;
     for (pos, block) in function.blocks.iter_mut().enumerate() {
@@ -878,6 +894,7 @@ pub(super) fn fuse_materialized_boolean_branches(
             || cmp_zero.operands[0].access != RegisterOperandAccess::Use
             || cmp_zero.operands[0].fixed_view.is_some()
             || cmp_zero.operands[0].tied_to.is_some()
+            || origin_index.has_any(cmp_zero.id)
             || has_mem
                 .get(cmp_zero.id.0 as usize)
                 .copied()
@@ -899,6 +916,9 @@ pub(super) fn fuse_materialized_boolean_branches(
                 && prev.operands[0].tied_to.is_none()
                 && prev.operands[1].tied_to.is_none()
                 && prev.operands[1].virtual_register == cur_reg
+                && prev.implicit_uses.is_empty()
+                && prev.implicit_defs.is_empty()
+                && prev.clobbers.is_empty()
                 && !has_mem.get(prev.id.0 as usize).copied().unwrap_or(false)
             {
                 let src = prev.operands[0].virtual_register;
@@ -948,6 +968,7 @@ pub(super) fn fuse_materialized_boolean_branches(
         for &(_, copy_inst_id, dst) in &copy_chain {
             if uses.get(dst.0 as usize).copied().unwrap_or(2) == 1
                 && result_origin_inst.get(dst.0 as usize).copied().flatten() == Some(copy_inst_id)
+                && !origin_index.has_other(copy_inst_id, dst)
             {
                 dead_copies += 1;
             } else {
@@ -960,7 +981,8 @@ pub(super) fn fuse_materialized_boolean_branches(
                 .get(cur_reg.0 as usize)
                 .copied()
                 .flatten()
-                == Some(mat_inst_id);
+                == Some(mat_inst_id)
+            && !origin_index.has_other(mat_inst_id, cur_reg);
 
         enum RewritePlan {
             Branch(SelectedInstructionKind),
@@ -1031,6 +1053,25 @@ pub(super) fn fuse_materialized_boolean_branches(
             _ => continue,
         };
 
+        // Validate merged terminator provenance (including inlined obligations and
+        // work-settlement claims) before mutating `block` or its compare instruction.
+        let mut remove_from = cmp_zero_idx;
+        if dead_copies > 0 {
+            remove_from = copy_chain[dead_copies - 1].0;
+            if mat_is_dead {
+                remove_from = mat_idx;
+            }
+        } else if mat_is_dead {
+            remove_from = mat_idx;
+        }
+        let mut merged_term_prov = terminator_instruction(&block.terminator).provenance.clone();
+        for inst in &block.instructions[remove_from..] {
+            merge_provenance(&mut merged_term_prov, &inst.provenance);
+        }
+        if !merged_term_prov.work_settles_only_claimed_sites() {
+            continue;
+        }
+
         let new_branch_kind = match plan {
             RewritePlan::Branch(kind) => kind,
             RewritePlan::SwapCompareAndBranch(kind) => {
@@ -1054,24 +1095,7 @@ pub(super) fn fuse_materialized_boolean_branches(
         // Remove `CompareI64Zero`, dead `CopyI64`s, and dead `MaterializeBoolean*`
         // from the tail of `block.instructions`, preserving their provenance on
         // the branch terminator.
-        let mut remove_from = cmp_zero_idx;
-        if dead_copies > 0 {
-            remove_from = copy_chain[dead_copies - 1].0;
-            if mat_is_dead {
-                remove_from = mat_idx;
-            }
-        } else if mat_is_dead {
-            remove_from = mat_idx;
-        }
-        let mut merged_prov = SelectedInstructionProvenanceData::default();
-        for inst in block.instructions.drain(remove_from..) {
-            let extra = inst.provenance.into_data();
-            merged_prov.operations.extend(extra.operations);
-            merged_prov.values.extend(extra.values);
-            merged_prov.edges.extend(extra.edges);
-            merged_prov.obligations.extend(extra.obligations);
-            merged_prov.work.extend(extra.work);
-        }
+        block.instructions.truncate(remove_from);
 
         // Replace terminator with the fused condition preserving `when_true`
         // (`when_nonzero` of the original `CompareI64Zero` branch) and `when_false`.
@@ -1150,7 +1174,7 @@ pub(super) fn fuse_materialized_boolean_branches(
             new_branch_kind
         };
         term_inst.kind = fused_kind;
-        merge_provenance(&mut term_inst.provenance, merged_prov);
+        term_inst.provenance = merged_term_prov;
         block.terminator = match (fused_kind, fallthrough_is_true) {
             (SelectedInstructionKind::ConditionalBranchZero, false) => {
                 SelectedTerminator::ConditionalBranchZero {

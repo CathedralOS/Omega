@@ -765,6 +765,8 @@ fn forward_fixed_views_inner(
     candidate_dead_copies.dedup();
 
     let has_settlements = !function.boundary_settlements.is_empty();
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
     let mut any_removed = false;
 
@@ -773,6 +775,7 @@ fn forward_fixed_views_inner(
     while pos < candidate_dead_copies.len() {
         let b_idx_u32 = candidate_dead_copies[pos].0;
         let b_idx = b_idx_u32 as usize;
+        let block_id = function.blocks[b_idx].id;
         let block_len = function.blocks[b_idx].instructions.len();
         remove_indices.clear();
         remove_indices.resize(block_len, false);
@@ -781,9 +784,27 @@ fn forward_fixed_views_inner(
             let copy_idx = candidate_dead_copies[pos].1 as usize;
             pos += 1;
             let inst = &function.blocks[b_idx].instructions[copy_idx];
+            let anchored_by_settlement = has_settlements
+                && function
+                    .boundary_settlements
+                    .iter()
+                    .any(|s| s.block == block_id && s.instruction_index as usize == copy_idx);
+            let origin_blocked = match inst
+                .operands
+                .iter()
+                .find(|op| op.access == RegisterOperandAccess::Def)
+            {
+                Some(def_op) => origin_index.has_other(inst.id, def_op.virtual_register),
+                None => origin_index.has_any(inst.id),
+            };
             if inst.provenance.work.is_empty()
-                && inst.provenance.obligations.is_empty()
+                && !inst.provenance.has_any_obligations()
                 && inst.provenance.edges.is_empty()
+                && inst.implicit_uses.is_empty()
+                && inst.implicit_defs.is_empty()
+                && inst.clobbers.is_empty()
+                && !anchored_by_settlement
+                && !origin_blocked
                 && mem_inst_ids.binary_search(&inst.id).is_err()
             {
                 remove_indices[copy_idx] = true;
@@ -794,7 +815,6 @@ fn forward_fixed_views_inner(
             continue;
         }
         any_removed = true;
-        let block_id = function.blocks[b_idx].id;
         if has_settlements
             && function
                 .boundary_settlements
