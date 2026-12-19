@@ -42,7 +42,20 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::SliceRead -> indexed_slice(self.value_payloads[expression], row.index)
             OmegaCheckedValueKind::IndexedRead -> indexed_array(self.index_plans[expression])
+            OmegaCheckedValueKind::Unchecked -> indexed_place(self.index_plans[expression], row.index)
             _ -> 0
+        }
+    }
+    machine indexed_place(plan: OmegaIndexPlan, index: i32) {
+        transition (plan.schema == 1) && (plan.owner_state == state) {
+            true -> indexed_place_kind(plan, index)
+            _ -> 0
+        }
+    }
+    machine indexed_place_kind(plan: OmegaIndexPlan, index: i32) {
+        transition plan.bound_kind {
+            OmegaIndexBoundKind::SliceLength -> indexed_slice(plan.parent_root, index)
+            _ -> indexed_array(plan)
         }
     }
     machine indexed_array(plan: OmegaIndexPlan) {

@@ -2927,8 +2927,45 @@ machine OmegaScalarCompiler::check_value(
     }
     machine member(row: OmegaExpressionSyntax, kind: i32) {
         transition (kind >= 100000) && (kind < 104096) {
-            true -> member_base(row, kind)
+            true -> member_kind(row, kind)
             _ -> member_array_len(row, self.fixed_array_length_of_type(source, kind))
+        }
+    }
+    machine member_kind(row: OmegaExpressionSyntax, kind: i32) {
+        transition self.type_copy(source, kind) {
+            1 -> member_base(row, kind)
+            _ -> member_noncopy(row, kind, self.parser.expressions[row.payload0].kind)
+        }
+    }
+    machine member_noncopy(row: OmegaExpressionSyntax, kind: i32, base_kind: OmegaExpressionKind) {
+        transition base_kind {
+            OmegaExpressionKind::Indexed -> member_place(row, kind, self.resolve_field(source, kind - 100000, row.payload1, row.payload2))
+            OmegaExpressionKind::Projection -> member_place(row, kind, self.resolve_field(source, kind - 100000, row.payload1, row.payload2))
+            _ -> member_base(row, kind)
+        }
+    }
+    machine member_place(row: OmegaExpressionSyntax, kind: i32, field: i32) {
+        transition field >= 0 {
+            true -> member_place_type(row, field)
+            _ -> rejected(row.payload1)
+        }
+    }
+    machine member_place_type(row: OmegaExpressionSyntax, field: i32) {
+        transition self.matches_array_or_value(source, self.field_types[field], expected) == 1 {
+            true -> member_place_copy(row, field)
+            _ -> rejected(row.payload1)
+        }
+    }
+    machine member_place_copy(row: OmegaExpressionSyntax, field: i32) {
+        transition self.type_copy(source, expected) {
+            1 -> member_place_check(row, field)
+            _ -> unsupported(row.payload1)
+        }
+    }
+    machine member_place_check(row: OmegaExpressionSyntax, field: i32) {
+        transition self.check_indexed_field_place(source, state_index, before, expression, row, 0) {
+            1 -> retain(OmegaCheckedValueKind::ProjectedRead, field)
+            _ -> 0
         }
     }
     machine member_array_len(row: OmegaExpressionSyntax, count: i32) {
@@ -5027,6 +5064,12 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         _ -> self.tape.fail_internal(expression)
     }
     machine member(field: i32) {
+        transition self.value_kinds[self.parser.expressions[expression].payload0] {
+            OmegaCheckedValueKind::Unchecked -> self.emit_place_value(expression)
+            _ -> member_value(field)
+        }
+    }
+    machine member_value(field: i32) {
         transition (self.emit_value(self.parser.expressions[expression].payload0) == 1) &&
             (self.tape.emit_imm(1, self.field_offsets[field], 0) == 1) &&
             (self.tape.emit_rr(3, 0, 1) == 1) {
@@ -12815,7 +12858,78 @@ machine OmegaScalarCompiler::prove_place_bound(
             (root < 65536) && (omega_unsigned_width(kind) > 0) &&
             (omega_slice_element(self.parameter_types[root]) > 0) {
             true -> slice_floor_param(first, first + self.state_parameter_count(state_index))
+            _ -> param_floor_start(first)
+        }
+    }
+    // If a preserved unsigned parameter or record-parameter field is bounded below
+    // by another preserved unsigned scalar parameter `slot <= root[.field]` (or `slot < root[.field]`),
+    // a direct non-recursive floor on `slot` propagates to `root[.field]`.
+    machine param_floor_start(first: i32) {
+        transition (minimum >= 1) && (maximum < 0) &&
+            (root < 65536) && (omega_unsigned_width(kind) > 0) &&
+            ((offset == 0) || (field >= 0)) {
+            true -> param_floor_next(first, first + self.state_parameter_count(state_index))
             _ -> diff_floor_start()
+        }
+    }
+    machine param_floor_next(slot: i32, end: i32) {
+        transition slot < end {
+            true -> param_floor_check(slot, end, self.parameter_types[slot])
+            _ -> diff_floor_start()
+        }
+    }
+    machine param_floor_check(slot: i32, end: i32, slot_type: i32) {
+        transition ((slot != root) || (offset != 0) || (field >= 0)) &&
+            (omega_unsigned_width(slot_type) > 0) &&
+            (self.preserve_entry_place(state_index, before, slot, 0) == 1) {
+            true -> param_floor_strict(slot, end, slot_type)
+            _ -> param_floor_next(slot + 1, end)
+        }
+    }
+    machine param_floor_strict(slot: i32, end: i32, slot_type: i32) {
+        transition self.entry_order_path(state_index, slot, 0, root, offset, field, 1) == 1 {
+            true -> param_floor_strict_need(slot, end, slot_type)
+            _ -> param_floor_incl(slot, end, slot_type)
+        }
+    }
+    machine param_floor_strict_need(slot: i32, end: i32, slot_type: i32) {
+        transition minimum == 1 {
+            true -> 1
+            _ -> param_floor_direct(slot, end, slot_type, minimum - 1)
+        }
+    }
+    machine param_floor_incl(slot: i32, end: i32, slot_type: i32) {
+        transition self.entry_order_path(state_index, slot, 0, root, offset, field, 0) == 1 {
+            true -> param_floor_direct(slot, end, slot_type, minimum)
+            _ -> param_floor_next(slot + 1, end)
+        }
+    }
+    machine param_floor_direct(slot: i32, end: i32, slot_type: i32, need: i32) {
+        transition ((guard >= 0) && (self.guard_bound(slot, 0, need, -1, guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::Interval(slot, 0, need, -1)) == 1) ||
+            ((need == 1) &&
+                ((self.place_excludes_literal(state_index, before, slot, 0, -1, slot_type, 0, guard, truth) == 1) ||
+                 (self.entry_order_path(state_index, -1, 0, slot, 0, -1, 1) == 1))) {
+            true -> 1
+            _ -> param_floor_entry(slot, end, need, 0)
+        }
+    }
+    machine param_floor_entry(slot: i32, end: i32, need: i32, bidx: i32) {
+        transition bidx < self.bound_count[state_index] {
+            true -> param_floor_bound(slot, end, need, bidx, self.entry_bounds[self.bound_first[state_index] + bidx])
+            _ -> param_floor_next(slot + 1, end)
+        }
+    }
+    machine param_floor_bound(slot: i32, end: i32, need: i32, bidx: i32, brow: OmegaEntryBound) {
+        transition brow.kind {
+            OmegaEntryBoundKind::Interval -> param_floor_interval(slot, end, need, bidx, brow)
+            _ -> param_floor_entry(slot, end, need, bidx + 1)
+        }
+    }
+    machine param_floor_interval(slot: i32, end: i32, need: i32, bidx: i32, brow: OmegaEntryBound) {
+        transition (brow.root == slot) && (brow.offset == 0) && (brow.field < 0) && (brow.minimum >= need) {
+            true -> 1
+            _ -> param_floor_entry(slot, end, need, bidx + 1)
         }
     }
     machine slice_floor_param(slot: i32, end: i32) {

@@ -35746,6 +35746,410 @@ public machine main() -> u8 {
     )
 
 
+def entry_floors_noncopy_projection_strict_upper_cond_guard_and_pfield_upper_cases():
+    # 1. Transitive lower-bound propagation across entry orders for unsigned parameters.
+    pos_entry_floor = b"""
+machine collect(
+    flags: @[bool],
+    out: @mutable [u64],
+    remaining: u64,
+    package_start: u64
+)
+    requires remaining <= package_start
+    requires package_start <= flags.length
+    requires flags.length <= out.length
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> {},
+        flags[remaining - 1] -> {
+            out[package_start - 1] = remaining - 1;
+            collect(flags, out, remaining - 1, package_start - 1)
+        },
+        _ -> collect(flags, out, remaining - 1, package_start)
+    }
+}
+
+public machine main() -> u8 {
+    let flags: [bool; 3] = [true, false, true];
+    mutable out: [u64; 3] = [0u64, 0u64, 0u64];
+    collect(@flags[..], @mutable out[..], 3u64, 3u64);
+    match out[1] == 0u64 && out[2] == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_entry_floor_missing_order = b"""
+machine collect(
+    flags: @[bool],
+    out: @mutable [u64],
+    remaining: u64,
+    package_start: u64
+)
+    requires remaining <= flags.length
+    requires package_start <= flags.length
+    requires flags.length <= out.length
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> {},
+        flags[remaining - 1] -> {
+            out[package_start - 1] = remaining - 1;
+            collect(flags, out, remaining - 1, package_start - 1)
+        },
+        _ -> collect(flags, out, remaining - 1, package_start)
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 2. Reading and writing [copy] fields on slices of non-[copy] records.
+    pos_noncopy_slice_field = b"""
+data Inner {
+    tag: u8;
+}
+
+data Row {
+    source_kind: u8;
+    value: u32;
+    inner: Inner;
+}
+
+machine init_row(out: @mutable [Row], i: u64, sk: u8, val: u32, tag: u8)
+    requires i < out.length
+{
+    out[i].source_kind = sk;
+    out[i].value = val;
+    out[i].inner.tag = tag;
+}
+
+machine sum_kinds(formals: @[Row], i: u64, acc: u64) -> u64
+    requires i <= formals.length
+    requires acc <= 1000u64 && formals.length <= 16u64
+    terminates by formals.length - i
+{
+    transition i < formals.length {
+        false -> acc,
+        true -> {
+            let sk: u8 = formals[i].source_kind;
+            let tag: u8 = formals[i].inner.tag;
+            let step: u64 = match formals[i].source_kind == 1u8 {
+                true -> (sk as u64) + (tag as u64) + 10u64,
+                false -> (sk as u64) + (tag as u64)
+            };
+            match acc + step <= 1000u64 {
+                true -> sum_kinds(formals, i + 1u64, acc + step),
+                false -> acc
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable rows: [Row; 2] = zero_value::<[Row; 2]>();
+    init_row(@mutable rows[..], 0u64, 1u8, 7u32, 10u8);
+    init_row(@mutable rows[..], 1u64, 2u8, 9u32, 19u8);
+    let total: u64 = sum_kinds(@rows[..], 0u64, 0u64);
+    match total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_noncopy_slice_whole = b"""
+data Row {
+    source_kind: u8;
+    value: u32;
+}
+
+machine read_whole(formals: @[Row], i: u64) -> Row
+    requires i < formals.length
+{
+    formals[i]
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_noncopy_slice_noncopy_field = b"""
+data Inner {
+    tag: u8;
+}
+
+data Row {
+    inner: Inner;
+}
+
+machine read_inner(formals: @[Row], i: u64) -> Inner
+    requires i < formals.length
+{
+    formals[i].inner
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_noncopy_slice_whole_write = b"""
+data Row {
+    source_kind: u8;
+}
+
+machine write_whole(out: @mutable [Row], i: u64, row: Row)
+    requires i < out.length
+{
+    out[i] = row;
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 3. Strict-order entry_word_upper proves len + 1u64 fits in u64 under len < entries.length.
+    pos_strict_order_upper = b"""
+machine insert_at(entries: @mutable [u64], len: u64, val: u64) -> u64
+    requires len < entries.length
+    ensures result <= len + 1u64
+    ensures result <= entries.length
+{
+    match val == 0u64 {
+        true -> len,
+        false -> {
+            entries[len] = val;
+            len + 1u64
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let n: u64 = insert_at(@mutable buf[..], 0u64, 41u64);
+    match n == 1u64 && buf[0] == 41u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_strict_order_overflow_plus2 = b"""
+machine bad_plus2(entries: @mutable [u64], len: u64) -> u64
+    requires len < entries.length
+    ensures result <= len + 2u64
+{
+    len
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 4. Unsigned > 0 / < 1 conditional entry guards in disjunctive requires.
+    pos_cond_gt_zero = b"""
+data PageEnds [copy] {
+    count: u64;
+    files_per_page: u64;
+    page_count: u64;
+}
+
+machine page_end(plan: PageEnds, page_index: u64, split_ends: @[u64]) -> u64
+    requires page_index < plan.page_count
+    requires plan.files_per_page > 0u64 || page_index < split_ends.length
+{
+    match plan.files_per_page == 0u64 {
+        true -> split_ends[page_index],
+        false -> {
+            let page: u64 = page_index + 1u64;
+            match page < plan.page_count {
+                true -> page *% plan.files_per_page,
+                false -> plan.count
+            }
+        }
+    }
+}
+
+machine call_split(plan: PageEnds, idx: u64, splits: @[u64]) -> u64
+    requires idx < plan.page_count && idx < splits.length
+{
+    page_end(plan, idx, splits)
+}
+
+machine call_uniform(plan: PageEnds, idx: u64, splits: @[u64]) -> u64
+    requires idx < plan.page_count && plan.files_per_page > 0u64
+{
+    page_end(plan, idx, splits)
+}
+
+public machine main() -> u8 {
+    let splits: [u64; 2] = [12u64, 30u64];
+    let p_split: PageEnds = PageEnds { count: 30u64, files_per_page: 0u64, page_count: 2u64 };
+    let p_uniform: PageEnds = PageEnds { count: 40u64, files_per_page: 15u64, page_count: 3u64 };
+    match p_split.page_count > 0u64 && p_uniform.page_count > 1u64 && p_uniform.files_per_page > 0u64 {
+        true -> {
+            let a: u64 = call_split(p_split, 0u64, @splits[..]);
+            let b: u64 = call_uniform(p_uniform, 1u64, @splits[0..0]);
+            match a == 12u64 && b == 30u64 {
+                true -> 42u8,
+                false -> 1u8
+            }
+        },
+        false -> 1u8
+    }
+}
+"""
+    neg_cond_gt_zero_call = b"""
+data PageEnds [copy] {
+    count: u64;
+    files_per_page: u64;
+    page_count: u64;
+}
+
+machine page_end(plan: PageEnds, page_index: u64, split_ends: @[u64]) -> u64
+    requires page_index < plan.page_count
+    requires plan.files_per_page > 0u64 || page_index < split_ends.length
+{
+    match plan.files_per_page == 0u64 {
+        true -> split_ends[page_index],
+        false -> plan.count
+    }
+}
+
+machine bad_call(plan: PageEnds, idx: u64, splits: @[u64]) -> u64
+    requires idx < plan.page_count
+{
+    page_end(plan, idx, splits)
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 5. Tag-24 ensures result.f1 <=/< param.f2 across calls + descending_record_field rank.
+    pos_pfield_upper_and_rank = b"""
+data DfsState [copy] {
+    visited: u64;
+    remaining: u64;
+}
+
+machine discover(state: DfsState, inc: bool) -> DfsState
+    ensures result.remaining <= state.remaining
+{
+    match inc {
+        false -> state,
+        true -> DfsState { visited: state.visited +% 1u64, remaining: state.remaining }
+    }
+}
+
+machine visit_edge(state: DfsState, flag: bool) -> DfsState
+    ensures result.remaining <= state.remaining
+{
+    match flag {
+        true -> discover(state, true),
+        false -> state
+    }
+}
+
+machine visit_component(state: DfsState) -> DfsState
+    terminates by state.remaining
+{
+    transition state.remaining > 0u64 {
+        false -> state,
+        true -> {
+            let rem: u64 = state.remaining - 1u64;
+            let advanced: DfsState = DfsState { visited: state.visited, remaining: rem };
+            let next: DfsState = match rem > 20u64 {
+                true -> visit_edge(advanced, true),
+                false -> DfsState { visited: state.visited +% 1u64, remaining: rem }
+            };
+            visit_component(next)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let start: DfsState = DfsState { visited: 0u64, remaining: 42u64 };
+    let done: DfsState = visit_component(start);
+    match done.visited == 42u64 && done.remaining == 0u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_pfield_strict_from_weak = b"""
+data DfsState [copy] {
+    visited: u64;
+    remaining: u64;
+}
+
+machine discover(state: DfsState) -> DfsState
+    ensures result.remaining <= state.remaining
+{
+    state
+}
+
+machine bad_edge(state: DfsState) -> DfsState
+    ensures result.remaining < state.remaining
+{
+    discover(state)
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_pfield_rank_no_dec = b"""
+data DfsState [copy] {
+    visited: u64;
+    remaining: u64;
+}
+
+machine visit_edge(state: DfsState) -> DfsState
+    ensures result.remaining <= state.remaining
+{
+    state
+}
+
+machine bad_loop(state: DfsState) -> DfsState
+    terminates by state.remaining
+{
+    transition state.remaining > 0u64 {
+        false -> state,
+        true -> {
+            let next: DfsState = visit_edge(state);
+            bad_loop(next)
+        }
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    p1, _, _, _ = encode([("app", 0)], [], [(0, pos_entry_floor)], 0, b"main", paths=["main.omg"])
+    p2, _, _, _ = encode([("app", 0)], [], [(0, pos_noncopy_slice_field)], 0, b"main", paths=["main.omg"])
+    p3, _, _, _ = encode([("app", 0)], [], [(0, pos_strict_order_upper)], 0, b"main", paths=["main.omg"])
+    p4, _, _, _ = encode([("app", 0)], [], [(0, pos_cond_gt_zero)], 0, b"main", paths=["main.omg"])
+    p5, _, _, _ = encode([("app", 0)], [], [(0, pos_pfield_upper_and_rank)], 0, b"main", paths=["main.omg"])
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_entry_floor_missing_order)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_noncopy_slice_whole)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_noncopy_slice_noncopy_field)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_noncopy_slice_whole_write)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_strict_order_overflow_plus2)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_cond_gt_zero_call)], 0, b"main", paths=["main.omg"])
+    n7, _, _, n7r = encode([("app", 0)], [], [(0, neg_pfield_strict_from_weak)], 0, b"main", paths=["main.omg"])
+    n8, _, _, n8r = encode([("app", 0)], [], [(0, neg_pfield_rank_no_dec)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("transitive-entry-floor-pr168", p1, 42),
+            ("noncopy-slice-copy-field-pr168", p2, 42),
+            ("strict-order-word-upper-pr168", p3, 42),
+            ("cond-entry-guard-gt-zero-pr168", p4, 42),
+            ("pfield-upper-and-rank-pr168", p5, 42),
+        ],
+        [
+            ("entry-floor-missing-order-refused-pr168", n1, (2, n1r[0][1] + neg_entry_floor_missing_order.index(b"- 1] = remaining"))),
+            ("noncopy-slice-whole-read-refused-pr168", n2, (2, n2r[0][1] + neg_noncopy_slice_whole.index(b"formals[i]"))),
+            ("noncopy-slice-noncopy-field-refused-pr168", n3, (2, n3r[0][1] + neg_noncopy_slice_noncopy_field.index(b"inner\n"))),
+            ("noncopy-slice-whole-write-refused-pr168", n4, (2, n4r[0][1] + neg_noncopy_slice_whole_write.index(b"out[i] = row;"))),
+            ("strict-order-plus2-overflow-refused-pr168", n5, (2, n5r[0][1] + neg_strict_order_overflow_plus2.index(b"ensures result <= len + 2u64"))),
+            ("cond-entry-guard-gt-zero-call-refused-pr168", n6, (2, n6r[0][1] + neg_cond_gt_zero_call.rindex(b"page_end(plan"))),
+            ("pfield-strict-from-weak-refused-pr168", n7, (2, n7r[0][1] + neg_pfield_strict_from_weak.index(b"ensures result.remaining < state.remaining"))),
+            ("pfield-rank-no-dec-refused-pr168", n8, (2, n8r[0][1] + neg_pfield_rank_no_dec.index(b"bad_loop(next)"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -36262,6 +36666,9 @@ if __name__ == "__main__":
     fl_pr167_pos, fl_pr167_neg = forwarded_loans_projected_ensures_weighted_u64_bitmask_and_widened_cast_cases()
     programs.extend(fl_pr167_pos)
     refusals.extend(fl_pr167_neg)
+    ef_pr168_pos, ef_pr168_neg = entry_floors_noncopy_projection_strict_upper_cond_guard_and_pfield_upper_cases()
+    programs.extend(ef_pr168_pos)
+    refusals.extend(ef_pr168_neg)
     run_cases(__doc__, programs, refusals)
 
 
