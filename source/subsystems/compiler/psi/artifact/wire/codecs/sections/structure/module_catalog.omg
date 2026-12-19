@@ -392,6 +392,35 @@ machine failed_semantic_module(
 // Stage 12: `machines: ParallelMachines` (`List<TerminalMachine>`)
 // ============================================================================
 
+// Parameters follow the operation stream. Complete the same value index
+// for proof operands and runtime callees once the contract is available.
+machine bind_machine_values(
+    bytes: @[u8],
+    contract: @|callable_contract|::MachineContractSummary,
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
+    values: @mutable [|evidence|::ValueSlot]
+) -> u8 {
+    transition {
+        sites.goal_head == 0 && !sites.uses_callees -> |codec|::CODEC_OK,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: contract.parameters_start };
+            let status: u8 = |machine_body|::read_values(@mutable reader, bytes, sites, values);
+            transition {
+                sites.exhausted -> |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED,
+                status != |codec|::CODEC_OK -> status,
+                reader.offset != contract.parameter_order_start || sites.pending_callees != 0 || (sites.uses_callees && sites.duplicate_value) ->
+                    |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                _ -> {
+                    let limit: u64 = goals.length;
+                    |evidence|::bind_operands(@values[..], sites, goals, limit);
+                    |codec|::CODEC_OK
+                }
+            }
+        }
+    }
+}
+
 machine decode_machines_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -445,41 +474,32 @@ machine decode_machines_loop(
                             |codec|::CODEC_ERR_NON_CANONICAL_ORDER
                         },
                         _ -> {
-                            // Contract parameters follow the blocks on the wire.
-                            // Use their catalog span once when closing this machine.
-                            match sites.goal_head != 0 {
-                                true -> {
-                                    mutable parameters: |wire|::WireReader = |wire|::WireReader {
-                                        offset: out_machines[machine_index].contract.parameters_start
-                                    };
-                                    let status: u8 = |machine_body|::read_values(@mutable parameters, bytes, sites, values);
-                                    let limit: u64 = goals.length;
-                                    match {
-                                        status != |codec|::CODEC_OK || parameters.offset != out_machines[machine_index].contract.parameter_order_start -> {
-                                            sites.ambiguous = true;
-                                        },
-                                        _ -> |evidence|::bind_operands(@values[..], sites, goals, limit)
-                                    }
+                            let bound: u8 = bind_machine_values(bytes, @out_machines[machine_index].contract, sites, goals, values);
+                            transition {
+                                bound != |codec|::CODEC_OK -> {
+                                    out_machines[machine_index] = zero_machine_entry_row();
+                                    bound
                                 },
-                                false -> {}
-                            };
-                            out_machines[machine_index].start = start_offset;
-                            out_machines[machine_index].end = end_offset;
-                            decode_machines_loop(
-                                reader,
-                                bytes,
-                                out_machines,
-                                machine_index + 1u64,
-                                machine_count,
-                                true,
-                                current_machine_id,
-                                scope,
-                                descriptors,
-                                keys,
-                                sites,
-                                goals,
-                                values
-                            )
+                                _ -> {
+                                    out_machines[machine_index].start = start_offset;
+                                    out_machines[machine_index].end = end_offset;
+                                    decode_machines_loop(
+                                        reader,
+                                        bytes,
+                                        out_machines,
+                                        machine_index + 1u64,
+                                        machine_count,
+                                        true,
+                                        current_machine_id,
+                                        scope,
+                                        descriptors,
+                                        keys,
+                                        sites,
+                                        goals,
+                                        values
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1010,6 +1030,7 @@ public machine decode_module_catalog(
     mutable sites: |evidence|::SiteMatches;
     mutable empty: [|prefix|::IdentitySlot; 1];
     mutable goals: [|evidence|::GoalLink; 1];
+    sites.work.limit = |loading|::DEFAULT_LOAD_WORK_UNITS;
     decode_module_catalog_with_sites(bytes, first_table_offset, identity_scratch, tables, @empty[..0], @mutable sites, @mutable goals[..0])
 }
 

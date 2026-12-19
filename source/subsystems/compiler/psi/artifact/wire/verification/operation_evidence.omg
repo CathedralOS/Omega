@@ -359,6 +359,8 @@ public data SiteMatches {
     matched: u64;
     goal_head: u64;
     duplicate_value: bool;
+    uses_callees: bool;
+    pending_callees: u64;
     seen: [u64; 128];
     operations: [|prefix|::IdentitySlot; 4096];
     sealed: [bool; 4096];
@@ -376,6 +378,8 @@ public data ValueSlot [copy] {
     identity: u64;
     sign: u8;
     width: u16;
+    callable: u64;
+    pending: bool;
 }
 
 machine value_slot(
@@ -433,7 +437,7 @@ public machine declare_value(
                 index >= values.length -> {
                     sites.exhausted = true;
                 },
-                values[index].owner == sites.owner -> {
+                values[index].owner == sites.owner && !values[index].pending -> {
                     sites.duplicate_value = true;
                 },
                 _ -> {
@@ -441,12 +445,62 @@ public machine declare_value(
                         true -> scalar.sub_tag,
                         false -> 0
                     };
+                    let callable: u64 = match scalar.tag == |places|::SCALAR_CALLABLE {
+                        true -> scalar.contract_id,
+                        false -> 0
+                    };
+                    // A use can precede its declaration. Only a declaration
+                    // of the requested carrier discharges that pending use.
+                    match values[index].owner == sites.owner && values[index].pending && values[index].callable == callable && sites.pending_callees > 0 {
+                        true -> {
+                            sites.pending_callees = sites.pending_callees - 1;
+                        },
+                        false -> {}
+                    };
                     values[index] = ValueSlot {
                         owner: sites.owner,
                         identity: identity,
                         sign: sign,
-                        width: scalar.width_bits
+                        width: scalar.width_bits,
+                        callable: callable,
+                        pending: false
                     };
+                }
+            }
+        }
+    }
+}
+
+// Rust validate_call_machine looks up exactly one ordinary scalar declaration.
+// A forward use reserves its own value slot. Repeated uses share that slot
+// and must agree even before the machine parameters arrive.
+public machine require_callee(
+    values: @mutable [ValueSlot],
+    sites: @mutable SiteMatches,
+    identity: u64,
+    contract: u64
+) -> u8 {
+    sites.uses_callees = true;
+    transition {
+        sites.exhausted -> |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED,
+        identity == 0 || contract == 0 || sites.owner == 0 || sites.duplicate_value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> {
+            let index: u64 = value_slot(@values[..], sites, identity);
+            transition {
+                index >= values.length -> |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED,
+                values[index].owner == sites.owner && values[index].callable != contract -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                values[index].owner == sites.owner -> |codec|::CODEC_OK,
+                sites.pending_callees >= values.length -> |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED,
+                _ -> {
+                    values[index] = ValueSlot {
+                        owner: sites.owner,
+                        identity: identity,
+                        callable: contract,
+                        pending: true,
+                        ..
+                    };
+                    sites.pending_callees = sites.pending_callees + 1;
+                    |codec|::CODEC_OK
                 }
             }
         }

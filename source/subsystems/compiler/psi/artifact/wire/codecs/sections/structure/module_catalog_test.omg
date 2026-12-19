@@ -900,7 +900,7 @@ public machine test_machine_operations_resolve_only_live_callables()
     rows[0].contract_id = 2;
     mutable buffer: [u8; 1024];
     let live: |body|::CallableScope = |body|::CallableScope::Module { contracts: 2, descriptors: 1 };
-    let length: u64 = encode(@mutable buffer[..], 2);
+    let length: u64 = encode(@mutable buffer[..], 3, 2);
     match length <= 1024 {
         false -> {
             crash Trap;
@@ -920,18 +920,35 @@ public machine test_machine_operations_resolve_only_live_callables()
             rows[0].contract_id = 2;
         }
     };
-    let stale: u64 = encode(@mutable buffer[..], 3);
-    match stale <= 1024 {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            check(@buffer[..stale], live, @rows[..], false);
-            check(@buffer[..stale], |body|::CallableScope::Detached, @rows[..0], true);
-        }
-    };
+    reject(3, 3, live, @rows[..]); // Absent contract.
+    reject(3, 1, live, @rows[..]); // Published, but not the selected type.
+    reject(4, 2, live, @rows[..]); // Integer result.
+    reject(5, 2, live, @rows[..]); // Undeclared value.
+
+    machine reject(
+        callee: u64,
+        contract: u64,
+        scope: |body|::CallableScope,
+        rows: @[|callable_contract|::MachineDescriptorRow]
+    )
+        crashes? Trap
+    {
+        mutable bytes: [u8; 1024];
+        let length: u64 = encode(@mutable bytes[..], callee, contract);
+        match length <= 1024 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                check(@bytes[..length], scope, rows, false);
+                check(@bytes[..length], |body|::CallableScope::Detached, @rows[..0], true);
+            }
+        };
+    }
+
     machine encode(
         bytes: @mutable [u8],
+        callee: u64,
         contract: u64
     ) -> u64
         crashes? Trap
@@ -951,7 +968,7 @@ public machine test_machine_operations_resolve_only_live_callables()
             id: 2,
             kind: |scalar|::CALL_MACHINE,
             callee: contract,
-            left: 3,
+            left: callee,
             result: |scalar|::ScalarValue { id: 4, scalar_type: |scalar|::signed_type(32) },
             ..
         };
@@ -975,6 +992,7 @@ public machine test_machine_operations_resolve_only_live_callables()
     {
         mutable machines: [|catalog|::MachineEntryRow; 1];
         mutable sites: |evidence|::SiteMatches;
+        sites.work.limit = 128;
         mutable keys: [|prefix|::IdentitySlot; 1];
         mutable goals: [|evidence|::GoalLink; 1];
         let result: |catalog|::MachinesCatalogResult = |catalog|::decode_machines_catalog_with_sites(
