@@ -213,7 +213,7 @@ fn signature_with_scratch(
             if [left.operand, right.operand, result.operand] != [0, 1, 2]
                 || [left.access, right.access, result.access] != [Use, Use, Def]
                 || !row.implicit_defs.is_empty()
-                || !row.provenance.obligations.is_empty()
+                || row.provenance.has_any_obligations()
                 || !row.provenance.edges.is_empty()
                 || !row.provenance.work_settles_only_claimed_sites()
                 || row.operands.iter().any(|operand| {

@@ -25,7 +25,7 @@ pub(super) fn foldable_tail(
     // scalar operations here. Exact arithmetic carries proof obligations.
     let position = previous_end - 1;
     let producer = &instructions[position];
-    if !producer.provenance.obligations.is_empty()
+    if producer.provenance.has_any_obligations()
         || !producer.implicit_defs.is_empty()
         || !matches!(
             producer.kind,
@@ -97,8 +97,8 @@ pub(super) fn foldable_tail(
                 | BitwiseXorI64Immediate { .. }
         ) || (producer_has_work
             && (separator.kind.is_call_or_barrier()
-                || matches!(separator.kind, SelectedInstructionKind::Crash)
-                || !separator.provenance.obligations.is_empty()))
+                || separator.kind.effect().may_trap
+                || separator.provenance.has_any_obligations()))
             || !separator.implicit_uses.is_empty()
             || !separator.implicit_defs.is_empty()
             || !separator.provenance.edges.is_empty()
@@ -123,4 +123,118 @@ pub(super) fn foldable_tail(
         }
     }
     Some(position)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
+    use selected_instructions::{
+        SelectedInstructionId, SelectedInstructionProvenance, SelectedOperand, VirtualRegisterId,
+    };
+    use semantic_vocabulary::{MachineId, ObligationId, OperationId};
+
+    #[test]
+    fn foldable_tail_guards_inlined_obligations_on_producer_and_separator() {
+        let gpr = RegisterClassId(0);
+        let key = RegisterConstraintKey::instruction(1);
+        let op = |operand, vreg, access| SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(vreg),
+            access,
+            class: gpr,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let inst = |id, kind, operands, provenance| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands,
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance,
+        };
+        let op_id = OperationId::new(1).unwrap();
+        let mut work_prov = SelectedInstructionProvenance::default();
+        work_prov.operations.push(op_id);
+        work_prov.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(op_id),
+            units: 1,
+        });
+        let mut inlined_obl_prov = SelectedInstructionProvenance::default();
+        inlined_obl_prov
+            .push_inlined_obligation(MachineId::new(9).unwrap(), ObligationId::new(1).unwrap());
+
+        let run = |prod_prov: SelectedInstructionProvenance,
+                   sep_prov: SelectedInstructionProvenance| {
+            let instructions = vec![
+                inst(
+                    1,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(7),
+                    },
+                    vec![op(0, 1, RegisterOperandAccess::Def)],
+                    prod_prov,
+                ),
+                inst(
+                    2,
+                    SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    vec![
+                        op(0, 0, RegisterOperandAccess::Use),
+                        op(1, 2, RegisterOperandAccess::Def),
+                    ],
+                    sep_prov,
+                ),
+                inst(
+                    3,
+                    SelectedInstructionKind::WrappingAddI64,
+                    vec![
+                        op(0, 1, RegisterOperandAccess::Use),
+                        op(1, 2, RegisterOperandAccess::Use),
+                        op(2, 3, RegisterOperandAccess::Def),
+                    ],
+                    SelectedInstructionProvenance::default(),
+                ),
+            ];
+            let defs = vec![1, 1, 1, 1];
+            let uses = vec![1, 1, 1, 0];
+            let edge_args = vec![false; 4];
+            let live_after = LiveImplicitUnits::default();
+            foldable_tail(
+                &instructions,
+                1,
+                2,
+                &instructions[2..3],
+                None,
+                &defs,
+                &uses,
+                &edge_args,
+                &live_after,
+                &[],
+            )
+        };
+
+        assert_eq!(
+            run(work_prov.clone(), SelectedInstructionProvenance::default()),
+            Some(0),
+            "clean work-bearing producer should fold across plain Load64 separator"
+        );
+        assert_eq!(
+            run(
+                inlined_obl_prov.clone(),
+                SelectedInstructionProvenance::default()
+            ),
+            None,
+            "producer carrying inlined_obligations must not fold across separator"
+        );
+        assert_eq!(
+            run(work_prov, inlined_obl_prov),
+            None,
+            "work-bearing producer must not fold across separator carrying inlined_obligations"
+        );
+    }
 }

@@ -57,7 +57,7 @@ fn pure(row: &SelectedInstruction) -> bool {
     ) && row.implicit_uses.is_empty()
         && row.implicit_defs.is_empty()
         && row.provenance.edges.is_empty()
-        && row.provenance.obligations.is_empty()
+        && !row.provenance.has_any_obligations()
         && row.provenance.work_settles_only_claimed_sites()
         && output.access == RegisterOperandAccess::Def
         && inputs
@@ -478,5 +478,16 @@ mod tests {
         assert_eq!(prefix(&rows), &rows[..1]);
         rows[4].clobbers.push(register_model::RegisterUnitId(18));
         assert_eq!(prefix(&rows), &rows[..4]);
+
+        let mut inlined_row = rows[0].clone();
+        assert!(pure(&inlined_row));
+        inlined_row.provenance.push_inlined_obligation(
+            semantic_vocabulary::MachineId::new(9).unwrap(),
+            semantic_vocabulary::ObligationId::new(1).unwrap(),
+        );
+        assert!(
+            !pure(&inlined_row),
+            "instruction carrying inlined_obligations must not be admitted as pure in latency scheduling"
+        );
     }
 }
