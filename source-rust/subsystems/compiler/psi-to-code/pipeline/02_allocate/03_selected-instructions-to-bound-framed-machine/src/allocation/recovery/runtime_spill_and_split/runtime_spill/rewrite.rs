@@ -2,7 +2,7 @@
 
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
-use register_model::RegisterOperandAccess;
+use register_model::{RegisterOperandAccess, RegisterViewId};
 use selected_instructions::{
     LocalStorageSlotId, SelectedCasePayloadTransport, SelectedInstruction,
     SelectedLocalStorageSlot, SelectedStructuralTransport, SelectedValueTransport, VirtualRegister,
@@ -210,6 +210,11 @@ pub(crate) fn apply_runtime_spills_batch(
     }
     let mut next_instruction = batch[0].1.first_instruction;
     let mut next_register = batch[0].1.first_register;
+    let mut reused_boundaries: Vec<SlotEntryTable<selected_instructions::SelectedInstructionId>> =
+        (0..batch.len()).map(|_| SlotEntryTable::new()).collect();
+    let mut reused_reloads: Vec<
+        SlotEntryTable<(usize, selected_instructions::SelectedInstructionId)>,
+    > = (0..batch.len()).map(|_| SlotEntryTable::new()).collect();
     transformed.functions.function_parts_mut(
         function_index,
         |local_storage_slots,
@@ -245,6 +250,7 @@ pub(crate) fn apply_runtime_spills_batch(
                 }
                 let (block_id, old_instructions, mut terminator) =
                     blocks.take_block_contents(block_index);
+                let terminator_id = super::control(&terminator).0.id;
                 let old_len = old_instructions.len();
                 let has_settlements = boundary_settlements
                     .iter()
@@ -262,14 +268,21 @@ pub(crate) fn apply_runtime_spills_batch(
                             continue;
                         }
                         if matches!(definition.position, super::StoragePosition::BlockStart) {
+                            let store_slot = admitted.assignment.store_slot(def_idx);
                             let store = admission::store(
                                 admitted,
-                                admitted.assignment.store_slot(def_idx),
+                                store_slot,
                                 definition.register,
                                 &mut next_instruction,
                                 &mut next_register,
                             )?;
                             let (registers, sequence) = store.into_streams();
+                            if store_slot != admitted.assignment.private {
+                                let entry = reused_boundaries[s_idx].entry_mut(store_slot);
+                                for emitted in &sequence {
+                                    entry.push(emitted.id);
+                                }
+                            }
                             virtual_registers.extend(registers);
                             instructions.extend(sequence);
                         } else if let Some(anchor_idx) =
@@ -288,10 +301,13 @@ pub(crate) fn apply_runtime_spills_batch(
                 span_close_events.sort_unstable();
                 let mut after_cursor = 0usize;
                 let mut close_cursor = 0usize;
+                let mut fixed_view_reuses: Vec<(usize, RegisterViewId, VirtualRegisterId)> =
+                    Vec::new();
                 for (instruction_index, mut rewritten) in old_instructions.into_iter().enumerate() {
                     let original_id = rewritten.id;
                     push_position(&mut boundaries, has_settlements, instructions.len())
                         .ok_or(RuntimeSpillError::IdentityOverflow)?;
+                    fixed_view_reuses.clear();
                     for operand in &mut rewritten.operands {
                         let reg_idx = operand.virtual_register.0 as usize;
                         let Some(&s_idx_u32) = victim_to_spill.get(reg_idx) else {
@@ -315,17 +331,29 @@ pub(crate) fn apply_runtime_spills_batch(
                         {
                             continue;
                         }
+                        if let Some(view) = operand.fixed_view
+                            && let Some(&(_, _, existing)) = fixed_view_reuses.iter().find(
+                                |&&(existing_spill, existing_view, _)| {
+                                    existing_spill == s_idx && existing_view == view
+                                },
+                            )
+                        {
+                            operand.virtual_register = existing;
+                            continue;
+                        }
                         let block_dedicated_ties =
                             admitted.dedicated_tie_uses.block_slice(block_index);
                         let dedicated = !block_dedicated_ties.is_empty()
                             && block_dedicated_ties
                                 .binary_search(&(instruction_index, operand.operand))
                                 .is_ok();
+                        let load_slot = admitted
+                            .assignment
+                            .load_slot(block_index, instruction_index);
+                        let before_len = instructions.len();
                         let reloaded = reload_for_use(
                             admitted,
-                            admitted
-                                .assignment
-                                .load_slot(block_index, instruction_index),
+                            load_slot,
                             *register,
                             admitted.shared_reload[block_index]
                                 && operand.fixed_view.is_none()
@@ -336,6 +364,16 @@ pub(crate) fn apply_runtime_spills_batch(
                             &mut next_instruction,
                             &mut next_register,
                         )?;
+                        if load_slot != admitted.assignment.private
+                            && instructions.len() > before_len
+                        {
+                            reused_reloads[s_idx]
+                                .entry_mut(load_slot)
+                                .push((block_index, instructions[before_len].id));
+                        }
+                        if let Some(view) = operand.fixed_view {
+                            fixed_view_reuses.push((s_idx, view, reloaded));
+                        }
                         operand.virtual_register = reloaded;
                     }
                     let emitted_pos = instructions.len();
@@ -370,6 +408,15 @@ pub(crate) fn apply_runtime_spills_batch(
                             stored,
                             &instructions,
                         ) {
+                            if store_slot != admitted.assignment.private {
+                                let boundary_id = instructions
+                                    .last()
+                                    .map(|inst| inst.id)
+                                    .unwrap_or(terminator_id);
+                                reused_boundaries[s_idx]
+                                    .entry_mut(store_slot)
+                                    .push(boundary_id);
+                            }
                             continue;
                         }
                         let store = admission::store(
@@ -380,10 +427,20 @@ pub(crate) fn apply_runtime_spills_batch(
                             &mut next_register,
                         )?;
                         let (registers, sequence) = store.into_streams();
+                        if store_slot != admitted.assignment.private {
+                            let entry = reused_boundaries[s_idx].entry_mut(store_slot);
+                            for emitted in &sequence {
+                                entry.push(emitted.id);
+                            }
+                        }
                         virtual_registers.extend(registers);
                         instructions.extend(sequence);
                     }
                 }
+                // Anchor `ClaimCompletion` settlements at the pre-terminator gap
+                // before any end-of-block reloads are inserted.
+                push_position(&mut boundaries, has_settlements, instructions.len())
+                    .ok_or(RuntimeSpillError::IdentityOverflow)?;
                 // Share one unpinned reload per spilled victim across terminator
                 // operands and all outgoing successor edges of the block. Emitting
                 // separate reloads per outgoing edge makes both reload registers
@@ -394,15 +451,17 @@ pub(crate) fn apply_runtime_spills_batch(
                 let mut end_of_block_reload =
                     |s_idx: usize, share: bool| -> Result<VirtualRegisterId, RuntimeSpillError> {
                         let (register, admitted) = &batch[s_idx];
+                        let load_slot = admitted.assignment.end_of_block_slot(block_index);
+                        let before_len = instructions.len();
                         let mut unshared = None;
                         let reload_slot = if share {
                             &mut end_of_block_shared[s_idx]
                         } else {
                             &mut unshared
                         };
-                        reload_for_use(
+                        let reloaded = reload_for_use(
                             admitted,
-                            admitted.assignment.end_of_block_slot(block_index),
+                            load_slot,
                             *register,
                             share,
                             reload_slot,
@@ -410,17 +469,40 @@ pub(crate) fn apply_runtime_spills_batch(
                             &mut instructions,
                             &mut next_instruction,
                             &mut next_register,
-                        )
+                        )?;
+                        if load_slot != admitted.assignment.private
+                            && instructions.len() > before_len
+                        {
+                            reused_reloads[s_idx]
+                                .entry_mut(load_slot)
+                                .push((block_index, instructions[before_len].id));
+                        }
+                        Ok(reloaded)
                     };
+                fixed_view_reuses.clear();
                 for operand in &mut super::control_mut(&mut terminator).operands {
                     if operand.access != RegisterOperandAccess::Use {
                         continue;
                     }
-                    if let Some(&s_idx) = victim_to_spill.get(operand.virtual_register.0 as usize)
-                        && s_idx != u32::MAX
+                    if let Some(&s_idx_u32) = victim_to_spill.get(operand.virtual_register.0 as usize)
+                        && s_idx_u32 != u32::MAX
                     {
-                        operand.virtual_register =
-                            end_of_block_reload(s_idx as usize, operand.fixed_view.is_none())?;
+                        let s_idx = s_idx_u32 as usize;
+                        if let Some(view) = operand.fixed_view {
+                            if let Some(&(_, _, existing)) = fixed_view_reuses.iter().find(
+                                |&&(existing_spill, existing_view, _)| {
+                                    existing_spill == s_idx && existing_view == view
+                                },
+                            ) {
+                                operand.virtual_register = existing;
+                                continue;
+                            }
+                            let reloaded = end_of_block_reload(s_idx, false)?;
+                            fixed_view_reuses.push((s_idx, view, reloaded));
+                            operand.virtual_register = reloaded;
+                        } else {
+                            operand.virtual_register = end_of_block_reload(s_idx, true)?;
+                        }
                     }
                 }
                 for successor in super::control_successors_mut(&mut terminator)
@@ -460,8 +542,6 @@ pub(crate) fn apply_runtime_spills_batch(
                         }
                     }
                 }
-                push_position(&mut boundaries, has_settlements, instructions.len())
-                    .ok_or(RuntimeSpillError::IdentityOverflow)?;
                 push_position(&mut positions, has_settlements, instructions.len())
                     .ok_or(RuntimeSpillError::IdentityOverflow)?;
                 if has_settlements {
@@ -473,6 +553,20 @@ pub(crate) fn apply_runtime_spills_batch(
             Ok(())
         },
     )?;
+    // Verify every reload from a shared (non-private) spill slot against that
+    // spill's own write boundaries before returning the batch-rewritten plan.
+    for (spill_reloads, spill_boundaries) in reused_reloads.iter().zip(&reused_boundaries) {
+        for (slot, reloads) in &spill_reloads.entries {
+            let boundaries = spill_boundaries.get(*slot);
+            crate::allocation::verify_spill_reload_not_clobbered(
+                &transformed.functions[function_index],
+                *slot,
+                boundaries,
+                reloads,
+            )
+            .map_err(|_| RuntimeSpillError::ClobberedSpillReload)?;
+        }
+    }
     Ok(transformed)
 }
 
@@ -1113,6 +1207,8 @@ pub(crate) fn apply_runtime_spill(
                                 }
                                 push_position(&mut boundaries, has_settlements, instructions.len())
                                     .ok_or(RuntimeSpillError::IdentityOverflow)?;
+                                let mut fixed_view_reuses: Vec<(RegisterViewId, VirtualRegisterId)> =
+                                    Vec::new();
                                 for operand in &mut rewritten.operands {
                                     if operand.virtual_register != register
                                         || (has_retained_uses
@@ -1126,6 +1222,14 @@ pub(crate) fn apply_runtime_spill(
                                                 | RegisterOperandAccess::UseDef
                                         )
                                     {
+                                        continue;
+                                    }
+                                    if let Some(view) = operand.fixed_view
+                                        && let Some(&(_, existing)) = fixed_view_reuses
+                                            .iter()
+                                            .find(|&&(existing_view, _)| existing_view == view)
+                                    {
+                                        operand.virtual_register = existing;
                                         continue;
                                     }
                                     let dedicated = has_dedicated_ties
@@ -1163,6 +1267,9 @@ pub(crate) fn apply_runtime_spill(
                                     }
                                     if needs_use_reloads {
                                         use_reloads.record_if_new(original_id, reloaded);
+                                    }
+                                    if let Some(view) = operand.fixed_view {
+                                        fixed_view_reuses.push((view, reloaded));
                                     }
                                     operand.virtual_register = reloaded;
                                 }
@@ -1334,6 +1441,10 @@ pub(crate) fn apply_runtime_spill(
                             }
                         }
                     }
+                    // Anchor `ClaimCompletion` settlements at the pre-terminator gap
+                    // before any hoisted preheader reloads or end-of-block reloads.
+                    push_position(&mut boundaries, has_settlements, instructions.len())
+                        .ok_or(RuntimeSpillError::IdentityOverflow)?;
                     if has_preheader_hoist {
                         for (preheader, load_slot, sequence) in &mut preheader_reloads {
                             if *preheader != block_index {
@@ -1381,23 +1492,35 @@ pub(crate) fn apply_runtime_spill(
                             }
                             Ok(reloaded)
                         };
+                    let mut terminator_fixed_view_reuses: Vec<(RegisterViewId, VirtualRegisterId)> =
+                        Vec::new();
                     for operand in &mut super::control_mut(&mut terminator).operands {
                         if operand.virtual_register != register
                             || operand.access != RegisterOperandAccess::Use
                         {
                             continue;
                         }
-                        if operand.fixed_view.is_none() {
-                            if retain_end_of_block {
+                        if let Some(view) = operand.fixed_view {
+                            if let Some(&(_, existing)) = terminator_fixed_view_reuses
+                                .iter()
+                                .find(|&&(existing_view, _)| existing_view == view)
+                            {
+                                operand.virtual_register = existing;
                                 continue;
                             }
-                            if let Some(hoisted_vreg) = block_hoist_vreg {
-                                operand.virtual_register = hoisted_vreg;
-                                continue;
-                            }
+                            let reloaded = end_of_block_reload(register, false)?;
+                            terminator_fixed_view_reuses.push((view, reloaded));
+                            operand.virtual_register = reloaded;
+                            continue;
                         }
-                        operand.virtual_register =
-                            end_of_block_reload(register, operand.fixed_view.is_none())?;
+                        if retain_end_of_block {
+                            continue;
+                        }
+                        if let Some(hoisted_vreg) = block_hoist_vreg {
+                            operand.virtual_register = hoisted_vreg;
+                            continue;
+                        }
+                        operand.virtual_register = end_of_block_reload(register, true)?;
                     }
                     for successor in super::control_successors_mut(&mut terminator)
                         .into_iter()
@@ -1544,8 +1667,6 @@ pub(crate) fn apply_runtime_spill(
                             }
                         }
                     }
-                    push_position(&mut boundaries, has_settlements, instructions.len())
-                        .ok_or(RuntimeSpillError::IdentityOverflow)?;
                     push_position(&mut positions, has_settlements, instructions.len())
                         .ok_or(RuntimeSpillError::IdentityOverflow)?;
                     if has_settlements {
