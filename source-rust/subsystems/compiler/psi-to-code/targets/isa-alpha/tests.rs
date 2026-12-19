@@ -403,3 +403,199 @@ fn compact_code_pools_hot_constants_folds_straight_line_scratch_and_elides_fallt
     let bytes = tape.finish().expect("fixups should resolve");
     assert!(!bytes.is_empty());
 }
+
+#[test]
+fn compact_code_folds_frame_offsets_reuses_and_steps_r8_and_resets_on_label_or_frame_write() {
+    let machine_id = MachineId::new(2).expect("valid machine id");
+    let function = Label::Function(machine_id);
+    let merge = Label::Block(machine_id, BlockId::new(2).expect("valid block id"));
+    let neg32 = 0u64.wrapping_sub(32);
+    let neg24 = 0u64.wrapping_sub(24);
+    let neg16 = 0u64.wrapping_sub(16);
+    let code = vec![
+        Instruction::Label(function),
+        // Consecutive R8 frame saves: first computes base, second steps +8, third reuses same slot.
+        Instruction::Imm(Fixed(8), neg32),
+        Instruction::Add(Fixed(8), Fixed(1)),
+        Instruction::Store(Fixed(8), Fixed(24)),
+        Instruction::Imm(Fixed(8), neg24),
+        Instruction::Add(Fixed(8), Fixed(1)),
+        Instruction::Store(Fixed(8), Fixed(25)),
+        Instruction::Imm(Fixed(8), neg24),
+        Instruction::Add(Fixed(8), Fixed(1)),
+        Instruction::Load(Fixed(25), Fixed(8)),
+        // Step back -8.
+        Instruction::Imm(Fixed(8), neg32),
+        Instruction::Add(Fixed(8), Fixed(1)),
+        Instruction::Load(Fixed(24), Fixed(8)),
+        // Label MUST clear R8 cache so identical displacement is recomputed.
+        Instruction::Label(merge),
+        Instruction::Imm(Fixed(8), neg32),
+        Instruction::Add(Fixed(8), Fixed(1)),
+        Instruction::Load(Fixed(24), Fixed(8)),
+        // LocalAddress + dead offset + dead trailing move -> folded and retargeted directly to R16.
+        Instruction::Imm(Fixed(3), neg32),
+        Instruction::Add(Fixed(3), Fixed(1)),
+        Instruction::Imm(Fixed(4), 16),
+        Instruction::Add(Fixed(3), Fixed(4)),
+        Instruction::Mov(Fixed(16), Fixed(3)),
+        // Negative twin: R4 is read after Add(R3, R4), so offset MUST NOT be folded.
+        Instruction::Imm(Fixed(3), neg32),
+        Instruction::Add(Fixed(3), Fixed(1)),
+        Instruction::Imm(Fixed(4), 16),
+        Instruction::Add(Fixed(3), Fixed(4)),
+        Instruction::Add(Fixed(17), Fixed(4)),
+        Instruction::Mov(Fixed(0), Fixed(16)),
+        Instruction::Return,
+    ];
+
+    let (_startup, compacted) = Tape::compact_code(code);
+    // R8 stepping emits Add(R8, R2) and Sub(R8, R2).
+    assert!(compacted.contains(&Instruction::Add(Fixed(8), Fixed(2))));
+    assert!(compacted.contains(&Instruction::Sub(Fixed(8), Fixed(2))));
+    // The folded+retargeted local address produces neg16 directly into R16 (not R3).
+    assert!(compacted.contains(&Instruction::Imm(Fixed(16), neg16)));
+    assert!(compacted.contains(&Instruction::Add(Fixed(16), Fixed(1))));
+    // Negative twin keeps R4 live for `Add(R17, R4)` (either via Imm or pooled Mov).
+    assert!(compacted.contains(&Instruction::Add(Fixed(17), Fixed(4))));
+    // After `Label(merge)`, R8 address calculation is NOT elided (recomputed before Load(R24, R8)).
+    let merge_pos = compacted
+        .iter()
+        .position(|inst| *inst == Instruction::Label(merge))
+        .expect("merge label present");
+    assert_eq!(
+        compacted[merge_pos + 2],
+        Instruction::Add(Fixed(8), Fixed(1))
+    );
+}
+
+#[test]
+fn compact_code_resolves_parallel_copies_and_preserves_live_staging_registers() {
+    let machine_id = MachineId::new(3).expect("valid machine id");
+    let function = Label::Function(machine_id);
+    let next_block = Label::Block(machine_id, BlockId::new(2).expect("valid block id"));
+    let code = vec![
+        Instruction::Label(function),
+        // Acyclic chain + identity move before block boundary: R16<-R16, R17<-R16, R18<-R17.
+        Instruction::Mov(Fixed(128), Fixed(16)),
+        Instruction::Mov(Fixed(129), Fixed(16)),
+        Instruction::Mov(Fixed(130), Fixed(17)),
+        Instruction::Mov(Fixed(16), Fixed(128)),
+        Instruction::Mov(Fixed(17), Fixed(129)),
+        Instruction::Mov(Fixed(18), Fixed(130)),
+        Instruction::Label(next_block),
+        // 2-cycle swap before Call: R16<-R17, R17<-R16.
+        Instruction::Mov(Fixed(128), Fixed(17)),
+        Instruction::Mov(Fixed(129), Fixed(16)),
+        Instruction::Mov(Fixed(16), Fixed(128)),
+        Instruction::Mov(Fixed(17), Fixed(129)),
+        Instruction::Call(function),
+        // Negative twin: R128 is read immediately after, so staging MUST remain intact.
+        Instruction::Mov(Fixed(128), Fixed(16)),
+        Instruction::Mov(Fixed(17), Fixed(128)),
+        Instruction::Add(Fixed(18), Fixed(128)),
+        Instruction::Return,
+    ];
+
+    let (_startup, compacted) = Tape::compact_code(code);
+    assert_eq!(
+        compacted,
+        vec![
+            Instruction::Label(function),
+            // R18<-R17 must execute before R17<-R16; R16<-R16 is dropped; zero R128..R130 used.
+            Instruction::Mov(Fixed(18), Fixed(17)),
+            Instruction::Mov(Fixed(17), Fixed(16)),
+            Instruction::Label(next_block),
+            // Swap broken using only R128 (3 moves instead of 4, R129 freed).
+            Instruction::Mov(Fixed(128), Fixed(16)),
+            Instruction::Mov(Fixed(16), Fixed(17)),
+            Instruction::Mov(Fixed(17), Fixed(128)),
+            Instruction::Call(function),
+            // Negative twin untouched because R128 is read by Add(R18, R128).
+            Instruction::Mov(Fixed(128), Fixed(16)),
+            Instruction::Mov(Fixed(17), Fixed(128)),
+            Instruction::Add(Fixed(18), Fixed(128)),
+            Instruction::Return,
+        ]
+    );
+}
+
+#[test]
+fn compact_code_pools_into_unused_high_registers_and_respects_runtime_helper_returns() {
+    use super::AlphaRuntimeHelper;
+    let machine_id = MachineId::new(4).expect("valid machine id");
+    let function = Label::Function(machine_id);
+    let helper = Label::RuntimeHelper(AlphaRuntimeHelper::BitwiseAnd);
+
+    let mut code = vec![
+        Instruction::Label(function),
+        // Keep R128 actively used so dynamic pooling must skip R128 and allocate R129+.
+        Instruction::Mov(Fixed(128), Fixed(16)),
+        Instruction::Add(Fixed(17), Fixed(128)),
+    ];
+    // Emit 100 distinct hot constants (each twice) so pooling exceeds the 96 slots in R32..R127.
+    for value in 100u64..200u64 {
+        code.push(Instruction::Imm(Fixed(16), value));
+        code.push(Instruction::Add(Fixed(17), Fixed(16)));
+        code.push(Instruction::Imm(Fixed(16), value));
+        code.push(Instruction::Add(Fixed(17), Fixed(16)));
+    }
+    // Bounded multi-instruction deadness fold: R4 is overwritten 2 instructions later.
+    code.extend([
+        Instruction::Imm(Fixed(4), 100),
+        Instruction::Add(Fixed(17), Fixed(4)),
+        Instruction::Add(Fixed(18), Fixed(19)),
+        Instruction::Imm(Fixed(4), 1),
+        Instruction::Return,
+        // Runtime helper returning value in R3: MUST NOT fold Imm(R3, 100) across Return!
+        Instruction::Label(helper),
+        Instruction::Imm(Fixed(3), 100),
+        Instruction::Add(Fixed(9), Fixed(3)),
+        Instruction::Return,
+    ]);
+
+    let (startup, compacted) = Tape::compact_code(code);
+    assert_eq!(startup.len(), 100);
+    // R128 must NEVER be assigned to the constant pool because the program uses R128.
+    assert!(
+        !startup
+            .iter()
+            .any(|inst| matches!(inst, Instruction::Imm(Fixed(128), _)))
+    );
+    // At least 4 constants spill cleanly into R129..=R132.
+    assert!(
+        startup
+            .iter()
+            .any(|inst| matches!(inst, Instruction::Imm(Fixed(129), _)))
+    );
+    assert!(
+        startup
+            .iter()
+            .any(|inst| matches!(inst, Instruction::Imm(Fixed(132), _)))
+    );
+    // Multi-instruction deadness fold eliminated `Mov(R4, const_reg)` before `Add(R17, const_reg)`.
+    let const_100 = startup
+        .iter()
+        .find_map(|inst| {
+            if let Instruction::Imm(reg, 100) = *inst {
+                Some(reg)
+            } else {
+                None
+            }
+        })
+        .expect("100 should be pooled");
+    assert!(compacted.contains(&Instruction::Add(Fixed(17), const_100)));
+    // Inside the runtime helper, R3 must still be materialized before Return.
+    let helper_pos = compacted
+        .iter()
+        .position(|inst| *inst == Instruction::Label(helper))
+        .expect("helper label present");
+    assert_eq!(
+        compacted[helper_pos + 1..=helper_pos + 3],
+        [
+            Instruction::Mov(Fixed(3), const_100),
+            Instruction::Add(Fixed(9), Fixed(3)),
+            Instruction::Return,
+        ]
+    );
+}
