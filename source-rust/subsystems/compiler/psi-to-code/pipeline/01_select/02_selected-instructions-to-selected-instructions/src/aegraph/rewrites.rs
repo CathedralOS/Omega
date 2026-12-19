@@ -4,7 +4,7 @@
 use operation_evidence::value_ranges::ValueRange;
 use selected_instructions::{SelectI64Condition, ShiftDirection, ShiftedAluOp};
 
-use super::egraph::{AeGraph, EClassId, ENode, ENodeId};
+use super::egraph::{AeGraph, EClassId, ENode, ENodeId, VectorLaneWidth};
 
 /// Statically known outcome of an architectural compare immediately preceding a
 /// pure region (`CompareI64`, `CompareI64Zero`, or `CompareI64Immediate`).
@@ -1285,7 +1285,10 @@ fn collect_node_rewrites(
             // value such as `40_000` (`-25_536i16`) plus `-10_000` sums to `30_000`
             // mathematically while hardware saturating add clamps to `-32_768`.
             if caps.has_vec_add_i16x8
-                && let (Some(ra), Some(rb)) = (eg.value_range(a), eg.value_range(b))
+                && let (Some(ra), Some(rb)) = (
+                    eg.value_range_for_lane(a, VectorLaneWidth::Lane16),
+                    eg.value_range_for_lane(b, VectorLaneWidth::Lane16),
+                )
                 && fits_in_i16(ra)
                 && fits_in_i16(rb)
                 && let (Some(lo), Some(hi)) =
@@ -1308,7 +1311,10 @@ fn collect_node_rewrites(
             // Range-proven non-overflowing saturating sub -> exact `VecSubI16x8`.
             // Both operands must already lie in signed `i16`.
             if caps.has_vec_sub_i16x8
-                && let (Some(ra), Some(rb)) = (eg.value_range(a), eg.value_range(b))
+                && let (Some(ra), Some(rb)) = (
+                    eg.value_range_for_lane(a, VectorLaneWidth::Lane16),
+                    eg.value_range_for_lane(b, VectorLaneWidth::Lane16),
+                )
                 && fits_in_i16(ra)
                 && fits_in_i16(rb)
                 && let (Some(lo), Some(hi)) =
@@ -1423,7 +1429,8 @@ const fn fits_in_i16(range: ValueRange) -> bool {
 
 #[inline]
 fn class_fits_in_i16(eg: &AeGraph, class: EClassId) -> bool {
-    eg.value_range(class).is_some_and(fits_in_i16)
+    eg.value_range_for_lane(class, VectorLaneWidth::Lane32)
+        .is_some_and(fits_in_i16)
 }
 
 /// Returns `Some(x)` iff `lo` contains `VecWidenLowI16x8ToI32x4(x)` and `hi`
@@ -1902,5 +1909,60 @@ mod tests {
         assert!(!has_wrapping(unsafe_sub));
         assert!(has_wrapping(safe_add));
         assert!(has_wrapping(safe_sub));
+    }
+
+    #[test]
+    fn vector_rewrites_reject_cross_lane_width_range_relaxation_and_narrowing() {
+        let target = NativeTarget::linux_arm64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        let caps = rows.rewrite_caps(&[], None);
+        let mut graph = AeGraph::with_capacity(24);
+        let raw_bytes = graph.add(ENode::ExternalVec(VirtualRegisterId(0)));
+
+        // `widened_i16` has `Lane16` range `[0, 255]`.
+        let widened_i16 = graph.add(ENode::VecWidenU8x8ToI16x8(raw_bytes));
+
+        // Negative 1: packing `widened_i16` as `i32x4` can produce `32767` in a lane;
+        // saturating add of the packed result with itself MUST NOT relax to wrapping add.
+        let cross_packed = graph.add(ENode::VecPackI32x4PairToI16x8Sat(widened_i16, widened_i16));
+        let cross_sat_add = graph.add(ENode::VecSatAddI16x8(cross_packed, cross_packed));
+
+        // Negative 2: `VecAddU32x4(widened_i16, widened_i16)` packed to `i16x8` MUST NOT
+        // narrow to `VecAddI16x8(Pack, Pack)` because `[1, 1]` i16 lanes represent `65537i32`.
+        let cross_u32_add = graph.add(ENode::VecAddU32x4(widened_i16, widened_i16));
+        let cross_narrow_pack = graph.add(ENode::VecPackI32x4PairToI16x8Sat(
+            cross_u32_add,
+            cross_u32_add,
+        ));
+
+        // Positive 1: matching `Lane16` inputs `[0, 255]` DO relax `VecSatAddI16x8` to `VecAddI16x8`.
+        let safe_sat_add = graph.add(ENode::VecSatAddI16x8(widened_i16, widened_i16));
+
+        // Positive 2: matching `Lane32` inputs `[0, 255]` from `VecWidenLowI16x8ToI32x4`
+        // DO narrow `VecPackI32x4PairToI16x8Sat(VecAddU32x4(a, b), ...)` to `VecAddI16x8`.
+        let widened_i32 = graph.add(ENode::VecWidenLowI16x8ToI32x4(widened_i16));
+        let safe_u32_add = graph.add(ENode::VecAddU32x4(widened_i32, widened_i32));
+        let safe_narrow_pack = graph.add(ENode::VecPackI32x4PairToI16x8Sat(
+            safe_u32_add,
+            safe_u32_add,
+        ));
+
+        saturate(&mut graph, caps, 4);
+        let has_wrapping_i16_add = |class: EClassId| {
+            graph
+                .class_nodes(graph.find_const(class))
+                .iter()
+                .any(|&id| matches!(graph.node(id), ENode::VecAddI16x8(..)))
+        };
+        assert!(!has_wrapping_i16_add(cross_sat_add));
+        assert!(!has_wrapping_i16_add(cross_narrow_pack));
+        assert!(has_wrapping_i16_add(safe_sat_add));
+        assert!(has_wrapping_i16_add(safe_narrow_pack));
     }
 }
