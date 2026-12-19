@@ -77,7 +77,9 @@ fn helpers_match(module: &TerminalModule) -> bool {
                 | CheckedBoundaryExecution::ZeroedRun { .. }
                 | CheckedBoundaryExecution::StaticInterruptContext
                 | CheckedBoundaryExecution::StaticInterruptFinishCompletion
-                | CheckedBoundaryExecution::StaticInterruptArrivalFrame => continue,
+                | CheckedBoundaryExecution::StaticInterruptArrivalFrame
+                | CheckedBoundaryExecution::AlphaConsoleReadByte
+                | CheckedBoundaryExecution::AlphaConsoleWriteByte => continue,
             };
             for ordinal in ordinals {
                 let Ok(i) = helpers.binary_search_by_key(&(machine.id, op.id, ordinal), key) else {
