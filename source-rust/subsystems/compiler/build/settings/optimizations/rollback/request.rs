@@ -33,7 +33,7 @@ impl RollbackScope {
                 }
                 Ok(())
             }
-            _ => Ok(()),
+            Self::Check | Self::Native => Ok(()),
         }
     }
 }

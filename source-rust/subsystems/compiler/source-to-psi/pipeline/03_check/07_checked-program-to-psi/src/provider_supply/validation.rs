@@ -303,7 +303,8 @@ pub(super) fn require_numeric_support(
                 diagnostics::PublicationRefusalKind::UnsupportedTargetNumericOperation,
             ),
         ]),
-        supported => Ok(supported),
+        supported @ NumericOperationSupport::CatalogIntrinsic
+        | supported @ NumericOperationSupport::CheckedMachine(_) => Ok(supported),
     }
 }
 

@@ -65,6 +65,7 @@
 //! ```
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Crate-wide aliases for sibling stages and the shared test fixtures.
 mod build;

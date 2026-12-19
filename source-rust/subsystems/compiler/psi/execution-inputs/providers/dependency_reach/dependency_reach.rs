@@ -204,7 +204,7 @@ impl CallOrigin<'_> {
             })?,
             // A direct declaration and its checked caller determine the edge only
             // when the caller registered exactly one alias for this package.
-            Self::Direct => requester.and_then(|_| match aliases {
+            Self::Direct => requester.and(match aliases {
                 [alias] => Some(*alias),
                 _ => None,
             }),

@@ -98,7 +98,11 @@ impl TerminalSourceSelections {
                         TargetMachineCallable::Machine(value.machine),
                     )
                 }
-                _ => continue,
+                SelectionJoin::Machine { .. }
+                | SelectionJoin::Boundary { .. }
+                | SelectionJoin::Invocation { .. }
+                | SelectionJoin::FoldedCall { .. }
+                | SelectionJoin::Structure { .. } => continue,
             };
             let row = packet
                 .questions

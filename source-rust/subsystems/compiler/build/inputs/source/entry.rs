@@ -291,7 +291,7 @@ impl StageRoots {
         let syntax = parse_entry(&path, source)?;
         let requested = match entry {
             CapturedBuildEntry::Profile { name, .. } => name,
-            _ => "default",
+            CapturedBuildEntry::Initial(_) | CapturedBuildEntry::Successor { .. } => "default",
         };
         let profiles = build_profiles(&syntax, &path)?;
         let build_name = profiles

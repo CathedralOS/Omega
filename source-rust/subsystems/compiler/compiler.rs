@@ -1,6 +1,7 @@
 //! Compile one program from settled inputs. Project builds call this once per stage.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Mechanism (Notes Last Updated: 2026-12-17)
 //

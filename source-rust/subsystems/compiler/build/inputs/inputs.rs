@@ -18,6 +18,7 @@
 // planning, and publication crates.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[path = "declarations/declarations.rs"]
 pub mod build_declarations;

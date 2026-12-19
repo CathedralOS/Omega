@@ -7,6 +7,7 @@
 // import loading, or semantic checking; multi-file compilation lives in `source-to-psi`.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 pub use source_text::Span;
 pub use tokens;
@@ -55,7 +56,16 @@ impl ParsedText<'_> {
                     StatementNode::LocalData(local) if local.initial_value.is_valid() => {
                         local.initial_value
                     }
-                    _ => continue,
+                    StatementNode::Assembly(_)
+                    | StatementNode::RootBinding(_)
+                    | StatementNode::AssemblyFact(_)
+                    | StatementNode::Assignment(_)
+                    | StatementNode::ProofOutputBindingStatement(_)
+                    | StatementNode::Expression(_)
+                    | StatementNode::LocalData(_)
+                    | StatementNode::Transition(_)
+                    | StatementNode::Dispatch(_)
+                    | StatementNode::AuthoredAssembly(_) => continue,
                 };
                 if let ExpressionNode::Call(_) = syntax.expressions.expression(expression) {
                     targets.push(syntax.expressions.source_span(expression).span);

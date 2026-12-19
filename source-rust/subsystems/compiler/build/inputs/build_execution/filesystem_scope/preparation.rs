@@ -150,7 +150,8 @@ pub fn prepare_filesystem_scope(
                     })?
                 }
             },
-            selection => {
+            selection @ crate::BuildSnapshotCapture::RequiredSources
+            | selection @ crate::BuildSnapshotCapture::Scoped(_) => {
                 let filesystem = package_inputs
                     .map(|inputs| inputs.source_filesystem())
                     .or_else(|| anonymous_source.map(|source| source.filesystem()));
