@@ -1,6 +1,6 @@
 use git_pin_policy.omg as gpp;
 use subject_validation.omg as sv;
-use subject_validation_and_pins_entrypoints.omg as entry;
+use subject_validation_and_pins.omg as entry;
 use subject_walk.omg as sw;
 
 public trait SubjectValidationAndPinsTests {

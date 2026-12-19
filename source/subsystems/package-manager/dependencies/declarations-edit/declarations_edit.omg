@@ -1,3 +1,9 @@
+// Package entry point for `package-manager/dependencies/declarations-edit`.
+//
+// Directory map:
+// - `identity.omg`             — dependency identifier validation and naming rules
+// - `rendering_and_layout.omg` — dependency declaration formatting and layout edits
+
 use identity.omg as id;
 use rendering_and_layout.omg as rl;
 

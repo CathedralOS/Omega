@@ -1,6 +1,6 @@
 use root_and_dependency_requests.omg as req;
 use subject_construction_and_budget.omg as scb;
-use subject_requests_and_construction_entrypoints.omg as ep;
+use subject_requests_and_construction.omg as ep;
 
 public trait SubjectRequestsAndConstructionTests {
     machine run()
