@@ -154,6 +154,12 @@ impl<'ctx> Plan<'_, 'ctx> {
         let syntax = self.0.syntax;
         let (owner, field) = match path {
             [owner, member] => (owner.as_str(syntax), member.as_str(syntax)),
+            [owner, case_name, member] => {
+                return Some(PolicyRegion::Field {
+                    owner: owner.as_str(syntax).to_owned(),
+                    field: format!("{}::{}", case_name.as_str(syntax), member.as_str(syntax)),
+                });
+            }
             [qualified] => qualified.as_str(syntax).split_once("::")?,
             _ => return None,
         };
@@ -288,6 +294,16 @@ impl<'ctx> Plan<'_, 'ctx> {
                             }
                         }
                         StatementNode::Assignment(assign) => {
+                            let is_schema_assign =
+                                matches!(
+                                    self.node(assign.target),
+                                    Some(ExpressionNode::Member(member))
+                                        if self.local(member.receiver, plan_name).is_some()
+                                            && member.member.as_str(syntax) == "schema"
+                                ) && self.local(assign.value, parameter).is_some();
+                            if is_schema_assign {
+                                continue;
+                            }
                             let is_plan_field_entry = match self.node(assign.target) {
                                 Some(ExpressionNode::Indexed(indexed)) => {
                                     matches!(
@@ -315,21 +331,50 @@ impl<'ctx> Plan<'_, 'ctx> {
             }
             _ => return None,
         };
-        let [schema, issuance_expr] = self.arguments(value, ACCESS, "new_plan")? else {
-            return None;
+        let parse_issuance = |issuance_expr: ExpressionHandle| -> Option<Issuance> {
+            if self
+                .variant(issuance_expr, "Issuance", "Unrestricted")
+                .is_some()
+            {
+                Some(Issuance::Unrestricted)
+            } else {
+                let [routes] = self.fields(issuance_expr, "Issuance::Only", ["routes"])?;
+                let ExpressionNode::ArrayLiteral(elements) = self.node(routes)? else {
+                    return None;
+                };
+                Some(Issuance::Only(
+                    syntax.expressions.expression_handles(*elements).to_vec(),
+                ))
+            }
         };
-        self.borrow(*schema, ReferenceAccess::Shared, parameter)?;
-        let issuance = if self
-            .variant(*issuance_expr, "Issuance", "Unrestricted")
-            .is_some()
-        {
-            Issuance::Unrestricted
+        let issuance = if !value.is_valid() {
+            Issuance::Only(Vec::new())
+        } else if let Some(ExpressionNode::StructLiteral(lit)) = self.node(value) {
+            let mut saw_schema = false;
+            let mut explicit_issuance = None;
+            for field in syntax.expressions.struct_fields(lit.fields) {
+                match field.name.as_str(syntax) {
+                    "schema" => {
+                        self.local(field.value, parameter)?;
+                        saw_schema = true;
+                    }
+                    "issuance" => explicit_issuance = Some(field.value),
+                    _ => return None,
+                }
+            }
+            if !saw_schema {
+                return None;
+            }
+            match explicit_issuance {
+                Some(expr) => parse_issuance(expr)?,
+                None => Issuance::Only(Vec::new()),
+            }
         } else {
-            let [routes] = self.fields(*issuance_expr, "Issuance::Only", ["routes"])?;
-            let ExpressionNode::ArrayLiteral(elements) = self.node(routes)? else {
+            let [schema, issuance_expr] = self.arguments(value, ACCESS, "new_plan")? else {
                 return None;
             };
-            Issuance::Only(syntax.expressions.expression_handles(*elements).to_vec())
+            self.borrow(*schema, ReferenceAccess::Shared, parameter)?;
+            parse_issuance(*issuance_expr)?
         };
         Some(AccessPolicyPlan {
             issuance,

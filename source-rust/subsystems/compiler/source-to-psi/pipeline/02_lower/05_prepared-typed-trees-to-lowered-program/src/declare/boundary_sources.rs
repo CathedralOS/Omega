@@ -41,6 +41,10 @@ impl BoundaryDeclarationSource {
         &self.semantic
     }
 
+    pub(crate) fn machine_identity(&self) -> &str {
+        &self.machine
+    }
+
     pub(crate) fn set_declared_types(&mut self, parameters: Vec<String>, result: String) {
         self.parameter_types = parameters;
         self.result_type = result;

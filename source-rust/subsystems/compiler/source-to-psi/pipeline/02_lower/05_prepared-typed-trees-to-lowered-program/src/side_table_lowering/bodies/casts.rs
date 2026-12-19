@@ -193,6 +193,37 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ));
         }
         if let language_core::cast_form::CastForm::Entry(entry) = cast.form
+            && cast.semantic_domain_arguments.is_empty()
+            && let Some(ValueType::Scalar(scalar, mut qualification)) = operand.result
+            && let Some(domain) = self
+                .context
+                .resolved
+                .expression_symbol(self.context.dense_index, handle)
+            && let Some(instance) =
+                self.context
+                    .scalar_nominal_instance(self.machine_id, scalar, domain)?
+        {
+            qualification.domains = match entry.kind {
+                language_core::cast_form::CastEntryKind::Add => {
+                    qualification.domains.with(instance)
+                }
+                language_core::cast_form::CastEntryKind::Remove => {
+                    qualification.domains.without(instance)
+                }
+                language_core::cast_form::CastEntryKind::Keep => qualification
+                    .domains
+                    .contains(instance)
+                    .then_some(qualification.domains),
+            }
+            .ok_or_else(|| self.index_error())?;
+            return Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Requalify(Box::new(operand)),
+                result: Some(ValueType::Scalar(scalar, qualification)),
+                source,
+            });
+        }
+        if let language_core::cast_form::CastForm::Entry(entry) = cast.form
             && let Some(ValueType::Record(carrier, mut qualification, regions)) = operand.result
             && let Some(domain) = self
                 .context
@@ -569,7 +600,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             CastEntryKind::Keep => None,
                             CastEntryKind::Remove => qualification.domains.without(domain),
                             CastEntryKind::Add
-                                if !qualification.domains.contains(domain)
+                                if matches!(carrier, ValueType::Record(..))
+                                    && !qualification.domains.contains(domain)
                                     && super::super::access::has_no_issuers(
                                         self.context,
                                         domain,
@@ -661,8 +693,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         (CastEntryKind::Add, ValueType::Record(_, _, _)) => {
                             let mut structural_clauses = Vec::new();
                             for domain in routed.members() {
-                                if let Some(item_handle) =
-                                    self.context.item_for_symbol(domain.identity.0)
+                                if let Some(item_handle) = self
+                                    .context
+                                    .item_for_symbol(domain.declaration.arena_index())
                                     && let syntax_trees::item::Item::Domain(definition) =
                                         self.context.syntax.items.item(item_handle)
                                 {

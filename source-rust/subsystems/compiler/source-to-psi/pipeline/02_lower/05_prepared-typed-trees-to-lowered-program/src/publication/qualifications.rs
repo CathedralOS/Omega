@@ -720,7 +720,126 @@ impl Qualifications {
                                 requirement_identity: name,
                             },
                         ),
-                        RouteKind::Exact | RouteKind::Boundary { .. } => return Err(unsupported()),
+                        RouteKind::Exact => {
+                            use application_identity::type_identity::{
+                                encoding::{atom, compound},
+                                vocabulary::IndexForm,
+                            };
+                            if caller.bodies.is_empty() {
+                                let owner_str =
+                                    caller.declaration.as_deref().ok_or_else(unsupported)?;
+                                let entry_str = owner_str.to_owned();
+                                let path = format!("side_table::unselected::{}", caller.name);
+                                let callable_str = format!("machine {path}");
+                                let owner_id = identities.intern(owner_str);
+                                let callable_id = identities.intern(&callable_str);
+                                let applied = compound(
+                                    IndexForm::StaticApplication,
+                                    [
+                                        atom(IndexForm::ConstName, owner_str),
+                                        atom(IndexForm::ConstName, &entry_str),
+                                        atom(IndexForm::ConstName, &callable_str),
+                                    ],
+                                );
+                                bound.push((
+                                    (
+                                        false,
+                                        [
+                                            path.into_bytes(),
+                                            applied.into_bytes(),
+                                            b"side-table-v1".to_vec(),
+                                        ],
+                                    ),
+                                    StructuralEstablishmentRoute::ExactMachine {
+                                        declaration: NominalDeclarationIdentity::new(owner_id),
+                                        machine_identity: callable_id,
+                                    },
+                                ));
+                            } else {
+                                for &body in &caller.bodies {
+                                    let declaration = declarations
+                                        .get(body.get() as usize - 1)
+                                        .filter(|declaration| declaration.machine_id() == body)
+                                        .ok_or_else(|| foreign("missing caller declaration"))?;
+                                    let (
+                                        owner_str,
+                                        entry_str,
+                                        semantic_str,
+                                        callable_str,
+                                        owner_id,
+                                        callable_id,
+                                    ) = declaration
+                                        .caller_identities(identities)
+                                        .ok_or_else(unsupported)?;
+                                    let applied = compound(
+                                        IndexForm::StaticApplication,
+                                        [
+                                            atom(IndexForm::ConstName, &owner_str),
+                                            atom(IndexForm::ConstName, &entry_str),
+                                            atom(IndexForm::ConstName, &callable_str),
+                                        ],
+                                    );
+                                    bound.push((
+                                        (
+                                            false,
+                                            [
+                                                semantic_str.into_bytes(),
+                                                applied.into_bytes(),
+                                                b"side-table-v1".to_vec(),
+                                            ],
+                                        ),
+                                        StructuralEstablishmentRoute::ExactMachine {
+                                            declaration: NominalDeclarationIdentity::new(owner_id),
+                                            machine_identity: callable_id,
+                                        },
+                                    ));
+                                }
+                            }
+                            continue;
+                        }
+                        RouteKind::Boundary { ref applications } => {
+                            use application_identity::type_identity::{
+                                encoding::{atom, compound},
+                                vocabulary::IndexForm,
+                            };
+                            let owner_str =
+                                caller.declaration.as_deref().ok_or_else(unsupported)?;
+                            let owner_id = identities.intern(owner_str);
+                            let semantic_str = format!("side_table::boundary::{}", caller.name);
+                            let mut add_boundary_caller = |callable_str: &str| {
+                                let callable_id = identities.intern(callable_str);
+                                let applied = compound(
+                                    IndexForm::StaticApplication,
+                                    [
+                                        atom(IndexForm::ConstName, owner_str),
+                                        atom(IndexForm::ConstName, owner_str),
+                                        atom(IndexForm::ConstName, callable_str),
+                                    ],
+                                );
+                                bound.push((
+                                    (
+                                        false,
+                                        [
+                                            semantic_str.as_bytes().to_vec(),
+                                            applied.into_bytes(),
+                                            b"side-table-v1".to_vec(),
+                                        ],
+                                    ),
+                                    StructuralEstablishmentRoute::ExactMachine {
+                                        declaration: NominalDeclarationIdentity::new(owner_id),
+                                        machine_identity: callable_id,
+                                    },
+                                ));
+                            };
+                            if applications.is_empty() {
+                                add_boundary_caller(&caller.name);
+                            } else {
+                                for application in applications {
+                                    add_boundary_caller(application);
+                                }
+                            }
+                            continue;
+                        }
                     };
                     bound.push((description, route));
                 }
@@ -775,39 +894,55 @@ impl Qualifications {
                         {
                             carrier_type.declaration_identity = carrier_type.identity;
                         }
-                        let terminal_psi::StructuralTypeShape::Record { fields, .. } =
-                            &mut carrier_type.shape
-                        else {
-                            return Err(unsupported());
-                        };
-                        for field in fields.iter_mut() {
-                            if field.declaration_identity
-                                == terminal_psi::TerminalIdentityIndex::ABSENT
-                            {
-                                field.declaration_identity = field.identity;
+                        let schema_shape = match &mut carrier_type.shape {
+                            terminal_psi::StructuralTypeShape::Record { fields, .. } => {
+                                for field in fields.iter_mut() {
+                                    if field.declaration_identity
+                                        == terminal_psi::TerminalIdentityIndex::ABSENT
+                                    {
+                                        field.declaration_identity = field.identity;
+                                    }
+                                }
+                                SchemaShape::Record
                             }
-                        }
+                            terminal_psi::StructuralTypeShape::Sum { cases } => {
+                                for case in cases.iter_mut() {
+                                    if case.declaration_identity
+                                        == terminal_psi::TerminalIdentityIndex::ABSENT
+                                    {
+                                        case.declaration_identity = case.identity;
+                                    }
+                                    for field in case.fields.iter_mut() {
+                                        if field.declaration_identity
+                                            == terminal_psi::TerminalIdentityIndex::ABSENT
+                                        {
+                                            field.declaration_identity = field.identity;
+                                        }
+                                    }
+                                }
+                                SchemaShape::Sum
+                            }
+                            terminal_psi::StructuralTypeShape::FixedArray { .. }
+                            | terminal_psi::StructuralTypeShape::ElementView { .. }
+                            | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                            | terminal_psi::StructuralTypeShape::Opaque
+                            | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. } => {
+                                SchemaShape::Empty
+                            }
+                            _ => return Err(unsupported()),
+                        };
                         let owner_identity = self
                             .identities
                             .text(carrier_type.declaration_identity)
                             .unwrap_or(record.identity.as_str())
                             .to_owned();
-                        let carrier_field_identities: Vec<String> = fields
-                            .iter()
-                            .map(|field| {
-                                self.identities
-                                    .text(field.declaration_identity)
-                                    .unwrap_or("")
-                                    .to_owned()
-                            })
-                            .collect();
                         let mut nodes = vec![SchemaNode::Invalid];
                         let root = SchemaNodeHandle::from_index(1);
                         nodes.push(SchemaNode::Declaration(DeclarationDescription {
                             owner_identity,
                             identity_is_hermetic: true,
                             name: record.identity.clone(),
-                            shape: SchemaShape::Record,
+                            shape: schema_shape,
                             supply: String::new(),
                             multiplicity: match record.multiplicity {
                                 terminal_psi::StructuralMultiplicity::Unrestricted => "copy",
@@ -823,52 +958,163 @@ impl Qualifications {
                             retired_identities: Vec::new(),
                         }));
                         let mut member_handles = Vec::new();
-                        let mut field_coords = Vec::new();
+                        let mut field_coords: Vec<(
+                            String,
+                            SchemaNodeHandle,
+                            Option<Vec<terminal_psi::StructuralPathSegment>>,
+                        )> = Vec::new();
                         let mut position = 0u32;
-                        for (field_index, field) in record.fields().iter().enumerate() {
-                            let member_identity = carrier_field_identities
-                                .get(field_index)
-                                .filter(|id| !id.is_empty())
-                                .cloned()
-                                .unwrap_or_else(|| field.identity.clone());
-                            let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
-                            nodes.push(SchemaNode::Field(FieldDescription {
-                                name: field.identity.clone(),
-                                member_identity,
-                                declaration_position: position,
-                                stable_number: None,
-                                qualified_type: String::new(),
-                                nominal_references: Vec::new(),
-                                owner_case: SchemaNodeHandle::invalid(),
-                                erased: false,
-                            }));
-                            position += 1;
-                            member_handles.push(handle);
-                            let field_id = self.identities.intern(&field.identity);
-                            field_coords.push((
-                                field.identity.as_str(),
-                                handle,
-                                Some(vec![terminal_psi::StructuralPathSegment::Field(field_id)]),
-                            ));
-                        }
-                        for erased in &record.erased {
-                            if erased.case.is_some() {
-                                return Err(unsupported());
+                        match &carrier_type.shape {
+                            terminal_psi::StructuralTypeShape::Record { fields, .. } => {
+                                let carrier_field_identities: Vec<String> = fields
+                                    .iter()
+                                    .map(|field| {
+                                        self.identities
+                                            .text(field.declaration_identity)
+                                            .unwrap_or("")
+                                            .to_owned()
+                                    })
+                                    .collect();
+                                for (field_index, field) in record.fields().iter().enumerate() {
+                                    let member_identity = carrier_field_identities
+                                        .get(field_index)
+                                        .filter(|id| !id.is_empty())
+                                        .cloned()
+                                        .unwrap_or_else(|| field.identity.clone());
+                                    let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
+                                    nodes.push(SchemaNode::Field(FieldDescription {
+                                        name: field.identity.clone(),
+                                        member_identity,
+                                        declaration_position: position,
+                                        stable_number: None,
+                                        qualified_type: String::new(),
+                                        nominal_references: Vec::new(),
+                                        owner_case: SchemaNodeHandle::invalid(),
+                                        erased: false,
+                                    }));
+                                    position += 1;
+                                    member_handles.push(handle);
+                                    let field_id = self.identities.intern(&field.identity);
+                                    field_coords.push((
+                                        field.identity.clone(),
+                                        handle,
+                                        Some(vec![terminal_psi::StructuralPathSegment::Field(
+                                            field_id,
+                                        )]),
+                                    ));
+                                }
+                                for erased in &record.erased {
+                                    if erased.case.is_some() {
+                                        return Err(unsupported());
+                                    }
+                                    let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
+                                    nodes.push(SchemaNode::Field(FieldDescription {
+                                        name: erased.identity.clone(),
+                                        member_identity: erased.identity.clone(),
+                                        declaration_position: position,
+                                        stable_number: None,
+                                        qualified_type: String::new(),
+                                        nominal_references: Vec::new(),
+                                        owner_case: SchemaNodeHandle::invalid(),
+                                        erased: true,
+                                    }));
+                                    position += 1;
+                                    member_handles.push(handle);
+                                    field_coords.push((erased.identity.clone(), handle, None));
+                                }
                             }
-                            let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
-                            nodes.push(SchemaNode::Field(FieldDescription {
-                                name: erased.identity.clone(),
-                                member_identity: erased.identity.clone(),
-                                declaration_position: position,
-                                stable_number: None,
-                                qualified_type: String::new(),
-                                nominal_references: Vec::new(),
-                                owner_case: SchemaNodeHandle::invalid(),
-                                erased: true,
-                            }));
-                            position += 1;
-                            member_handles.push(handle);
-                            field_coords.push((erased.identity.as_str(), handle, None));
+                            terminal_psi::StructuralTypeShape::Sum { cases } => {
+                                let case_rows: Vec<(
+                                    semantic_vocabulary::StructuralCaseId,
+                                    String,
+                                    String,
+                                    Vec<(terminal_psi::TerminalIdentityIndex, String, String)>,
+                                )> = cases
+                                    .iter()
+                                    .map(|case| {
+                                        let case_name = self
+                                            .identities
+                                            .text(case.identity)
+                                            .unwrap_or("")
+                                            .to_owned();
+                                        let case_decl = self
+                                            .identities
+                                            .text(case.declaration_identity)
+                                            .filter(|s| !s.is_empty())
+                                            .unwrap_or(&case_name)
+                                            .to_owned();
+                                        let payload = case
+                                            .fields
+                                            .iter()
+                                            .map(|field| {
+                                                let fname = self
+                                                    .identities
+                                                    .text(field.identity)
+                                                    .unwrap_or("")
+                                                    .to_owned();
+                                                let fdecl = self
+                                                    .identities
+                                                    .text(field.declaration_identity)
+                                                    .filter(|s| !s.is_empty())
+                                                    .unwrap_or(&fname)
+                                                    .to_owned();
+                                                (field.identity, fname, fdecl)
+                                            })
+                                            .collect();
+                                        (case.id, case_name, case_decl, payload)
+                                    })
+                                    .collect();
+                                for (case_id, case_name, case_decl, payload) in case_rows {
+                                    let case_handle =
+                                        SchemaNodeHandle::from_index(nodes.len() as u32);
+                                    nodes.push(SchemaNode::Case(
+                                        schema_reflection::CaseDescription {
+                                            member_identity: case_decl,
+                                            name: case_name.clone(),
+                                            declaration_position: position,
+                                            stable_number: None,
+                                            payload_fields: Vec::new(),
+                                            retired_payload_identities: Vec::new(),
+                                        },
+                                    ));
+                                    position += 1;
+                                    member_handles.push(case_handle);
+                                    let mut payload_handles = Vec::with_capacity(payload.len());
+                                    for (payload_pos, (field_id, field_name, field_decl)) in
+                                        payload.into_iter().enumerate()
+                                    {
+                                        let fhandle =
+                                            SchemaNodeHandle::from_index(nodes.len() as u32);
+                                        nodes.push(SchemaNode::Field(FieldDescription {
+                                            name: field_name.clone(),
+                                            member_identity: field_decl,
+                                            declaration_position: payload_pos as u32,
+                                            stable_number: None,
+                                            qualified_type: String::new(),
+                                            nominal_references: Vec::new(),
+                                            owner_case: case_handle,
+                                            erased: false,
+                                        }));
+                                        payload_handles.push(fhandle);
+                                        field_coords.push((
+                                            format!("{case_name}::{field_name}"),
+                                            fhandle,
+                                            Some(vec![
+                                                terminal_psi::StructuralPathSegment::Case(case_id),
+                                                terminal_psi::StructuralPathSegment::Field(
+                                                    field_id,
+                                                ),
+                                            ]),
+                                        ));
+                                    }
+                                    if let SchemaNode::Case(case_node) =
+                                        &mut nodes[case_handle.index()]
+                                    {
+                                        case_node.payload_fields = payload_handles;
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
                         if let SchemaNode::Declaration(decl) = &mut nodes[root.index()] {
                             decl.members = member_handles;
