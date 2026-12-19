@@ -7083,3 +7083,53 @@ public machine test_case_proof_tracks_a_copy_before_a_later_argument_writes()
     ops[2].record_result.place = 2;
     require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0) in |conditions|::Term::Invalid);
 }
+
+public machine test_closed_requirement_keeps_the_call_obligation()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Fixed-width query after specialization. False implies false.
+    mutable wire: [u8; 15] = [3, 0, 0, 0, 2, 2, 8, 0, 0, 0, 0, 1, 0, 0, 0];
+    mutable pos: |cursor|::Cursor;
+    mutable locals: |homes|::Locals;
+    mutable caller: |conditions|::Conditions;
+    let goal: |conditions|::Comparison = |conditions|::read_entry(@wire[..], @mutable locals, 0, @mutable pos);
+    require_true(pos.offset == wire.length && |conditions|::proved(@caller, goal));
+    wire[4] = 1;
+    pos.offset = 0;
+    require_true(|conditions|::read_entry(@wire[..], @mutable locals, 0, @mutable pos).relation == 0);
+    wire[4] = 2;
+    wire[11] = 0;
+    pos.offset = 0;
+    require_true(|conditions|::read_entry(@wire[..], @mutable locals, 0, @mutable pos).relation == 0);
+}
+
+public machine test_safety_id_between_calls_has_its_own_site()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable body: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        first_call_obligation: 2,
+        last_call_obligation: 7,
+        operation_count: 3,
+        ..
+    };
+    body.result_bound.count = 1;
+    mutable ops: [|body|::ScalarOperation; 3];
+    ops[0].kind = |body|::SCALAR_CALL;
+    ops[0].requirements = |conditions|::Obligations { first: 2, count: 2 };
+    ops[1].kind = |structural|::OP_EXACT_INTEGER_SUBTRACT;
+    ops[1].obligation = 4;
+    ops[2].kind = |body|::SCALAR_CALL;
+    ops[2].requirements = |conditions|::Obligations { first: 5, count: 3 };
+    require_true(!|body|::reserved_obligation(@body, @ops[..], 0));
+    require_true(|body|::reserved_obligation(@body, @ops[..], 1));
+    require_true(|body|::reserved_obligation(@body, @ops[..], 2));
+    require_true(|body|::reserved_obligation(@body, @ops[..], 3));
+    require_true(!|body|::reserved_obligation(@body, @ops[..], ops[1].obligation));
+    require_true(|body|::reserved_obligation(@body, @ops[..], 5));
+    require_true(|body|::reserved_obligation(@body, @ops[..], 6));
+    require_true(|body|::reserved_obligation(@body, @ops[..], 7));
+    require_true(!|body|::reserved_obligation(@body, @ops[..], 8));
+    require_true(|body|::reserved_obligation(@body, @ops[..2], 4));
+}

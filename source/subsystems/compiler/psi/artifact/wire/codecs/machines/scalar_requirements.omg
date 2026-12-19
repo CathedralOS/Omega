@@ -1,3 +1,4 @@
+use codecs/machines/structural_guarantees.omg as guarantees;
 use codecs/layout/place_set.omg as sets;
 // Decode a machine's ordered predicates once. Caller substitution operates
 // on typed operands and never has to reopen a wire span.
@@ -595,9 +596,32 @@ machine math_operand(
     }
 }
 
+public machine read_entry(
+    bytes: @[u8],
+    locals: @mutable |homes|::Locals,
+    formals: u64,
+    pos: @mutable |cursor|::Cursor
+) -> Comparison {
+    // A closed logical table starts with a literal after the row
+    // count. Preserve one requirement per call obligation.
+    let first: u64 = pos.offset +| 4;
+    transition {
+        first < bytes.length && (bytes[first] == |proposition|::TRUTH || bytes[first] == |proposition|::FALSEHOOD) ->
+            match |guarantees|::closed(bytes, locals, pos) {
+                true -> Comparison {
+                        relation: |proposition|::TRUTH,
+                        ty: |scalar|::boolean_type(),
+                        ..
+                    },
+                false -> Comparison { .. }
+            },
+        _ -> read_predicate(bytes, locals, formals, pos)
+    }
+}
+
 // A case requirement selects its payload at entry. Use the same
 // discriminant equality at call sites, where the caller must prove it.
-public machine read_entry(
+machine read_predicate(
     bytes: @[u8],
     locals: @mutable |homes|::Locals,
     formals: u64,
@@ -735,6 +759,7 @@ public machine proved(
         false -> 0
     };
     transition {
+        goal.relation == |proposition|::TRUTH -> true,
         goal.left in Term::Invalid || goal.right in Term::Invalid || goal.relation == 0 -> false,
         same(goal.left, goal.right) -> goal.relation != |proposition|::LESS,
         _ ->
