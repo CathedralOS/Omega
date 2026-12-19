@@ -6066,6 +6066,8 @@ machine guarded_read(
     typed: @|tside|::TypedSyntaxSideTable,
     workspace: @MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
+    machine_idx: u32,
+    block_idx: u32,
     block: u64,
     collection: u32,
     index: u32
@@ -6087,20 +6089,94 @@ machine guarded_read(
                 true -> affine_index,
                 false -> |branch_bounds|::Operand { local: count_local(program, typed, index), .. }
             };
+            let field_index: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, index);
             transition {
-                receiver == 0 || index_op.local == 0 -> false,
+                receiver == 0 -> false,
                 |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_REFERENCE || (access != |tside|::REF_ACCESS_SHARED && access != |tside|::REF_ACCESS_MUTABLE) ->
                     false,
                 |tside|::type_kind(@typed.pool, slice) != |tside|::TY_KIND_SLICE -> false,
-                _ -> {
-                    let order: |branch_bounds|::Order = |branch_bounds|::relative(
-                        @workspace.branches[..],
-                        @workspace.dominators[block].positive,
-                        @workspace.dominators[block].negative,
+                receiver_guarded(program, typed, workspace, block, index_op, field_index, receiver) -> true,
+                machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length -> false,
+                _ ->
+                    peer_receiver_guarded(
+                        program,
+                        typed,
+                        workspace,
+                        (machine_idx - 1u32) as u64,
+                        block,
                         index_op,
-                        |branch_bounds|::Operand { local: receiver, .. }
-                    );
-                    order.less && !order.equal && !order.greater
+                        field_index,
+                        receiver,
+                        program.comparison_count
+                    )
+            }
+        }
+    }
+
+    machine receiver_guarded(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @MachineCheckWorkspace,
+        block: u64,
+        index_op: |branch_bounds|::Operand,
+        field_index: u32,
+        target_receiver: u32
+    ) -> bool
+        requires block < MAX_MACHINE_BLOCKS
+    {
+        let by_local: bool = match index_op.local != 0u32 {
+            false -> false,
+            true -> {
+                let order: |branch_bounds|::Order = |branch_bounds|::relative(
+                    @workspace.branches[..],
+                    @workspace.dominators[block].positive,
+                    @workspace.dominators[block].negative,
+                    index_op,
+                    |branch_bounds|::Operand { local: target_receiver, .. }
+                );
+                order.less && !order.equal && !order.greater
+            }
+        };
+        by_local || |projection_bounds|::guarded_field_below_length(
+            program,
+            typed,
+            @workspace.history,
+            field_index,
+            target_receiver,
+            @workspace.branches[..],
+            @workspace.dominators[block].positive,
+            @workspace.dominators[block].negative
+        )
+    }
+
+    machine peer_receiver_guarded(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @MachineCheckWorkspace,
+        owner: u64,
+        block: u64,
+        index_op: |branch_bounds|::Operand,
+        field_index: u32,
+        receiver: u32,
+        remaining: u64
+    ) -> bool
+        requires block < MAX_MACHINE_BLOCKS && remaining <= program.comparisons.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1u64];
+                let peer: u32 = match {
+                    pair.owner == owner && pair.carrier == |tside|::TYPE_U64 && pair.left_length && pair.right_length && pair.left == receiver && pair.relation in |lpir|::ParameterRelation::Equal ->
+                        pair.right,
+                    pair.owner == owner && pair.carrier == |tside|::TYPE_U64 && pair.left_length && pair.right_length && pair.right == receiver && (pair.relation in |lpir|::ParameterRelation::Equal || pair.relation in |lpir|::ParameterRelation::Less || pair.relation in |lpir|::ParameterRelation::LessOrEqual) ->
+                        pair.left,
+                    _ -> 0u32
+                };
+                transition peer != 0u32 && peer != receiver && receiver_guarded(program, typed, workspace, block, index_op, field_index, peer) {
+                    true -> true,
+                    false -> peer_receiver_guarded(program, typed, workspace, owner, block, index_op, field_index, receiver, remaining - 1u64)
                 }
             }
         }
@@ -6151,6 +6227,8 @@ machine check_index_bounds(
                         typed,
                         workspace,
                         verdict,
+                        machine_idx,
+                        block_idx,
                         block_local_slot,
                         collection_val,
                         index_val
