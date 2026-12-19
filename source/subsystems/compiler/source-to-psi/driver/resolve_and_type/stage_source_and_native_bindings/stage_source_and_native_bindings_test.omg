@@ -143,18 +143,19 @@ public machine test_stage_source_demand_preserves_the_selection_page()
     crashes? Trap
 {
     let empty: [|stage_mod|::SelectedSourceFileDescriptor; 0] = [];
-    mutable ids: [u64; 65];
+    mutable ids: [u64; |stage_mod|::MAX_DEMAND_FILES + 1];
+    let capacity: u64 = |stage_mod|::MAX_DEMAND_FILES;
     number(@mutable ids[..], 0);
     mutable demand: |stage_mod|::SourceIdSet;
-    |stage_mod|::collect_product_subject_files(@ids[..64], @empty[..], false, 0, @mutable demand);
-    require_true(!demand.overflowed && demand.count == 64 && demand.source_ids[16] == 17 && demand.source_ids[63] == 64);
+    |stage_mod|::collect_product_subject_files(@ids[..capacity], @empty[..], false, 0, @mutable demand);
+    require_true(!demand.overflowed && demand.count == capacity && demand.source_ids[16] == 17 && demand.source_ids[capacity - 1] == capacity);
     |stage_mod|::collect_product_subject_files(@ids[..], @empty[..], false, 0, @mutable demand);
     require_true(demand.overflowed && demand.count == 0);
 
     // An already collected binding can be named again on a full page.
-    |stage_mod|::collect_product_extra_files(true, @ids[..64], @ids[..1], @empty[..], @mutable demand);
-    require_true(!demand.overflowed && demand.count == 64 && demand.source_ids[63] == 64);
-    |stage_mod|::collect_product_extra_files(true, @ids[..64], @ids[64..], @empty[..], @mutable demand);
+    |stage_mod|::collect_product_extra_files(true, @ids[..capacity], @ids[..1], @empty[..], @mutable demand);
+    require_true(!demand.overflowed && demand.count == capacity && demand.source_ids[capacity - 1] == capacity);
+    |stage_mod|::collect_product_extra_files(true, @ids[..capacity], @ids[capacity..], @empty[..], @mutable demand);
     require_true(demand.overflowed && demand.count == 0);
 
     machine number(
