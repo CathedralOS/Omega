@@ -501,15 +501,24 @@ fn encode_x86_64_operation(
             bytes.push((if pop { 0x58 } else { 0x50 }) + (register & 7));
         }
         Op::X86AdjustStack { amount, subtract } => {
-            bytes.extend_from_slice(&[0x48, 0x83, if subtract { 0xec } else { 0xc4 }, amount]);
+            // `0x83` sign-extends `imm8`; amounts >= 128 would adjust `rsp` in the opposite direction.
+            let amount = i8::try_from(amount).map_err(|_| AdapterEncodingError)?;
+            bytes.extend_from_slice(&[
+                0x48,
+                0x83,
+                if subtract { 0xec } else { 0xc4 },
+                amount as u8,
+            ]);
         }
         Op::X86RequireEqual { register, value } => {
+            // `0x83 /7` sign-extends `imm8` to 64 bits; reject unsigned values >= 128.
+            let value = i8::try_from(value).map_err(|_| AdapterEncodingError)?;
             let code = gpr_code(register).ok_or(AdapterEncodingError)?;
             bytes.extend_from_slice(&[
                 0x48 | (code >> 3),
                 0x83,
                 0xf8 | (code & 7),
-                value,
+                value as u8,
                 0x74,
                 0x02,
                 0x0f,
@@ -530,6 +539,8 @@ fn encode_x86_64_operation(
             ]);
         }
         Op::X86DescriptorStore { offset, table } => {
+            // `[rsp + disp32]` interprets `disp32` as signed `i32`; reject offsets > i32::MAX.
+            let offset = i32::try_from(offset).map_err(|_| AdapterEncodingError)?;
             let modrm = match table {
                 X86DescriptorTable::Global => 0x84,
                 X86DescriptorTable::Interrupt => 0x8c,
@@ -862,6 +873,55 @@ mod tests {
             let program = AdapterInstructions {
                 architecture,
                 operations: vec![Op::Call, Op::Return],
+            };
+            assert_eq!(encode_instructions(&program), Err(AdapterEncodingError));
+        }
+    }
+
+    #[test]
+    fn x86_adapter_rejects_out_of_range_signed_immediates_and_displacements() {
+        for valid in [
+            Op::X86AdjustStack {
+                amount: 127,
+                subtract: true,
+            },
+            Op::X86AdjustStack {
+                amount: 127,
+                subtract: false,
+            },
+            Op::X86RequireEqual {
+                register: R::X86R11,
+                value: 127,
+            },
+            Op::X86DescriptorStore {
+                offset: i32::MAX as u32,
+                table: X86DescriptorTable::Global,
+            },
+        ] {
+            check(Architecture::X86_64, vec![valid]);
+        }
+
+        for invalid in [
+            Op::X86AdjustStack {
+                amount: 128,
+                subtract: true,
+            },
+            Op::X86AdjustStack {
+                amount: 255,
+                subtract: false,
+            },
+            Op::X86RequireEqual {
+                register: R::X86R11,
+                value: 128,
+            },
+            Op::X86DescriptorStore {
+                offset: (i32::MAX as u32) + 1,
+                table: X86DescriptorTable::Interrupt,
+            },
+        ] {
+            let program = AdapterInstructions {
+                architecture: Architecture::X86_64,
+                operations: vec![invalid, Op::Call, Op::Return],
             };
             assert_eq!(encode_instructions(&program), Err(AdapterEncodingError));
         }

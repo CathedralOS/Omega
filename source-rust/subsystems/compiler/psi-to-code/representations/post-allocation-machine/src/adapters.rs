@@ -377,7 +377,7 @@ impl AdapterOperation {
             Op::ClearDirection => e.clobber(State::Flags),
             Op::X86PushPop { register, pop } => {
                 e.stack(architecture, true);
-                let register = [
+                let Some(&register) = [
                     R::X86Rax,
                     R::X86Rcx,
                     R::X86Rdx,
@@ -394,7 +394,10 @@ impl AdapterOperation {
                     R::X86R13,
                     R::X86R14,
                     R::X86R15,
-                ][usize::from(register)];
+                ]
+                .get(usize::from(register)) else {
+                    return;
+                };
                 if pop {
                     e.write(register);
                 } else {
@@ -581,5 +584,18 @@ mod tests {
             AdapterInstructions::new(Architecture::Aarch64).effects(),
             calling_conventions::StateEffectsEvidence::empty()
         );
+    }
+
+    #[test]
+    fn push_pop_effects_do_not_panic_on_out_of_range_register() {
+        for pop in [false, true] {
+            let effects =
+                AdapterOperation::X86PushPop { register: 16, pop }.effects(Architecture::X86_64);
+            assert_eq!(
+                effects.registers_read().as_slice(),
+                &[MachineRegister::X86Rsp]
+            );
+            assert_eq!(effects.registers().as_slice(), &[MachineRegister::X86Rsp]);
+        }
     }
 }
