@@ -3,6 +3,13 @@
 
 use std::io;
 
+/// Linux sysconf reports online processors independently of the process CPU quota.
+#[cfg(target_os = "linux")]
+pub fn linux_online_processors() -> libc::c_long {
+    // SAFETY: sysconf takes a fixed selector and no pointers.
+    unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }
+}
+
 pub fn linux_getpid() -> io::Result<i32> {
     #[cfg(target_os = "linux")]
     {
