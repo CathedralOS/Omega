@@ -554,7 +554,11 @@ impl CallingPolicy {
             Native::DarwinAapcs64 => Self::DarwinAapcs64,
             Native::WasmCore => match target.architecture {
                 Architecture::Wasm64 => Self::Wasm64Core,
-                _ => Self::Wasm32Core,
+                Architecture::Aarch64
+                | Architecture::X86_64
+                | Architecture::Wasm32
+                | Architecture::Alpha
+                | Architecture::Riscv64 => Self::Wasm32Core,
             },
             Native::WasmCanonicalAbi => Self::WasmCanonicalAbi,
         }

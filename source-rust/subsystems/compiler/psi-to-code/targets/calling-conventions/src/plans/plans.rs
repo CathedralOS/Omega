@@ -117,7 +117,28 @@ impl StateFootprintEvidence {
 pub(crate) fn machine_state_for_registers(registers: &RegisterSet) -> MachineStateSet {
     MachineStateSet::new(registers.as_slice().iter().map(|register| match register {
         MachineRegister::X86Xmm(_) | MachineRegister::Aarch64V(_) => MachineState::VectorRegisters,
-        _ => MachineState::GeneralRegisters,
+        // LP64D scalar FP registers (`RiscvF`) are classified with general register state here
+        // so scalar `linux_riscv64` process-entry plans do not require RVV `VectorRegisters`.
+        MachineRegister::X86Rax
+        | MachineRegister::X86Rcx
+        | MachineRegister::X86Rdx
+        | MachineRegister::X86Rbx
+        | MachineRegister::X86Rsp
+        | MachineRegister::X86Rbp
+        | MachineRegister::X86Rsi
+        | MachineRegister::X86Rdi
+        | MachineRegister::X86R8
+        | MachineRegister::X86R9
+        | MachineRegister::X86R10
+        | MachineRegister::X86R11
+        | MachineRegister::X86R12
+        | MachineRegister::X86R13
+        | MachineRegister::X86R14
+        | MachineRegister::X86R15
+        | MachineRegister::Aarch64X(_)
+        | MachineRegister::Alpha(_)
+        | MachineRegister::RiscvX(_)
+        | MachineRegister::RiscvF(_) => MachineState::GeneralRegisters,
     }))
 }
 

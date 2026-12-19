@@ -498,7 +498,10 @@ impl BoundaryCallingApplication {
                             binder,
                             requirement,
                         } if binder == row.binder => requirement,
-                        _ => return Err("callback parameter changed its binder origin".to_owned()),
+                        BoundaryNativeParameterOrigin::SemanticFormal { .. }
+                        | BoundaryNativeParameterOrigin::PrivateCallback { .. } => {
+                            return Err("callback parameter changed its binder origin".to_owned());
+                        }
                     }
                 }
                 NativePlace::Field { .. } => {

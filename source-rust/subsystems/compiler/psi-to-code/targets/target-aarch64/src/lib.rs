@@ -1,5 +1,7 @@
 //! Register identities, ABI constraints and physical frame plans for aarch64.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 // We assemble the target-specific AArch64 contracts consumed by `psi-to-code`:
 // the physical register model and constraint catalog (`register_model`,
 // `constraint_keys`), AAPCS64/Darwin/Windows frame and callback geometry

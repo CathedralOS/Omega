@@ -32,7 +32,14 @@ pub fn classified_boundary_shape(
         | StructuralTypeShape::Reference { .. }
         | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
         | StructuralTypeShape::ElementView { .. } => referent.class,
-        _ => return Err(InvalidStructuralShape),
+        terminal_psi::StructuralTypeShape::Opaque
+        | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+        | terminal_psi::StructuralTypeShape::ByteSequence(_)
+        | terminal_psi::StructuralTypeShape::Sum { .. }
+        | terminal_psi::StructuralTypeShape::Mixed { .. }
+        | terminal_psi::StructuralTypeShape::TargetSum { .. }
+        | terminal_psi::StructuralTypeShape::AtomicCell(_)
+        | terminal_psi::StructuralTypeShape::TypeParameter => return Err(InvalidStructuralShape),
     };
     Ok(ValueShape { class, ..referent })
 }
@@ -201,7 +208,15 @@ fn collect_scalar_leaves<S: ScalarLeafSink>(
                 }
             }
         }
-        _ => return Err(InvalidStructuralShape),
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => return Err(InvalidStructuralShape),
     }
     Ok(())
 }
@@ -245,7 +260,17 @@ fn collect_field_leaves<S: ScalarLeafSink>(
         } => {
             leaves.push_byte_run(base_offset, leaf.byte_size)?;
         }
-        _ => leaves.push_leaf(base_offset, leaf.byte_size, false),
+        StructuralFieldType::Scalar(_)
+        | StructuralFieldType::Atomic(_)
+        | StructuralFieldType::AtomicBoundedInteger(_)
+        | StructuralFieldType::BoundedInteger(_)
+        | StructuralFieldType::RefinedScalar(_)
+        | StructuralFieldType::ByteSequence(_)
+        | StructuralFieldType::PredicateByteSequence { .. }
+        | StructuralFieldType::Structural(_)
+        | StructuralFieldType::Erased { .. } => {
+            leaves.push_leaf(base_offset, leaf.byte_size, false)
+        }
     }
     Ok(())
 }

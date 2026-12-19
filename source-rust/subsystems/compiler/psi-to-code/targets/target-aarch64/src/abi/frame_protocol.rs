@@ -199,7 +199,7 @@ fn frame_scratch(
         match register(model, slot.view)? {
             Register::X(16) => available[0] = false,
             Register::X(17) => available[1] = false,
-            _ => {}
+            Register::X(_) | Register::D(_) | Register::Q(_) => {}
         }
     }
     if available[0] {

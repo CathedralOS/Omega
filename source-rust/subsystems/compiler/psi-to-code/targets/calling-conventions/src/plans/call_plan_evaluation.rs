@@ -222,7 +222,14 @@ fn validate_signature_shapes(
                         .into(),
                 ));
             }
-            _ => {}
+            ValueClass::Integer
+            | ValueClass::IntegerAggregate
+            | ValueClass::Float
+            | ValueClass::Vector128
+            | ValueClass::BorrowedReference
+            | ValueClass::BorrowedScalarReference
+            | ValueClass::HomogeneousFloatAggregate { .. }
+            | ValueClass::SystemVAggregate { .. } => {}
         }
     }
     Ok(())
@@ -1370,7 +1377,26 @@ fn validate_riscv_registers(plan: &CallPlan) -> Result<(), PlanDiagnostic> {
             MachineRegister::RiscvF(number) => {
                 plan.policy == CallingPolicy::RiscvLp64d && crate::riscv_float_caller_saved(number)
             }
-            _ => false,
+            MachineRegister::X86Rax
+            | MachineRegister::X86Rcx
+            | MachineRegister::X86Rdx
+            | MachineRegister::X86Rbx
+            | MachineRegister::X86Rsp
+            | MachineRegister::X86Rbp
+            | MachineRegister::X86Rsi
+            | MachineRegister::X86Rdi
+            | MachineRegister::X86R8
+            | MachineRegister::X86R9
+            | MachineRegister::X86R10
+            | MachineRegister::X86R11
+            | MachineRegister::X86R12
+            | MachineRegister::X86R13
+            | MachineRegister::X86R14
+            | MachineRegister::X86R15
+            | MachineRegister::X86Xmm(_)
+            | MachineRegister::Aarch64X(_)
+            | MachineRegister::Aarch64V(_)
+            | MachineRegister::Alpha(_) => false,
         };
         if !valid {
             return Err(PlanDiagnostic(

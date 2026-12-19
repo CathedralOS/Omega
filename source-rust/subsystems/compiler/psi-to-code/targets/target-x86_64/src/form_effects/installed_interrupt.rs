@@ -23,6 +23,8 @@ pub enum Form {
 
 impl Form {
     pub fn from_kind(kind: SelectedInstructionKind) -> Option<Self> {
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Subset dispatch over 600+ variant ISA catalog enum.
         Some(match kind {
             SelectedInstructionKind::InstalledInterruptCpuCheck { .. } => Self::CpuCheck,
             SelectedInstructionKind::InstalledInterruptTaskCommit { .. } => Self::TaskCommit,
@@ -33,6 +35,8 @@ impl Form {
         })
     }
     pub fn from_semantic(semantic: MachineSemanticKind) -> Option<Self> {
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Subset dispatch over 600+ variant ISA catalog enum.
         Some(match semantic {
             MachineSemanticKind::InstalledInterruptCpuCheck => Self::CpuCheck,
             MachineSemanticKind::InstalledInterruptTaskCommit => Self::TaskCommit,

@@ -50,6 +50,8 @@ impl SaturatingRealization {
     }
 
     pub fn of_kind(kind: SelectedInstructionKind) -> Option<Self> {
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Subset dispatch over 600+ variant ISA catalog enum.
         Some(match kind {
             SelectedInstructionKind::SaturatingAdd { carrier } => {
                 Self::of(SaturatingOperation::Add, carrier)
@@ -71,6 +73,8 @@ impl SaturatingRealization {
     }
 
     pub fn of_semantic(semantic: MachineSemanticKind) -> Option<Self> {
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Subset dispatch over 600+ variant ISA catalog enum.
         Some(match semantic {
             MachineSemanticKind::SaturatingAdd(carrier) => {
                 Self::of(SaturatingOperation::Add, carrier)
@@ -118,7 +122,15 @@ impl SaturatingRealization {
                 operation: SaturatingOperation::Multiply,
                 carrier,
             } if !carrier.is_signed() => 0x8,
-            _ => 0xc,
+            Self::AddU64
+            | Self::SubtractUnsigned
+            | Self::DivideUnsigned
+            | Self::ClampNarrow { .. }
+            | Self::OverflowI64 { .. }
+            | Self::DivideI64
+            | Self::Remainder { .. }
+            | Self::MultiplyI64
+            | Self::MultiplyU64 => 0xc,
         }
     }
 
@@ -131,7 +143,14 @@ impl SaturatingRealization {
                 }
                 bounds
             }
-            _ => Vec::new(),
+            Self::AddU64
+            | Self::SubtractUnsigned
+            | Self::DivideUnsigned
+            | Self::OverflowI64 { .. }
+            | Self::DivideI64
+            | Self::Remainder { .. }
+            | Self::MultiplyI64
+            | Self::MultiplyU64 => Vec::new(),
         }
     }
 

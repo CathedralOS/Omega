@@ -76,7 +76,10 @@ pub fn semantic(operation: Operation) -> Option<Semantic> {
         Operation::InterruptControl(_) => Semantic::InterruptControl,
         Operation::SystemRead(SystemRegister::Rflags) => Semantic::SystemRegisterRead,
         Operation::SystemWrite(SystemRegister::Rflags) => Semantic::SystemRegisterWrite,
-        _ => return None,
+        Operation::MemoryFence(_)
+        | Operation::SystemRead(_)
+        | Operation::SystemWrite(_)
+        | Operation::ModelSpecificEntryWrite => return None,
     })
 }
 
@@ -84,6 +87,7 @@ pub fn semantic(operation: Operation) -> Option<Semantic> {
 // the machine-effect catalog keys on semantic kind rather than per-register or
 // per-immediate variants.
 pub fn operation(semantic: Semantic) -> Option<Operation> {
+    #[allow(clippy::wildcard_enum_match_arm)] // Subset dispatch over 600+ variant ISA catalog enum.
     Some(match semantic {
         Semantic::ControlRegisterRead => {
             Operation::SystemRead(SystemRegister::Control(ControlRegister::Cr0))
@@ -178,7 +182,19 @@ pub fn scratch(operation: Operation) -> &'static [&'static str] {
         }
         Operation::CpuFeatureProbe(_) => &["rax", "rcx", "rdx", "r11", "condition_flags"],
         Operation::TimeStampCounterRead => &["rax", "rdx"],
-        _ => &[],
+        Operation::CpuPause
+        | Operation::PrefetchRead { .. }
+        | Operation::ProcessorHalt
+        | Operation::SwapGsBase
+        | Operation::InterruptControl(_)
+        | Operation::MemoryFence(_)
+        | Operation::SystemRead(_)
+        | Operation::SystemWrite(_)
+        | Operation::ModelSpecificEntryWrite
+        | Operation::TaskRegisterRead
+        | Operation::SegmentRead(_)
+        | Operation::PrivilegeExit(_)
+        | Operation::SoftwareInterrupt(_) => &[],
     }
 }
 
@@ -319,7 +335,30 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
             };
             encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
         }
-        _ => {}
+        Operation::CpuPause
+        | Operation::PrefetchRead { .. }
+        | Operation::ProcessorHalt
+        | Operation::SwapGsBase
+        | Operation::InterruptControl(_)
+        | Operation::MemoryFence(_)
+        | Operation::SystemRead(_)
+        | Operation::SystemWrite(_)
+        | Operation::PortRead
+        | Operation::PortWrite
+        | Operation::PortRead16
+        | Operation::PortWrite16
+        | Operation::PortRead32
+        | Operation::PortWrite32
+        | Operation::ModelSpecificRead
+        | Operation::ModelSpecificWrite
+        | Operation::ModelSpecificEntryWrite
+        | Operation::TimeStampCounterRead
+        | Operation::CpuFeatureProbe(_)
+        | Operation::TaskRegisterActivate
+        | Operation::TaskRegisterRead
+        | Operation::SegmentReload(_)
+        | Operation::SegmentRead(_)
+        | Operation::SoftwareInterrupt(_) => {}
     }
     if matches!(operation, Operation::InterruptControl(_)) {
         encoded.implicit_unit_uses = cached.control_flags.to_vec();

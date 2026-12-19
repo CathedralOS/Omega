@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 // We normalize target calling conventions, boundary value classification,
 // aggregate and Terminal storage layouts, callback materialization plans, and
 // host operation bindings into one deterministic backend contract. Our

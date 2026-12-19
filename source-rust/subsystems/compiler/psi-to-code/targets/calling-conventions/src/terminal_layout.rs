@@ -276,7 +276,15 @@ impl<'a> StructuralLayoutResolver<'a> {
     ) -> Result<ValueShape, TerminalLayoutError> {
         match field {
             StructuralFieldType::Structural(nested) => self.shape(*nested),
-            _ => scalar_field_shape(field, owner),
+            StructuralFieldType::Scalar(_)
+            | StructuralFieldType::Atomic(_)
+            | StructuralFieldType::AtomicBoundedInteger(_)
+            | StructuralFieldType::BoundedInteger(_)
+            | StructuralFieldType::RefinedScalar(_)
+            | StructuralFieldType::IeeeFloat(_)
+            | StructuralFieldType::ByteSequence(_)
+            | StructuralFieldType::PredicateByteSequence { .. }
+            | StructuralFieldType::Erased { .. } => scalar_field_shape(field, owner),
         }
     }
 
@@ -544,7 +552,10 @@ impl<'a> StructuralLayouts<'a> {
                         {
                             u32::from(int.bits().div_ceil(8))
                         }
-                        _ => 8,
+                        ClosedScalarType::Boolean
+                        | ClosedScalarType::Integer(_)
+                        | ClosedScalarType::IeeeFloat(_)
+                        | ClosedScalarType::Callable(_) => 8,
                     };
                     let element_bytes = (1..=max_element_bytes)
                         .contains(&leaf.byte_size)
@@ -564,7 +575,19 @@ impl<'a> StructuralLayouts<'a> {
                         shape,
                     });
                 }
-                _ => return None,
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => return None,
             }
         }
         None
@@ -603,7 +626,15 @@ impl<'a> StructuralLayouts<'a> {
     ) -> Result<ValueShape, TerminalLayoutError> {
         match field {
             StructuralFieldType::Structural(nested) => self.shape(*nested),
-            _ => scalar_field_shape(field, owner),
+            StructuralFieldType::Scalar(_)
+            | StructuralFieldType::Atomic(_)
+            | StructuralFieldType::AtomicBoundedInteger(_)
+            | StructuralFieldType::BoundedInteger(_)
+            | StructuralFieldType::RefinedScalar(_)
+            | StructuralFieldType::IeeeFloat(_)
+            | StructuralFieldType::ByteSequence(_)
+            | StructuralFieldType::PredicateByteSequence { .. }
+            | StructuralFieldType::Erased { .. } => scalar_field_shape(field, owner),
         }
     }
 
@@ -724,7 +755,17 @@ fn internal_owned_value_shape(
 ) -> ValueShape {
     let policy_allows = match policy {
         crate::CallingPolicy::SystemVAMD64 => !disable_x86_64_internal_vector128,
-        _ => supports_internal_vector128(policy),
+        crate::CallingPolicy::MicrosoftX64
+        | crate::CallingPolicy::Aapcs64
+        | crate::CallingPolicy::LinuxSyscallX86_64
+        | crate::CallingPolicy::LinuxSyscallAarch64
+        | crate::CallingPolicy::DarwinAapcs64
+        | crate::CallingPolicy::Wasm32Core
+        | crate::CallingPolicy::Wasm64Core
+        | crate::CallingPolicy::WasmCanonicalAbi
+        | crate::CallingPolicy::Alpha
+        | crate::CallingPolicy::RiscvLp64d
+        | crate::CallingPolicy::LinuxSyscallRiscv64 => supports_internal_vector128(policy),
     };
     if is_vector128 && policy_allows && referent.byte_size == 16 {
         ValueShape::vector128(referent.alignment)
@@ -822,7 +863,17 @@ fn is_internal_vector128_type(
             };
             is_packed_vector128_array(declarations, inner, authored_stride)
         }
-        _ => false,
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => false,
     }
 }
 
@@ -838,7 +889,19 @@ pub fn borrowed_slice_element(
             element,
             access: None,
         } if access != terminal_psi::StructuralAccess::Owned => Some(*element),
-        _ => None,
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => None,
     }
 }
 
@@ -868,7 +931,12 @@ pub fn borrowed_element_index<'path>(
         terminal_psi::StructuralPathSegment::RuntimeIndex { index, obligation } => {
             (0, Some((*index, *obligation, stride)))
         }
-        _ => return None,
+        terminal_psi::StructuralPathSegment::AllElements
+        | terminal_psi::StructuralPathSegment::Case(_)
+        | terminal_psi::StructuralPathSegment::Field(_)
+        | terminal_psi::StructuralPathSegment::FixedRange { .. }
+        | terminal_psi::StructuralPathSegment::RepresentationView { .. }
+        | terminal_psi::StructuralPathSegment::Referent => return None,
     };
     Some(BorrowedElement {
         remaining,
@@ -896,7 +964,18 @@ pub fn element_view_length_at(
         StructuralTypeShape::ElementView {
             access: Some(_), ..
         } => Some(8),
-        _ => None,
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => None,
     }
 }
 

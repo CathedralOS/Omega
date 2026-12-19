@@ -85,7 +85,33 @@ pub fn x86_64_model_specific_register_state(
             Some(_) => Err("MSR write selector has no target-defined architectural footprint"),
             None => Err("MSR write selector is not an exact retained u32 constant"),
         },
-        _ => Err("MSR architectural footprint requested for another operation"),
+        RegisterOperation::CpuPause
+        | RegisterOperation::PrefetchRead { .. }
+        | RegisterOperation::ProcessorHalt
+        | RegisterOperation::SwapGsBase
+        | RegisterOperation::InterruptControl(_)
+        | RegisterOperation::MemoryFence(_)
+        | RegisterOperation::SystemRead(_)
+        | RegisterOperation::SystemWrite(_)
+        | RegisterOperation::PortRead
+        | RegisterOperation::PortWrite
+        | RegisterOperation::PortRead16
+        | RegisterOperation::PortWrite16
+        | RegisterOperation::PortRead32
+        | RegisterOperation::PortWrite32
+        | RegisterOperation::ModelSpecificEntryWrite
+        | RegisterOperation::TimeStampCounterRead
+        | RegisterOperation::CpuFeatureProbe(_)
+        | RegisterOperation::GlobalDescriptorTable(_)
+        | RegisterOperation::TaskRegisterActivate
+        | RegisterOperation::TaskRegisterRead
+        | RegisterOperation::SegmentReload(_)
+        | RegisterOperation::SegmentRead(_)
+        | RegisterOperation::PrivilegeExit(_)
+        | RegisterOperation::FxState(_)
+        | RegisterOperation::SoftwareInterrupt(_) => {
+            Err("MSR architectural footprint requested for another operation")
+        }
     }
 }
 

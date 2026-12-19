@@ -932,6 +932,8 @@ fn encoded_effects(
         S::LoadPacked6 => load(6, vec![1, 2]),
         S::LoadPacked7 => load(7, vec![1, 2]),
         S::Load16Indexed | S::Load32Indexed | S::Load64Indexed => {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Subset dispatch over 600+ variant ISA catalog enum.
             let element_bytes = match semantic {
                 S::Load16Indexed => 2,
                 S::Load32Indexed => 4,
@@ -958,6 +960,8 @@ fn encoded_effects(
             },
         ),
         S::LoadIndexed8 | S::LoadIndexed16 | S::LoadIndexed32 | S::LoadIndexed64 => {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Subset dispatch over 600+ variant ISA catalog enum.
             let byte_count = match semantic {
                 S::LoadIndexed8 => 1,
                 S::LoadIndexed16 => 2,
@@ -1005,6 +1009,8 @@ fn encoded_effects(
         | S::StoreFloat64Frame
         | S::PackedStore128Frame
         | S::PackedStore128FramePair => {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Subset dispatch over 600+ variant ISA catalog enum.
             let (byte_count, reads, writes) = match semantic {
                 S::Store8Frame => (1, vec![0], vec![1]),
                 S::Store16Frame => (2, vec![0], vec![1]),
@@ -1032,6 +1038,8 @@ fn encoded_effects(
         | S::LoadFloat64Frame
         | S::PackedLoad128Frame
         | S::PackedLoad128FramePair => {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Subset dispatch over 600+ variant ISA catalog enum.
             let (byte_count, writes) = match semantic {
                 S::Load8Frame => (1, vec![0]),
                 S::Load16Frame => (2, vec![0]),
@@ -1451,6 +1459,8 @@ fn encoded_effects(
             effects
         }
         S::PackedLoad128 | S::PackedLoad64ZeroExtend | S::PackedLoad32ZeroExtend => {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Subset dispatch over 600+ variant ISA catalog enum.
             let byte_count = match semantic {
                 S::PackedLoad128 => 16,
                 S::PackedLoad64ZeroExtend => 8,
@@ -1466,6 +1476,8 @@ fn encoded_effects(
             )
         }
         S::PackedStore128 | S::PackedStore64 | S::PackedStore32 => {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Subset dispatch over 600+ variant ISA catalog enum.
             let byte_count = match semantic {
                 S::PackedStore128 => 16,
                 S::PackedStore64 => 8,
@@ -1568,6 +1580,8 @@ fn encoded_effects(
         S::PackedInterleave3U8x16RegsToMem
         | S::PackedInterleave4U8x16RegsToMem
         | S::PackedInterleave4U8x8RegsToMem => {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Subset dispatch over 600+ variant ISA catalog enum.
             let (reads, byte_count) = match semantic {
                 S::PackedInterleave3U8x16RegsToMem => (vec![0, 1, 2, 3], 48),
                 S::PackedInterleave4U8x16RegsToMem => (vec![0, 1, 2, 3, 4], 64),
@@ -2204,6 +2218,7 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
     if let Some(realization) = SaturatingRealization::of_semantic(semantic) {
         return MachineSizeKnowledge::ExactBytes(realization.byte_size());
     }
+    #[allow(clippy::wildcard_enum_match_arm)] // Subset dispatch over 600+ variant ISA catalog enum.
     match semantic {
         MachineSemanticKind::PackedTblU8x16RawReg => MachineSizeKnowledge::ExactBytes(12),
         MachineSemanticKind::PrivilegedCrash => {
@@ -2576,6 +2591,7 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
 }
 
 const fn packed_load_width(semantic: MachineSemanticKind) -> Option<u16> {
+    #[allow(clippy::wildcard_enum_match_arm)] // Subset dispatch over 600+ variant ISA catalog enum.
     match semantic {
         MachineSemanticKind::LoadPacked3 => Some(3),
         MachineSemanticKind::LoadPacked5 => Some(5),
