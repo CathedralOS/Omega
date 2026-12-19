@@ -8680,3 +8680,65 @@ public machine test_mutable_element_view_subslice()
     require_true(op.runtime_index.value == 10 && op.runtime_index.end == 11 && op.runtime_index.measurement == 12 && op.runtime_index.obligation == 13);
     require_true(locals.open_reference == 2 && locals.slots[1].origin == 1 && locals.slots[1].live);
 }
+
+public machine test_zeroed_scalar_array_record_field_initializer()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 10,
+        extent: 4,
+        element: |body|::scalar_type_to_wire(|body|::unsigned_type(8)),
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        explicit_elements: false,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        storage: 11,
+        count: 5,
+        first: 0,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.members[0] = |homes|::Member { id: 1, first: 0, width: 1, storage: 0, nested: false, .. };
+    locals.members[1] = |homes|::Member { id: 2, first: 1, width: 4, storage: 10, nested: false, .. };
+    locals.member_count = 2;
+    locals.first_member[0] = 0;
+    locals.first_member[1] = 1;
+
+    // Field 1 (scalar len = vreg 5): field_id=1 (0..8), RECORD_FIELD_SCALAR=0 (8), val=5 (9..17), trail=0 (17).
+    // Field 2 (structural zeroed [u8;4] at place 1): field_id=2 (18..26), RECORD_FIELD_STRUCTURAL=1 (26),
+    //   place=1 (27..35), access=ACCESS_OWNED (35), path_len=0 (36..40).
+    mutable wire: [u8; 40];
+    wire[0] = 1;
+    wire[8] = |structural|::RECORD_FIELD_SCALAR;
+    wire[9] = 5;
+    wire[17] = 0;
+    wire[18] = 2;
+    wire[26] = |structural|::RECORD_FIELD_STRUCTURAL;
+    wire[27] = 1;
+    wire[35] = |tags|::ACCESS_OWNED;
+
+    mutable records: |inputs|::Table;
+    mutable values: [u64; 5];
+    mutable pos: |cursor|::Cursor;
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation { id: 20, kind: |structural|::OP_ESTABLISH_RECORD, left: 2, .. };
+
+    // Negative twin: mismatched array extent (3 != 4) must fail closed.
+    locals.slots[0].extent = 3;
+    require_true(!|body|::read_initializers(@wire[..], @mutable pos, @mutable locals, @mutable records, @mutable op, 0, @mutable values[..], 2));
+
+    // Positive: zeroed scalar array (explicit_elements == false, extent == 4) appends a record_arguments Input row.
+    locals.slots[0].extent = 4;
+    pos.offset = 0;
+    records.count = 0;
+    op = |body|::ScalarOperation { id: 20, kind: |structural|::OP_ESTABLISH_RECORD, left: 2, .. };
+    require_true(|body|::read_initializers(@wire[..], @mutable pos, @mutable locals, @mutable records, @mutable op, 0, @mutable values[..], 2));
+    require_true(pos.offset == wire.length && op.argument_count == 1 && values[0] == 5);
+    require_true(op.record_arguments.count == 1 && op.record_arguments.fields == 4 && records.count == 1);
+    require_true(records.rows[0].place == 1 && records.rows[0].destination_field == 1 && records.rows[0].count == 4);
+}

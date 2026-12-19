@@ -384,6 +384,52 @@ machine write_field(
     }
 }
 
+// A row may come from initializer registers, an implicit zero, or
+// incoming storage. Read it with the ordinary fixed-index operation,
+// keeping unmaterialized zeroed arrays lazy on fresh destination fields.
+machine scalar_row(
+    locals: @mutable LocalFields,
+    arguments: @[u64],
+    program: @mutable |ir|::AdmittedNativeInputProgram,
+    cursor: @mutable u64,
+    destination: u64,
+    source: u64,
+    start: u64,
+    width: u64,
+    column: u64
+) -> bool
+    requires column <= width
+    terminates by width - column
+{
+    let id: u64 = locals.next_register;
+    transition {
+        column == width -> true,
+        id == 0 || id >= |ir|::MAX_ABSTRACT_VREGS || source == 0 || source > locals.arrays.length || source > locals.homes.length || source > locals.layout.array_elements.length ->
+            false,
+        _ -> {
+            let home: ArrayHome = locals.arrays[source - 1];
+            let scalar: |body|::ScalarType = locals.layout.array_elements[source - 1];
+            let field: LocalField = field_at(locals, destination, start +| column);
+            transition {
+                (home.extent as u64) != width || field.place == 0 || !|body|::same_type(scalar, |body|::local_field_type(@locals.layout, destination, field.position)) ->
+                    false,
+                home.first_value == 0 && locals.homes[source - 1].address == 0 && !field.written && field.address == 0 ->
+                    scalar_row(locals, arguments, program, cursor, destination, source, start, width, column + 1),
+                _ -> {
+                    locals.next_register = id + 1;
+                    let value: |body|::ScalarValue = |body|::ScalarValue { id: id, scalar_type: scalar };
+                    let step: FieldStep = load_element(locals, home, arguments, source, column, value, field_type(scalar), $cursor, program);
+                    $cursor = step.next_dest;
+                    transition step.ok && store_field(locals, field, id) {
+                        false -> false,
+                        true -> scalar_row(locals, arguments, program, cursor, destination, source, start, width, column + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Every element receives its own range of reaching stores at construction.
 // Later writes to the original place cannot affect a projected read.
 machine initialize_elements(
@@ -417,48 +463,6 @@ machine initialize_elements(
                     transition ok {
                         false -> false,
                         true -> initialize_elements(locals, arguments, program, cursor, destination, width, count, element + 1)
-                    }
-                }
-            }
-        }
-    }
-
-    // A row may come from initializer registers, an implicit zero, or
-    // incoming storage. Read it with the ordinary fixed-index operation.
-    machine scalar_row(
-        locals: @mutable LocalFields,
-        arguments: @[u64],
-        program: @mutable |ir|::AdmittedNativeInputProgram,
-        cursor: @mutable u64,
-        destination: u64,
-        source: u64,
-        start: u64,
-        width: u64,
-        column: u64
-    ) -> bool
-        requires column <= width
-        terminates by width - column
-    {
-        let id: u64 = locals.next_register;
-        transition {
-            column == width -> true,
-            id == 0 || id >= |ir|::MAX_ABSTRACT_VREGS || source == 0 || source > locals.arrays.length || source > locals.layout.array_elements.length -> false,
-            _ -> {
-                let home: ArrayHome = locals.arrays[source - 1];
-                let scalar: |body|::ScalarType = locals.layout.array_elements[source - 1];
-                let field: LocalField = field_at(locals, destination, start +| column);
-                transition {
-                    (home.extent as u64) != width || field.place == 0 || !|body|::same_type(scalar, |body|::local_field_type(@locals.layout, destination, field.position)) ->
-                        false,
-                    _ -> {
-                        locals.next_register = id + 1;
-                        let value: |body|::ScalarValue = |body|::ScalarValue { id: id, scalar_type: scalar };
-                        let step: FieldStep = load_element(locals, home, arguments, source, column, value, field_type(scalar), $cursor, program);
-                        $cursor = step.next_dest;
-                        transition step.ok && store_field(locals, field, id) {
-                            false -> false,
-                            true -> scalar_row(locals, arguments, program, cursor, destination, source, start, width, column + 1)
-                        }
                     }
                 }
             }
@@ -591,7 +595,8 @@ machine load_element(
 // reaching store for the corresponding field before any load is visible.
 machine initialize_record(
     locals: @mutable LocalFields,
-    operations: @mutable [|ir|::AdmittedOpInput],
+    arguments: @[u64],
+    out_input: @mutable |ir|::AdmittedNativeInputProgram,
     cursor: @mutable u64,
     op: @|body|::ScalarOperation,
     values: @[u64],
@@ -611,10 +616,29 @@ machine initialize_record(
         field >= width || (nested < count && (slot >= records.count || slot >= records.rows.length)) -> false,
         nested < count && slot < records.rows.length && records.rows[slot].destination_field <= field -> {
             let source: |inputs|::Input = records.rows[slot];
+            let source_place: u64 = source.place;
             transition {
-                source.destination_field != field || source.count == 0 || source.count > width - field || source.place == op.left -> false,
-                !copy_record(locals, operations, cursor, op.left, source.place, op.constant_high +| field, 0, source.count, 0) -> false,
-                _ -> initialize_record(locals, operations, cursor, op, values, records, field +| source.count, scalar, nested + 1, remaining - 1)
+                source.destination_field != field || source.count == 0 || source.count > width - field || source_place == 0 || source_place == op.left -> false,
+                source_place <= locals.arrays.length && locals.arrays[source_place - 1].live ->
+                    match scalar_row(locals, arguments, out_input, cursor, op.left, source_place, op.constant_high +| field, source.count, 0) {
+                        false -> false,
+                        true ->
+                            initialize_record(
+                                locals,
+                                arguments,
+                                out_input,
+                                cursor,
+                                op,
+                                values,
+                                records,
+                                field +| source.count,
+                                scalar,
+                                nested + 1,
+                                remaining - 1
+                            )
+                    },
+                !copy_record(locals, @mutable out_input.operations[..], cursor, op.left, source.place, op.constant_high +| field, 0, source.count, 0) -> false,
+                _ -> initialize_record(locals, arguments, out_input, cursor, op, values, records, field +| source.count, scalar, nested + 1, remaining - 1)
             }
         },
         scalar >= values.length -> false,
@@ -622,7 +646,7 @@ machine initialize_record(
             let target: LocalField = field_at(locals, op.left, op.constant_high +| field);
             transition store_field(locals, target, values[scalar]) {
                 false -> false,
-                true -> initialize_record(locals, operations, cursor, op, values, records, field +| 1, scalar + 1, nested, remaining - 1)
+                true -> initialize_record(locals, arguments, out_input, cursor, op, values, records, field +| 1, scalar + 1, nested, remaining - 1)
             }
         }
     }
@@ -2331,7 +2355,7 @@ public machine lower(
                 tagged && op.constant_high == 0 -> rejected,
                 !tagged && (width != op.constant || op.constant_high != 0) -> rejected,
                 !establish(locals, op.left, op.constant) -> rejected,
-                !initialize_record(locals, @mutable out_input.operations[..], @mutable cursor, @op, @arguments[base..base + count], records, 0, 0, 0, count +| (op.record_arguments.count as u64)) ->
+                !initialize_record(locals, arguments, out_input, @mutable cursor, @op, @arguments[base..base + count], records, 0, 0, 0, count +| (op.record_arguments.count as u64)) ->
                     rejected,
                 !tagged -> {
                     let ok: bool = materialize(locals, op.left, op.constant, @mutable out_input.operations[..], @mutable cursor);

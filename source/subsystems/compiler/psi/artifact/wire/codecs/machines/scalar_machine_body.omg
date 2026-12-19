@@ -2895,7 +2895,7 @@ machine store_field_value(
 // Keep the scalar values dense. A record operand names a separate
 // place and its destination range, just as a call names whole records.
 // Array elements already have a contiguous sequence of scalar operands.
-machine read_initializers(
+public machine read_initializers(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     locals: @mutable |local_records|::Locals,
@@ -2926,7 +2926,7 @@ machine read_initializers(
                 member.storage == 0 && !scalar_value(bytes, pos, tagged, values, index) -> false,
                 member.storage != 0 && (!tagged || !aggregate(bytes, pos, locals, records, op, member, offset, values, index)) -> false,
                 _ -> {
-                    match !member.nested {
+                    match (op.record_arguments.fields as u64) == skipped {
                         true -> {
                             op.argument_count = op.argument_count +| member.width;
                         },
@@ -2995,6 +2995,17 @@ machine read_initializers(
                                     @mutable op.record_arguments,
                                     row
                                 )
+                            },
+                            !home.explicit_elements && home.element.tag != 0 && home.extent == member.width -> {
+                                let row: |inputs|::Input = |inputs|::Input {
+                                    place: place,
+                                    storage: member.storage,
+                                    count: member.width,
+                                    access: source.access,
+                                    destination_field: offset,
+                                    ..
+                                };
+                                |local_records|::pass_record(locals, place, source.access) && |inputs|::append(records, @mutable op.record_arguments, row)
                             },
                             _ ->
                                 home.explicit_elements && home.element.tag != 0 && home.extent == member.width && home.argument_start <= index
