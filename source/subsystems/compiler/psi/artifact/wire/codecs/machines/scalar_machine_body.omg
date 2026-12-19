@@ -2433,6 +2433,7 @@ machine read_operands(
                         true -> {
                             locals.open_reference = place;
                             locals.slots[place - 1].origin = place;
+                            locals.slots[place - 1].from_call = true;
                         },
                         false -> {}
                     };

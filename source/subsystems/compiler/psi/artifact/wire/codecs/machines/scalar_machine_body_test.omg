@@ -5888,6 +5888,41 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
     }
 }
 
+public machine test_moving_a_returned_loan_keeps_the_call_result_as_its_origin()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 4;
+    let loan: |homes|::Place = |homes|::Place {
+        storage: 7,
+        live: true,
+        referent: 4,
+        access: |tags|::ACCESS_WRITE_ONLY_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[1] = loan;
+    locals.slots[2] = loan;
+    locals.slots[3] = loan;
+    locals.slots[1].origin = 2;
+    locals.open_reference = 2;
+    locals.roots = |sets|::set(|sets|::single(2), 3, true);
+    mutable source: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_OWNED, .. };
+    // A self-reference alone cannot supply a call origin.
+    require_true(!|homes|::transfer(@mutable locals, 3, @source));
+    locals.slots[1].from_call = true;
+    require_true(|homes|::transfer(@mutable locals, 3, @source));
+    require_true(!|homes|::finish_reference(@mutable locals, 2, false));
+    source.place = 3;
+    locals.roots = |sets|::set(locals.roots, 4, true);
+    require_true(|homes|::transfer(@mutable locals, 4, @source));
+    require_true(locals.open_reference == 4 && !locals.slots[1].live && !locals.slots[2].live);
+    require_true(|homes|::finish_reference(@mutable locals, 4, true));
+    require_true(locals.forwards_result && |sets|::equal(locals.return_sources, |sets|::single(2)));
+    require_true(locals.returned_access == |tags|::ACCESS_WRITE_ONLY_BORROW && |sets|::empty(locals.roots));
+}
+
 public machine test_moving_an_open_field_loan_transfers_its_owner_and_release()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap

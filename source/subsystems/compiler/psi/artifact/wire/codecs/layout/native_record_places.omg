@@ -267,6 +267,9 @@ public data Place [copy] {
     record_loan: bool;
     access: u8;
     origin: u64;
+    // A returned loan names the original call result until linking
+    // substitutes its arguments. Moving the owner cannot change that ID.
+    from_call: bool;
     // A block parameter can select different local backing places.
     // Its address moves with the loan, without a single return origin.
     joined_loan: bool;
@@ -2226,7 +2229,7 @@ public machine move_reference_to_edge(
             let home: Place = locals.slots[id - 1];
             let root: u64 = home.origin;
             transition {
-                root == 0 || root > locals.slots.length || root == id || borrowed_parameter(locals, root) -> false,
+                root == 0 || root > locals.slots.length || home.from_call || root == id || borrowed_parameter(locals, root) -> false,
                 home.record_loan || home.referent == 0 || home.count != 1 || home.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
                 home.storage == 0 || home.multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
                 locals.slots[root - 1].producer == 0 || locals.slots[root - 1].requirements.end != 0 -> false,
@@ -2276,13 +2279,13 @@ public machine finish_reference(
             let home: Place = locals.slots[place - 1];
             transition {
                 home.referent == 0 || !home.live -> false,
-                returning && home.origin != place && !borrowed_parameter(locals, home.origin) -> false,
+                returning && !home.from_call && !borrowed_parameter(locals, home.origin) -> false,
                 returning && (home.record_loan || home.projection.position != 0 || home.origin == 0 || home.origin > |sets|::CAPACITY) -> false,
                 _ -> {
                     match returning {
                         true -> {
                             locals.returned_access = home.access;
-                            locals.forwards_result = locals.forwards_result || home.origin == place;
+                            locals.forwards_result = locals.forwards_result || home.from_call;
                             locals.return_sources = |sets|::set(locals.return_sources, home.origin, true);
                         },
                         false -> {}
@@ -2747,11 +2750,13 @@ public machine transfer(
             transition {
                 !value.live || !target.live || value.storage != target.storage || target.multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
                 value.case_count != 0 && !bind_case(locals, destination, value.selected_case) -> false,
-                value.referent != 0 && (locals.open_reference != source || (value.origin == 0 && !value.joined_loan) || value.origin == source) -> false,
+                value.referent != 0 && (locals.open_reference != source || (value.origin == 0 && !value.joined_loan) || (value.origin == source && !value.from_call)) ->
+                    false,
                 _ -> {
                     match value.referent != 0 {
                         true -> {
                             locals.slots[destination - 1].joined_loan = value.joined_loan;
+                            locals.slots[destination - 1].from_call = value.from_call;
                             locals.slots[destination - 1].origin = value.origin;
                             locals.slots[destination - 1].projection = value.projection;
                             locals.open_reference = destination;
