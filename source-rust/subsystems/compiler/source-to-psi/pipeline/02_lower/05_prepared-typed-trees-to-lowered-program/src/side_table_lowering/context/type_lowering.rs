@@ -964,14 +964,24 @@ impl<'a> SideTableContext<'a> {
                     concrete_raw
                 } else if let syntax_trees::types::TypeReferenceNode::ConstExpression(expression) =
                     self.syntax.type_references.type_reference(arg_ref)
-                    && let Some(evaluated) = self.evaluate_extent_expression(
+                    && let Some(evaluated) = self.evaluate_const_arg_expression(
                         *expression,
                         true,
                         0,
                         Some((machine_id, spec_type_args)),
                     )
                 {
-                    self.intern_evaluated_const_u64_arg(evaluated)
+                    match evaluated {
+                        super::services_and_symbols::EvaluatedConstArg::U64(v) => {
+                            self.intern_evaluated_const_u64_arg(v)
+                        }
+                        super::services_and_symbols::EvaluatedConstArg::Bool(b) => {
+                            self.intern_evaluated_const_bool_arg(b)
+                        }
+                        super::services_and_symbols::EvaluatedConstArg::Machine(sym) => {
+                            prepared_source::side_table::encode_spec_symbol(sym).unwrap_or(0)
+                        }
+                    }
                 } else {
                     self.type_reference_type(arg_ref).map_or(0, TypeId::raw)
                 };
@@ -1013,9 +1023,20 @@ impl<'a> SideTableContext<'a> {
             return expanded;
         }
         if type_reference.is_valid()
-            && !spec_type_args.is_empty()
             && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
                 *self.syntax.type_references.type_reference(type_reference)
+            && (!spec_type_args.is_empty()
+                || self
+                    .syntax
+                    .type_references
+                    .type_reference_handles(arguments)
+                    .iter()
+                    .any(|&arg| {
+                        matches!(
+                            self.syntax.type_references.type_reference(arg),
+                            syntax_trees::types::TypeReferenceNode::ConstExpression(_)
+                        )
+                    }))
             && let Some(row) = self.typed.type_pool.row(type_id)
             && row.kind == TypeKind::GenericInstance
         {
@@ -1103,14 +1124,25 @@ impl<'a> SideTableContext<'a> {
                     } else if let syntax_trees::types::TypeReferenceNode::ConstExpression(
                         expression,
                     ) = self.syntax.type_references.type_reference(arg_ref)
-                        && let Some(evaluated) = self.evaluate_extent_expression(
+                        && let Some(evaluated) = self.evaluate_const_arg_expression(
                             *expression,
                             true,
                             0,
                             Some((machine_id, spec_type_args)),
                         )
                     {
-                        let encoded = self.intern_evaluated_const_u64_arg(evaluated);
+                        let encoded = match evaluated {
+                            super::services_and_symbols::EvaluatedConstArg::U64(v) => {
+                                self.intern_evaluated_const_u64_arg(v)
+                            }
+                            super::services_and_symbols::EvaluatedConstArg::Bool(b) => {
+                                self.intern_evaluated_const_bool_arg(b)
+                            }
+                            super::services_and_symbols::EvaluatedConstArg::Machine(sym) => {
+                                prepared_source::side_table::encode_spec_symbol(sym)
+                                    .unwrap_or(raw_arg)
+                            }
+                        };
                         instance_args.push(encoded);
                         substituted_any = true;
                     } else {

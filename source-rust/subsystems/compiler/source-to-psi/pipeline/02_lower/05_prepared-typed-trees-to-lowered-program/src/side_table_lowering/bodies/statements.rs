@@ -527,6 +527,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                         self.coerce_reference_field_value(&mut init_expr, value_type, init_source);
                     }
+                    if !local.is_mutable
+                        && let ValueType::Record(package_record, ..) = value_type
+                        && let ExpressionKind::Slot(src_slot) = init_expr.kind
+                    {
+                        self.propagate_package_opening(slot, src_slot, package_record)?;
+                    }
                     if local.relevance == language_core::BindingRelevance::Erased {
                         out.push(Statement::Witness {
                             slot,

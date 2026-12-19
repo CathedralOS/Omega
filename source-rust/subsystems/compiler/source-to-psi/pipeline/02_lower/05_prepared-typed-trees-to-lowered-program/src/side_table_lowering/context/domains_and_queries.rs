@@ -87,6 +87,7 @@ impl<'a> SideTableContext<'a> {
             CanonicalGenericArg::ConstU64(_)
             | CanonicalGenericArg::ValueIndex
             | CanonicalGenericArg::Reference { .. }
+            | CanonicalGenericArg::ConstBool(_)
             | CanonicalGenericArg::Slice(_) => return None,
         };
         let Item::Data(data) = self.syntax.items.item(self.item_for_symbol(symbol)?) else {
@@ -496,6 +497,31 @@ impl<'a> SideTableContext<'a> {
                         format!("`{qualified}`")
                     } else {
                         format!("`{qualified}` at ({})", labels.join(", "))
+                    }
+                } else if let Some((sym, _, labels)) = (domain.declaration.generation() == 2)
+                    .then(|| {
+                        domain
+                            .identity
+                            .0
+                            .checked_sub(1)
+                            .and_then(|idx| self.generic_access_domains.get(idx as usize))
+                    })
+                    .flatten()
+                    .filter(|(sym, _, _)| *sym == domain.declaration.arena_index())
+                {
+                    let name = self.domain_name_for_symbol(*sym).unwrap_or("<unknown>");
+                    let qualified = if name.contains("::") {
+                        name.to_owned()
+                    } else {
+                        format!("{carrier_fallback}::{name}")
+                    };
+                    if labels.is_empty() {
+                        format!("`{qualified}`")
+                    } else {
+                        format!(
+                            "`{qualified}` at ({})",
+                            labels.trim_start_matches('<').trim_end_matches('>')
+                        )
                     }
                 } else {
                     let name = self

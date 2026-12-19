@@ -3,8 +3,44 @@
 use super::*;
 
 const LOCAL_EVALUATED_CONST_ARG_BIT: u32 = 0x2000_0000;
+const LOCAL_EVALUATED_CONST_BOOL_FALSE: u32 = prepared_source::side_table::SPEC_ARG_CONST_VALUE_TAG
+    | LOCAL_EVALUATED_CONST_ARG_BIT
+    | 0x1FFF_FFFE;
+const LOCAL_EVALUATED_CONST_BOOL_TRUE: u32 = prepared_source::side_table::SPEC_ARG_CONST_VALUE_TAG
+    | LOCAL_EVALUATED_CONST_ARG_BIT
+    | 0x1FFF_FFFF;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EvaluatedConstArg {
+    U64(u64),
+    Bool(bool),
+    Machine(u32),
+}
 
 impl<'a> SideTableContext<'a> {
+    pub(super) fn intern_evaluated_const_bool_arg(&self, value: bool) -> u32 {
+        if value {
+            LOCAL_EVALUATED_CONST_BOOL_TRUE
+        } else {
+            LOCAL_EVALUATED_CONST_BOOL_FALSE
+        }
+    }
+
+    pub(in super::super) fn resolve_raw_const_arg_bool(&self, raw_arg: u32) -> Option<bool> {
+        if raw_arg == LOCAL_EVALUATED_CONST_BOOL_TRUE {
+            return Some(true);
+        }
+        if raw_arg == LOCAL_EVALUATED_CONST_BOOL_FALSE {
+            return Some(false);
+        }
+        if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg)
+            && let Some(PreparedConstValue::Bool(flag)) = self.prepared.const_value(const_id)
+        {
+            return Some(flag);
+        }
+        None
+    }
+
     pub(super) fn intern_evaluated_const_u64_arg(&mut self, value: u64) -> u32 {
         let index = if let Some(existing) = self
             .evaluated_const_u64_args
@@ -23,6 +59,10 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(in super::super) fn resolve_raw_const_arg_u64(&self, raw_arg: u32) -> Option<u64> {
+        if raw_arg == LOCAL_EVALUATED_CONST_BOOL_TRUE || raw_arg == LOCAL_EVALUATED_CONST_BOOL_FALSE
+        {
+            return None;
+        }
         if (raw_arg & 0xE000_0000)
             == (prepared_source::side_table::SPEC_ARG_CONST_VALUE_TAG
                 | LOCAL_EVALUATED_CONST_ARG_BIT)
@@ -55,6 +95,16 @@ impl<'a> SideTableContext<'a> {
         }
         if let Some(const_value) = self.resolve_raw_const_arg_u64(raw_arg) {
             return (CanonicalGenericArg::ConstU64(const_value), false);
+        }
+        if let Some(flag) = self.resolve_raw_const_arg_bool(raw_arg) {
+            return (CanonicalGenericArg::ConstBool(flag), false);
+        }
+        if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg)
+            && let Some(PreparedConstValue::NullaryCase { symbol_id }) =
+                self.prepared.const_value(const_id)
+            && let Some(encoded) = prepared_source::side_table::encode_spec_symbol(symbol_id)
+        {
+            return (CanonicalGenericArg::Raw(encoded), false);
         }
         if let Some(arg_type) = TypeId::new(raw_arg)
             && let Some(arg_row) = self.typed.type_pool.row(arg_type)
@@ -268,65 +318,439 @@ impl<'a> SideTableContext<'a> {
                     _ => None,
                 }
             }
-            syntax_trees::expression::ExpressionNode::Call(call) => {
-                let callee_sym = self
+            syntax_trees::expression::ExpressionNode::Call(_) => {
+                match self.evaluate_const_arg_in_env(
+                    expr_handle,
+                    use_alias_const_params,
+                    depth,
+                    specialization,
+                    &[],
+                )? {
+                    EvaluatedConstArg::U64(v) => Some(v),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn evaluate_const_arg_expression(
+        &self,
+        expr_handle: syntax_trees::expression::ExpressionHandle,
+        use_alias_const_params: bool,
+        depth: usize,
+        specialization: Option<(MachineId, &[u32])>,
+    ) -> Option<EvaluatedConstArg> {
+        self.evaluate_const_arg_in_env(
+            expr_handle,
+            use_alias_const_params,
+            depth,
+            specialization,
+            &[],
+        )
+    }
+
+    fn evaluate_const_arg_in_env(
+        &self,
+        expr_handle: syntax_trees::expression::ExpressionHandle,
+        use_alias_const_params: bool,
+        depth: usize,
+        specialization: Option<(MachineId, &[u32])>,
+        env: &[(Option<SymbolId>, &str, EvaluatedConstArg)],
+    ) -> Option<EvaluatedConstArg> {
+        if depth >= 16 || !expr_handle.is_valid() {
+            return None;
+        }
+        let from_prepared = |val: PreparedConstValue| match val {
+            PreparedConstValue::Uint(v) => Some(EvaluatedConstArg::U64(v)),
+            PreparedConstValue::Int(v) if v >= 0 => Some(EvaluatedConstArg::U64(v as u64)),
+            PreparedConstValue::Bool(b) => Some(EvaluatedConstArg::Bool(b)),
+            _ => None,
+        };
+        if env.is_empty()
+            && let Some(expr_slot) = self.dense_index.expression_slot(expr_handle)
+            && let Some(val) = self
+                .prepared
+                .expression_const_value(expr_slot)
+                .and_then(from_prepared)
+        {
+            return Some(val);
+        }
+        match self.syntax.expressions.expression(expr_handle) {
+            syntax_trees::expression::ExpressionNode::Integer(lit) => {
+                lit.value_u64().map(EvaluatedConstArg::U64)
+            }
+            syntax_trees::expression::ExpressionNode::Boolean(flag) => {
+                Some(EvaluatedConstArg::Bool(*flag))
+            }
+            syntax_trees::expression::ExpressionNode::Name { members, .. } => {
+                let symbol = self
                     .resolved
-                    .expression_symbol(self.dense_index, call.callee)?;
-                let item_handle = self.item_for_symbol(callee_sym.raw())?;
-                let syntax_trees::item::Item::Machine(machine_decl) =
-                    self.syntax.items.item(item_handle)
-                else {
-                    return None;
-                };
-                if !machine_decl.contracts.is_empty() {
+                    .expression_symbol(self.dense_index, expr_handle);
+                if let Some(sym) = symbol
+                    && let Some(&(_, _, bound)) =
+                        env.iter().rev().find(|&&(param, _, _)| param == Some(sym))
+                {
+                    return Some(bound);
+                }
+                if let [single] = self.syntax.expressions.identifier_path_members(*members) {
+                    let name = single.as_str(self.syntax);
+                    if let Some(&(_, _, bound)) = env.iter().rev().find(|&&(_, n, _)| n == name) {
+                        return Some(bound);
+                    }
+                }
+                let symbol = symbol?;
+                if let Some(value) = self.prepared.symbol_const_value(symbol.raw()) {
+                    return from_prepared(value);
+                }
+                if let Some(item) = self.item_for_symbol(symbol.raw()) {
+                    match self.syntax.items.item(item) {
+                        Item::Const(constant) => {
+                            return self.evaluate_const_arg_in_env(
+                                constant.value(),
+                                false,
+                                depth + 1,
+                                None,
+                                &[],
+                            );
+                        }
+                        Item::Machine(_) => return Some(EvaluatedConstArg::Machine(symbol.raw())),
+                        _ => {}
+                    }
+                }
+                if use_alias_const_params
+                    && let Some(&(_, value)) = self
+                        .active_alias_const_params
+                        .iter()
+                        .find(|&&(parameter, _)| parameter == symbol)
+                {
+                    return Some(EvaluatedConstArg::U64(value));
+                }
+                let (machine, arguments) = specialization?;
+                self.extent_for_symbol(machine, symbol, arguments)
+                    .map(EvaluatedConstArg::U64)
+            }
+            syntax_trees::expression::ExpressionNode::Binary(binary) => {
+                let lhs = self.evaluate_const_arg_in_env(
+                    binary.left,
+                    use_alias_const_params,
+                    depth + 1,
+                    specialization,
+                    env,
+                )?;
+                let rhs = self.evaluate_const_arg_in_env(
+                    binary.right,
+                    use_alias_const_params,
+                    depth + 1,
+                    specialization,
+                    env,
+                )?;
+                match (lhs, rhs) {
+                    (EvaluatedConstArg::U64(lhs), EvaluatedConstArg::U64(rhs)) => {
+                        match binary.operator {
+                            syntax_trees::expression::BinaryOperator::Add => {
+                                lhs.checked_add(rhs).map(EvaluatedConstArg::U64)
+                            }
+                            syntax_trees::expression::BinaryOperator::Subtract => {
+                                lhs.checked_sub(rhs).map(EvaluatedConstArg::U64)
+                            }
+                            syntax_trees::expression::BinaryOperator::Multiply => {
+                                lhs.checked_mul(rhs).map(EvaluatedConstArg::U64)
+                            }
+                            syntax_trees::expression::BinaryOperator::Divide => {
+                                lhs.checked_div(rhs).map(EvaluatedConstArg::U64)
+                            }
+                            syntax_trees::expression::BinaryOperator::Modulo => {
+                                lhs.checked_rem(rhs).map(EvaluatedConstArg::U64)
+                            }
+                            syntax_trees::expression::BinaryOperator::BitwiseAnd => {
+                                Some(EvaluatedConstArg::U64(lhs & rhs))
+                            }
+                            syntax_trees::expression::BinaryOperator::BitwiseOr => {
+                                Some(EvaluatedConstArg::U64(lhs | rhs))
+                            }
+                            syntax_trees::expression::BinaryOperator::BitwiseXor => {
+                                Some(EvaluatedConstArg::U64(lhs ^ rhs))
+                            }
+                            syntax_trees::expression::BinaryOperator::ShiftLeft => {
+                                u32::try_from(rhs)
+                                    .ok()
+                                    .and_then(|s| lhs.checked_shl(s))
+                                    .map(EvaluatedConstArg::U64)
+                            }
+                            syntax_trees::expression::BinaryOperator::ShiftRight => {
+                                u32::try_from(rhs)
+                                    .ok()
+                                    .and_then(|s| lhs.checked_shr(s))
+                                    .map(EvaluatedConstArg::U64)
+                            }
+                            syntax_trees::expression::BinaryOperator::Equal => {
+                                Some(EvaluatedConstArg::Bool(lhs == rhs))
+                            }
+                            syntax_trees::expression::BinaryOperator::NotEqual => {
+                                Some(EvaluatedConstArg::Bool(lhs != rhs))
+                            }
+                            syntax_trees::expression::BinaryOperator::Less => {
+                                Some(EvaluatedConstArg::Bool(lhs < rhs))
+                            }
+                            syntax_trees::expression::BinaryOperator::LessOrEqual => {
+                                Some(EvaluatedConstArg::Bool(lhs <= rhs))
+                            }
+                            syntax_trees::expression::BinaryOperator::Greater => {
+                                Some(EvaluatedConstArg::Bool(lhs > rhs))
+                            }
+                            syntax_trees::expression::BinaryOperator::GreaterOrEqual => {
+                                Some(EvaluatedConstArg::Bool(lhs >= rhs))
+                            }
+                            _ => None,
+                        }
+                    }
+                    (EvaluatedConstArg::Bool(lhs), EvaluatedConstArg::Bool(rhs)) => {
+                        match binary.operator {
+                            syntax_trees::expression::BinaryOperator::And => {
+                                Some(EvaluatedConstArg::Bool(lhs && rhs))
+                            }
+                            syntax_trees::expression::BinaryOperator::Or => {
+                                Some(EvaluatedConstArg::Bool(lhs || rhs))
+                            }
+                            syntax_trees::expression::BinaryOperator::Equal => {
+                                Some(EvaluatedConstArg::Bool(lhs == rhs))
+                            }
+                            syntax_trees::expression::BinaryOperator::NotEqual => {
+                                Some(EvaluatedConstArg::Bool(lhs != rhs))
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                }
+            }
+            syntax_trees::expression::ExpressionNode::Call(call) => {
+                if !call.evidence_arguments.is_empty() || !call.callee.is_valid() {
                     return None;
                 }
-                let [state_handle] = self.syntax.items.state_handles(machine_decl.states) else {
+                let callee_sym = if let Some(sym) = self
+                    .resolved
+                    .expression_symbol(self.dense_index, call.callee)
+                {
+                    if let Some(&(_, _, EvaluatedConstArg::Machine(bound_machine))) =
+                        env.iter().rev().find(|&&(param, _, _)| param == Some(sym))
+                    {
+                        bound_machine
+                    } else {
+                        sym.raw()
+                    }
+                } else if let syntax_trees::expression::ExpressionNode::Name { members, .. } =
+                    self.syntax.expressions.expression(call.callee)
+                    && let [single] = self.syntax.expressions.identifier_path_members(*members)
+                    && let Some(&(_, _, EvaluatedConstArg::Machine(bound_machine))) = env
+                        .iter()
+                        .rev()
+                        .find(|&&(_, n, _)| n == single.as_str(self.syntax))
+                {
+                    bound_machine
+                } else {
+                    self.resolved
+                        .expression_symbol(self.dense_index, expr_handle)?
+                        .raw()
+                };
+                let item = self.item_for_symbol(callee_sym)?;
+                let Item::Machine(machine) = self.syntax.items.item(item) else {
                     return None;
                 };
-                let state = self.syntax.items.state(*state_handle);
-                let [stmt_handle] = self.syntax.items.statements(state.statements) else {
+                if machine.bodyless
+                    || machine.boundary
+                    || machine.blocks
+                    || machine.suspends
+                    || !machine.invokes.is_empty()
+                    || !machine.service_reaches.is_empty()
+                    || !machine.contracts.is_empty()
+                {
+                    return None;
+                }
+                let [entry] = self.syntax.items.state_handles(machine.states) else {
                     return None;
                 };
-                let syntax_trees::statement::StatementNode::Expression(body_expr) =
-                    self.syntax.statements.statement(*stmt_handle)
-                else {
+                let state = self.syntax.items.state(*entry);
+                if !state.contracts.is_empty() {
+                    return None;
+                }
+                let [statement] = self.syntax.items.statements(state.statements) else {
                     return None;
                 };
-                let params = self.syntax.items.state_parameters(state.parameters);
+                let body_expr = match self.syntax.statements.statement(*statement) {
+                    syntax_trees::statement::StatementNode::Expression(value) => *value,
+                    syntax_trees::statement::StatementNode::Transition(transition)
+                        if matches!(
+                            transition.guard,
+                            syntax_trees::statement::TransitionGuardNode::Always
+                        ) && transition.patterns.is_empty()
+                            && !transition.continuation.is_valid() =>
+                    {
+                        match self.syntax.statements.transition_target(transition.target) {
+                            syntax_trees::statement::TransitionTargetNode::Value(value) => *value,
+                            _ => return None,
+                        }
+                    }
+                    _ => return None,
+                };
+                let mut callee_env: Vec<(Option<SymbolId>, &str, EvaluatedConstArg)> = Vec::new();
+                let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+                    if !call.machine_arguments.is_empty() {
+                        &call.machine_arguments
+                    } else if let syntax_trees::expression::ExpressionNode::Name {
+                        application: Some(application),
+                        ..
+                    } = self.syntax.expressions.expression(call.callee)
+                    {
+                        &application.arguments
+                    } else {
+                        &[]
+                    };
+                let type_params = self.syntax.items.type_parameters(machine.type_parameters);
+                for (param, static_arg) in type_params.iter().zip(static_args.iter()) {
+                    if let Some(param_sym) =
+                        self.resolved.parameter_symbol(param.name.source_span())
+                    {
+                        if let Some(lit) = &static_arg.const_literal {
+                            if let Some(val) = lit.value_u64() {
+                                callee_env.push((
+                                    Some(param_sym),
+                                    param.name.as_str(self.syntax),
+                                    EvaluatedConstArg::U64(val),
+                                ));
+                            }
+                        } else if static_arg.type_reference.is_valid() {
+                            if let syntax_trees::types::TypeReferenceNode::ConstExpression(arg_expr) =
+                                self.syntax
+                                    .type_references
+                                    .type_reference(static_arg.type_reference)
+                                && let Some(val) = self.evaluate_const_arg_in_env(
+                                    *arg_expr,
+                                    use_alias_const_params,
+                                    depth + 1,
+                                    specialization,
+                                    env,
+                                )
+                            {
+                                callee_env.push((
+                                    Some(param_sym),
+                                    param.name.as_str(self.syntax),
+                                    val,
+                                ));
+                            } else if let Some(sym) = self
+                                .resolved
+                                .type_symbol(self.dense_index, static_arg.type_reference)
+                            {
+                                if let Some(&(_, _, bound)) =
+                                    env.iter().rev().find(|&&(p, _, _)| p == Some(sym))
+                                {
+                                    callee_env.push((
+                                        Some(param_sym),
+                                        param.name.as_str(self.syntax),
+                                        bound,
+                                    ));
+                                } else if use_alias_const_params
+                                    && let Some(&(_, value)) = self
+                                        .active_alias_const_params
+                                        .iter()
+                                        .find(|&&(p, _)| p == sym)
+                                {
+                                    callee_env.push((
+                                        Some(param_sym),
+                                        param.name.as_str(self.syntax),
+                                        EvaluatedConstArg::U64(value),
+                                    ));
+                                } else if let Some(bound_item) = self.item_for_symbol(sym.raw())
+                                    && matches!(
+                                        self.syntax.items.item(bound_item),
+                                        Item::Machine(_)
+                                    )
+                                {
+                                    callee_env.push((
+                                        Some(param_sym),
+                                        param.name.as_str(self.syntax),
+                                        EvaluatedConstArg::Machine(sym.raw()),
+                                    ));
+                                }
+                            }
+                        } else if let [single] = static_arg.path.as_ref() {
+                            let arg_name = single.as_str(self.syntax);
+                            let arg_source = single.source_span().source_id;
+                            if let Some(&(_, _, bound)) =
+                                env.iter().rev().find(|&&(_, n, _)| n == arg_name)
+                            {
+                                callee_env.push((
+                                    Some(param_sym),
+                                    param.name.as_str(self.syntax),
+                                    bound,
+                                ));
+                            } else if use_alias_const_params
+                                && let Some(active_span) = self.active_type_parameters
+                                && let Some(alias_param_sym) = self
+                                    .syntax
+                                    .items
+                                    .type_parameters(active_span)
+                                    .iter()
+                                    .find(|p| p.name.as_str(self.syntax) == arg_name)
+                                    .and_then(|p| {
+                                        self.resolved.parameter_symbol(p.name.source_span())
+                                    })
+                                && let Some(&(_, value)) = self
+                                    .active_alias_const_params
+                                    .iter()
+                                    .find(|&&(p, _)| p == alias_param_sym)
+                            {
+                                callee_env.push((
+                                    Some(param_sym),
+                                    param.name.as_str(self.syntax),
+                                    EvaluatedConstArg::U64(value),
+                                ));
+                            } else if let Some(sym) = self
+                                .syntax
+                                .root_item_handles()
+                                .iter()
+                                .copied()
+                                .find_map(|h| {
+                                    if let Item::Machine(m) = self.syntax.items.item(h)
+                                        && m.name.as_str(self.syntax) == arg_name
+                                        && m.name.source_span().source_id == arg_source
+                                    {
+                                        self.resolved
+                                            .item_symbol(self.dense_index, h)
+                                            .map(SymbolId::raw)
+                                    } else {
+                                        None
+                                    }
+                                })
+                            {
+                                callee_env.push((
+                                    Some(param_sym),
+                                    param.name.as_str(self.syntax),
+                                    EvaluatedConstArg::Machine(sym),
+                                ));
+                            }
+                        }
+                    }
+                }
                 let arg_handles = self.syntax.expressions.expression_handles(call.arguments);
-                if params.len() != arg_handles.len() {
+                let state_params = self.syntax.items.state_parameters(state.parameters);
+                if arg_handles.len() != state_params.len() {
                     return None;
                 }
-                let mut evaluated_args = Vec::with_capacity(arg_handles.len());
-                for &arg_handle in arg_handles {
-                    evaluated_args.push(self.evaluate_extent_expression(
+                for (&param_handle, &arg_handle) in state_params.iter().zip(arg_handles.iter()) {
+                    let param = self.syntax.items.state_parameter(param_handle);
+                    let param_sym = self.resolved.parameter_symbol(param.name.source_span());
+                    let val = self.evaluate_const_arg_in_env(
                         arg_handle,
                         use_alias_const_params,
                         depth + 1,
                         specialization,
-                    )?);
+                        env,
+                    )?;
+                    callee_env.push((param_sym, param.name.as_str(self.syntax), val));
                 }
-                if let syntax_trees::expression::ExpressionNode::Name { members, .. } =
-                    self.syntax.expressions.expression(*body_expr)
-                    && let [ident] = self.syntax.expressions.identifier_path_members(*members)
-                {
-                    let name = ident.as_str(self.syntax);
-                    if let Some(pos) = params.iter().position(|&p| {
-                        self.syntax
-                            .items
-                            .state_parameter(p)
-                            .name
-                            .as_str(self.syntax)
-                            == name
-                    }) {
-                        return Some(evaluated_args[pos]);
-                    }
-                }
-                if params.is_empty() {
-                    return self.evaluate_extent_expression(*body_expr, false, depth + 1, None);
-                }
-                None
+                self.evaluate_const_arg_in_env(body_expr, false, depth + 1, None, &callee_env)
             }
             _ => None,
         }
