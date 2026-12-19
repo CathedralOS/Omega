@@ -1,0 +1,67 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use families/windows/process_list.omg as windows_processes;
+use families/windows/window_management.omg;
+use process_list.omg;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|process_list|::ProcessWindowHost, |windows_processes|::DesktopWindowOwners>(builder, windows_x86_64);
+    Build::select_provider::<|process_list|::ProcessWindowHost, |windows_processes|::DesktopWindowOwners>(builder, windows_arm64);
+    Build::bind_native::<|window_management|::WindowsAndMessaging::get_top_window>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetTopWindow" }
+        }
+    );
+    Build::bind_native::<|window_management|::WindowsAndMessaging::get_top_window>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetTopWindow" }
+        }
+    );
+    Build::bind_native::<|window_management|::WindowsAndMessaging::get_window>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetWindow" }
+        }
+    );
+    Build::bind_native::<|window_management|::WindowsAndMessaging::get_window>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetWindow" }
+        }
+    );
+    Build::bind_native::<|window_management|::WindowsAndMessaging::is_window_visible>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "IsWindowVisible" }
+        }
+    );
+    Build::bind_native::<|window_management|::WindowsAndMessaging::is_window_visible>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "IsWindowVisible" }
+        }
+    );
+    Build::bind_native::<|window_management|::WindowsAndMessaging::get_window_thread_process_id>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetWindowThreadProcessId" }
+        }
+    );
+    Build::bind_native::<|window_management|::WindowsAndMessaging::get_window_thread_process_id>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetWindowThreadProcessId" }
+        }
+    );
+}

@@ -1,0 +1,16 @@
+use {omega}/language/core/wasm_primitives.omg;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|wasm_primitives|::WasmMemory, |wasm_primitives|::WasmMemoryNativeProvider>(builder, wasm32_wasi);
+    Build::select_provider::<|wasm_primitives|::WasmMemory, |wasm_primitives|::WasmMemoryNativeProvider>(builder, wasm32_freestanding);
+    Build::select_provider::<|wasm_primitives|::WasmMemory, |wasm_primitives|::WasmMemoryNativeProvider>(builder, wasm64_wasi);
+    Build::select_provider::<|wasm_primitives|::WasmMemory, |wasm_primitives|::WasmMemoryNativeProvider>(builder, wasm64_freestanding);
+    Build::select_provider::<|wasm_primitives|::WasmMemory, |wasm_primitives|::WasmMemoryNativeProvider>(builder, wasm32_wasi_p2);
+    Build::select_provider::<|wasm_primitives|::WasmThreads, |wasm_primitives|::WasmThreadsNativeProvider>(builder, wasm32_wasi);
+    Build::select_provider::<|wasm_primitives|::WasmThreads, |wasm_primitives|::WasmThreadsNativeProvider>(builder, wasm32_freestanding);
+    Build::select_provider::<|wasm_primitives|::WasmThreads, |wasm_primitives|::WasmThreadsNativeProvider>(builder, wasm64_wasi);
+    Build::select_provider::<|wasm_primitives|::WasmThreads, |wasm_primitives|::WasmThreadsNativeProvider>(builder, wasm64_freestanding);
+    Build::select_provider::<|wasm_primitives|::WasmThreads, |wasm_primitives|::WasmThreadsNativeProvider>(builder, wasm32_wasi_p2);
+}

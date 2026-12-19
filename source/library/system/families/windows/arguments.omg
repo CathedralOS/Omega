@@ -2,7 +2,7 @@
 // fold runs of backslashes only immediately before a double quote. Compact
 // each word in its original allocation so a quoted empty word retains a slot.
 use arguments.omg;
-use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use families/windows/utf16.omg;
 
 data Word [copy] {
     next: u64;
@@ -110,9 +110,9 @@ public machine encode_utf16(
     transition units.length <= 32767 {
         false -> |arguments|::EnvironmentRead::InvalidEncoding,
         true ->
-            match encode(units, 0, output, 0, 0, units.length) {
-                |arguments|::ArgumentRead::Ok { length } -> |arguments|::EnvironmentRead::Ok { length: length },
-                |arguments|::ArgumentRead::InsufficientStorage { required } -> |arguments|::EnvironmentRead::InsufficientStorage { required: required },
+            match |utf16|::to_utf8(units, output) {
+                |utf16|::Conversion::Ok { length } -> |arguments|::EnvironmentRead::Ok { length: length },
+                |utf16|::Conversion::InsufficientStorage { required } -> |arguments|::EnvironmentRead::InsufficientStorage { required: required },
                 _ -> |arguments|::EnvironmentRead::InvalidEncoding
             }
     }
@@ -131,7 +131,13 @@ machine select_word(
     let limit: u64 = line.length;
     let part: Word = word(line, start, start, false, 0, program, limit);
     transition {
-        remaining == 0 && start <= part.end && part.end <= line.length -> encode(@line[start..part.end], index, output, 0, 0, limit),
+        remaining == 0 && start <= part.end && part.end <= line.length ->
+            match |utf16|::to_utf8(@line[start..part.end], output) {
+                |utf16|::Conversion::Ok { length } -> |arguments|::ArgumentRead::Ok { length: length },
+                |utf16|::Conversion::InsufficientStorage { required } -> |arguments|::ArgumentRead::InsufficientStorage { required: required },
+                |utf16|::Conversion::InvalidEncoding -> |arguments|::ArgumentRead::InvalidEncoding { index: index },
+                |utf16|::Conversion::Overflow -> |arguments|::ArgumentRead::Error
+            },
         remaining > 0 -> {
             let next: u64 = skip_space(@line[..], part.next, limit);
             transition next < line.length {
@@ -140,95 +146,5 @@ machine select_word(
             }
         },
         _ -> |arguments|::ArgumentRead::Error
-    }
-}
-
-machine encode(
-    units: @[u16],
-    index: u64,
-    output: @mutable [u8],
-    pos: u64,
-    written: u64,
-    fuel: u64
-) -> |arguments|::ArgumentRead
-    terminates by fuel
-{
-    transition {
-        pos == units.length -> {
-            transition written <= output.length {
-                true -> |arguments|::ArgumentRead::Ok { length: written },
-                false -> |arguments|::ArgumentRead::InsufficientStorage { required: written }
-            }
-        },
-        pos < units.length && fuel > 0 && written <= 131068 -> {
-            let first: u32 = units[pos] as u32;
-            let next: u64 = pos + 1;
-            transition {
-                first < 55296 || first > 57343 -> {
-                    let size: u64 = put_scalar(output, written, first);
-                    encode(units, index, output, next, written + size, fuel - 1)
-                },
-                first <= 56319 && next < units.length -> {
-                    let second: u32 = units[next] as u32;
-                    transition second >= 56320 && second <= 57343 {
-                        true -> {
-                            let scalar: u32 = 65536 + (first - 55296) * 1024 + (second - 56320);
-                            let size: u64 = put_scalar(output, written, scalar);
-                            encode(units, index, output, next + 1, written + size, fuel - 1)
-                        },
-                        false -> |arguments|::ArgumentRead::InvalidEncoding { index: index }
-                    }
-                },
-                _ -> |arguments|::ArgumentRead::InvalidEncoding { index: index }
-            }
-        },
-        _ -> |arguments|::ArgumentRead::Error
-    }
-}
-
-machine put_byte(
-    output: @mutable [u8],
-    pos: u64,
-    byte: u32
-) {
-    transition pos < output.length {
-        true -> {
-            output[pos] = |numeric|::narrow_u32_to_u8_wrapping(byte);
-        },
-        false -> {}
-    }
-}
-
-machine put_scalar(
-    output: @mutable [u8],
-    pos: u64,
-    point: u32
-) -> u64
-    requires pos <= 131068
-    ensures result >= 1 && result <= 4
-{
-    transition {
-        point < 128 -> {
-            put_byte(output, pos, point);
-            1
-        },
-        point < 2048 -> {
-            put_byte(output, pos, 192 + point / 64);
-            put_byte(output, pos + 1, 128 + point % 64);
-            2
-        },
-        point < 65536 -> {
-            put_byte(output, pos, 224 + point / 4096);
-            put_byte(output, pos + 1, 128 + (point / 64) % 64);
-            put_byte(output, pos + 2, 128 + point % 64);
-            3
-        },
-        _ -> {
-            put_byte(output, pos, 240 + point / 262144);
-            put_byte(output, pos + 1, 128 + (point / 4096) % 64);
-            put_byte(output, pos + 2, 128 + (point / 64) % 64);
-            put_byte(output, pos + 3, 128 + point % 64);
-            4
-        }
     }
 }

@@ -1,0 +1,131 @@
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/arguments.omg;
+use {system}/families/windows/tool_help.omg;
+use {system}/families/windows/window_management.omg;
+use {system}/process_list.omg as listing;
+use {omega}/language/core/math/nat.omg;
+
+public machine main()
+    reaches |listing|::ProcessListHost + |process|::ProcessArguments + |presentation|::WindowManagement
+    crashes? Trap
+{
+    mutable rows: [|listing|::ProcessEntry; 4096];
+    mutable names: [u8; 262144];
+    let current: u32 = |listing|::ProcessListHost::current_id();
+    _ = |window_management|::WindowsAndMessaging::get_top_window(0);
+    let small: |listing|::ProcessListResult = |listing|::ProcessListHost::read(@mutable rows[0..0], @mutable names[..]);
+    let short: |listing|::ProcessListResult = |listing|::ProcessListHost::read(@mutable rows[..], @mutable names[0..0]);
+    let one: |listing|::ProcessListResult = |listing|::ProcessListHost::read(@mutable rows[0..1], @mutable names[..]);
+    let prefix: bool = match one {
+        |listing|::ProcessListResult::InsufficientStorage { count, bytes } -> count == 1 && bytes > 0 && rows[0].name_start == 0 && rows[0].name_end == bytes,
+        _ -> false
+    };
+    let full: |listing|::ProcessListResult = |listing|::ProcessListHost::read(@mutable rows[..], @mutable names[..]);
+    transition full {
+        |listing|::ProcessListResult::Complete { count, bytes } -> {
+            transition current != 0 && current == |tool_help|::get_current_process_id() && prefix && empty_prefix(small) && empty_prefix(short)
+                    && count > 0 && count <= 4096 && bytes <= 262144 && |listing|::ProcessWindowHost::mark_visible(@mutable rows[0..count], 65536)
+                    && valid(@rows[0..count], @names[0..bytes], current, 0, 0, false) {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_prefix(
+    result: |listing|::ProcessListResult
+) -> bool {
+    transition result {
+        |listing|::ProcessListResult::InsufficientStorage { count, bytes } -> count == 0 && bytes == 0,
+        _ -> false
+    }
+}
+
+machine valid(
+    rows: @[|listing|::ProcessEntry],
+    names: @[u8],
+    current: u32,
+    index: u64,
+    previous: u64,
+    found: bool
+) -> bool
+    reaches |process|::ProcessArguments
+    terminates by (index, rows.length) -> |nat|::Nat::BoundedDistance
+{
+    transition index < rows.length {
+        true -> {
+            let entry: |listing|::ProcessEntry = rows[index];
+            let name: @[u8] = |listing|::name(entry, names);
+            let own: bool = entry.process_id == current;
+            transition entry.name_start == previous && entry.name_end <= names.length && entry.name_end >= previous && name.length == entry.name_end - previous
+                    && (!own || (!found && own_name(name))) {
+                true -> valid(rows, names, current, index + 1, entry.name_end, found || own),
+                false -> false
+            }
+        },
+        false -> found && previous == names.length
+    }
+}
+
+// The test runner can give this binary a non-ASCII filename. Check the
+// independently decoded program argument against the entire snapshot name.
+machine own_name(
+    name: @[u8]
+) -> bool
+    reaches |process|::ProcessArguments
+{
+    mutable path: [u8; 4096];
+    transition |arguments|::ProcessArgumentReader::read_argument(0, @mutable path[..]) {
+        |arguments|::ArgumentRead::Ok { length } -> {
+            transition name.length > 0 && name.length <= length && length <= 4096 {
+                true -> {
+                    let start: u64 = length - name.length;
+                    (start == 0 || path[start - 1] == 92 || path[start - 1] == 47) && equal(@path[start..length], name, 0)
+                },
+                false -> false
+            }
+        },
+        _ -> false
+    }
+
+    machine equal(
+        actual: @[u8],
+        expected: @[u8],
+        index: u64
+    ) -> bool
+        terminates by (index, expected.length) -> |nat|::Nat::BoundedDistance
+    {
+        transition index < actual.length && index < expected.length {
+            true -> {
+                transition actual[index] == expected[index] {
+                    true -> equal(actual, expected, index + 1),
+                    false -> false
+                }
+            },
+            false -> actual.length == expected.length
+        }
+    }
+}
+
+public machine check_names()
+    crashes? Trap
+{
+    let names: @[u8] = "abcΩxyz";
+    let middle: |listing|::ProcessEntry = |listing|::ProcessEntry { name_start: 3, name_end: 5, .. };
+    let reversed: |listing|::ProcessEntry = |listing|::ProcessEntry { name_start: 5, name_end: 3, .. };
+    let beyond: |listing|::ProcessEntry = |listing|::ProcessEntry { name_start: 0, name_end: 9, .. };
+    let view: @[u8] = |listing|::name(middle, names);
+    transition view.length == 2 && view[0] == 206 && view[1] == 169 && |listing|::name(reversed, names).length == 0 && |listing|::name(beyond, names).length == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

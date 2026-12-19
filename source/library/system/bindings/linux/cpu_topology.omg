@@ -1,0 +1,82 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use cpu_topology.omg;
+use targets/linux_x86_64/cpu_topology.omg as linux_cpu_topology_impl;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|cpu_topology|::CpuTopologyHost, |linux_cpu_topology_impl|::LinuxCpuTopologyHost>(builder, linux_x86_64);
+    Build::select_provider::<|cpu_topology|::CpuTopologyHost, |linux_cpu_topology_impl|::LinuxCpuTopologyHost>(builder, linux_arm64);
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::sysconf>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "sysconf",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::sysconf>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "sysconf",
+                version: "GLIBC_2.17"
+            }
+        }
+    );
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::open_topology>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "__open_2",
+                version: "GLIBC_2.7"
+            }
+        }
+    );
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::open_topology>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "__open_2",
+                version: "GLIBC_2.17"
+            }
+        }
+    );
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::read>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "read", version: "GLIBC_2.2.5" }
+        }
+    );
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::read>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "read", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::close>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "close", version: "GLIBC_2.2.5" }
+        }
+    );
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::close>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "close", version: "GLIBC_2.17" }
+        }
+    );
+}

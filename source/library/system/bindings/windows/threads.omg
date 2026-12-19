@@ -1,0 +1,114 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use targets/windows_x86_64/thread.omg as windows_thread_impl;
+use thread.omg;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|thread|::ThreadHost, |windows_thread_impl|::WindowsThreadHost>(builder, windows_x86_64);
+    Build::select_provider::<|thread|::ThreadHost, |windows_thread_impl|::WindowsThreadHost>(builder, windows_arm64);
+    Build::select_provider::<|thread|::TaskThreadHost, |windows_thread_impl|::WindowsTaskThreadHost>(builder, windows_x86_64);
+    Build::select_provider::<|thread|::FloatSliceThreadHost, |windows_thread_impl|::WindowsFloatSliceThreadHost>(builder, windows_x86_64);
+    Build::select_provider::<|thread|::TaskThreadHost, |windows_thread_impl|::WindowsTaskThreadHost>(builder, windows_arm64);
+    Build::select_provider::<|thread|::FloatSliceThreadHost, |windows_thread_impl|::WindowsFloatSliceThreadHost>(builder, windows_arm64);
+    Build::select_provider::<|thread|::StripThreadHost, |windows_thread_impl|::WindowsStripThreadHost>(builder, windows_x86_64);
+    Build::select_provider::<|thread|::StripThreadHost, |windows_thread_impl|::WindowsStripThreadHost>(builder, windows_arm64);
+    Build::bind_native::<|windows_thread_impl|::WindowsThreadIo::create_thread < |windows_thread_impl|::WindowsWorkerPoolEntry::run >>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateThread" }
+        }
+    );
+    Build::bind_native::<|windows_thread_impl|::WindowsThreadIo::create_thread < |windows_thread_impl|::WindowsWorkerPoolEntry::run >>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateThread" }
+        }
+    );
+    Build::bind_native::<|windows_thread_impl|::WindowsThreadIo::create_thread < |windows_thread_impl|::WindowsTaskWorkerEntry::run >>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateThread" }
+        }
+    );
+    Build::bind_native::<|windows_thread_impl|::WindowsThreadIo::create_thread_slice_worker < |windows_thread_impl|::WindowsFloatSliceWorkerEntry::run >>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateThread" }
+        }
+    );
+    Build::bind_native::<|windows_thread_impl|::WindowsThreadIo::create_thread < |windows_thread_impl|::WindowsTaskWorkerEntry::run >>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateThread" }
+        }
+    );
+    Build::bind_native::<|windows_thread_impl|::WindowsThreadIo::create_thread_slice_worker < |windows_thread_impl|::WindowsFloatSliceWorkerEntry::run >>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateThread" }
+        }
+    );
+    Build::bind_native::<|windows_thread_impl|::WindowsStripThreadIo::create_strip_thread < |windows_thread_impl|::WindowsStripWorkerEntry::run >>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateThread" }
+        }
+    );
+    Build::bind_native::<|windows_thread_impl|::WindowsStripThreadIo::create_strip_thread < |windows_thread_impl|::WindowsStripWorkerEntry::run >>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateThread" }
+        }
+    );
+    Build::bind_native::<|windows_thread_impl|::WindowsThreadIo::wait_for_single_object>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WaitForSingleObject" }
+        }
+    );
+    Build::bind_native::<|windows_thread_impl|::WindowsThreadIo::wait_for_single_object>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WaitForSingleObject" }
+        }
+    );
+    Build::bind_native::<|windows_thread_impl|::WindowsThreadIo::close_handle>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
+        }
+    );
+    Build::bind_native::<|windows_thread_impl|::WindowsThreadIo::close_handle>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
+        }
+    );
+    Build::bind_native::<|windows_thread_impl|::WindowsThreadIo::get_system_info>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetSystemInfo" }
+        }
+    );
+    Build::bind_native::<|windows_thread_impl|::WindowsThreadIo::get_system_info>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetSystemInfo" }
+        }
+    );
+}
