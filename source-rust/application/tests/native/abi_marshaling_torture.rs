@@ -221,7 +221,7 @@ fn generate_boundary_sizes_source() -> String {
     let mut source = String::from(
         r#"use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 "#,
     );
     source.push_str(HEX_PRINTER_OMEGA);
@@ -423,7 +423,7 @@ fn mixed_int_float_structs_source() -> String {
         r#"use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/float/float.omg as flt;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 "#,
     );
     source.push_str(HEX_PRINTER_OMEGA);
@@ -777,7 +777,7 @@ fn high_arity_and_alignment_source() -> String {
         r#"use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/float/float.omg as flt;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {hardware}/simd/simd.omg;
 use {hardware}/simd/f32x4.omg;
 "#,

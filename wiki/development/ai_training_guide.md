@@ -72,7 +72,7 @@ layout, proof discipline, and comments:
 | [`samples/cli/systems/file_journal/main.omg`](../../samples/cli/systems/file_journal/main.omg) | Portable OS interface (`Filesystem`, explicit `reaches` capabilities) threading linear `File` handles through transitions and closing them explicitly. |
 | [`samples/cli/collections/generic_ring_buffer/main.omg`](../../samples/cli/collections/generic_ring_buffer/main.omg) | Compact data invariant (`data Ring [copy] requires head < 8, tail < 8`), `@mutable` borrows, saturating math. *(Strip the trailing `[press Enter to close]` pause before training.)* |
 | [`samples/cli/systems/wire_protocol/main.omg`](../../samples/cli/systems/wire_protocol/main.omg) | Wire schema with numbered fields (`#0`, `#1`), ZII failure enum (`case Invalid; case Sound;`), composed with `CompactBinary`. |
-| [`source/library/system/time.omg`](../../source/library/system/time.omg) *(Conditional Gold)* | Strongest API and rationale-header style in the repo (ZII `case Overflow`, normalization invariants, checked/saturating math). **Normalize first:** update older `use *.omg` / `\|alias\|::` imports and strip `TASKS_TIME.md` notes. |
+| [`source/library/system/time/time.omg`](../../source/library/system/time/time.omg) *(Conditional Gold)* | Strongest API and rationale-header style in the repo (ZII `case Overflow`, normalization invariants, checked/saturating math). **Normalize first:** update older `use *.omg` / `\|alias\|::` imports and strip `TASKS_TIME.md` notes. |
 
 For performance-aware kernels and streaming pipelines outside this repo, use the
 `omega-prism` Mark II architecture (`dsp/`, `frame/`, `pipelines/`, and `bench/`)

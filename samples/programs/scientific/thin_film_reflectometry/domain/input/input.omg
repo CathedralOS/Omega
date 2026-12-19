@@ -3,7 +3,7 @@
 // The total budget includes separators. EOF after a complete token is valid.
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 public data Reader { consumed: i32; }
 public data Number [copy] { valid: bool; value: f64; }
 machine character(reader: @mutable Reader) -> i32 blocks? terminates? reaches |process_authority|::StandardInput {

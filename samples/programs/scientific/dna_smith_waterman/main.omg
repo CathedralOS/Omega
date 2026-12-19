@@ -3,7 +3,7 @@ use alignment.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Expected exit: 0.
 // An intermediate diagonal beats the active gap locally. Following only
 // the best direction at each visited cell would split this five-base gap.

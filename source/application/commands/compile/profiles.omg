@@ -8,10 +8,10 @@ use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {wire}/codec_bytes.omg as wire;
-use {system}/console.omg as out;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as paths;
-use {system}/stderr.omg as err;
+use {system}/console/console.omg as out;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/console/stderr.omg as err;
 
 // Directories use build.omg when it is a file, otherwise main.omg.
 public machine select_file(

@@ -608,7 +608,7 @@ public machine test_package_imports_wait_for_a_supplied_build_library()
     satisfies BuildExecutionInputsTests::run
     crashes? Trap
 {
-    let source: @[u8] = "use {system}/time_host.omg as clocks;";
+    let source: @[u8] = "use {system}/time/time_host.omg as clocks;";
     let root: |ids|::Identifier = name(5, 11);
     let path: [|ids|::Identifier; 1] = [name(13, 22)];
     mutable input: |authored|::EntryImports;

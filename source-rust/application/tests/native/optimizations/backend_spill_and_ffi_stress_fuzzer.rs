@@ -205,7 +205,7 @@ fn generate_pure_spill_program(seed: u64) -> String {
         r#"use {{omega}}/language/core/float/float.omg as flt;
 use {{omega}}/language/core/authority/process_authority.omg;
 use {{omega}}/language/core/process/process_exit.omg;
-use {{system}}/console.omg;
+use {{system}}/console/console.omg;
 
 // Large (>12 KB) struct forcing >4096-byte field offsets for address-cse and
 // AArch64 large-offset page splitting under heavy register spilling.

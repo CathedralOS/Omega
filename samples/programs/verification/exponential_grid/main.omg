@@ -3,7 +3,7 @@ use row_snapshot.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 machine main()
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput

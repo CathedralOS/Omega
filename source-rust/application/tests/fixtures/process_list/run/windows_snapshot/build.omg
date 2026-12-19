@@ -2,7 +2,7 @@ use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as process;
 use main.omg as app;
 use {omega}/build/dependency.omg;
-use {system}/process_list.omg;
+use {system}/process_list/process_list.omg;
 
 machine build_profile_names(
     plan: @mutable BuildPlan

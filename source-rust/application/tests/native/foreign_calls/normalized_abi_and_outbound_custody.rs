@@ -611,7 +611,7 @@ _sub_x9_stack:
 
     let make_program = |second_location: &str| {
         format!(
-            r#"use {{system}}/calling.omg as abi;
+            r#"use {{system}}/calling/calling.omg as abi;
 
 public X9StackPolicy satisfies |abi|::CallingPolicy {{
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {{

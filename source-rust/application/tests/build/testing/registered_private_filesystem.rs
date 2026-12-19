@@ -201,10 +201,10 @@ mod windows_tests {
     fn copy_transfer_calling_files(directory: &Path) {
         let system = repository_root().join("source/library/system");
         for relative in [
-            "calling.omg",
-            "targets/windows_x86_64/calling.omg",
-            "targets/windows_x86_64/filesystem_calling_plan.omg",
-            "targets/windows_x86_64/filesystem_calling.omg",
+            "calling/calling.omg",
+            "calling/platforms/windows/x86_64/calling.omg",
+            "filesystem/platforms/windows/x86_64/filesystem_calling_plan.omg",
+            "filesystem/platforms/windows/x86_64/filesystem_calling.omg",
         ] {
             let dest = directory.join(relative);
             std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
@@ -320,7 +320,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
         const WIN_MAIN: &str = r#"use calling.omg as abi;
-use targets/windows_x86_64/filesystem_calling.omg as transfer_abi;
+use filesystem/platforms/windows/x86_64/filesystem_calling.omg as transfer_abi;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 public boundary trait WinFs {
@@ -591,8 +591,8 @@ machine main() {}
 
     const SYSTEM_PRIVATE_TESTS: &str = r#"use main.omg as app;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
-use {system}/filesystem.omg;
-use {system}/filesystem_host.omg as paths;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as paths;
 
 machine first_file() satisfies |app|::Checks::file blocks? crashes? Trap terminates? {
     blocks? exercise(65u8);

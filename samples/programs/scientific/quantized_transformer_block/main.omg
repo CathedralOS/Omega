@@ -3,7 +3,7 @@ use attention.omg;
 use layers.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 machine close(
     actual: f32,

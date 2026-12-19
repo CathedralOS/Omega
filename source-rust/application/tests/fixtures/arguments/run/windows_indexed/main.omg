@@ -1,4 +1,4 @@
-use {system}/arguments.omg;
+use {system}/arguments/arguments.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 machine require(condition: bool) crashes? Trap {

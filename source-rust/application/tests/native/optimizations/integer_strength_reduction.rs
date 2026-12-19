@@ -108,7 +108,7 @@ fn prelude(carrier: &str, width: u32) -> String {
     let bytes = width / 8;
     format!(
         r#"use {{omega}}/language/core/authority/process_authority.omg;
-use {{system}}/console.omg;
+use {{system}}/console/console.omg;
 machine emit(value: {carrier}) {OUTPUT} {{
     let bytes: @[u8; {bytes}] = @value as @[u8; {bytes}];
     |console|::Console::write(@bytes[..]);

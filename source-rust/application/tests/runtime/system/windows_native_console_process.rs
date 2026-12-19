@@ -30,8 +30,8 @@ machine build(builder: @mutable BuildPlan) {
 const CP_MAIN: &str = r#"use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {system}/console.omg as console;
-use {system}/console_process.omg as cp;
+use {system}/console/console.omg as console;
+use {system}/console_process/console_process.omg as cp;
 
 machine read_all_pipe(pipe: @|cp|::PipeReader, dst: @mutable [u8]) -> u64
 blocks?

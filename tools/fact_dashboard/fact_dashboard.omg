@@ -29,11 +29,11 @@ use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/arguments.omg as arguments_service;
-use {system}/console.omg;
-use {system}/filesystem.omg;
-use {system}/filesystem_host.omg as filesystem_paths;
-use {system}/stderr.omg as stderr_console;
+use {system}/arguments/arguments.omg as arguments_service;
+use {system}/console/console.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as filesystem_paths;
+use {system}/console/stderr.omg as stderr_console;
 
 const MAX_INPUT_BYTES: u64 = 65536;
 const MAX_PATH_LENGTH: u64 = 512;

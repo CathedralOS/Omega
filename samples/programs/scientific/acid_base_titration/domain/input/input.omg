@@ -4,7 +4,7 @@
 // only after a complete token; malformed, truncated and over-budget input reject.
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 public data Reader { consumed: i32; }

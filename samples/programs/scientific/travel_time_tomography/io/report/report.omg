@@ -3,7 +3,7 @@
 use domain/model/model.omg;
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 public data Output { }
 public machine write_scaled(output: @mutable Output, value: f64) terminates? reaches |process_authority|::StandardOutput

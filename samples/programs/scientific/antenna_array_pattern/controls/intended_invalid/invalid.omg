@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Complete intended-invalid application: element 4 is outside a four-element extent.
 data Invalid { weights: [i32; 4]; }
 machine main(program: @mutable Invalid) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {

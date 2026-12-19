@@ -4,7 +4,7 @@ use domain/solver/solver.omg;
 use domain/verify/verify.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Complete IND02 entrypoint: finite stdin -> validated model -> exact schedule
 // -> independent invariant walk -> machine-readable output. No closing pause.

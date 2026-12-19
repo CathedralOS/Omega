@@ -267,7 +267,7 @@ fn reviewed_synchronous_adapters_admit_while_unreviewed_host_adapters_refuse_at_
     "#;
     let positive_main = r#"
         use {omega}/language/core/authority/process_authority.omg as proc_auth;
-        use {system}/console.omg as con;
+        use {system}/console/console.omg as con;
         public machine entry() reaches |proc_auth|::StandardOutput {
             |con|::Console::write("sync-ok");
         }
@@ -293,7 +293,7 @@ fn reviewed_synchronous_adapters_admit_while_unreviewed_host_adapters_refuse_at_
     let negative_build = r#"
         use main.omg as app;
         use {omega}/build/dependency.omg;
-        use {system}/time_host.omg as sys_clock;
+        use {system}/time/time_host.omg as sys_clock;
         machine build(builder: @mutable BuildPlan) {
             builder.product = BuildProduct::Application { name: "clock_read_refused" };
             let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
@@ -305,7 +305,7 @@ fn reviewed_synchronous_adapters_admit_while_unreviewed_host_adapters_refuse_at_
         }
     "#.replace("HOST", host);
     let negative_main = r#"
-        use {system}/time_host.omg as clock;
+        use {system}/time/time_host.omg as clock;
         public machine entry() reaches |clock|::TimeHost {
             _ = |clock|::TimeHost::monotonic_ticks();
         }

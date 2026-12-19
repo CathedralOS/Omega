@@ -1,8 +1,8 @@
 // Expected exit: 0.
 // The native and Psi processes may have different IDs; both must receive
 // a positive ID from the exact boundary binding.
-use {system}/calling.omg as abi;
-use {system}/families/posix/byte_view_calling.omg as byte_views;
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/posix/byte_view_calling.omg as byte_views;
 
 boundary trait HostProcessId {
     machine get() -> i32 reaches none;

@@ -3,7 +3,7 @@ use platform/input/input.omg;
 use platform/report/report.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 data Main { web: |reconcile|::Web; }

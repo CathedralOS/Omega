@@ -1,7 +1,7 @@
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Hex dump -- renders a fixed 16-byte record as one canonical dump line:
 // offset, sixteen lowercase hex pairs, then an ASCII gutter that maps every

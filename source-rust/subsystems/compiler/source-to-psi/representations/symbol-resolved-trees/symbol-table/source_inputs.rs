@@ -2806,7 +2806,7 @@ mod identity_tests {
             library,
         );
         let filesystem_id = admit(
-            "/compiler/system/filesystem.omg",
+            "/compiler/system/filesystem/filesystem.omg",
             &filesystem,
             "/compiler/system",
             true,
@@ -2841,7 +2841,7 @@ mod identity_tests {
             library,
         );
         let unowned_filesystem_id = admit(
-            "/compiler/system/filesystem.omg",
+            "/compiler/system/filesystem/filesystem.omg",
             &filesystem,
             "/compiler/system",
             false,
@@ -2877,7 +2877,7 @@ mod identity_tests {
         let mut captured = SourceMap::default();
         let unowned = captured
             .add_with_metadata(
-                PathBuf::from("/compiler/system/filesystem.omg"),
+                PathBuf::from("/compiler/system/filesystem/filesystem.omg"),
                 filesystem,
                 PathBuf::from("/compiler/system"),
                 None,

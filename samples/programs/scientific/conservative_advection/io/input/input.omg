@@ -5,7 +5,7 @@ use {omega}/language/core/numeric/numeric_conversion.omg;
 use model/scale/scale.omg;
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 public data Input {
  values:[f64;69]; mantissas:[f64;69]; powers:[i32 in |numeric_policy|::Wrapping;69];

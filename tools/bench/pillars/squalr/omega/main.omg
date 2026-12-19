@@ -17,9 +17,9 @@ use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {system}/console.omg as console;
-use {system}/time.omg as time;
-use {system}/time_host.omg as time_host;
+use {system}/console/console.omg as console;
+use {system}/time/time.omg as time;
+use {system}/time/time_host.omg as time_host;
 
 use {squalr_engine_api}/src/structures/data_values/pointer_scan_pointer_size.omg as ptr_size;
 use {squalr_engine_api}/src/structures/memory/memory_alignment.omg as mem_align;

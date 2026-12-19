@@ -56,9 +56,9 @@ common definitions, then follow the operation or target you need.
 | Request | Start here | Next decision |
 | --- | --- | --- |
 | Arithmetic | [Arithmetic guide](core/math/README.md) | [Naturals](core/math/nat.omg), [integers](core/math/int.omg), [rationals](core/math/rat.omg) or [reals](core/math/real.omg) |
-| Host service | [System services](system/README.md) | [Bindings by platform](system/bindings/README.md), [OS families](system/families) or [target providers](system/targets) |
+| Host service | [System services](system/README.md) | [Package plan](system/build.omg) and each service’s `platforms/` directory |
 | Vector operation | [Lane and row types](hardware/simd/simd.omg) | Select a [lane type and width](hardware/simd/README.md), then follow [masks](hardware/simd/mask.omg) or [transposition](hardware/simd/transpose.omg) |
-| Windows filesystem | [Filesystem API](system/filesystem.omg) and [host interface](system/filesystem_host.omg) | [Windows adapter](system/families/windows/filesystem/adapter) and [raw calls](system/families/windows/filesystem/raw/README.md) |
+| Windows filesystem | [Filesystem API](system/filesystem/filesystem.omg) and [host interface](system/filesystem/filesystem_host.omg) | [Windows adapter](system/filesystem/platforms/windows/adapter) and [raw calls](system/filesystem/platforms/windows/raw/README.md) |
 
 ## Core organization
 
@@ -235,7 +235,7 @@ and old/replacement backing. Automatic reclamation must satisfy the ordinary
 infallible, terminating, nonblocking and nonsuspending cleanup contract;
 otherwise release is explicit.
 
-Use `capacity_for::<Element>(bytes)` from `{system}/vec.omg` to plan backing for
+Use `capacity_for::<Element>(bytes)` from `{system}/vec/vec.omg` to plan backing for
 ordinary native elements. It counts whole array elements, including native
 padding. Zero-byte elements have a logical limit of 2⁶⁴ − 1. Given a borrowed
 `Vec<Element>`, `length` reads its live element count and `capacity` counts whole cells

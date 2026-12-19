@@ -192,7 +192,7 @@ fn a_checked_application_needs_its_selected_providers() {
 fn system_dependency_reach_ceiling_enforces_program_launch_across_check_and_build() {
     let main_source = r#"use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {system}/console_process.omg as cp;
+use {system}/console_process/console_process.omg as cp;
 
 public machine main()
 blocks?

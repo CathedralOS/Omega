@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 // The three traffic-light phases. ZII (zero-initialized) is Red.
 // [copy] is required so Phase can be a field inside a [copy] aggregate.

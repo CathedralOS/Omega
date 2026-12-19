@@ -4,7 +4,7 @@ use io/input/input.omg;
 use io/report/report.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Entrypoint owns bounded input, private inverse solution, and reporting.
 
 data Main { input: |input|::Input; output: |report|::Output; }

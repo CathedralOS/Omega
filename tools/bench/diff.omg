@@ -1,7 +1,7 @@
 // Paired `# omega-bench-results/1` TSV diff engine comparing baseline and candidate workloads, stages, and scaling ratios for `tools/bench/`.
 
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {system}/console.omg as console;
+use {system}/console/console.omg as console;
 use text.omg as text;
 use report.omg as report;
 

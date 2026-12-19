@@ -1,7 +1,7 @@
 // Buffered JSON file writer with ASCII-safe string escaping and line-oriented re-indentation for `collect_dashboard.omg` in `tools/bench/`.
 
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {system}/filesystem.omg as fs;
+use {system}/filesystem/filesystem.omg as fs;
 use text.omg as text;
 
 public const JW_BUF_CAP: u64 = 8192;

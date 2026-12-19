@@ -1,5 +1,5 @@
 // Continue the executed poll request through its selected Product file.
-// The Product text comes from system/targets/linux_x86_64/clock_native.omg.
+// The Product text comes from system/time/platforms/linux/x86_64/clock_native.omg.
 use host/installed_requests.omg as installed;
 use product/native/native_declarations.omg as declarations;
 use product/declarations/requirement_declarations.omg as requirements;
@@ -21,8 +21,8 @@ machine select(
     page: @|fixtures|::Page,
     definition: |machines|::TraitDefinition
 ) -> |declarations|::Selection {
-    let build_pool: @[u8] = "/puse {omega}/language/core/process/external_binding.omg as native;\nuse targets/linux_x86_64/clock_native.omg as linux_x86_64_wait;\nmachine configure_time_host(builder: @mutable BuildPlan) {}\nmachine configure_clock(\n    builder: @mutable BuildPlan\n) {\n    Build::bind_native::<|linux_x86_64_wait|::LinuxClockWait::poll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 7 });\n}";
-    let product_pool: @[u8] = "/p/targets/linux_x86_64/clock_native.omguse calling.omg as abi;\nuse clock.omg as clock;\nuse families/posix/byte_view_calling.omg as byte_views;\n\n// Linux x86-64 timed waiting uses `poll(NULL, 0, timeout_ms)`.\n// Unlike libc's `nfds_t`, the raw kernel syscall (`fs/select.c`) takes an\n// `unsigned int` descriptor count and a signed `int` timeout in milliseconds.\n// https://man7.org/linux/man-pages/man2/poll.2.html\n\n// Raw `poll` syscall trait bound in `system/build.omg`.\nboundary trait LinuxClockWait: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {\n    machine poll(descriptors: u64, descriptor_count: u32, timeout_milliseconds: i32)\n    reaches\n        |clock|::Clock\n    blocks?\n;\n}\n";
+    let build_pool: @[u8] = "/puse {omega}/language/core/process/external_binding.omg as native;\nuse time/platforms/linux/x86_64/clock_native.omg as linux_x86_64_wait;\nmachine configure_time_host(builder: @mutable BuildPlan) {}\nmachine configure_clock(\n    builder: @mutable BuildPlan\n) {\n    Build::bind_native::<|linux_x86_64_wait|::LinuxClockWait::poll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 7 });\n}";
+    let product_pool: @[u8] = "/p/targets/linux_x86_64/clock_native.omguse calling.omg as abi;\nuse clock.omg as clock;\nuse calling/platforms/posix/byte_view_calling.omg as byte_views;\n\n// Linux x86-64 timed waiting uses `poll(NULL, 0, timeout_ms)`.\n// Unlike libc's `nfds_t`, the raw kernel syscall (`fs/select.c`) takes an\n// `unsigned int` descriptor count and a signed `int` timeout in milliseconds.\n// https://man7.org/linux/man-pages/man2/poll.2.html\n\n// Raw `poll` syscall trait bound in `system/build.omg`.\nboundary trait LinuxClockWait: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {\n    machine poll(descriptors: u64, descriptor_count: u32, timeout_milliseconds: i32)\n    reaches\n        |clock|::Clock\n    blocks?\n;\n}\n";
     |declarations|::select(
         session,
         0,

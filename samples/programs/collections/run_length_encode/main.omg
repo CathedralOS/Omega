@@ -2,7 +2,7 @@ use {omega}/language/core/collections/byte_observation.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Run-length encode -- scans the fixed 20-byte record "AAAABBBCCDDDDDEEEEEE"
 // and prints one "run: <value> x<count>" line per run boundary, then exits

@@ -1,5 +1,5 @@
-use {system}/families/windows/arguments.omg as parser;
-use {system}/arguments.omg;
+use {system}/arguments/platforms/windows/arguments.omg as parser;
+use {system}/arguments/arguments.omg;
 
 machine require(condition: bool) crashes? Trap {
     transition condition { true -> {}, false -> { crash Trap; } }

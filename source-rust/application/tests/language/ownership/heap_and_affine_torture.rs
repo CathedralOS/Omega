@@ -496,7 +496,7 @@ machine main() crashes? Trap {
 
 const OS_PAGE_BUILD: &str = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "os_page_torture" };
@@ -521,7 +521,7 @@ fn os_page_memory_allocate_grow_shrink_reuse_and_oom_refusal_parity() {
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 domain<T> T::PageSlot;
 
@@ -750,8 +750,8 @@ fn os_page_arena_split_merge_reuse_and_vec_capacity_parity() {
     let main_source = r#"
 use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/memory/run.omg as run;
-use {system}/virtual_memory.omg as vm;
-use {system}/vec.omg as sys_vec;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/vec/vec.omg as sys_vec;
 
 domain<T> T::ArenaSlot;
 
@@ -1170,7 +1170,7 @@ machine main() {}
             (
                 "main.omg",
                 r#"
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 machine main()
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -1195,7 +1195,7 @@ machine main()
             (
                 "main.omg",
                 r#"
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 machine main()
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -1223,7 +1223,7 @@ machine main()
             (
                 "main.omg",
                 r#"
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 machine main()
     reaches none
     crashes? Trap
@@ -1268,7 +1268,7 @@ machine main() {
             (
                 "main.omg",
                 r#"
-use {system}/vec.omg as sys_vec;
+use {system}/vec/vec.omg as sys_vec;
 data Parcel [linear] { id: u64; }
 machine bad_close(v: |sys_vec|::Vec<Parcel>) -> |sys_vec|::Vacant
 requires v.live.count == 1u64
@@ -1291,7 +1291,7 @@ machine main() {}
                 "main.omg",
                 r#"
 use {omega}/language/core/memory/extent.omg as extent;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 machine main()
     reaches |vm|::OsPageMemory
     crashes? Trap

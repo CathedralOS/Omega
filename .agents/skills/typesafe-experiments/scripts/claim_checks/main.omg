@@ -7,8 +7,8 @@
 
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {system}/console.omg as console;
-use {system}/stderr.omg as stderr;
+use {system}/console/console.omg as console;
+use {system}/console/stderr.omg as stderr;
 
 const MAX_TEXT: u64 = 256;
 const MAX_DOCS: u64 = 8;

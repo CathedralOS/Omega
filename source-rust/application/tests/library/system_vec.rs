@@ -1,4 +1,4 @@
-// We test external callers of the bundled `system/vec.omg` capacity and length
+// We test external callers of the bundled `system/vec/vec.omg` capacity and length
 // queries, including struct padding, zero-sized elements, and borrowed-vector
 // contracts.
 #[path = "../support/project.rs"]
@@ -22,7 +22,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-const QUEUE: &str = r#"use {system}/vec.omg as vec;
+const QUEUE: &str = r#"use {system}/vec/vec.omg as vec;
 data Message [linear] { code: u8; sequence: u64; }
 data Ticket [linear] {}
 machine main() crashes? Trap {
@@ -83,7 +83,7 @@ fn storage_for_a_message_queue_accounts_for_padding_and_zero_byte_tickets() {
 
 #[test]
 fn borrowing_a_vector_exposes_its_live_count_and_whole_cell_capacity() {
-    let source = r#"use {system}/vec.omg as vec;
+    let source = r#"use {system}/vec/vec.omg as vec;
 data Parcel [linear] { tag: u8; ticket: u64; }
 machine count(items: @|vec|::Vec<Parcel>) -> u64
 ensures result == items.live.count { |vec|::length::<Parcel>(items) }

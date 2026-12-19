@@ -14,10 +14,10 @@ use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {system}/arguments.omg as args_svc;
-use {system}/console.omg;
-use {system}/time.omg;
-use {system}/time_host.omg;
+use {system}/arguments/arguments.omg as args_svc;
+use {system}/console/console.omg;
+use {system}/time/time.omg;
+use {system}/time/time_host.omg;
 
 const N_RECORDS: u64 = 256;
 

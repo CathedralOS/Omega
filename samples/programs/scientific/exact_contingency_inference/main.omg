@@ -4,7 +4,7 @@ use domain/tables/tables.omg;
 use io/report/report.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 data Main { input: [u8; 19]; digits: [u64 in |numeric_policy|::Wrapping; 17]; }

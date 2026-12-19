@@ -106,8 +106,8 @@ fn main() {
 
 const MAIN_SOURCE: &str = r#"use {omega}/language/core/process/program_launch.omg as authority;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {system}/console.omg as console;
-use {system}/program_launch.omg as plaunch;
+use {system}/console/console.omg as console;
+use {system}/program_launch/program_launch.omg as plaunch;
 
 machine eq_bytes(a: @[u8], b: @[u8]) -> bool terminates? {
     transition a.length == b.length {
@@ -371,7 +371,7 @@ fn runtime_program_launch_source_and_saved_psi_with_metrics_and_negatives() {
     let psi_dir = root.join("psi_pkg");
     fs::create_dir(&psi_dir).unwrap();
     let simple_src = r#"use {omega}/language/core/process/program_launch.omg as authority;
-use {system}/program_launch.omg as plaunch;
+use {system}/program_launch/program_launch.omg as plaunch;
 
 machine main()
 reaches |authority|::ProgramLaunch
@@ -563,8 +563,8 @@ fn omega_run_passes_guest_arguments_after_double_dash() {
     fs::write(
         root.join("args.omg"),
         r#"use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {system}/arguments.omg as args_svc;
-use {system}/console.omg as console;
+use {system}/arguments/arguments.omg as args_svc;
+use {system}/console/console.omg as console;
 
 machine main()
 reaches |proc_auth|::ProcessArguments, |proc_auth|::StandardOutput {
@@ -694,8 +694,8 @@ fn main() {
         root.join("env_check.omg"),
         r#"use {omega}/language/core/process/program_launch.omg as authority;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {system}/console.omg as console;
-use {system}/program_launch.omg as plaunch;
+use {system}/console/console.omg as console;
+use {system}/program_launch/program_launch.omg as plaunch;
 
 machine main()
 reaches |authority|::ProgramLaunch, |proc_auth|::StandardOutput
@@ -826,8 +826,8 @@ fn runtime_program_launch_allows_mapped_directory_executables_without_whitelist(
     let main_src = format!(
         r#"use {{omega}}/language/core/process/program_launch.omg as authority;
 use {{omega}}/language/core/authority/process_authority.omg as proc_auth;
-use {{system}}/console.omg as console;
-use {{system}}/program_launch.omg as plaunch;
+use {{system}}/console/console.omg as console;
+use {{system}}/program_launch/program_launch.omg as plaunch;
 
 machine main()
 reaches |authority|::ProgramLaunch, |proc_auth|::StandardOutput

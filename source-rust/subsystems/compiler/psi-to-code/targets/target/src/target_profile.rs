@@ -123,20 +123,24 @@ impl ProgramEntryPhysicalContractPackage {
             };
         }
         match self {
-            Self::AlphaBootstrap => source!("targets/alpha_bootstrap/entry.omg"),
-            Self::UefiX64 => source!("targets/uefi_x86_64/entry.omg"),
-            Self::MacosArm64 => source!("targets/macos_arm64/entry.omg"),
-            Self::MacosX64 => source!("targets/macos_x86_64/entry.omg"),
-            Self::LinuxX86_64 => source!("targets/linux_x86_64/entry.omg"),
-            Self::LinuxArm64 => source!("targets/linux_arm64/entry.omg"),
-            Self::LinuxRiscv64 => source!("targets/linux_riscv64/entry.omg"),
-            Self::WindowsX64 => source!("targets/windows_x86_64/entry.omg"),
-            Self::WindowsArm64 => source!("targets/windows_arm64/entry.omg"),
-            Self::Wasm32Wasi => source!("targets/wasm32_wasi/entry.omg"),
-            Self::Wasm32Freestanding => source!("targets/wasm32_freestanding/entry.omg"),
-            Self::Wasm32WasiP2 => source!("targets/wasm32_wasi_p2/entry.omg"),
-            Self::Wasm64Wasi => source!("targets/wasm64_wasi/entry.omg"),
-            Self::Wasm64Freestanding => source!("targets/wasm64_freestanding/entry.omg"),
+            Self::AlphaBootstrap => source!("entry/platforms/alpha_bootstrap/entry.omg"),
+            Self::UefiX64 => source!("entry/platforms/uefi/x86_64/entry.omg"),
+            Self::MacosArm64 => source!("entry/platforms/darwin/arm64/entry.omg"),
+            Self::MacosX64 => source!("entry/platforms/darwin/x86_64/entry.omg"),
+            Self::LinuxX86_64 => source!("entry/platforms/linux/x86_64/entry.omg"),
+            Self::LinuxArm64 => source!("entry/platforms/linux/arm64/entry.omg"),
+            Self::LinuxRiscv64 => source!("entry/platforms/linux/riscv64/entry.omg"),
+            Self::WindowsX64 => source!("entry/platforms/windows/x86_64/entry.omg"),
+            Self::WindowsArm64 => source!("entry/platforms/windows/arm64/entry.omg"),
+            Self::Wasm32Wasi => source!("entry/platforms/wasm/wasm32_wasi/entry.omg"),
+            Self::Wasm32Freestanding => {
+                source!("entry/platforms/wasm/wasm32_freestanding/entry.omg")
+            }
+            Self::Wasm32WasiP2 => source!("entry/platforms/wasm/wasm32_wasi_p2/entry.omg"),
+            Self::Wasm64Wasi => source!("entry/platforms/wasm/wasm64_wasi/entry.omg"),
+            Self::Wasm64Freestanding => {
+                source!("entry/platforms/wasm/wasm64_freestanding/entry.omg")
+            }
         }
     }
 
@@ -1397,7 +1401,7 @@ mod tests {
             physical_package.manifest_identity(),
             "omega::language::system::targets::windows_x86_64::entry"
         );
-        eq!(physical_package.package_relative_source() => "targets/windows_x86_64/entry.omg");
+        eq!(physical_package.package_relative_source() => "entry/platforms/windows/x86_64/entry.omg");
         assert_eq!(physical_package.contract_name(), "Windows x86-64");
         assert_eq!(
             slot.physical_calling_convention,
@@ -1434,7 +1438,7 @@ mod tests {
             .physical_contract_package
             .expect("closed entry package");
         eq!(package => ProgramEntryPhysicalContractPackage::WindowsArm64);
-        eq!(package.package_relative_source() => "targets/windows_arm64/entry.omg");
+        eq!(package.package_relative_source() => "entry/platforms/windows/arm64/entry.omg");
         eq!(slot.physical_calling_convention => Some(super::ProgramEntryCallingConvention::Aapcs64));
         eq!(slot.semantic_calling_convention => Some(super::ProgramEntryCallingConvention::Aapcs64));
         let tags = TargetProfile::ALL.map(TargetProfile::identity_tag);
@@ -1463,7 +1467,7 @@ mod tests {
             physical_package.manifest_identity(),
             "omega::language::system::targets::uefi_x86_64::entry"
         );
-        eq!(physical_package.package_relative_source() => "targets/uefi_x86_64/entry.omg");
+        eq!(physical_package.package_relative_source() => "entry/platforms/uefi/x86_64/entry.omg");
         assert_eq!(
             slot.physical_calling_convention,
             Some(super::ProgramEntryCallingConvention::MicrosoftX64)
@@ -1732,7 +1736,7 @@ mod tests {
             physical_package.manifest_identity(),
             "omega::language::system::targets::macos_x86_64::entry"
         );
-        eq!(physical_package.package_relative_source() => "targets/macos_x86_64/entry.omg");
+        eq!(physical_package.package_relative_source() => "entry/platforms/darwin/x86_64/entry.omg");
         assert_eq!(physical_package.contract_name(), "macOS x86-64");
         assert_eq!(
             slot.physical_calling_convention,

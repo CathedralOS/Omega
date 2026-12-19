@@ -2,7 +2,7 @@ use domain/input/input.omg;
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Decimal byte output avoids imposing a text-domain proof on dynamic numbers.

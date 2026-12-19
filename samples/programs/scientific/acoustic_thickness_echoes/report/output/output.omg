@@ -1,7 +1,7 @@
 use model/records/records.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Decimal output is authored here rather than relying on a numeric library.
 public machine write_number(value: i64 in |numeric_policy|::Saturating) reaches |process_authority|::StandardOutput

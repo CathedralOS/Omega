@@ -1,0 +1,54 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use arguments/arguments.omg;
+use arguments/platforms/darwin/arm64/arguments.omg as macos_arm64_arguments_impl;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::bind_native::<|macos_arm64_arguments_impl|::MacosArm64CommandLineIo::getpid>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getpid"
+            }
+        }
+    );
+    Build::bind_native::<|macos_arm64_arguments_impl|::MacosArm64CommandLineIo::sysctl>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_sysctl"
+            }
+        }
+    );
+    Build::select_provider::<|arguments|::CommandLine, |macos_arm64_arguments_impl|::MacosArm64CommandLine>(builder, macos_arm64);
+    Build::select_provider::<|arguments|::ProcessArgumentReader, |macos_arm64_arguments_impl|::MacosArm64ArgumentReader>(builder, macos_arm64);
+    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |macos_arm64_arguments_impl|::MacosArm64ProcessEnvironment>(builder, macos_arm64);
+    Build::bind_native::<|macos_arm64_arguments_impl|::MacosArm64CommandLineIo::getpid>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getpid"
+            }
+        }
+    );
+    Build::bind_native::<|macos_arm64_arguments_impl|::MacosArm64CommandLineIo::sysctl>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_sysctl"
+            }
+        }
+    );
+    Build::select_provider::<|arguments|::CommandLine, |macos_arm64_arguments_impl|::MacosArm64CommandLine>(builder, macos_x86_64);
+    Build::select_provider::<|arguments|::ProcessArgumentReader, |macos_arm64_arguments_impl|::MacosArm64ArgumentReader>(builder, macos_x86_64);
+    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |macos_arm64_arguments_impl|::MacosArm64ProcessEnvironment>(builder, macos_x86_64);
+}

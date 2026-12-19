@@ -1,9 +1,9 @@
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/arguments.omg;
-use {system}/families/windows/tool_help.omg;
-use {system}/families/windows/window_management.omg;
-use {system}/process_list.omg as listing;
+use {system}/arguments/arguments.omg;
+use {system}/process_list/platforms/windows/tool_help.omg;
+use {system}/window/platforms/windows/window_management.omg;
+use {system}/process_list/process_list.omg as listing;
 use {omega}/language/core/math/nat.omg;
 
 public machine main()

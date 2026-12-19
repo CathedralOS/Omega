@@ -1,7 +1,7 @@
 use domain/filter/filter.omg;
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Decimal integer fields represent millionths, truncated toward zero. The
 // external oracle allows 2e-6 output quantization, independently of f64 checks.

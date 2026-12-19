@@ -2,10 +2,10 @@ use worker_host_test.omg as whtest;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {system}/cpu_topology.omg as sys_topo;
-use {system}/thread.omg as sys_thread;
-use {system}/wait_wake.omg as sys_wait;
-use {system}/worker_pool_state.omg as sys_pool_state;
+use {system}/cpu_topology/cpu_topology.omg as sys_topo;
+use {system}/thread/thread.omg as sys_thread;
+use {system}/wait_wake/wait_wake.omg as sys_wait;
+use {system}/worker_pool/worker_pool_state.omg as sys_pool_state;
 
 machine build(
     builder: @mutable BuildPlan

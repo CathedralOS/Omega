@@ -1,8 +1,8 @@
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
-use {system}/calling.omg as abi;
-use {system}/filesystem.omg;
-use {system}/filesystem_host.omg as paths;
-use {system}/families/posix/byte_view_calling.omg as byte_views;
+use {system}/calling/calling.omg as abi;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/calling/platforms/posix/byte_view_calling.omg as byte_views;
 
 public boundary trait Files {
     machine openat(dir: i32, path: @[u8; 4096], flags: i32, mode: i32) -> i32

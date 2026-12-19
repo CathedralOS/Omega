@@ -41,10 +41,10 @@ use {source_rewrite}/rules.omg as rw_rules;
 use {source_rewrite}/tokens.omg as rw_tokens;
 use {source_rewrite}/transaction.omg as rw_txn;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
-use {system}/arguments.omg as argv;
-use {system}/console.omg;
-use {system}/stderr.omg as err;
-use {system}/virtual_memory.omg as vmem;
+use {system}/arguments/arguments.omg as argv;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 
 const MAX_REWRITE_MACHINES: u64 = 512u64;
 const MAX_REWRITE_EDGES: u64 = 2048u64;

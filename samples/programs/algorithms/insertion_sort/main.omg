@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Bubble sort on a fixed [i32; 6] array via compare-and-swap dispatch chains.
 //
 // Exercises: fixed-array element SWAPS (reading one slot, writing two slots) +

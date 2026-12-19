@@ -172,7 +172,7 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     crashes? Trap
 {
     // The Linux poll binding from source/library/system/build.omg.
-    let text: @[u8] = "use {omega}/language/core/process/external_binding.omg as native;\nuse targets/linux_x86_64/clock_native.omg as linux_x86_64_wait;\nmachine configure_time_host(builder: @mutable BuildPlan) {}\nmachine configure_clock(\n    builder: @mutable BuildPlan\n) {\n    Build::bind_native::<|linux_x86_64_wait|::LinuxClockWait::poll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 7 });\n}";
+    let text: @[u8] = "use {omega}/language/core/process/external_binding.omg as native;\nuse time/platforms/linux/x86_64/clock_native.omg as linux_x86_64_wait;\nmachine configure_time_host(builder: @mutable BuildPlan) {}\nmachine configure_clock(\n    builder: @mutable BuildPlan\n) {\n    Build::bind_native::<|linux_x86_64_wait|::LinuxClockWait::poll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 7 });\n}";
     mutable input: Page;
     page(@mutable input, text.length, |pages|::name(78, 90), |pages|::name(91, 103), |pages|::name(111, 128));
     let original: |syntax|::SyntaxSourceSpan = |pages|::span(198, 213);
@@ -198,7 +198,7 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     |returned|::finish(@mutable b.session.host.roots);
     |pages|::check(|returned|::retain(b, 2, 7));
     b.companion.native_names.count = 0;
-    selects(b, @input, text, 0, "targets/linux_x86_64/clock_native.omg");
+    selects(b, @input, text, 0, "time/platforms/linux/x86_64/clock_native.omg");
     |declarations|::verify(@b.session, @input.file, @input.resolved, @input.items[..], @input.members[..]);
     selects(b, @input, text, 1, "");
     b.session.native.rows[0].declaration.selecting_machine = other;
@@ -213,7 +213,7 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     input.members[6].source_gen = 2;
     selects(b, @input, text, 0, "");
     input.members[6].source_gen = 1;
-    selects(b, @input, text, 0, "targets/linux_x86_64/clock_native.omg");
+    selects(b, @input, text, 0, "time/platforms/linux/x86_64/clock_native.omg");
     b.session.native.owner.fingerprint[0] = 1;
     selects(b, @input, text, 0, "");
 }
@@ -226,7 +226,7 @@ public machine test_function_field_reuses_the_issuing_page_for_both_executions(
     crashes? Trap
 {
     // The UEFI binding, reduced to take its reflected locator as an argument.
-    let text: @[u8] = "use {omega}/language/core/process/external_binding.omg as native;\nuse targets/uefi_x86_64/handoff.omg as uefi_handoff;\nmachine configure_uefi_boot_services<'selection>(builder: @mutable BuildPlan, allocate_pages: |native|::FunctionFieldBinding<'selection>) {\n    Build::bind_native::<|uefi_handoff|::UefiBootServices::allocate_pages>(builder, uefi_x86_64, allocate_pages);\n}";
+    let text: @[u8] = "use {omega}/language/core/process/external_binding.omg as native;\nuse firmware/platforms/uefi/x86_64/handoff.omg as uefi_handoff;\nmachine configure_uefi_boot_services<'selection>(builder: @mutable BuildPlan, allocate_pages: |native|::FunctionFieldBinding<'selection>) {\n    Build::bind_native::<|uefi_handoff|::UefiBootServices::allocate_pages>(builder, uefi_x86_64, allocate_pages);\n}";
     mutable input: Page;
     page(@mutable input, text.length, |pages|::name(78, 89), |pages|::name(90, 97), |pages|::name(105, 117));
     let position: |syntax|::SyntaxSourceSpan = |pages|::span(127, 155);
@@ -240,8 +240,8 @@ public machine test_function_field_reuses_the_issuing_page_for_both_executions(
     |pages|::check(|fields|::commit(@fixture, b));
     |returned|::finish(@mutable b.session.host.roots);
     |pages|::check(|returned|::retain(b, 2, 7));
-    selects(b, @input, text, 0, "targets/uefi_x86_64/handoff.omg");
-    selects(b, @input, text, 1, "targets/uefi_x86_64/handoff.omg");
+    selects(b, @input, text, 0, "firmware/platforms/uefi/x86_64/handoff.omg");
+    selects(b, @input, text, 1, "firmware/platforms/uefi/x86_64/handoff.omg");
     b.session.host.roots.native_rows[1].locator_id = 1;
     selects(b, @input, text, 1, "");
     |installed|::clear(@mutable b.session);

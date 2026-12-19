@@ -1,6 +1,6 @@
 use planner/solver/solver.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Fixed signed four-digit objective keeps the table machine-readable. All

@@ -1,7 +1,7 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/clock.omg;
-use {system}/console.omg;
+use {system}/time/clock.omg;
+use {system}/console/console.omg;
 // A bouncing ball animated in place on one console line -- the first demo of timed
 // animation, paced by the Clock.sleep host op. Each frame clears a 40-wide line,
 // draws the ball 'O' at its position, prints a carriage return (cursor to column 0)

@@ -1,0 +1,148 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use thread/platforms/linux/x86_64/thread.omg as linux_thread_impl;
+use thread/thread.omg;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|thread|::ThreadHost, |linux_thread_impl|::LinuxThreadHost>(builder, linux_x86_64);
+    Build::select_provider::<|thread|::ThreadHost, |linux_thread_impl|::LinuxThreadHost>(builder, linux_arm64);
+    Build::select_provider::<|thread|::TaskThreadHost, |linux_thread_impl|::LinuxTaskThreadHost>(builder, linux_x86_64);
+    Build::select_provider::<|thread|::FloatSliceThreadHost, |linux_thread_impl|::LinuxFloatSliceThreadHost>(builder, linux_x86_64);
+    Build::select_provider::<|thread|::TaskThreadHost, |linux_thread_impl|::LinuxTaskThreadHost>(builder, linux_arm64);
+    Build::select_provider::<|thread|::FloatSliceThreadHost, |linux_thread_impl|::LinuxFloatSliceThreadHost>(builder, linux_arm64);
+    Build::select_provider::<|thread|::StripThreadHost, |linux_thread_impl|::LinuxStripThreadHost>(builder, linux_x86_64);
+    Build::select_provider::<|thread|::StripThreadHost, |linux_thread_impl|::LinuxStripThreadHost>(builder, linux_arm64);
+    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create < |linux_thread_impl|::LinuxWorkerPoolEntry::run >>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "pthread_create",
+                version: "GLIBC_2.34"
+            }
+        }
+    );
+    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create < |linux_thread_impl|::LinuxWorkerPoolEntry::run >>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "pthread_create",
+                version: "GLIBC_2.34"
+            }
+        }
+    );
+    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create < |linux_thread_impl|::LinuxTaskWorkerEntry::run >>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "pthread_create",
+                version: "GLIBC_2.34"
+            }
+        }
+    );
+    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create_slice_worker < |linux_thread_impl|::LinuxFloatSliceWorkerEntry::run >>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "pthread_create",
+                version: "GLIBC_2.34"
+            }
+        }
+    );
+    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create < |linux_thread_impl|::LinuxTaskWorkerEntry::run >>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "pthread_create",
+                version: "GLIBC_2.34"
+            }
+        }
+    );
+    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create_slice_worker < |linux_thread_impl|::LinuxFloatSliceWorkerEntry::run >>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "pthread_create",
+                version: "GLIBC_2.34"
+            }
+        }
+    );
+    Build::bind_native::<|linux_thread_impl|::LinuxStripThreadIo::pthread_create_strip < |linux_thread_impl|::LinuxStripWorkerEntry::run >>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "pthread_create",
+                version: "GLIBC_2.34"
+            }
+        }
+    );
+    Build::bind_native::<|linux_thread_impl|::LinuxStripThreadIo::pthread_create_strip < |linux_thread_impl|::LinuxStripWorkerEntry::run >>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "pthread_create",
+                version: "GLIBC_2.34"
+            }
+        }
+    );
+    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_join>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "pthread_join",
+                version: "GLIBC_2.34"
+            }
+        }
+    );
+    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_join>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "pthread_join",
+                version: "GLIBC_2.34"
+            }
+        }
+    );
+    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::sysconf>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "sysconf",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::sysconf>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "sysconf",
+                version: "GLIBC_2.17"
+            }
+        }
+    );
+}

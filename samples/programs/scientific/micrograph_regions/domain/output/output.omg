@@ -1,7 +1,7 @@
 use domain/input/input.omg;
 use domain/regions/regions.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 // All printed values are nonnegative and <= 448. Centroids are exact

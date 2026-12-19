@@ -3,7 +3,7 @@
 // only after a complete token; malformed, truncated and over-budget input reject.
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 public data Reader { consumed: i32; fractional: bool; }
 public data Number [copy] { valid: bool; value: f64; integer: bool; }

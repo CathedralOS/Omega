@@ -2,8 +2,8 @@
 
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as paths;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
 use text.omg as text;
 
 machine ensure_dir(path: @[u8]) -> bool

@@ -1248,7 +1248,7 @@ public machine test_image_request_and_entry_contract(
     require_true(!|af|::digest32_eq(@d_lin.bytes, @d_arm.bytes));
     require_true(!|af|::digest32_eq(@d_arm.bytes, @d_rv.bytes));
     require_true(|tp|::bytes_eq(|ec|::entry_pkg_manifest_identity(|ec|::ENTRY_PKG_LINUX_RISCV64), "omega::language::system::targets::linux_riscv64::entry"));
-    require_true(|tp|::bytes_eq(|ec|::entry_pkg_relative_source(|ec|::ENTRY_PKG_LINUX_RISCV64), "targets/linux_riscv64/entry.omg"));
+    require_true(|tp|::bytes_eq(|ec|::entry_pkg_relative_source(|ec|::ENTRY_PKG_LINUX_RISCV64), "entry/platforms/linux/riscv64/entry.omg"));
     require_true(|tp|::bytes_eq(|ec|::entry_pkg_contract_name(|ec|::ENTRY_PKG_LINUX_RISCV64), "Linux RISC-V 64"));
     require_true(|ec|::verify_entry_contract_digest(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_RISCV64, sample_src, @d_rv.bytes));
     require_true(|ec|::verify_entry_contract_digest(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_X64, sample_src, @d_lin.bytes));

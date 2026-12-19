@@ -1,7 +1,7 @@
 use domain/model/model.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 // Render actual computed integers through the existing byte provider.
 public machine number(value: i32) terminates? reaches |process_authority|::StandardOutput

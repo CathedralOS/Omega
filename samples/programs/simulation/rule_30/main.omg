@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Rule 30 elementary cellular automaton -- evolves a 31-cell row packed into
 // one 64-bit word for 16 generations from a single centre seed and streams

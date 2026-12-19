@@ -66,7 +66,7 @@ pub const fn build_companion_bytes(file: BuildCompanionFile) -> &'static [u8] {
         )),
         BuildCompanionFile::SystemFilesystem => include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../../../../../source/library/system/filesystem.omg"
+            "/../../../../../../../source/library/system/filesystem/filesystem.omg"
         )),
     }
 }

@@ -4,9 +4,9 @@ use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
-use {system}/virtual_memory.omg as vm;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as paths;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
 
 public domain<T> T::Placement;
 

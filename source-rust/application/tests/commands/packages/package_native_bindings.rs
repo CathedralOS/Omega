@@ -204,7 +204,7 @@ machine build(plan: @mutable BuildPlan) {
     // Use the system package's own boundary with both capacity binders and its
     // predicates. None of the path, reparse or directory clients are in this product.
     fs::copy(
-        library_root.join("system/families/windows/filesystem/raw/path_query_native.omg"),
+        library_root.join("system/filesystem/platforms/windows/raw/path_query_native.omg"),
         library.join("main.omg"),
     )
     .unwrap();
@@ -327,7 +327,7 @@ public machine encode_two(source: @[u16; 2], output: @mutable [u8; 8]) -> i32 {
     // The accepted source graph above pins the original package contents.
     fs::remove_file(consumer.join("omega.lock")).unwrap();
     fs::copy(
-        library_root.join("system/calling.omg"),
+        library_root.join("system/calling/calling.omg"),
         library.join("calling.omg"),
     )
     .unwrap();
@@ -407,8 +407,8 @@ fn linux_openat_calling_policy_missing_policy_refusal_unannotated_boundary_and_f
     fs::write(
         system_case.path().join("main.omg"),
         r#"use {omega}/language/core/authority/filesystem_authority.omg as authority;
-use {system}/clock.omg as clock;
-use {system}/families/posix/filesystem_host.omg as raw_fs;
+use {system}/time/clock.omg as clock;
+use {system}/filesystem/platforms/posix/filesystem_host.omg as raw_fs;
 
 public machine main()
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |clock|::Clock
@@ -438,7 +438,7 @@ machine build(plan: @mutable BuildPlan) {
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
-use {system}/clock.omg as clock;
+use {system}/time/clock.omg as clock;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "linux_system_probe" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
@@ -471,8 +471,8 @@ machine build(plan: @mutable BuildPlan) {
     let positive = TemporaryDirectory::create("linux-openat-positive", false).unwrap();
     fs::write(
         positive.path().join("main.omg"),
-        r#"use {system}/calling.omg as abi;
-use {system}/families/posix/byte_view_calling.omg as byte_views;
+        r#"use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/posix/byte_view_calling.omg as byte_views;
 
 boundary trait LinuxX86OpenAt: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine openat(dirfd: i32, path: @[u8; 8], flags: i32, mode: i32) -> i32 reaches none;
@@ -589,7 +589,7 @@ fn independently_authored_x86_64_r10_stack_policy_accepts_and_duplicate_r10_reje
     let library_root = support::repository_root().join("source/library");
     let make_program = |body: &str| {
         format!(
-            r#"use {{system}}/calling.omg as abi;
+            r#"use {{system}}/calling/calling.omg as abi;
 
 public R10StackPolicy satisfies |abi|::CallingPolicy {{
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {{
@@ -970,7 +970,7 @@ fn independently_authored_windows_x86_64_r10_stack_policy_executes_and_duplicate
     let library_root = support::repository_root().join("source/library");
     let make_program = |second_location: &str| {
         format!(
-            r#"use {{system}}/calling.omg as abi;
+            r#"use {{system}}/calling/calling.omg as abi;
 
 public R10StackPolicy satisfies |abi|::CallingPolicy {{
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {{

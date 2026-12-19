@@ -6,7 +6,7 @@ use mechanics/solve/solve.omg;
 use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Complete finite laminate workflow. Input selects one declared synthetic stack.
 // Expected exit: 0 (valid 0..4); singular 5 exits 3; invalid input exits 2.
 data Main { reporter: |report|::Reporter; model: |model|::Laminate; input: [u8; 4]; }

@@ -19,7 +19,7 @@ directly. A Build can select a
 [bundled dependency](toolchain.md#selecting-a-bundled-package) by package name
 regardless of checkout location.
 
-If only the application imports `{system}/console.omg`, a single `build.omg`
+If only the application imports `{system}/console/console.omg`, a single `build.omg`
 registers `system` and its allowed reach for the application. If Build code
 itself needs `Filesystem::read_all` from `system`, the first entry registers
 that package for a successor such as `configure.omg`, which imports it when

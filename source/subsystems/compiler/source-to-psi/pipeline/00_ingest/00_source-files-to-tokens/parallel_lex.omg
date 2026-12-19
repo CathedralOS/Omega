@@ -32,10 +32,10 @@ use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {hardware}/simd/simd.omg;
 use {hardware}/simd/u8x16.omg;
-use {system}/strip_pool_state.omg as strip_state;
-use {system}/thread.omg;
-use {system}/virtual_memory.omg as vmem;
-use {system}/worker_pool.omg;
+use {system}/strip_pool/strip_pool_state.omg as strip_state;
+use {system}/thread/thread.omg;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
+use {system}/worker_pool/worker_pool.omg;
 use {psi_tokens}/ingest.omg as ing;
 use pipeline/00_ingest/00_source-files-to-tokens/cursor.omg as cur00;
 

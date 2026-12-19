@@ -3,7 +3,7 @@ use domain/output/output.omg;
 use domain/regions/regions.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Runtime grayscale analysis. No dependency on shared numeric algorithms.
 // Expected exit: 2 (EOF from the generic sample harness is invalid input).
 // Expected output contains: ERROR invalid image:

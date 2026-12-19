@@ -28,8 +28,8 @@ fn the_initial_build_reads_and_creates_only_with_the_appropriate_directory_grant
     let host = temp.path().join("host");
     let entry = package.join("build.omg");
     fs::write(&entry, r#"use grammar.omg;
-use {system}/filesystem.omg as files;
-use {system}/filesystem_host.omg as paths;
+use {system}/filesystem/filesystem.omg as files;
+use {system}/filesystem/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? {
     mutable data: [u8; 1] = [0u8];
     let read: |files|::IoResult = blocks? |files|::Filesystem::read_all(
@@ -106,8 +106,8 @@ machine build(plan: @mutable BuildPlan) blocks? {
     run(DirectoryMappings::default(), "ungranted");
 
     fs::write(host.join("sql.txt"), b"AB").unwrap();
-    fs::write(&entry, r#"use {system}/filesystem.omg as files;
-use {system}/filesystem_host.omg as paths;
+    fs::write(&entry, r#"use {system}/filesystem/filesystem.omg as files;
+use {system}/filesystem/filesystem_host.omg as paths;
 
 machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
     let opened: |files|::OpenResult = blocks? |files|::Filesystem::open("/grammar/sql.txt" as + |paths|::Path);
@@ -151,8 +151,8 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
 "#).unwrap();
     run(granted.clone(), "stream_reader");
 
-    fs::write(&entry, r#"use {system}/filesystem.omg as files;
-use {system}/filesystem_host.omg as paths;
+    fs::write(&entry, r#"use {system}/filesystem/filesystem.omg as files;
+use {system}/filesystem/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? {
     let made: |files|::UnitResult = blocks? |files|::Filesystem::create_dir(
         "/grammar/generated" as + |paths|::Path);
@@ -293,8 +293,8 @@ machine build(plan: @mutable BuildPlan) {{
     let helper_default = r#"public machine configure_directories(plan: @mutable BuildPlan) {}"#;
     let configure_stage_2 = format!(
         r#"use main.omg as app;
-use {{system}}/filesystem.omg as files;
-use {{system}}/filesystem_host.omg as paths;
+use {{system}}/filesystem/filesystem.omg as files;
+use {{system}}/filesystem/filesystem_host.omg as paths;
 
 machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {{
     mutable byte: [u8; 1] = [0u8];

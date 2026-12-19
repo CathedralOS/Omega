@@ -1,5 +1,5 @@
 use {omega}/language/core/process/process_exit.omg;
-use {system}/clock.omg;
+use {system}/time/clock.omg;
 
 // `Clock::sleep` holds the caller's worker for the whole wait, so system declares
 // it `blocks` and the call writes `blocks?`. Its twin under

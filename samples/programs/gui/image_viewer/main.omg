@@ -1,13 +1,13 @@
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg;
-use {system}/families/darwin/gui.omg as macos_gui;
-use {system}/families/darwin/image.omg as macos_image;
-use {system}/families/windows/gui.omg as windows_gui_impl;
-use {system}/families/windows/gui_host.omg as windows_gui_host;
+use {system}/console/console.omg;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg;
+use {system}/window/platforms/darwin/gui.omg as macos_gui;
+use {system}/image/platforms/darwin/image.omg as macos_image;
+use {system}/window/platforms/windows/gui.omg as windows_gui_impl;
+use {system}/window/platforms/windows/gui_host.omg as windows_gui_host;
 // A persistent software-rendered image viewer. RIGHT/LEFT arrows load
 // img0.bmp / img1.bmp / img2.bmp afresh; Escape or the close button exits.
 // A pure-Omega decoder turns 24bpp bottom-up BMP pixels into the top-down

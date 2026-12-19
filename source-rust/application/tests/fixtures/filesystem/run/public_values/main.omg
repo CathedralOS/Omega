@@ -1,8 +1,8 @@
 // Expected exit: 0
 // Portable read/write, positioned I/O, bounded copy and metadata round trips.
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
-use {system}/filesystem.omg;
-use {system}/filesystem_host.omg as paths;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as paths;
 
 machine ok(result: |filesystem|::UnitResult) -> bool {
     transition result { |filesystem|::UnitResult::Ok -> true, _ -> false }

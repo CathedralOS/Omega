@@ -203,7 +203,7 @@ impl BuildCompanionFile {
             Self::BuildProgram => "program.omg",
             Self::BuildFilesystem => "filesystem.omg",
             Self::SandboxDatagram => "sandbox/datagram.omg",
-            Self::SystemFilesystem => "filesystem.omg",
+            Self::SystemFilesystem => "filesystem/filesystem.omg",
         }
     }
 
@@ -215,7 +215,7 @@ impl BuildCompanionFile {
                 ("build", "program.omg") => return Some(Self::BuildProgram),
                 ("build", "filesystem.omg") => return Some(Self::BuildFilesystem),
                 ("core", "sandbox/datagram.omg") => return Some(Self::SandboxDatagram),
-                ("system", "filesystem.omg") => return Some(Self::SystemFilesystem),
+                ("system", "filesystem/filesystem.omg") => return Some(Self::SystemFilesystem),
                 _ => {
                     if !rel.contains('\\')
                         && !rel.contains("//")

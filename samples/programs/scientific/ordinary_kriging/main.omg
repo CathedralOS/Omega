@@ -3,7 +3,7 @@ use io/output/output.omg;
 use model/kriging/kriging.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Expected exit: 64.
 // Expected output contains: error invalid input
 data Main { }

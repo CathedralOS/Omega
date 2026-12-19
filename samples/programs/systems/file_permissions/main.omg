@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Unix-style permission bits built and manipulated with the bitwise operators
 // `&`, `|`, `^`. A small but complete demonstration of flag arithmetic:
 //

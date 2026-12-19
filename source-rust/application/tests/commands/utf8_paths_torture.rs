@@ -43,7 +43,7 @@ machine build(builder: @mutable BuildPlan) {
 
 const UTF8_ESCAPES_MAIN: &str = r#"use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 // Line comment with 2-, 3-, and 4-byte UTF-8: café 漢字 é 😀🚀
 /* Nested /* block comment: 日本語 🦀 */ */
@@ -74,7 +74,7 @@ terminates? {
 
 const SIMPLE_MAIN: &str = r#"use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 // Path torture marker: café 日本語 🚀
 public machine main()

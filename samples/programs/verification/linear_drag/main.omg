@@ -2,7 +2,7 @@ use drag.omg;
 use {omega}/language/core/math/exponential.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 machine main()
     reaches |process_authority|::StandardOutput

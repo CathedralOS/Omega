@@ -2,7 +2,7 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // FNV-1a string hash -- a real byte-string algorithm over a `[u8;N] in Utf8`
 // carrier. It walks the string's bytes by runtime index, bounded by the carrier's

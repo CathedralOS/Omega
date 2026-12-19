@@ -7,7 +7,7 @@ unreviewed divergences.
 portable service to behave identically on every target, while `system` splits
 its adapters across POSIX (Linux/macOS) and Windows families. We read each
 `Build::select_provider::<Service, Provider>(builder, target)` row in
-`system/build.omg` that covers all six hosted targets (`HOSTED_TARGETS`), load
+`system/build.omg` or its configured binding files that covers all six hosted targets (`HOSTED_TARGETS`), load
 each target's adapter files via `family::Family`, and walk the call closure of
 each selected member to collect four kinds of fact:
 - `refuse K`: an `ErrorKind::K }` returned directly by the adapter;
@@ -345,11 +345,10 @@ pub fn compare(rows: &[Row], baseline: &Baseline) -> Comparison {
 
 /// Reads `system` and returns every row, sorted.
 pub fn collect_rows(system_root: &Path) -> Result<Vec<Row>, String> {
-    let build = read(&system_root.join("build.omg"))?;
-    let selections = provider_selections(&strip_comments(&build))?;
+    let selections = system_selections(system_root)?;
     let mut families = Vec::with_capacity(HOSTED_TARGETS.len());
     for target in HOSTED_TARGETS {
-        let mut family = Family::load(system_root, target)?;
+        let mut family = Family::load(system_root, target, &selections)?;
         for (service, providers) in &selections {
             if let Some((file, provider)) = providers.get(target) {
                 family
@@ -428,6 +427,41 @@ fn service_name(name: &str) -> &str {
 /// `Build::select_provider::<Service, Provider>(builder, target)` rows, as
 /// service -> target -> provider.
 type ProviderSelections = BTreeMap<String, BTreeMap<String, (String, String)>>;
+
+fn system_source(root: &Path, file: &Path) -> Result<String, String> {
+    if !file
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(format!(
+            "expected a package-relative import: {}",
+            file.display()
+        ));
+    }
+    Ok(strip_comments(&read(&root.join(file))?))
+}
+
+fn system_selections(root: &Path) -> Result<ProviderSelections, String> {
+    let build = system_source(root, Path::new("build.omg"))?;
+    let mut selections = provider_selections(&build)?;
+    for (alias, file) in file_aliases(&build) {
+        if !build.contains(&format!("|{alias}|::configure(")) {
+            continue;
+        }
+        let bindings = system_source(root, Path::new(file))?;
+        for (service, targets) in provider_selections(&bindings)? {
+            let selected = selections.entry(service.clone()).or_default();
+            for (target, provider) in targets {
+                if selected.insert(target.clone(), provider).is_some() {
+                    return Err(format!(
+                        "duplicate provider for {service} on {target} in {file}"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(selections)
+}
 
 fn provider_selections(build: &str) -> Result<ProviderSelections, String> {
     const CALL: &str = "Build::select_provider::<";
@@ -573,8 +607,17 @@ fn facts(body: &str) -> BTreeSet<String> {
             && after.starts_with(|c: char| c.is_whitespace())
         {
             let clause = after.trim_start();
-            let end = clause.find(['{', '\n']).unwrap_or(clause.len());
-            limits(&clause[..end], &mut out);
+            for (index, line) in clause.lines().enumerate() {
+                let line = line.trim_start();
+                if index != 0 && !line.starts_with("&&") && !line.starts_with("||") {
+                    break;
+                }
+                if let Some((guard, _)) = line.split_once('{') {
+                    limits(guard, &mut out);
+                    break;
+                }
+                limits(line, &mut out);
+            }
         }
         if is_lower_ident(word)
             && !matches!(word, "transition" | "match")
@@ -609,8 +652,15 @@ fn limits(clause: &str, out: &mut BTreeSet<String>) {
             continue;
         };
         let rhs_text = clause[at + op.len()..].trim_start();
-        if let Some(rhs) = comparison_operand(rhs_text)
-            && !matches!(rhs, "0" | "1" | "-1")
+        if let Some(magnitude) = rhs_text.strip_prefix('-') {
+            if let Some(digits) = comparison_operand(magnitude.trim_start())
+                && digits.as_bytes()[0].is_ascii_digit()
+                && !matches!(digits, "0" | "1")
+            {
+                out.insert(format!("limit {op} -{digits}"));
+            }
+        } else if let Some(rhs) = comparison_operand(rhs_text)
+            && !matches!(rhs, "0" | "1")
         {
             out.insert(format!("limit {op} {rhs}"));
         }
@@ -618,16 +668,12 @@ fn limits(clause: &str, out: &mut BTreeSet<String>) {
     }
 }
 
-/// A signed integer literal or `name.length` that ends at a word boundary.
+/// An integer magnitude or `name.length` that ends at a word boundary.
 fn comparison_operand(text: &str) -> Option<&str> {
     let bytes = text.as_bytes();
-    let digits_from = usize::from(bytes.first() == Some(&b'-'));
-    let digits = bytes[digits_from..]
-        .iter()
-        .take_while(|b| b.is_ascii_digit())
-        .count();
+    let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
     let end = if digits > 0 {
-        digits_from + digits
+        digits
     } else {
         let name = bytes
             .iter()
@@ -675,7 +721,7 @@ mod tests {
     #[test]
     fn provider_selections_resolve_default_and_explicit_file_aliases() {
         let build = "use linux_arm64_clock.omg;\n\
-            use targets/linux_arm64/clock_impl.omg as wait;\n\
+            use time/platforms/linux/arm64/clock_impl.omg as wait;\n\
             machine build(builder: @mutable Build) {\n\
             Build::select_provider::<|clock|::Clock, |linux_arm64_clock|::LinuxClock>(builder, linux_arm64);\n\
             Build::select_provider::<|clock|::Clock, |wait|::Nested>(builder, macos_arm64);\n\
@@ -687,7 +733,10 @@ mod tests {
         );
         assert_eq!(
             selections["Clock"]["macos_arm64"],
-            ("targets/linux_arm64/clock_impl.omg".into(), "Nested".into())
+            (
+                "time/platforms/linux/arm64/clock_impl.omg".into(),
+                "Nested".into()
+            )
         );
     }
 
@@ -708,6 +757,16 @@ mod tests {
                 "limit > 4294967295",
                 "refuse InvalidInput",
             ]
+        );
+    }
+
+    #[test]
+    fn guard_facts_survive_source_formatting() {
+        let original = facts("transition rc > -2147483648 && tag == 78 {");
+        assert_eq!(original.len(), 2);
+        assert_eq!(
+            original,
+            facts("transition rc > - 2147483648\n    && tag == 78 {")
         );
     }
 

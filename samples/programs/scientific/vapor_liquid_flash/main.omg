@@ -3,7 +3,7 @@ use io/report/report.omg;
 use model/flash/flash.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Bounded stdin supplied-K flash at fixed temperature and pressure.
 // input.txt uses the binary_half case from the frozen numerical oracle.
 // Expected exit: 0.

@@ -1,6 +1,6 @@
 use domain/model/model.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 // Finite binary stdin protocol. One lookahead rejects over-capacity input.
 public machine read_input(input: @mutable |model|::InputBuffer) -> bool terminates? reaches |process_authority|::StandardInput

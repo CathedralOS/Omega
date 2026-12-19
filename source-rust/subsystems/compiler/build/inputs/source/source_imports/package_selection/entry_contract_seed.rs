@@ -45,83 +45,83 @@ macro_rules! embedded_contract_file {
     };
 }
 
-const CALLING_SOURCE: (&str, &[u8]) = embedded_contract_file!("calling.omg");
-const ENTRY_SHAPES_SOURCE: (&str, &[u8]) = embedded_contract_file!("entry_shapes.omg");
+const CALLING_SOURCE: (&str, &[u8]) = embedded_contract_file!("calling/calling.omg");
+const ENTRY_SHAPES_SOURCE: (&str, &[u8]) = embedded_contract_file!("entry/entry_shapes.omg");
 
 const LINUX_X86_64_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     ENTRY_SHAPES_SOURCE,
-    embedded_contract_file!("targets/linux_x86_64/entry.omg"),
+    embedded_contract_file!("entry/platforms/linux/x86_64/entry.omg"),
 ];
 const LINUX_ARM64_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     ENTRY_SHAPES_SOURCE,
-    embedded_contract_file!("targets/linux_arm64/entry.omg"),
+    embedded_contract_file!("entry/platforms/linux/arm64/entry.omg"),
 ];
 const LINUX_RISCV64_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     ENTRY_SHAPES_SOURCE,
-    embedded_contract_file!("targets/linux_riscv64/entry.omg"),
+    embedded_contract_file!("entry/platforms/linux/riscv64/entry.omg"),
 ];
 const MACOS_ARM64_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     ENTRY_SHAPES_SOURCE,
-    embedded_contract_file!("targets/macos_arm64/entry.omg"),
+    embedded_contract_file!("entry/platforms/darwin/arm64/entry.omg"),
 ];
 const MACOS_X86_64_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     ENTRY_SHAPES_SOURCE,
-    embedded_contract_file!("targets/macos_x86_64/entry.omg"),
+    embedded_contract_file!("entry/platforms/darwin/x86_64/entry.omg"),
 ];
 const WINDOWS_X86_64_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     ENTRY_SHAPES_SOURCE,
-    embedded_contract_file!("targets/windows_x86_64/entry.omg"),
+    embedded_contract_file!("entry/platforms/windows/x86_64/entry.omg"),
 ];
 const WINDOWS_ARM64_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     ENTRY_SHAPES_SOURCE,
-    embedded_contract_file!("targets/windows_arm64/entry.omg"),
+    embedded_contract_file!("entry/platforms/windows/arm64/entry.omg"),
 ];
 const WASM32_WASI_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     ENTRY_SHAPES_SOURCE,
-    embedded_contract_file!("targets/wasm32_wasi/entry.omg"),
+    embedded_contract_file!("entry/platforms/wasm/wasm32_wasi/entry.omg"),
 ];
 const WASM32_FREESTANDING_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     ENTRY_SHAPES_SOURCE,
-    embedded_contract_file!("targets/wasm32_freestanding/entry.omg"),
+    embedded_contract_file!("entry/platforms/wasm/wasm32_freestanding/entry.omg"),
 ];
 const WASM32_WASI_P2_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     ENTRY_SHAPES_SOURCE,
-    embedded_contract_file!("targets/wasm32_wasi_p2/entry.omg"),
+    embedded_contract_file!("entry/platforms/wasm/wasm32_wasi_p2/entry.omg"),
 ];
 const WASM64_WASI_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     ENTRY_SHAPES_SOURCE,
-    embedded_contract_file!("targets/wasm64_wasi/entry.omg"),
+    embedded_contract_file!("entry/platforms/wasm/wasm64_wasi/entry.omg"),
 ];
 const WASM64_FREESTANDING_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     ENTRY_SHAPES_SOURCE,
-    embedded_contract_file!("targets/wasm64_freestanding/entry.omg"),
+    embedded_contract_file!("entry/platforms/wasm/wasm64_freestanding/entry.omg"),
 ];
 const ALPHA_BOOTSTRAP_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     ENTRY_SHAPES_SOURCE,
-    embedded_contract_file!("targets/alpha_bootstrap/entry.omg"),
+    embedded_contract_file!("entry/platforms/alpha_bootstrap/entry.omg"),
 ];
 const UEFI_X86_64_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
-    embedded_contract_file!("targets/windows_x86_64/calling.omg"),
-    embedded_contract_file!("targets/uefi_x86_64/calling.omg"),
-    embedded_contract_file!("targets/uefi_x86_64/tables.omg"),
-    embedded_contract_file!("targets/uefi_x86_64/session.omg"),
-    embedded_contract_file!("targets/uefi_x86_64/table_views.omg"),
-    embedded_contract_file!("targets/uefi_x86_64/handoff.omg"),
-    embedded_contract_file!("targets/uefi_x86_64/entry.omg"),
+    embedded_contract_file!("calling/platforms/windows/x86_64/calling.omg"),
+    embedded_contract_file!("calling/platforms/uefi/x86_64/calling.omg"),
+    embedded_contract_file!("firmware/platforms/uefi/x86_64/tables.omg"),
+    embedded_contract_file!("firmware/platforms/uefi/x86_64/session.omg"),
+    embedded_contract_file!("firmware/platforms/uefi/x86_64/table_views.omg"),
+    embedded_contract_file!("firmware/platforms/uefi/x86_64/handoff.omg"),
+    embedded_contract_file!("entry/platforms/uefi/x86_64/entry.omg"),
 ];
 
 pub(super) const fn contract_closure_sources(
@@ -243,7 +243,7 @@ pub(super) fn package_entry_contract_supplier(
     let mut matches = inputs.packages().filter(|(_, root)| {
         // Check target-specific `entry.omg` (the final closure member) first so
         // non-matching packages short-circuit on a single lookup without comparing
-        // shared `calling.omg` / `entry_shapes.omg` files.
+        // shared `calling/calling.omg` / `entry/entry_shapes.omg` files.
         closure
             .iter()
             .rev()
@@ -434,7 +434,7 @@ mod tests {
                 PackageSourceBinding::new(impostor_id, "system", impostor_root)
                     .with_captured_source(captured_closure(
                         ContractPackage::LinuxX86_64,
-                        &[("entry_shapes.omg", "// tampered helper")],
+                        &[("entry/entry_shapes.omg", "// tampered helper")],
                     ))
                     .unwrap(),
             ],
@@ -494,11 +494,11 @@ mod tests {
             .unwrap();
         assert_eq!(first, root);
         assert_eq!(second, root);
-        assert!(storage.is_installed_source(&root.join("targets/linux_x86_64/entry.omg")));
+        assert!(storage.is_installed_source(&root.join("entry/platforms/linux/x86_64/entry.omg")));
         assert!(
             storage
                 .filesystem
-                .read_to_string(&root.join("targets/linux_x86_64/entry.omg"))
+                .read_to_string(&root.join("entry/platforms/linux/x86_64/entry.omg"))
                 .is_ok()
         );
     }

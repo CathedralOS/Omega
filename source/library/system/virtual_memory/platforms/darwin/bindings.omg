@@ -1,0 +1,47 @@
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/process/external_binding.omg as native;
+use virtual_memory/platforms/darwin/arm64/virtual_memory.omg as macos_virtual_memory_impl;
+use virtual_memory/virtual_memory.omg;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, macos_arm64);
+    Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, macos_x86_64);
+    Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |macos_virtual_memory_impl|::DarwinVirtualMemory>(builder, macos_arm64);
+    Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |macos_virtual_memory_impl|::DarwinVirtualMemory>(builder, macos_x86_64);
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::mmap>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::mmap>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap" }
+        }
+    );
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::munmap>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_munmap"
+            }
+        }
+    );
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::munmap>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_munmap"
+            }
+        }
+    );
+}

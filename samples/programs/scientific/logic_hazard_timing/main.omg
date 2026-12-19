@@ -1,7 +1,7 @@
 use model/netlist/netlist.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Expected exit: 2. (closed stdin; valid mode oracles are in data/.)
 // Expected output contains: REJECT input: expected one byte 0,1,2,d
 // ADD08: event-driven propagation, pulse cancellation, exhaustive steady truth.

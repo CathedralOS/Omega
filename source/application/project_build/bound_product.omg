@@ -22,7 +22,7 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {backend_target}/target_profile.omg as targets;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Workspace {
     selected: |product|::SelectedRoots;

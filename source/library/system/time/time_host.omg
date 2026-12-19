@@ -1,0 +1,62 @@
+// Raw per-target clock and sleep boundary trait (`TimeHost`).
+// Each hosted target returns scalar `u64` readings plus its `units` per second
+// and `epoch_offset` so `time.omg` can convert to Unix time:
+//
+//   unix_seconds          = raw / units - epoch_offset
+//   subsecond_nanoseconds = (raw % units) * 1_000_000_000 / units
+//     (fits in `u64` for every real clock: `units <= 18_446_744_073`)
+//
+// Providers whose OS returns a struct do only the minimal assembly into a
+// single `u64`: Linux combines `clock_gettime`'s two `timespec` fields into
+// nanoseconds, and Windows packs `FILETIME`'s two `DWORD`s into a little-endian
+// `u64`.
+//
+// Hosted target providers:
+//   windows: `QueryPerformanceCounter`/`Frequency`, `GetSystemTimePreciseAsFileTime`
+//            (`units = 10_000_000`, `epoch_offset = 11_644_473_600` for 1601 -> 1970)
+//   darwin:  `clock_gettime_nsec_np(CLOCK_UPTIME_RAW / CLOCK_REALTIME)`
+//            (`units = 1_000_000_000`, `epoch_offset = 0`; `arm64` and `x86_64`
+//            share the implementation with separate Build bindings)
+//   linux:   `clock_gettime(CLOCK_MONOTONIC / CLOCK_REALTIME)` (`units = 1_000_000_000`,
+//            `epoch_offset = 0`; syscall 228 on `x86_64`, 113 on `arm64`)
+//   (`uefi_x86_64` is freestanding and has no `TimeHost`, `Console`, or
+//   `ProcessExit` provider.)
+//
+// Under Psi, the CLI supplies the host clock for reads and waits; embeddings
+// may supply a deterministic clock that advances only on waits.
+// Selected per target in `system/build.omg`.
+public boundary trait TimeHost {
+    // Monotonic, never-decreasing tick counter since an unspecified epoch.
+    // Only differences are meaningful.
+    machine monotonic_ticks(
+    ) -> u64
+        reaches TimeHost;
+    // Ticks per second for monotonic_ticks. Stable for the process lifetime.
+    // Windows reads the frequency through the same raw trait; other hosts
+    // return a constant.
+    machine monotonic_ticks_per_second(
+    ) -> u64
+        reaches TimeHost;
+    // Wall clock: ONE non-tearing read, raw platform units since the
+    // platform epoch.
+    machine wall_clock_raw(
+    ) -> u64
+        reaches TimeHost;
+    // Units per second for wall_clock_raw (constant per target).
+    machine wall_clock_units_per_second(
+    ) -> u64
+        reaches TimeHost;
+    // Platform-epoch -> Unix-epoch shift, in seconds (constant per target).
+    machine wall_clock_epoch_offset_seconds(
+    ) -> u64
+        reaches TimeHost;
+    // Millisecond sleep. The Darwin and Linux x86-64 providers wait with
+    // poll, Linux arm64 with nanosleep (the asm-generic table publishes no
+    // poll), and Windows with kernel32 `Sleep` bound as `WindowsTimeRead::sleep`.
+    machine sleep(
+        milliseconds: u32
+    )
+        reaches TimeHost
+        blocks?
+        terminates?;
+}

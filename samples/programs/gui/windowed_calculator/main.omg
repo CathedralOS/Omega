@@ -1,11 +1,11 @@
 use {omega}/language/core/math/math.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
-use {system}/families/darwin/gui.omg as macos_gui;
-use {system}/families/darwin/image.omg as macos_image;
-use {system}/families/windows/gui.omg as windows_gui_impl;
-use {system}/families/windows/gui_host.omg as windows_gui_host;
+use {system}/console/console.omg;
+use {system}/window/platforms/darwin/gui.omg as macos_gui;
+use {system}/image/platforms/darwin/image.omg as macos_image;
+use {system}/window/platforms/windows/gui.omg as windows_gui_impl;
+use {system}/window/platforms/windows/gui_host.omg as windows_gui_host;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 // A persistent software-rendered windowed calculator.

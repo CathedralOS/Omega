@@ -1855,8 +1855,8 @@ machine build(builder: @mutable BuildPlan) {
     let main_source = r#"
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
-use {system}/filesystem.omg as fs;
+use {system}/console/console.omg;
+use {system}/filesystem/filesystem.omg as fs;
 
 machine entry_start()
     reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
@@ -2011,8 +2011,8 @@ machine build(builder: @mutable BuildPlan) {
     let main_source = r#"
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
-use {system}/filesystem.omg as fs;
+use {system}/console/console.omg;
+use {system}/filesystem/filesystem.omg as fs;
 
 machine check_byte(byte: u8)
     crashes? Abort

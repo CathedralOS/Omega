@@ -1,8 +1,8 @@
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/clock.omg;
-use {system}/console.omg;
+use {system}/time/clock.omg;
+use {system}/console/console.omg;
 // A bubble-sort VISUALIZER: eight values drawn as horizontal bars (a row of '#' whose
 // length is the value), re-rendered in place after every pass so you watch the array
 // settle from jumbled into an ascending staircase. The first ALGORITHM-in-motion sample

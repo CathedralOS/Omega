@@ -3,7 +3,7 @@ use raster.omg;
 use {omega}/language/core/math/math.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 // Expected exit: 0.
 // Compare the full RGB and projected depth images in either draw order.

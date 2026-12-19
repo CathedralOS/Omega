@@ -5,7 +5,7 @@ use input/reader/reader.omg;
 use report/output/output.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // IND17: independent acquisition counter reconstruction and clock fitting.
 
 machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? crashes? Trap {

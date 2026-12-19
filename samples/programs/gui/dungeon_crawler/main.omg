@@ -4,8 +4,8 @@ use {dungeon_core}/render.omg;
 use {dungeon_core}/simulation/game/game.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
-use {system}/families/windows/gui_host.omg as windows_gui_host;
+use {system}/console/console.omg;
+use {system}/window/platforms/windows/gui_host.omg as windows_gui_host;
 
 public const SIMULATION_HZ: u64 = 60;
 public const MAX_STEPS_PER_FRAME: u32 = 4;

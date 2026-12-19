@@ -14,12 +14,12 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/authority/process_authority.omg as proc;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/process/process_exit.omg as exit;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as paths;
-use {system}/time_host.omg as clock;
-use {system}/time.omg;
-use {system}/console.omg;
-use {system}/arguments.omg as args;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/time/time_host.omg as clock;
+use {system}/time/time.omg;
+use {system}/console/console.omg;
+use {system}/arguments/arguments.omg as args;
 
 public machine main()
     blocks?

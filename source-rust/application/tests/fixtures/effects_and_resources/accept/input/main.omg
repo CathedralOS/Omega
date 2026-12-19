@@ -1,5 +1,5 @@
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 public machine main() reaches |process_authority|::StandardInput blocks? terminates? crashes? Trap {
     mutable bytes: [u8; 3];

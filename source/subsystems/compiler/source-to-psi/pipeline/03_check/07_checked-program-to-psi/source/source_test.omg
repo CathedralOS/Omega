@@ -173,7 +173,7 @@ public machine linux_entry_and_policy_record(
     let selected: |selections|::TextSpan = |selections|::packet_push_bytes(@mutable buffers.packet, name);
     buffers.packet.decls[0].identity = selected;
     buffers.packet.decls[0].custody = |scope|::custody_kind(|scope|::CUSTODY_TOOLCHAIN_CONTRACT);
-    let path: |provenance|::TextSpan = |publication|::pub_push_bytes(@mutable buffers.metadata, "targets/linux_x86_64/entry.omg");
+    let path: |provenance|::TextSpan = |publication|::pub_push_bytes(@mutable buffers.metadata, "entry/platforms/linux/x86_64/entry.omg");
     let location: |publication|::CallingRelationshipLocation = |publication|::CallingRelationshipLocation { path: path, line: 269, column: 100 };
     fail_if(!|publication|::pub_push_calling_location(@mutable buffers.metadata, |publication|::CallingLocationRow { declaration: 548, location: location }));
     prepare_owners(buffers);

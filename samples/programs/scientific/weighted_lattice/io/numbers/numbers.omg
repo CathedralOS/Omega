@@ -1,6 +1,6 @@
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 public machine decimal(value: u64) reaches |process_authority|::StandardOutput crashes? Trap {
     transition { _ -> places(value, 10000000000000000000, 20, false) }

@@ -3,7 +3,7 @@ use planner/output/output.omg;
 use planner/solver/solver.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Closed stdin is invalid runtime input for the ordinary sample harness.
 // Expected exit: 2.

@@ -20,10 +20,10 @@ use {native_stage03_frame_protocol}/frame_protocol.omg as frame;
 use {allocate_native_pipeline}/allocate_pipeline.omg as allocator;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {system}/arguments.omg;
-use {system}/console.omg;
-use {system}/time.omg;
-use {system}/time_host.omg;
+use {system}/arguments/arguments.omg;
+use {system}/console/console.omg;
+use {system}/time/time.omg;
+use {system}/time/time_host.omg;
 
 // Identical input on every host. Both arms read the entry value and
 // finish with an edge copy to the same virtual register at the join.

@@ -30,7 +30,7 @@ handle to thread through your code. `reaches Readable` records that
 A Build selects which implementation backs a boundary trait on a target:
 
 ```omega
-use {system}/console.omg;
+use {system}/console/console.omg;
 use test_console.omg as provider;
 
 machine build(builder: @mutable BuildPlan) {

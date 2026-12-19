@@ -1,5 +1,5 @@
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 public boundary trait Reader { machine read() -> i32 reaches none; }
 public ProviderReaderImplementation satisfies Reader {

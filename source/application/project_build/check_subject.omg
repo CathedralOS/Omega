@@ -3,7 +3,7 @@
 // from the Build's syntax, names and manifest.
 use arguments/build_inputs.omg as capture;
 use project_build/staged_entry.omg as staged;
-use {system}/filesystem.omg as fs;
+use {system}/filesystem/filesystem.omg as fs;
 use project_build/local_build_imports.omg as local;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/activation/returned_plan.omg as returned;
@@ -12,7 +12,7 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {omega_source}/source.omg as src;
 use {backend_target}/target_profile.omg as targets;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Subject {
     path: [u8; 12288];

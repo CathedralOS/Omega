@@ -441,8 +441,8 @@ machine build(plan: @mutable BuildPlan) {
     _ = |dependency|::add(plan, board);
     plan.product = BuildProduct::Package { name: "firmware" };
 }"#).unwrap();
-    fs::write(board.join("configure.omg"), r#"use {system}/filesystem.omg as files;
-use {system}/filesystem_host.omg as paths;
+    fs::write(board.join("configure.omg"), r#"use {system}/filesystem/filesystem.omg as files;
+use {system}/filesystem/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? {
     mutable bytes: [u8; 1] = [0u8];
     let loaded: |files|::IoResult = blocks? |files|::Filesystem::read_all("board.cfg" as + |paths|::Path, @mutable bytes[..], 1u64);
@@ -510,8 +510,11 @@ machine build(plan: @mutable BuildPlan) blocks? {
     assert!(report.contains("board-input-was-absent.omg"), "{report}");
 
     let copy = sandbox.path().join("another-system");
-    fs::create_dir(&copy).unwrap();
-    for name in ["filesystem.omg", "filesystem_host.omg"] {
+    fs::create_dir_all(copy.join("filesystem")).unwrap();
+    for name in [
+        "filesystem/filesystem.omg",
+        "filesystem/filesystem_host.omg",
+    ] {
         fs::copy(system.join(name), copy.join(name)).unwrap();
     }
     fs::write(
@@ -555,8 +558,8 @@ fn a_generator_writes_an_ordinary_file_in_its_own_private_staging() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| support::repository_root().join("source/library"));
     prepare_stock_filesystem(root, &library.join("system"));
-    fs::write(root.join("configure.omg"), r#"use {system}/filesystem.omg as files;
-use {system}/filesystem_host.omg as paths;
+    fs::write(root.join("configure.omg"), r#"use {system}/filesystem/filesystem.omg as files;
+use {system}/filesystem/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? terminates? {
     let written: |files|::UnitResult = blocks? |files|::Filesystem::write_all(
         "generated.omg" as + |paths|::Path, "public machine answer() -> u32 { 17u32 }");
@@ -668,8 +671,8 @@ machine build(plan: @mutable BuildPlan) blocks? {
     machine ok(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "generated_board" }; }
     machine fail(plan: @mutable BuildPlan) { plan.product = BuildProduct::InterpretedBuild { entry: "wrong-settings.omg" }; }
 }"#;
-    let generator = r#"use {system}/filesystem.omg as files;
-use {system}/filesystem_host.omg as paths;
+    let generator = r#"use {system}/filesystem/filesystem.omg as files;
+use {system}/filesystem/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? terminates? {
     _ = blocks? |files|::Filesystem::create_dir("generated" as + |paths|::Path);
     _ = blocks? |files|::Filesystem::write_all("sibling.omg" as + |paths|::Path,
@@ -760,8 +763,7 @@ fn successor_runtime_directories_are_narrowed_and_end_at_the_next_build() {
     )
     .unwrap();
 
-    let imports =
-        "use {system}/filesystem.omg as files;\nuse {system}/filesystem_host.omg as paths;\n";
+    let imports = "use {system}/filesystem/filesystem.omg as files;\nuse {system}/filesystem/filesystem_host.omg as paths;\n";
     let helpers = r#"
 machine failed() crashes? Trap { crash Trap; }
 machine passed() {}
@@ -951,8 +953,8 @@ fn explicitly_forwarding_a_runtime_subtree_keeps_its_shadowing_readonly_mount() 
     plan.product"#)),
     ).unwrap()
     };
-    fs::write(project.join("configure.omg"), r#"use {system}/filesystem.omg as files;
-use {system}/filesystem_host.omg as paths;
+    fs::write(project.join("configure.omg"), r#"use {system}/filesystem/filesystem.omg as files;
+use {system}/filesystem/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {
     mutable byte: [u8; 1] = [0u8];
     let read: |files|::IoResult = blocks? |files|::Filesystem::read_all("/team/private/key" as + |paths|::Path, @mutable byte[..], 1u64);
@@ -1049,8 +1051,8 @@ fn concurrent_children_read_same_path_from_different_views() {
     .unwrap();
     fs::write(
         child.join("configure.omg"),
-        r#"use {system}/filesystem.omg as files;
-use {system}/filesystem_host.omg as paths;
+        r#"use {system}/filesystem/filesystem.omg as files;
+use {system}/filesystem/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? terminates? {
     mutable byte: [u8; 1] = [0u8];
     let loaded: |files|::IoResult = blocks? |files|::Filesystem::read_all(
@@ -1260,8 +1262,8 @@ fn missing_host_binding_rejects_before_first_observable_write() {
     };
 
     // Case 1: SandboxOutput::write after an observable write.
-    let sandbox_source = r#"use {system}/filesystem.omg as files;
-use {system}/filesystem_host.omg as paths;
+    let sandbox_source = r#"use {system}/filesystem/filesystem.omg as files;
+use {system}/filesystem/filesystem_host.omg as paths;
 use {omega}/language/core/sandbox/streams.omg as sandbox;
 machine build(plan: @mutable BuildPlan) blocks? terminates? {
     _ = blocks? |files|::Filesystem::write_all("/out/probe.txt" as + |paths|::Path, "W");
@@ -1297,8 +1299,8 @@ machine build(plan: @mutable BuildPlan) blocks? terminates? {
     fs::remove_file(&probe).unwrap();
 
     // Case 2: Unmapped boundary trait after an observable write.
-    let unbound_source = r#"use {system}/filesystem.omg as files;
-use {system}/filesystem_host.omg as paths;
+    let unbound_source = r#"use {system}/filesystem/filesystem.omg as files;
+use {system}/filesystem/filesystem_host.omg as paths;
 use {unbound}/api.omg as api;
 machine build(plan: @mutable BuildPlan) blocks? terminates? {
     _ = blocks? |files|::Filesystem::write_all("/out/probe.txt" as + |paths|::Path, "W");
@@ -1324,8 +1326,8 @@ machine build(plan: @mutable BuildPlan) blocks? terminates? {
     );
 
     // Case 3: omega::build ProgramLaunch binding without a ProgramLaunch grant.
-    let program_source = r#"use {system}/filesystem.omg as files;
-use {system}/filesystem_host.omg as paths;
+    let program_source = r#"use {system}/filesystem/filesystem.omg as files;
+use {system}/filesystem/filesystem_host.omg as paths;
 use {omega}/build/program.omg as program;
 machine build(plan: @mutable BuildPlan) blocks? terminates? {
     _ = blocks? |files|::Filesystem::write_all("/out/probe.txt" as + |paths|::Path, "W");

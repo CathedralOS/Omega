@@ -8,7 +8,7 @@ use {omega_source}/source.omg as src;
 // literal escaping and byte limit as other project errors.
 use {cli_options}/compile.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/stderr.omg as err;
+use {system}/console/stderr.omg as err;
 use project_build/staged_entry.omg as staged;
 use {wire}/codec_bytes.omg as wire;
 

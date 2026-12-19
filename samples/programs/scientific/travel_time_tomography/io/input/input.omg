@@ -3,7 +3,7 @@
 // signs, partial records, extra tokens, or silent buffer truncation.
 use domain/model/model.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 public data Input { tokens: [i32; 13]; valid: bool; }
 public machine read_input(input: @mutable Input) terminates? reaches |process_authority|::StandardInput

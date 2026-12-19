@@ -3,7 +3,7 @@ use domain/model/model.omg;
 use domain/search/search.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 0.
 // Expected output contains: placement mask=0005 cost=0004 score=0012

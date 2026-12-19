@@ -4,8 +4,8 @@ use {omega}/language/core/hardware/x86_64.omg as x86;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/authority/time_authority.omg as time_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {system}/time_host.omg as time_host;
-use {system}/virtual_memory.omg as vm;
+use {system}/time/time_host.omg as time_host;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "tensor_gemv_omega" };

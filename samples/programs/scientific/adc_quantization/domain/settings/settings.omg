@@ -1,6 +1,6 @@
 use io/input/input.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 public data Settings {
     width: i64 in |numeric_policy|::Wrapping;

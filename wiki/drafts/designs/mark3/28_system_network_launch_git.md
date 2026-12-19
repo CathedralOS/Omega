@@ -6,7 +6,7 @@
   2. `windows_network_host.omg` (`ws2_32.dll` via `PeByName`) and `posix_network_host.omg` (`libc.so.6` / `libSystem.B.dylib` via `ElfVersioned` / `MachODylibSymbol`).
   3. Target adapters and `source/library/system/build.omg` provider selections.
 
-## 2. Program Launch (`source/library/system/program_launch.omg`)
+## 2. Program Launch (`source/library/system/program_launch/program_launch.omg`)
 - Define ZII-valid `RunResult { NotRun=0, Exited(u32), StartFailed, AbnormalExit, TimedOut }` (`ensures !(result in RunResult::NotRun)`), `CapturedRunResult`, `LaunchTable` (frozen path grants, subset delegation with directory remapping, positive timeouts), and `ProgramLauncher` (`reaches ProgramLaunch`, direct exec only — never shell / `.bat` / `.cmd`).
 - Back on Windows (`CreateProcessW`, `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, Job Object `KILL_ON_JOB_CLOSE`) and POSIX (`posix_spawn`, `POSIX_SPAWN_SETPGROUP`, `poll`, `kill(-pid, SIGKILL)`).
 

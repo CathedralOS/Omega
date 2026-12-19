@@ -4,7 +4,7 @@
 use {source_acquisition_selection}/selection.omg;
 use {omega_source}/source.omg as src;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/stderr.omg as err;
+use {system}/console/stderr.omg as err;
 use {cli_options}/build_section.omg as section;
 use {wire}/record_views.omg as views;
 

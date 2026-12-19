@@ -356,7 +356,7 @@ All 24 builds used fresh stores. The Build and product frontends each recorded o
 
 ### Finding the common cause
 
-On Linux x86-64, [Euclid](../../samples/programs/arithmetic/euclid_gcd/main.omg) and [Fibonacci](../../samples/programs/arithmetic/fibonacci_golden/main.omg) both ran correctly with the compiler from run 12. Enabling `FactTransportAccounting` rejected both at selection. The machine numbers differed, but the exact subtraction for obligation 2 had the same mismatch. Both applications included [the console reader](../../source/library/system/console.omg). Its loop terminates by `out_line.length - position`.
+On Linux x86-64, [Euclid](../../samples/programs/arithmetic/euclid_gcd/main.omg) and [Fibonacci](../../samples/programs/arithmetic/fibonacci_golden/main.omg) both ran correctly with the compiler from run 12. Enabling `FactTransportAccounting` rejected both at selection. The machine numbers differed, but the exact subtraction for obligation 2 had the same mismatch. Both applications included [the console reader](../../source/library/system/console/console.omg). Its loop terminates by `out_line.length - position`.
 
 In the checked Psi dump, value 3 reads the length of entry place 1. The loop reads value 5 from place 3. The entry jump supplies place 1 and every back edge passes place 3 unchanged. A byte write changes the contents. The [view descriptor](../spec/terminal-psi/byte_views.md#values-and-observations) retains its length. Legalization removes the invariant parameter and selection reuses the entry length. That leaves the verifier expecting `5 - 2` and finding `3 - 2` in terms of value IDs.
 

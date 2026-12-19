@@ -166,7 +166,7 @@ const PACKED_POLICY_AND_HEX_HELPERS: &str = r#"use {omega}/language/core/memory/
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/option.omg;
 use {omega}/language/core/authority/process_authority.omg as streams;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 // Generic byte-packed FixedLayout policies (little-endian and big-endian).
 // Fields with alignment == 1 (u8, nested Packed<T>, [Packed<T>; N]) use direct

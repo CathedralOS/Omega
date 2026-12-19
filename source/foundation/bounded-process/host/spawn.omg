@@ -1,5 +1,5 @@
 // Live OS host process-launch and monotonic-timing adapter wired to bundled
-// `{system}/program_launch.omg` and `{system}/time_host.omg`, connecting the
+// `{system}/program_launch/program_launch.omg` and `{system}/time/time_host.omg`, connecting the
 // pure budget, limits, and container-lifecycle state in `bounded_process.omg`
 // and `container_and_windows_job.omg` to `{system}`'s `LaunchTable`,
 // `ProgramGrant`, and `ProgramLauncher` boundary.
@@ -7,8 +7,8 @@
 // self-host Omega subset.
 
 use {omega}/language/core/process/program_launch.omg as launch_authority;
-use {system}/program_launch.omg as sys_launch;
-use {system}/time_host.omg as sys_time;
+use {system}/program_launch/program_launch.omg as sys_launch;
+use {system}/time/time_host.omg as sys_time;
 use policy.omg as bp;
 use host/container_and_windows_job.omg as cwj;
 
@@ -61,7 +61,7 @@ public data HostSpawnOutcome [copy] {
     peak_rss_bytes: u64;
 }
 
-// --- Live `{system}/time_host.omg` host clock and bounded sleep wrappers ---
+// --- Live `{system}/time/time_host.omg` host clock and bounded sleep wrappers ---
 
 public machine host_clock_now(
 ) -> HostClockSnapshot
@@ -146,7 +146,7 @@ public machine host_sleep_bounded(
     blocks? |sys_time|::TimeHost::sleep(milliseconds);
 }
 
-// --- Policy-checked `{system}/program_launch.omg` grant table integration ---
+// --- Policy-checked `{system}/program_launch/program_launch.omg` grant table integration ---
 
 public machine default_host_launch_policy(
     limits: |bp|::BoundedProcessLimits,
@@ -492,7 +492,7 @@ public machine classify_captured_result(
     }
 }
 
-// --- Live `{system}/program_launch.omg::ProgramLauncher` execution wrappers ---
+// --- Live `{system}/program_launch/program_launch.omg::ProgramLauncher` execution wrappers ---
 
 public machine spawn_bounded_program(
     table: @|sys_launch|::LaunchTable,

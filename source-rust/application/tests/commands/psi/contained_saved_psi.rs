@@ -13,8 +13,8 @@ use std::path::PathBuf;
 use std::process::Output;
 
 const PRINT: &str = "use {omega}/language/core/authority/process_authority.omg;
-use {system}/calling.omg as abi;
-use {system}/families/posix/byte_view_calling.omg as byte_views;
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/posix/byte_view_calling.omg as byte_views;
 
 boundary trait Streams: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine write(fd: i32, byte: @u8, count: u64) -> i64 reaches |process_authority|::StandardOutput;
@@ -50,8 +50,8 @@ machine build(builder: @mutable BuildPlan) {
 // new `/out`, then print both bytes read. A refused open leaves its byte zero.
 const FILES: &str = "use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/calling.omg as abi;
-use {system}/families/posix/byte_view_calling.omg as byte_views;
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/posix/byte_view_calling.omg as byte_views;
 
 public boundary trait Files: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine openat(dir: i32, path: @[u8; 4096], flags: i32, mode: i32) -> i32
@@ -126,8 +126,8 @@ machine build(plan: @mutable BuildPlan) {
 
 // A socket is a live network endpoint, which a contained run never gets.
 const SOCKET: &str = "use {omega}/language/core/authority/network_authority.omg as network;
-use {system}/calling.omg as abi;
-use {system}/families/posix/byte_view_calling.omg as byte_views;
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/posix/byte_view_calling.omg as byte_views;
 
 boundary trait Net: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine socket(domain: i32, kind: i32, protocol: i32) -> i32 reaches |network|::NetworkInitiateContact;
@@ -154,8 +154,8 @@ machine build(builder: @mutable BuildPlan) {
 
 // `fork` starts a host process, which a contained run never gets.
 const LAUNCH: &str = "use {omega}/language/core/process/program_launch.omg as launch;
-use {system}/calling.omg as abi;
-use {system}/families/posix/byte_view_calling.omg as byte_views;
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/posix/byte_view_calling.omg as byte_views;
 
 boundary trait Process: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine fork() -> i32 reaches |launch|::ProgramLaunch;

@@ -81,7 +81,7 @@ Zig, Ada, or Dafny is the usual way Omega examples come out wrong.
   ```omega
   use source/math.omg as math;
   use {omega}/language/core/numeric/numeric_policy.omg as numeric_policy;
-  use {system}/console.omg as console;
+  use {system}/console/console.omg as console;
   ```
 - **Data (`wiki/spec/language/data_and_literals.md`):** `data` is either a
   record (fields only) or a sum (`case`s only) — never mixed. Nest a sum inside

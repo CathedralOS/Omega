@@ -52,7 +52,6 @@ ProcessArgumentReader.read_argument | limit < 65536 | macos_arm64,macos_x86_64 |
 ProcessArgumentReader.read_argument | limit < input.length | linux_x86_64,linux_arm64 | noise | Linux /proc/self/cmdline argument scanner bounds input indexing
 ProcessArgumentReader.read_argument | limit < line.length | windows_x86_64,windows_arm64 | noise | Windows command-line argument parser bounds UTF-16 slice indexing
 ProcessArgumentReader.read_argument | limit < output.length | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 argument decoder checks caller buffer space
-ProcessArgumentReader.read_argument | limit <= 131068 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder bounds maximum UTF-8 expansion
 ProcessArgumentReader.read_argument | limit <= 32768 | windows_x86_64,windows_arm64 | noise | Windows GetCommandLineW staging buffer holds 32768 UTF-16 units
 ProcessArgumentReader.read_argument | limit <= 4 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder checks 1-to-4-byte scalar width
 ProcessArgumentReader.read_argument | limit <= 57343 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 surrogate pair range check
@@ -64,7 +63,6 @@ ProcessEnvironmentReader.read_executable_path | clamp narrow_u32_to_u8_wrapping 
 ProcessEnvironmentReader.read_executable_path | const get_module_file_name(..4096..) | windows_x86_64,windows_arm64 | noise | Windows GetModuleFileNameW staging buffer holds 4096 UTF-16 units
 ProcessEnvironmentReader.read_executable_path | limit < 65536 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 staging buffer is 64 KiB
 ProcessEnvironmentReader.read_executable_path | limit < output.length | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 path decoder checks caller buffer space
-ProcessEnvironmentReader.read_executable_path | limit <= 131068 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder bounds maximum UTF-8 expansion
 ProcessEnvironmentReader.read_executable_path | limit <= 32767 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder bounds UTF-16 unit count
 ProcessEnvironmentReader.read_executable_path | limit <= 4 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder checks 1-to-4-byte scalar width
 ProcessEnvironmentReader.read_executable_path | limit <= 57343 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 surrogate pair range check
@@ -77,7 +75,6 @@ ProcessEnvironmentReader.read_variable | const get_variable(..4096..) | windows_
 ProcessEnvironmentReader.read_variable | limit < 65536 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 staging buffer is 64 KiB
 ProcessEnvironmentReader.read_variable | limit < output.length | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 environment decoder checks caller buffer space
 ProcessEnvironmentReader.read_variable | limit < wide.length | windows_x86_64,windows_arm64 | noise | Windows ASCII environment variable name encoder bounds UTF-16 buffer indexing
-ProcessEnvironmentReader.read_variable | limit <= 131068 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder bounds maximum UTF-8 expansion
 ProcessEnvironmentReader.read_variable | limit <= 32767 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder bounds UTF-16 unit count
 ProcessEnvironmentReader.read_variable | limit <= 4 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder checks 1-to-4-byte scalar width
 ProcessEnvironmentReader.read_variable | limit <= 57343 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 surrogate pair range check
@@ -300,7 +297,6 @@ Filesystem.write_all | limit <= 4294967295 | windows_x86_64,windows_arm64 | nois
 Filesystem.{copy,write_all} | limit == bytes.length | windows_x86_64,windows_arm64 | noise | Windows write-all loop exits when the written count reaches the full slice length
 Filesystem.create_dir_all | limit <= path.length | windows_x86_64,windows_arm64 | noise | Windows directory creation walks path prefixes up to the full path length
 Filesystem.create_dir_all | limit == path.length | windows_x86_64,windows_arm64 | noise | Windows directory creation stops at the end of the path
-Filesystem.remove_dir_all | limit < 18446744073709551615 | windows_x86_64,windows_arm64 | noise | Windows traversal bounds depth increment against u64::MAX
 Filesystem.read_link | limit <= 65535 | windows_x86_64,windows_arm64 | noise | the reparse decoder checks native 16-bit length fields
 Filesystem.read_link | limit <= 8184 | windows_x86_64,windows_arm64 | noise | the decoded reparse names fit the payload after the fixed header
 Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | limit <= 8192 | windows_x86_64,windows_arm64 | noise | the Windows enumeration name length is checked against the native name storage
@@ -353,7 +349,6 @@ Filesystem.{canonicalize,read_dir_next,read_dir_nth,read_link} | const utf8(..65
 Filesystem.canonicalize | const utf8(..98304..) | windows_x86_64,windows_arm64 | noise | Windows UTF-8 staging buffer for extended-length canonical paths
 Filesystem.{read_dir_next,read_dir_nth} | const utf8(..765..) | windows_x86_64,windows_arm64 | noise | Windows UTF-8 staging buffer for 255-unit directory component names
 Filesystem.read_link | const utf8(..24576..) | windows_x86_64,windows_arm64 | noise | Windows UTF-8 staging buffer for reparse target paths
-Filesystem.{canonicalize,read_dir_next,read_dir_nth,read_link,set_times} | limit <= 131068 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder bounds maximum UTF-8 expansion
 Filesystem.{canonicalize,read_dir_next,read_dir_nth,read_link,set_times} | limit <= 4 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder checks 1-to-4-byte scalar width
 Filesystem.{canonicalize,read_dir_next,read_dir_nth,read_link,set_times} | limit <= 57343 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 surrogate pair range check
 Filesystem.{canonicalize,read_dir_next,read_dir_nth,read_link,set_times} | limit >= 56320 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 surrogate pair range check
@@ -404,3 +399,82 @@ Filesystem.read_dir_next | limit == 46 | windows_x86_64,windows_arm64 | noise | 
 Filesystem.read_dir_next | limit == 8 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.read_dir_next | limit >= 1024 | macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.read_dir_next | limit >= 2 | windows_x86_64,windows_arm64 | noise | Windows directory entry name length check for dot/dot-dot entries
+
+# Service bindings reached through the package plan.
+ConsoleProcessService.read_pipe | limit <= dst.length | windows_x86_64,windows_arm64 | noise | native buffer copy bounds
+ConsoleProcessService.write_pipe | limit <= src.length | windows_x86_64,windows_arm64 | noise | native buffer copy bounds
+ConsoleProcessService.{close_reader,close_writer,read_pipe,write_pipe} | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | native descriptor or signed status range
+ConsoleProcessService.{close_reader,close_writer,read_pipe,write_pipe} | refuse Other | windows_x86_64,windows_arm64 | noise | Windows fallback for an unmapped native failure
+ConsoleProcessService.{close_reader,close_writer} | limit <= 2147483647 | windows_x86_64,windows_arm64 | noise | native descriptor or signed status range
+ConsoleProcessService.{close_reader,close_writer} | refuse Closed | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX rejects a closed descriptor before the native call
+ConsoleProcessService.{read_pipe,spawn,spawn_empty,write_pipe} | limit < entries.length | windows_x86_64,windows_arm64 | noise | Windows adapter table bounds
+ConsoleProcessService.{read_pipe,write_pipe} | const clamp_u64(..16384..) | windows_x86_64,windows_arm64 | noise | Windows native transfer scratch capacity
+ConsoleProcessService.{read_pipe,write_pipe} | limit <= 16384 | windows_x86_64,windows_arm64 | noise | Windows native transfer scratch capacity
+ConsoleProcessService.{read_pipe,write_pipe} | limit >= -2147483647 | windows_x86_64,windows_arm64 | noise | native descriptor or signed status range
+ConsoleProcessService.{spawn,spawn_empty} | clamp narrow_u32_to_u16_wrapping | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | const exit_group(..127..) | linux_x86_64,linux_arm64 | noise | child exits with 127 on failed exec
+ConsoleProcessService.{spawn,spawn_empty} | const exit_now(..127..) | macos_arm64,macos_x86_64 | noise | child exits with 127 on failed exec
+ConsoleProcessService.{spawn,spawn_empty} | const get_environment_variable(..4096..) | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < 127 | macos_arm64,macos_x86_64,windows_x86_64,windows_arm64 | noise | POSIX argument and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < 128 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < 16383 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < 192 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < 224 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < 240 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < 32 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < 32767 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < 4096 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < 55296 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < 64 | macos_arm64,macos_x86_64,windows_x86_64,windows_arm64 | noise | POSIX argument and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < 65536 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < env.length | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < environment.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX argument and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < key.length | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < path.length | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < s.length | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit < src.length | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit <= 1114111 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit <= 127 | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | noise | POSIX argument and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit <= 16383 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit <= 16384 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit <= 244 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit <= 4095 | linux_x86_64,linux_arm64 | noise | POSIX argument and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit <= 64 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit <= env.length | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit <= key.length | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit <= src.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX argument and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit > 57343 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit > key.length | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit >= 128 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit >= 194 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit >= 2048 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit >= 4 | macos_arm64,macos_x86_64 | noise | POSIX argument and environment staging
+ConsoleProcessService.{spawn,spawn_empty} | limit >= 65536 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 command and environment staging
+ConsoleProcessService.{terminate,try_wait,wait} | limit <= 2147483647 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | native descriptor or signed status range
+Filesystem.create_dir_all | limit == 110 | windows_x86_64,windows_arm64 | noise | Windows UNC prefix letters in either case
+Filesystem.create_dir_all | limit == 117 | windows_x86_64,windows_arm64 | noise | Windows UNC prefix letters in either case
+Filesystem.create_dir_all | limit == 67 | windows_x86_64,windows_arm64 | noise | Windows UNC prefix letters in either case
+Filesystem.create_dir_all | limit == 78 | windows_x86_64,windows_arm64 | noise | Windows UNC prefix letters in either case
+Filesystem.create_dir_all | limit == 85 | windows_x86_64,windows_arm64 | noise | Windows UNC prefix letters in either case
+Filesystem.create_dir_all | limit == 99 | windows_x86_64,windows_arm64 | noise | Windows UNC prefix letters in either case
+Filesystem.remove_dir_all | limit == 1114240 | windows_x86_64,windows_arm64 | noise | Windows removal traversal markers
+Filesystem.remove_dir_all | limit == 1114241 | windows_x86_64,windows_arm64 | noise | Windows removal traversal markers
+Filesystem.set_times | limit > -11644473600 | windows_x86_64,windows_arm64 | noise | FILETIME epoch conversion
+Filesystem.{create_dir_all,remove_dir_all} | limit < entries.length | windows_x86_64,windows_arm64 | noise | Windows directory and path workspace bounds
+Filesystem.{read_dir_nth,remove_dir_all} | limit <= names.length | windows_x86_64,windows_arm64 | noise | Windows directory and path workspace bounds
+NetworkService.receive_datagram | const clamp_u64(..65536..) | windows_x86_64,windows_arm64 | noise | Windows native transfer scratch capacity
+NetworkService.receive_flow | limit <= dst.length | windows_x86_64,windows_arm64 | noise | native buffer copy bounds
+NetworkService.send_datagram | const clamp_u64(..16384..) | windows_x86_64,windows_arm64 | known | Connected datagram sends inherit stream limits and inconsistent socket checks
+NetworkService.send_datagram | limit <= 16384 | windows_x86_64,windows_arm64 | known | Connected datagram sends inherit stream limits and inconsistent socket checks
+NetworkService.send_datagram | refuse Closed | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | known | Connected datagram sends inherit stream limits and inconsistent socket checks
+NetworkService.send_datagram | refuse InvalidInput | windows_x86_64,windows_arm64 | known | Connected datagram sends inherit stream limits and inconsistent socket checks
+NetworkService.{accept_flow,bind_datagram,bind_listener,close_datagram,close_flow,close_listener,connect_datagram,connect_flow,receive_datagram,receive_flow,send_datagram,send_datagram_to,send_flow} | refuse Other | windows_x86_64,windows_arm64 | noise | Windows fallback for an unmapped native failure
+NetworkService.{accept_flow,bind_datagram,bind_listener,connect_datagram,connect_flow,receive_datagram,receive_flow,resolve_name,send_datagram,send_datagram_to,send_flow} | limit < entries.length | windows_x86_64,windows_arm64 | noise | Windows adapter table bounds
+NetworkService.{accept_flow,close_datagram,close_flow,close_listener,connect_datagram,receive_datagram,receive_flow,send_datagram,send_datagram_to,send_flow} | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | native descriptor or signed status range
+NetworkService.{bind_datagram,bind_listener,close_datagram,close_flow,close_listener,connect_datagram,connect_flow,receive_datagram,receive_flow,send_datagram,send_datagram_to,send_flow} | limit > -2147483648 | windows_x86_64,windows_arm64 | noise | native descriptor or signed status range
+NetworkService.{bind_datagram,bind_listener,connect_datagram,connect_flow,send_datagram,send_datagram_to,send_flow} | limit <= src.length | windows_x86_64,windows_arm64 | noise | native buffer copy bounds
+NetworkService.{bind_datagram,bind_listener} | limit <= dst.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | native buffer copy bounds
+NetworkService.{close_datagram,close_flow,close_listener} | refuse Closed | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX rejects a closed descriptor before the native call
+NetworkService.{receive_datagram,send_datagram_to} | limit <= 65536 | windows_x86_64,windows_arm64 | noise | Windows native transfer scratch capacity
+NetworkService.{receive_flow,send_flow} | const clamp_u64(..16384..) | windows_x86_64,windows_arm64 | noise | Windows native transfer scratch capacity
+NetworkService.{receive_flow,send_flow} | limit <= 16384 | windows_x86_64,windows_arm64 | noise | Windows native transfer scratch capacity

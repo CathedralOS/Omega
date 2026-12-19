@@ -1,0 +1,82 @@
+use calling/calling.omg as abi;
+use virtual_memory/platforms/linux/virtual_memory.omg as linux_vm;
+use calling/platforms/posix/byte_view_calling.omg as byte_views;
+use virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/memory/extent.omg;
+
+// Linux ARM64 raw `mmap` (SYS 222) and `munmap` (SYS 215).
+// PROT_READ | PROT_WRITE = 3; MAP_PRIVATE | MAP_ANONYMOUS = 0x22 = 34; fd = -1.
+boundary trait LinuxArm64VirtualMemoryIo: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine mmap(
+        addr: u64,
+        len: u64,
+        prot: u64,
+        flags: u64,
+        fd: i64,
+        offset: u64
+    ) -> i64
+        reaches |vm|::OsPageMemory;
+
+    machine munmap(
+        addr: u64,
+        len: u64
+    ) -> i64
+        reaches |vm|::OsPageMemory;
+}
+
+LinuxArm64VirtualMemorySyscalls satisfies |linux_vm|::VirtualMemoryIo {
+    machine mmap(
+        addr: u64,
+        len: u64,
+        prot: u64,
+        flags: u64,
+        fd: i64,
+        offset: u64
+    ) -> i64
+        reaches |vm|::OsPageMemory
+    {
+        LinuxArm64VirtualMemoryIo::mmap(addr, len, prot, flags, fd, offset)
+    }
+
+    machine munmap(
+        addr: u64,
+        len: u64
+    ) -> i64
+        reaches |vm|::OsPageMemory
+    {
+        LinuxArm64VirtualMemoryIo::munmap(addr, len)
+    }
+}
+
+public LinuxArm64VirtualMemory satisfies |vm|::VirtualMemoryHost {
+    machine try_allocate(
+        byte_count: u64
+    ) -> |vm|::VirtualMemoryResult
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        |linux_vm|::try_allocate::<LinuxArm64VirtualMemorySyscalls>(byte_count)
+    }
+
+    machine allocate(
+        byte_count: u64
+    ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        reaches |vm|::OsPageMemory
+        ensures result.length >= byte_count
+        crashes? Trap
+        crashes? Abort
+    {
+        |linux_vm|::allocate::<LinuxArm64VirtualMemorySyscalls>(byte_count)
+    }
+
+    machine deallocate(
+        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+    {
+        |linux_vm|::deallocate::<LinuxArm64VirtualMemorySyscalls>(storage);
+    }
+}

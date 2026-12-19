@@ -32,11 +32,11 @@ use {omega_package_manager}/driver/transactions/transaction_driver.omg as tx_dri
 use {package_manager_local_capture_policy_and_identity}/tree_identity.omg as identity;
 use {package_manager_local_capture_policy_and_identity}/tree_inventory.omg as inventory;
 use {pm_bundled_build_store}/member.omg;
-use {system}/console.omg;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as fshost;
-use {system}/stderr.omg as err;
-use {system}/virtual_memory.omg as vmem;
+use {system}/console/console.omg;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as fshost;
+use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 
 const MAX_LOCKFILE_READ_BYTES: u64 = 1048576u64;
 const REPORT_BUFFER_BYTES: u64 = 65536u64;

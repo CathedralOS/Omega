@@ -5,7 +5,7 @@ use domain/solver/solver.omg;
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Synthetic survival analysis; empty stdin is refused.
 // Expected exit: 2.

@@ -1,0 +1,26 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use time/clock.omg;
+use time/platforms/linux/arm64/clock_native.omg as linux_arm64_wait;
+use time/platforms/linux/arm64/clock.omg as linux_arm64_clock;
+use time/platforms/linux/arm64/time_host_native.omg as linux_arm64_time_read;
+use time/platforms/linux/arm64/time_host.omg as linux_arm64_time_host;
+use time/platforms/linux/x86_64/clock_native.omg as linux_x86_64_wait;
+use time/platforms/linux/x86_64/clock.omg as linux_x86_64_clock;
+use time/platforms/linux/x86_64/time_host_native.omg as linux_x86_64_time_read;
+use time/platforms/linux/x86_64/time_host.omg as linux_x86_64_time_host;
+use time/time_host.omg;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|clock|::Clock, |linux_x86_64_clock|::LinuxX8664Clock>(builder, linux_x86_64);
+    Build::bind_native::<|linux_x86_64_wait|::LinuxClockWait::poll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 7 });
+    Build::select_provider::<|clock|::Clock, |linux_arm64_clock|::LinuxArm64Clock>(builder, linux_arm64);
+    Build::bind_native::<|linux_arm64_wait|::LinuxArmClockWait::nanosleep>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 101 });
+    Build::select_provider::<|time_host|::TimeHost, |linux_x86_64_time_host|::LinuxX8664TimeHost>(builder, linux_x86_64);
+    Build::select_provider::<|time_host|::TimeHost, |linux_arm64_time_host|::LinuxArm64TimeHost>(builder, linux_arm64);
+    Build::bind_native::<|linux_x86_64_time_read|::LinuxX64TimeRead::clock_gettime>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 228 });
+    Build::bind_native::<|linux_x86_64_time_read|::LinuxX64TimeRead::poll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 7 });
+    Build::bind_native::<|linux_arm64_time_read|::LinuxArm64TimeRead::clock_gettime>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 113 });
+    Build::bind_native::<|linux_arm64_time_read|::LinuxArm64TimeRead::nanosleep>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 101 });
+}

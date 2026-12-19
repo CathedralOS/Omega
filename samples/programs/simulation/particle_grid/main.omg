@@ -4,7 +4,7 @@ use impulse.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/numeric/numeric_policy.omg as policy;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 domain u8::Subcell;
 domain u8::Speed;

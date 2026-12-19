@@ -91,7 +91,7 @@ with live networking and program launch disabled and require explicit grants.
 1. **Portable service.** The sole API applications call (such as `Filesystem`),
    designed for Cathedral and identical across targets.
 2. **Raw per-OS services.** One boundary trait per OS family under
-   `source/library/system/families/<family>/` (such as
+   `source/library/system/<service>/platforms/<os>/` (such as
    `PosixFilesystemHost`, `WindowsFilesystemHost`, and
    `CathedralFilesystemHost`). Each declares only what that OS provides, and the
    bound provider covers all of it without stub or sentinel rows. Raw handle
@@ -99,8 +99,8 @@ with live networking and program launch disabled and require explicit grants.
    in the portable API. Family-only operations are reachable only through that
    family's raw trait.
 3. **Target implementations.** Ordinary named implementations under
-   `source/library/system/targets/<target>/` (or `families/<family>/` when shared
-   across compatible architectures of one OS family) adapt each raw service to the
+   the same service’s `platforms/<os>/` (with architecture subdirectories
+   where needed) adapt each raw service to the
    portable one. Build chooses them with explicit target-keyed provider rows—
    neither folder names nor OS-prefixed declarations perform selection. One
    implementation may serve multiple compatible targets.
@@ -212,7 +212,7 @@ acceptance nor exact subsequent metadata. Invalid handles and host errors keep t
 
 ## WebAssembly and WASI services
 
-WebAssembly targets follow the same three-layer service model—portable traits, target-family raw interfaces, and Build-selected target implementations under `source/library/system/targets/<target>/`—with zero ambient imports:
+WebAssembly targets follow the same three-layer service model—portable traits, target-family raw interfaces, and Build-selected target implementations under `source/library/system/<service>/platforms/wasm/`—with zero ambient imports:
 
 - **WASI Preview 1 (`wasm32_wasi`, `wasm64_wasi`):** Target implementations adapt `ProcessExit`, `Console`, `Args`, `Clock`, and `Filesystem` to `wasi_snapshot_preview1` imports (`proc_exit`, `fd_write`, `args_sizes_get`, `args_get`, `clock_time_get`, `path_open`, `fd_read`, `fd_close`, `fd_seek`, `fd_prestat_get`, `fd_prestat_dir_name`, `fd_readdir`). Only imports reachable in the selected provider closure appear in the emitted `.wasm` import section.
 - **Checked `i32` narrowing on `wasm64_wasi`:** Standard `wasi_snapshot_preview1` represents guest pointers and byte counts as 32-bit `i32` values. On `wasm64_wasi`, adapters between 64-bit linear memory (`Address(64)`) and `wasi_snapshot_preview1` imports check that every address and length fits in `u32` before narrowing, returning an explicit error instead of silently truncating out-of-range offsets.

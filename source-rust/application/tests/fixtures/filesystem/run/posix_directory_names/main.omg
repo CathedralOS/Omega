@@ -1,5 +1,5 @@
-use filesystem.omg as fs;
-use filesystem_host.omg as paths;
+use filesystem/filesystem.omg as fs;
+use filesystem/filesystem_host.omg as paths;
 use posix_filesystem_adapter.omg as adapter;
 machine count(path: @[u8] in |paths|::Path) -> i64 terminates? {
     mutable context: |adapter|::PosixFilesystem;

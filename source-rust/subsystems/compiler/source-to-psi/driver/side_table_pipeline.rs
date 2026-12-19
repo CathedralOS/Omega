@@ -214,7 +214,7 @@ pub fn append_bundled_core_files(
 #[derive(Debug, Clone, Default)]
 pub struct SideTableImportRoots {
     /// Path to the bundled `source/library/` root (serving `{omega}/language/<pkg>/...`
-    /// and `{<pkg>}/...` such as `{system}/console.omg`).
+    /// and `{<pkg>}/...` such as `{system}/console/console.omg`).
     pub library_root: PathBuf,
     /// Additional named local package roots (`(package_name, directory_path)`),
     /// such as sibling packages referenced via `Source::Path { location: "..." }`

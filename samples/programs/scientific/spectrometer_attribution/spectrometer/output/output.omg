@@ -2,7 +2,7 @@ use spectrometer/model/model.omg;
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/math/math.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Fixed-width decimal fields are emitted from computed values, with no string

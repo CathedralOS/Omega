@@ -1,6 +1,6 @@
 // Expected exit: 0
 // Fact: GenericPolicy<Box<u64>, 8> places all eight bytes of boundary result 42 before the same value is observed.
-use {system}/calling.omg;
+use {system}/calling/calling.omg;
 public data Box<Element> { value: Element; }
 boundary trait ParentValuePlan {
     machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult reaches none;

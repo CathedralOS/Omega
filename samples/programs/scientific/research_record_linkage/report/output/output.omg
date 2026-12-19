@@ -1,6 +1,6 @@
 use linkage/model/model.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 public machine number(value: u64) reaches |process_authority|::StandardOutput
 invokes |console|::Console

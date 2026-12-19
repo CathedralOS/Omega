@@ -146,7 +146,7 @@ machine build(plan: @mutable BuildPlan) {
 
 ```omega
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 public machine start()
 terminates?

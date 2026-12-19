@@ -99,7 +99,7 @@ The portable reader applies Microsoft’s wide C rules, preserves empty argument
 and reports the index of an argument containing an unpaired surrogate. A decoded
 pathname still needs a separate filesystem grant.
 [Hosted argument boundaries and encoding](../../spec/build/program_launch.md#hosted-argument-boundaries-and-encoding) ·
-[Windows physical entry](../../../source/library/system/targets/windows_x86_64/entry.omg) ·
+[Windows physical entry](../../../source/library/system/entry/platforms/windows/x86_64/entry.omg) ·
 [Windows command-line buffer](https://learn.microsoft.com/en-us/windows/win32/api/processenv/nf-processenv-getcommandlinew) ·
 [Microsoft argument quoting](https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments)
 
@@ -118,7 +118,7 @@ selects the startup machine. The [Linux CLI entry](../../spec/build/program_laun
 the argument slices. The compiler adapter can use the checked Linux argument
 view below while preparing them.
 [Linux x86-64 process ABI](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex) ·
-[Current Linux entry and calling policy](../../../source/library/system/targets/linux_x86_64/entry.omg)
+[Current Linux entry and calling policy](../../../source/library/system/entry/platforms/linux/x86_64/entry.omg)
 
 ```omega
 // Indexed access to the Linux backing used by the adapter
@@ -196,8 +196,8 @@ With two arguments, slot 1 sits at `[initial_rsp + 16]` and points to the bytes 
 separately admitted filesystem provider, returning 0 on success, 66 on open
 failure, 74 on close failure, and 64 for a missing, empty, or extra argument.
 This proposed entry still needs compiler support.
-[Path predicate](../../../source/library/system/filesystem_host.omg) ·
-[Filesystem service](../../../source/library/system/filesystem.omg)
+[Path predicate](../../../source/library/system/filesystem/filesystem_host.omg) ·
+[Filesystem service](../../../source/library/system/filesystem/filesystem.omg)
 
 Two counterexamples pin down the contract: given genuine `arguments`, an in-range
 index, and an unrelated address, the caller can read only the kernel's pointer

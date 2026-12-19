@@ -4,7 +4,7 @@ use input/parse/parse.omg;
 use reporting/certificate/certificate.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // With closed stdin the application rejects the missing record.
 // Expected exit: 64.
 // Expected output contains: INVALID: expected

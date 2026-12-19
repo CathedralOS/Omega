@@ -1,0 +1,104 @@
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use process_list/process_list.omg as listing;
+use process_list/platforms/windows/tool_help.omg;
+use window/platforms/windows/window_management.omg;
+use {omega}/language/core/math/nat.omg;
+
+const GW_HWNDNEXT: u32 = 2;
+
+public WindowsProcessList satisfies |listing|::ProcessListHost {
+    machine current_id(
+    ) -> u32
+        reaches |listing|::ProcessListHost
+    {
+        |tool_help|::get_current_process_id()
+    }
+
+    machine read(
+        entries: @mutable [|listing|::ProcessEntry],
+        names: @mutable [u8]
+    ) -> |listing|::ProcessListResult
+        reaches |listing|::ProcessListHost
+    {
+        |tool_help|::read_processes(entries, names)
+    }
+}
+
+public DesktopWindowOwners satisfies |listing|::ProcessWindowHost {
+    machine mark_visible(
+        entries: @mutable [|listing|::ProcessEntry],
+        visit_limit: u64
+    ) -> bool
+        reaches |presentation|::WindowManagement
+    {
+        reset(entries, 0);
+        walk(entries, |window_management|::WindowsAndMessaging::get_top_window(0), visit_limit)
+    }
+}
+
+machine reset(
+    entries: @mutable [|listing|::ProcessEntry],
+    index: u64
+)
+    terminates by (index, entries.length) -> |nat|::Nat::BoundedDistance
+{
+    transition index < entries.length {
+        true -> {
+            entries[index].has_visible_window = false;
+            reset(entries, index + 1)
+        },
+        false -> {}
+    }
+}
+
+// GetWindow(GW_HWNDNEXT) follows a live Z order. A destroyed or
+// reordered window can invalidate a handle or cause a repeat. Keep
+// the walk bounded and ignore owners that have already disappeared.
+machine walk(
+    entries: @mutable [|listing|::ProcessEntry],
+    window: u64,
+    remaining: u64
+) -> bool
+    reaches |presentation|::WindowManagement
+    terminates by remaining
+{
+    transition {
+        window == 0 -> true,
+        remaining == 0 -> false,
+        _ -> {
+            mutable owner: u32 = 0;
+            match |window_management|::WindowsAndMessaging::is_window_visible(window) != 0 && |window_management|::WindowsAndMessaging::get_window_thread_process_id(
+                    window,
+                    @mutable owner
+                ) != 0 {
+                true -> mark(entries, owner, 0),
+                false -> {}
+            };
+            let next: u64 = |window_management|::WindowsAndMessaging::get_window(window, GW_HWNDNEXT);
+            transition next == window {
+                true -> false,
+                false -> walk(entries, next, remaining - 1)
+            }
+        }
+    }
+
+    machine mark(
+        entries: @mutable [|listing|::ProcessEntry],
+        process_id: u32,
+        index: u64
+    )
+        terminates by (index, entries.length) -> |nat|::Nat::BoundedDistance
+    {
+        transition index < entries.length {
+            true -> {
+                transition entries[index].process_id == process_id {
+                    true -> {
+                        entries[index].has_visible_window = true;
+                    },
+                    false -> mark(entries, process_id, index + 1)
+                }
+            },
+            false -> {}
+        }
+    }
+}

@@ -1,6 +1,6 @@
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 // Expected exit: 0. Expected stdout: "K\n".
 // The application's Build selects no provider. The system package's Build
