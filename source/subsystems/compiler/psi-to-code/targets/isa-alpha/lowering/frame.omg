@@ -17,9 +17,14 @@ machine slot_address(
     out: @mutable [u8],
     slot: u64
 ) {
-    |tape|::immediate(t, out, 3, slot *% 8);
-    |tape|::pair(t, out, |tape|::MOV, 4, 1);
-    |tape|::pair(t, out, |tape|::SUB, 4, 3);
+    let displacement: u64 = 0u64 -% (slot *% 8u64);
+    match displacement == 0u64 {
+        true -> |tape|::pair(t, out, |tape|::MOV, 4u8, 1u8),
+        false -> {
+            |tape|::immediate(t, out, 4u8, displacement);
+            |tape|::pair(t, out, |tape|::ADD, 4u8, 1u8);
+        }
+    };
 }
 
 machine spill_slot_address(
@@ -43,13 +48,17 @@ public machine frame_address(
     offset: u64,
     dst: u8
 ) -> bool {
-    transition (offset & 7u64) != 0u64 || func.spill_slot_count == 0u64 || (offset >> 3u64) >= func.spill_slot_count || dst >= 32u8 {
+    transition (offset & 7u64) != 0u64 || func.spill_slot_count == 0u64 || (offset >> 3u64) >= func.spill_slot_count || dst >= 32u8 || dst == 1u8 {
         true -> false,
         false -> {
-            let disp: u64 = func.spill_slot_count *% 8u64 -% offset;
-            |tape|::immediate(t, out, 3, disp);
-            |tape|::pair(t, out, |tape|::MOV, dst, 1);
-            |tape|::pair(t, out, |tape|::SUB, dst, 3);
+            let displacement: u64 = offset -% (func.spill_slot_count *% 8u64);
+            match displacement == 0u64 {
+                true -> |tape|::pair(t, out, |tape|::MOV, dst, 1u8),
+                false -> {
+                    |tape|::immediate(t, out, dst, displacement);
+                    |tape|::pair(t, out, |tape|::ADD, dst, 1u8);
+                }
+            };
             true
         }
     }
@@ -68,13 +77,17 @@ public machine result_storage_address(
 ) -> bool {
     let region_bytes: u64 = func.spill_slot_count *% 8u64;
     transition byte_count == 0u64 || byte_count > 512u64 || (offset & 7u64) != 0u64 || func.spill_slot_count == 0u64 || offset > region_bytes
-            || byte_count > region_bytes - offset || dst >= 32u8 {
+            || byte_count > region_bytes - offset || dst >= 32u8 || dst == 1u8 {
         true -> false,
         false -> {
-            let disp: u64 = region_bytes -% offset;
-            |tape|::immediate(t, out, 3, disp);
-            |tape|::pair(t, out, |tape|::MOV, dst, 1);
-            |tape|::pair(t, out, |tape|::SUB, dst, 3);
+            let displacement: u64 = offset -% region_bytes;
+            match displacement == 0u64 {
+                true -> |tape|::pair(t, out, |tape|::MOV, dst, 1u8),
+                false -> {
+                    |tape|::immediate(t, out, dst, displacement);
+                    |tape|::pair(t, out, |tape|::ADD, dst, 1u8);
+                }
+            };
             true
         }
     }
@@ -90,7 +103,10 @@ public machine read_home(
 ) -> bool {
     transition {
         spill == 0 && reg >= |alpha|::ARGUMENT_FIRST && reg < |alpha|::CALLEE_SAVED_END -> {
-            |tape|::pair(t, out, |tape|::MOV, dst, reg);
+            match dst != reg {
+                true -> |tape|::pair(t, out, |tape|::MOV, dst, reg),
+                false -> {}
+            };
             true
         },
         reg == |bound|::PHYS_REG_NONE && spill > 0 && (spill as u64) <= func.spill_slot_count -> {
@@ -112,7 +128,10 @@ public machine write_home(
 ) -> bool {
     transition {
         spill == 0 && reg >= |alpha|::ARGUMENT_FIRST && reg < |alpha|::CALLEE_SAVED_END -> {
-            |tape|::pair(t, out, |tape|::MOV, reg, src);
+            match reg != src {
+                true -> |tape|::pair(t, out, |tape|::MOV, reg, src),
+                false -> {}
+            };
             true
         },
         reg == |bound|::PHYS_REG_NONE && spill > 0 && (spill as u64) <= func.spill_slot_count -> {
@@ -124,11 +143,12 @@ public machine write_home(
     }
 }
 
-machine saved_registers(
+machine saved_registers_step(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     restore: bool,
+    step_with_stride: bool,
     reg: u8,
     count: u64
 ) -> bool
@@ -137,16 +157,33 @@ machine saved_registers(
 {
     transition {
         reg >= |alpha|::CALLEE_SAVED_END -> count == func.callee_saved_count,
-        (func.callee_saved_mask & (1u32 <<% (reg as u32))) == 0 -> saved_registers(t, out, func, restore, reg + 1, count),
+        (func.callee_saved_mask & (1u32 <<% (reg as u32))) == 0 -> saved_registers_step(t, out, func, restore, step_with_stride, reg + 1, count),
         _ -> {
-            slot_address(t, out, func.spill_slot_count +% count +% 1);
-            match restore {
-                true -> |tape|::pair(t, out, |tape|::LOAD, reg, 4),
-                false -> |tape|::pair(t, out, |tape|::STORE, 4, reg)
+            match count == 0u64 || !step_with_stride {
+                true -> slot_address(t, out, func.spill_slot_count +% count +% 1u64),
+                false -> |tape|::pair(t, out, |tape|::SUB, 4u8, 3u8)
             };
-            saved_registers(t, out, func, restore, reg + 1, count +% 1)
+            match restore {
+                true -> |tape|::pair(t, out, |tape|::LOAD, reg, 4u8),
+                false -> |tape|::pair(t, out, |tape|::STORE, 4u8, reg)
+            };
+            saved_registers_step(t, out, func, restore, step_with_stride, reg + 1, count +% 1u64)
         }
     }
+}
+
+machine saved_registers(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    restore: bool
+) -> bool {
+    let step_with_stride: bool = func.callee_saved_count >= 2u64;
+    match step_with_stride {
+        true -> |tape|::immediate(t, out, 3u8, 8u64),
+        false -> {}
+    };
+    saved_registers_step(t, out, func, restore, step_with_stride, |alpha|::CALLEE_SAVED_FIRST, 0u64)
 }
 
 public machine leave(
@@ -156,7 +193,7 @@ public machine leave(
 ) {
     match func.frame_size_bytes != 0 {
         true -> {
-            _ = saved_registers(t, out, func, true, |alpha|::CALLEE_SAVED_FIRST, 0);
+            _ = saved_registers(t, out, func, true);
             |tape|::immediate(t, out, 3, func.frame_size_bytes);
             |tape|::pair(t, out, |tape|::SUB, 1, 3);
         },
@@ -185,7 +222,7 @@ public machine enter(
                 },
                 false -> {}
             };
-            saved_registers(t, out, @func, false, |alpha|::CALLEE_SAVED_FIRST, 0) && move_parameters(t, out, program, @func, index, 0)
+            saved_registers(t, out, @func, false) && move_parameters(t, out, program, @func, index, 0)
         }
     }
 
@@ -217,12 +254,11 @@ public machine enter(
                                         && item.destination >= |alpha|::ARGUMENT_FIRST {
                                     false -> false,
                                     true -> {
-                                        let disp: u64 = row.frame_size_bytes +% 8u64 +% (item.stack_offset as u64);
-                                        |tape|::immediate(cursor, bytes, 3, disp);
-                                        |tape|::pair(cursor, bytes, |tape|::MOV, 4, 1);
-                                        |tape|::pair(cursor, bytes, |tape|::SUB, 4, 3);
-                                        |tape|::pair(cursor, bytes, |tape|::LOAD, 5, 4);
-                                        transition write_home(cursor, bytes, row, item.destination, item.spill_slot, 5) {
+                                        let displacement: u64 = 0u64 -% (row.frame_size_bytes +% 8u64 +% (item.stack_offset as u64));
+                                        |tape|::immediate(cursor, bytes, 4u8, displacement);
+                                        |tape|::pair(cursor, bytes, |tape|::ADD, 4u8, 1u8);
+                                        |tape|::pair(cursor, bytes, |tape|::LOAD, 5u8, 4u8);
+                                        transition write_home(cursor, bytes, row, item.destination, item.spill_slot, 5u8) {
                                             true -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
                                             false -> false
                                         }
@@ -245,8 +281,9 @@ public machine enter(
 }
 
 // Store outgoing stack arguments above R1 (in reverse offset order so
-// `offset = 0` sits at `R1_after - 8`), then capture all register arguments
-// before permuting into R16..R23.
+// `offset = 0` sits at `R1_after - 8`), then permute register arguments
+// directly into R16..R23 (eliding identity copies, emitting acyclic moves
+// directly, and breaking cycles with `R128`), followed by spill loads.
 public machine marshal(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -257,7 +294,36 @@ public machine marshal(
     transition {
         arguments.length > |bound|::MAX_PARAMETERS || (outgoing_bytes & 15u16) != 0 || !valid_targets(arguments, outgoing_bytes, 0, 0) -> false,
         !stage_stack(t, out, func, arguments, outgoing_bytes, 0) -> false,
-        _ -> stage_registers(t, out, func, arguments, 0, 0)
+        _ -> {
+            mutable pending_dst: [u8; 8];
+            mutable pending_src_preg: [u8; 8];
+            mutable pending_src_spill: [u16; 8];
+            mutable pending_done: [bool; 8];
+            let reg_count: u64 = collect_register_moves(
+                func,
+                arguments,
+                0u64,
+                0u64,
+                @mutable pending_dst[..],
+                @mutable pending_src_preg[..],
+                @mutable pending_src_spill[..],
+                @mutable pending_done[..]
+            );
+            transition reg_count > |alpha|::ARGUMENT_COUNT {
+                true -> false,
+                false ->
+                    resolve_register_moves(
+                        t,
+                        out,
+                        reg_count,
+                        @pending_dst[..],
+                        @mutable pending_src_preg[..],
+                        @pending_src_spill[..],
+                        @mutable pending_done[..],
+                        16u64
+                    ) && load_spilled_register_moves(t, out, func, reg_count, 0u64, @pending_dst[..], @pending_src_spill[..], @pending_done[..])
+            }
+        }
     }
 
     machine valid_targets(
@@ -323,11 +389,15 @@ public machine marshal(
                             ) {
                             true -> false,
                             false -> {
-                                let disp: u64 = total - 8u64 - offset;
-                                |tape|::immediate(cursor, bytes, 3, disp);
-                                |tape|::pair(cursor, bytes, |tape|::MOV, 4, 1);
-                                |tape|::pair(cursor, bytes, |tape|::ADD, 4, 3);
-                                |tape|::pair(cursor, bytes, |tape|::STORE, 4, 5);
+                                let displacement: u64 = total - 8u64 - offset;
+                                match displacement == 0u64 {
+                                    true -> |tape|::pair(cursor, bytes, |tape|::MOV, 4u8, 1u8),
+                                    false -> {
+                                        |tape|::immediate(cursor, bytes, 4u8, displacement);
+                                        |tape|::pair(cursor, bytes, |tape|::ADD, 4u8, 1u8);
+                                    }
+                                };
+                                |tape|::pair(cursor, bytes, |tape|::STORE, 4u8, 5u8);
                                 stage_stack(cursor, bytes, row, args, out_bytes, index + 1)
                             }
                         }
@@ -337,34 +407,39 @@ public machine marshal(
         }
     }
 
-    machine stage_registers(
-        cursor: @mutable |tape|::Tape,
-        bytes: @mutable [u8],
+    machine collect_register_moves(
         row: @|bound|::BoundFunctionEntry,
         args: @[|bound|::CallArgument],
-        index: u64,
-        reg_count: u64
-    ) -> bool
-        requires index <= args.length && args.length <= |bound|::MAX_PARAMETERS && reg_count <= |alpha|::ARGUMENT_COUNT
-        terminates by args.length - index
+        arg_index: u64,
+        reg_count: u64,
+        dsts: @mutable [u8],
+        src_pregs: @mutable [u8],
+        src_spills: @mutable [u16],
+        done_flags: @mutable [bool]
+    ) -> u64
+        requires arg_index <= args.length && args.length <= |bound|::MAX_PARAMETERS && reg_count <= |alpha|::ARGUMENT_COUNT
+        requires dsts.length == 8u64 && src_pregs.length == 8u64 && src_spills.length == 8u64 && done_flags.length == 8u64
+        terminates by args.length - arg_index
     {
-        transition index >= args.length {
-            true -> copy_arguments(cursor, bytes, reg_count),
+        transition arg_index >= args.length {
+            true -> reg_count,
             false -> {
-                let source: |bound|::CallArgument = args[index];
+                let source: |bound|::CallArgument = args[arg_index];
                 transition source.target.register == |bound|::PHYS_REG_NONE {
-                    true -> stage_registers(cursor, bytes, row, args, index + 1, reg_count),
+                    true -> collect_register_moves(row, args, arg_index + 1u64, reg_count, dsts, src_pregs, src_spills, done_flags),
                     false -> {
-                        transition reg_count >= |alpha|::ARGUMENT_COUNT || !read_home(
-                                cursor,
-                                bytes,
-                                row,
-                                source.preg,
-                                source.spill_slot,
-                                128u8 +% (reg_count as u8)
-                            ) {
-                            true -> false,
-                            false -> stage_registers(cursor, bytes, row, args, index + 1, reg_count + 1)
+                        let valid_reg_home: bool = source.spill_slot == 0u16 && source.preg >= |alpha|::ARGUMENT_FIRST && source.preg < |alpha|::CALLEE_SAVED_END;
+                        let valid_spill_home: bool = source.preg == |bound|::PHYS_REG_NONE && source.spill_slot > 0u16 && (source.spill_slot as u64) <= row.spill_slot_count;
+                        transition reg_count >= |alpha|::ARGUMENT_COUNT || (!valid_reg_home && !valid_spill_home) {
+                            true -> |alpha|::ARGUMENT_COUNT + 1u64,
+                            false -> {
+                                let dst_reg: u8 = |alpha|::ARGUMENT_FIRST +% (reg_count as u8);
+                                dsts[reg_count] = dst_reg;
+                                src_pregs[reg_count] = source.preg;
+                                src_spills[reg_count] = source.spill_slot;
+                                done_flags[reg_count] = source.spill_slot == 0u16 && source.preg == dst_reg;
+                                collect_register_moves(row, args, arg_index + 1u64, reg_count + 1u64, dsts, src_pregs, src_spills, done_flags)
+                            }
                         }
                     }
                 }
@@ -372,20 +447,179 @@ public machine marshal(
         }
     }
 
-    machine copy_arguments(
+    machine register_is_still_read(
+        target_reg: u8,
+        reg_count: u64,
+        scan_index: u64,
+        src_pregs: @[u8],
+        src_spills: @[u16],
+        done_flags: @[bool]
+    ) -> bool
+        requires reg_count <= 8u64 && scan_index <= reg_count
+        requires src_pregs.length == 8u64 && src_spills.length == 8u64 && done_flags.length == 8u64
+        terminates by reg_count - scan_index
+    {
+        transition scan_index >= reg_count {
+            true -> false,
+            false -> {
+                transition !done_flags[scan_index] && src_spills[scan_index] == 0u16 && src_pregs[scan_index] == target_reg {
+                    true -> true,
+                    false -> register_is_still_read(target_reg, reg_count, scan_index + 1u64, src_pregs, src_spills, done_flags)
+                }
+            }
+        }
+    }
+
+    machine find_ready_register_move(
+        reg_count: u64,
+        move_index: u64,
+        dsts: @[u8],
+        src_pregs: @[u8],
+        src_spills: @[u16],
+        done_flags: @[bool]
+    ) -> u64
+        requires reg_count <= 8u64 && move_index <= reg_count
+        requires dsts.length == 8u64 && src_pregs.length == 8u64 && src_spills.length == 8u64 && done_flags.length == 8u64
+        ensures result <= reg_count
+        terminates by reg_count - move_index
+    {
+        transition move_index >= reg_count {
+            true -> reg_count,
+            false -> {
+                transition !done_flags[move_index] && src_spills[move_index] == 0u16 && !register_is_still_read(
+                        dsts[move_index],
+                        reg_count,
+                        0u64,
+                        src_pregs,
+                        src_spills,
+                        done_flags
+                    ) {
+                    true -> move_index,
+                    false -> find_ready_register_move(reg_count, move_index + 1u64, dsts, src_pregs, src_spills, done_flags)
+                }
+            }
+        }
+    }
+
+    machine find_first_pending_register_move(
+        reg_count: u64,
+        move_index: u64,
+        src_spills: @[u16],
+        done_flags: @[bool]
+    ) -> u64
+        requires reg_count <= 8u64 && move_index <= reg_count
+        requires src_spills.length == 8u64 && done_flags.length == 8u64
+        ensures result <= reg_count
+        terminates by reg_count - move_index
+    {
+        transition move_index >= reg_count {
+            true -> reg_count,
+            false -> {
+                transition !done_flags[move_index] && src_spills[move_index] == 0u16 {
+                    true -> move_index,
+                    false -> find_first_pending_register_move(reg_count, move_index + 1u64, src_spills, done_flags)
+                }
+            }
+        }
+    }
+
+    machine rewrite_source_to_staging(
+        saved_reg: u8,
+        reg_count: u64,
+        move_index: u64,
+        src_pregs: @mutable [u8],
+        src_spills: @[u16],
+        done_flags: @[bool]
+    )
+        requires reg_count <= 8u64 && move_index <= reg_count
+        requires src_pregs.length == 8u64 && src_spills.length == 8u64 && done_flags.length == 8u64
+        terminates by reg_count - move_index
+    {
+        transition move_index >= reg_count {
+            true -> {},
+            false -> {
+                match !done_flags[move_index] && src_spills[move_index] == 0u16 && src_pregs[move_index] == saved_reg {
+                    true -> {
+                        src_pregs[move_index] = 128u8;
+                    },
+                    false -> {}
+                };
+                rewrite_source_to_staging(saved_reg, reg_count, move_index + 1u64, src_pregs, src_spills, done_flags)
+            }
+        }
+    }
+
+    machine resolve_register_moves(
         cursor: @mutable |tape|::Tape,
         bytes: @mutable [u8],
-        remaining: u64
+        reg_count: u64,
+        dsts: @[u8],
+        src_pregs: @mutable [u8],
+        src_spills: @[u16],
+        done_flags: @mutable [bool],
+        budget: u64
     ) -> bool
-        terminates by remaining
+        requires reg_count <= 8u64
+        requires dsts.length == 8u64 && src_pregs.length == 8u64 && src_spills.length == 8u64 && done_flags.length == 8u64
+        terminates by budget
     {
-        transition remaining > 0 && remaining <= |alpha|::ARGUMENT_COUNT {
+        let ready: u64 = find_ready_register_move(reg_count, 0u64, dsts, @src_pregs[..], src_spills, @done_flags[..]);
+        transition ready < reg_count {
             true -> {
-                let i: u8 = (remaining - 1) as u8;
-                |tape|::pair(cursor, bytes, |tape|::MOV, |alpha|::ARGUMENT_FIRST +% i, 128u8 +% i);
-                copy_arguments(cursor, bytes, remaining - 1)
+                |tape|::pair(cursor, bytes, |tape|::MOV, dsts[ready], src_pregs[ready]);
+                done_flags[ready] = true;
+                transition budget == 0u64 {
+                    true -> false,
+                    false -> resolve_register_moves(cursor, bytes, reg_count, dsts, src_pregs, src_spills, done_flags, budget - 1u64)
+                }
             },
-            false -> true
+            false -> {
+                let cycle_entry: u64 = find_first_pending_register_move(reg_count, 0u64, src_spills, @done_flags[..]);
+                transition cycle_entry >= reg_count {
+                    true -> true,
+                    false -> {
+                        transition budget == 0u64 {
+                            true -> false,
+                            false -> {
+                                let saved_reg: u8 = dsts[cycle_entry];
+                                |tape|::pair(cursor, bytes, |tape|::MOV, 128u8, saved_reg);
+                                rewrite_source_to_staging(saved_reg, reg_count, 0u64, src_pregs, src_spills, @done_flags[..]);
+                                resolve_register_moves(cursor, bytes, reg_count, dsts, src_pregs, src_spills, done_flags, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine load_spilled_register_moves(
+        cursor: @mutable |tape|::Tape,
+        bytes: @mutable [u8],
+        row: @|bound|::BoundFunctionEntry,
+        reg_count: u64,
+        move_index: u64,
+        dsts: @[u8],
+        src_spills: @[u16],
+        done_flags: @[bool]
+    ) -> bool
+        requires reg_count <= 8u64 && move_index <= reg_count
+        requires dsts.length == 8u64 && src_spills.length == 8u64 && done_flags.length == 8u64
+        terminates by reg_count - move_index
+    {
+        transition move_index >= reg_count {
+            true -> true,
+            false -> {
+                transition done_flags[move_index] || src_spills[move_index] == 0u16 {
+                    true -> load_spilled_register_moves(cursor, bytes, row, reg_count, move_index + 1u64, dsts, src_spills, done_flags),
+                    false -> {
+                        transition read_home(cursor, bytes, row, |bound|::PHYS_REG_NONE, src_spills[move_index], dsts[move_index]) {
+                            true -> load_spilled_register_moves(cursor, bytes, row, reg_count, move_index + 1u64, dsts, src_spills, done_flags),
+                            false -> false
+                        }
+                    }
+                }
+            }
         }
     }
 }

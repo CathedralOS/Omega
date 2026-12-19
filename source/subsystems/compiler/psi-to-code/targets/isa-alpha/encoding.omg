@@ -722,7 +722,8 @@ machine test_bit_branch(
     program: @|bound|::BoundFramedMachineProgram,
     func: @|bound|::BoundFunctionEntry,
     blocks_sorted: bool,
-    term: @|bound|::BoundTerminatorEntry
+    term: @|bound|::BoundTerminatorEntry,
+    next_block_index: u64
 ) -> bool {
     let raw_cond: u64 = term.branch_condition_kind;
     let taken_idx: u64 = block_index(program, func, blocks_sorted, term.taken_target_block);
@@ -741,19 +742,24 @@ machine test_bit_branch(
                 },
                 false -> {}
             };
-            let addr_one: u64 = match is_tbnz {
-                true -> t.labels[taken_idx],
-                false -> t.labels[fall_idx]
+            let one_idx: u64 = match is_tbnz {
+                true -> taken_idx,
+                false -> fall_idx
             };
-            let addr_zero: u64 = match is_tbnz {
-                true -> t.labels[fall_idx],
-                false -> t.labels[taken_idx]
+            let zero_idx: u64 = match is_tbnz {
+                true -> fall_idx,
+                false -> taken_idx
             };
             |tape|::immediate(t, out, 3, 0u64);
             |tape|::pair(t, out, |tape|::JLT, 5, 3);
-            |tape|::word(t, out, addr_one);
-            |tape|::byte(t, out, |tape|::JMP);
-            |tape|::word(t, out, addr_zero);
+            |tape|::word(t, out, t.labels[one_idx]);
+            match zero_idx != next_block_index {
+                true -> {
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::word(t, out, t.labels[zero_idx]);
+                },
+                false -> {}
+            };
             true
         }
     }
@@ -765,7 +771,8 @@ machine finish(
     program: @|bound|::BoundFramedMachineProgram,
     func: @|bound|::BoundFunctionEntry,
     blocks_sorted: bool,
-    term: @|bound|::BoundTerminatorEntry
+    term: @|bound|::BoundTerminatorEntry,
+    next_block_index: u64
 ) -> bool {
     transition term.terminator_kind {
         |selected|::SEL_TERM_RETURN_UNIT -> {
@@ -798,18 +805,51 @@ machine finish(
             |tape|::byte(t, out, |tape|::TRAP);
             true
         },
-        |selected|::SEL_TERM_JUMP -> jump(t, out, program, func, blocks_sorted, term.taken_target_block, false),
-        |selected|::SEL_TERM_COND_BRANCH ->
-            |frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 5) && jump(
-                t,
-                out,
-                program,
-                func,
-                blocks_sorted,
-                term.fallthrough_target_block,
-                true
-            ) && jump(t, out, program, func, blocks_sorted, term.taken_target_block, false),
-        |selected|::SEL_TERM_TEST_BIT_BRANCH -> test_bit_branch(t, out, program, func, blocks_sorted, term),
+        |selected|::SEL_TERM_JUMP -> {
+            let target_idx: u64 = block_index(program, func, blocks_sorted, term.taken_target_block);
+            transition target_idx < t.labels.length {
+                false -> false,
+                true -> {
+                    match target_idx != next_block_index {
+                        true -> {
+                            |tape|::byte(t, out, |tape|::JMP);
+                            |tape|::word(t, out, t.labels[target_idx]);
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        },
+        |selected|::SEL_TERM_COND_BRANCH -> {
+            let taken_idx: u64 = block_index(program, func, blocks_sorted, term.taken_target_block);
+            let fall_idx: u64 = block_index(program, func, blocks_sorted, term.fallthrough_target_block);
+            transition {
+                taken_idx >= t.labels.length || fall_idx >= t.labels.length -> false,
+                !|frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 5u8) -> false,
+                taken_idx == next_block_index -> {
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 5u8);
+                    |tape|::word(t, out, t.labels[fall_idx]);
+                    true
+                },
+                fall_idx == next_block_index -> {
+                    |tape|::byte(t, out, |tape|::JNZ);
+                    |tape|::byte(t, out, 5u8);
+                    |tape|::word(t, out, t.labels[taken_idx]);
+                    true
+                },
+                _ -> {
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 5u8);
+                    |tape|::word(t, out, t.labels[fall_idx]);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::word(t, out, t.labels[taken_idx]);
+                    true
+                }
+            }
+        },
+        |selected|::SEL_TERM_TEST_BIT_BRANCH -> test_bit_branch(t, out, program, func, blocks_sorted, term, next_block_index),
         _ -> false
     }
 }
@@ -1018,13 +1058,14 @@ machine instructions(
     func: @|bound|::BoundFunctionEntry,
     blocks_sorted: bool,
     term: @|bound|::BoundTerminatorEntry,
+    next_block_index: u64,
     index: u64,
     remaining: u64
 ) -> bool
     terminates by remaining
 {
     transition {
-        remaining == 0 -> finish(t, out, program, func, blocks_sorted, term),
+        remaining == 0 -> finish(t, out, program, func, blocks_sorted, term, next_block_index),
         index >= program.instruction_count || index >= program.instructions.length -> false,
         _ -> {
             let op: |bound|::BoundInstructionEntry = program.instructions[index];
@@ -1032,14 +1073,42 @@ machine instructions(
                 op.opcode == |selected|::SEL_OP_CALL_EXTERNAL -> {
                     transition emit_external_service(t, out, program, func, @op) {
                         true ->
-                            instructions(t, out, program, imports, allow_unresolved, patches, patch_cursor, func, blocks_sorted, term, index + 1, remaining - 1),
+                            instructions(
+                                t,
+                                out,
+                                program,
+                                imports,
+                                allow_unresolved,
+                                patches,
+                                patch_cursor,
+                                func,
+                                blocks_sorted,
+                                term,
+                                next_block_index,
+                                index + 1,
+                                remaining - 1
+                            ),
                         false -> false
                     }
                 },
                 op.opcode != |selected|::SEL_OP_CALL_DIRECT -> {
                     transition |operations|::emit(t, out, func, @op) {
                         true ->
-                            instructions(t, out, program, imports, allow_unresolved, patches, patch_cursor, func, blocks_sorted, term, index + 1, remaining - 1),
+                            instructions(
+                                t,
+                                out,
+                                program,
+                                imports,
+                                allow_unresolved,
+                                patches,
+                                patch_cursor,
+                                func,
+                                blocks_sorted,
+                                term,
+                                next_block_index,
+                                index + 1,
+                                remaining - 1
+                            ),
                         false -> false
                     }
                 },
@@ -1151,6 +1220,7 @@ machine instructions(
                                                 func,
                                                 blocks_sorted,
                                                 term,
+                                                next_block_index,
                                                 index + 1,
                                                 remaining - 1
                                             ),
@@ -1177,6 +1247,10 @@ machine
         _ -> {
             t.labels[index] = t.length;
             let block: |bound|::BoundBlockEntry = program.blocks[index];
+            let next_block_index: u64 = match remaining > 1u64 {
+                true -> index + 1u64,
+                false -> program.blocks.length
+            };
             transition instructions(
                     t,
                     out,
@@ -1188,6 +1262,7 @@ machine
                     func,
                     blocks_sorted,
                     @program.terminators[index],
+                    next_block_index,
                     block.instructions_start,
                     block.instructions_len
                 ) {

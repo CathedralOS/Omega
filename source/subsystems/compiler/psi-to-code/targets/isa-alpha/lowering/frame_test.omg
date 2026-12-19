@@ -54,22 +54,22 @@ public machine test_spills_do_not_overlap_saved_homes()
     t.writing = true;
     mutable out: [u8; 128];
     require_true(|frame|::enter(@mutable t, @mutable out[..], @program, 0));
-    // Save R31 in the second word before spilling argument eight to the first.
-    require_true(t.length == 51 && out[2] == 16 && out[10] == |tape|::ADD && out[11] == 1);
-    require_true(out[15] == 16 && out[29] == |tape|::STORE && out[30] == 4 && out[31] == 31);
-    require_true(out[34] == 8 && out[48] == |tape|::STORE && out[49] == 4 && out[50] == 23);
+    // Save R31 in the second word (-16) before spilling argument eight to the first (-8).
+    require_true(t.length == 45 && out[2] == 16 && out[10] == |tape|::ADD && out[11] == 1);
+    require_true(out[15] == 240 && out[26] == |tape|::STORE && out[27] == 4 && out[28] == 31);
+    require_true(out[31] == 248 && out[42] == |tape|::STORE && out[43] == 4 && out[44] == 23);
     require_true(|frame|::read_home(@mutable t, @mutable out[..], @func, |bound|::PHYS_REG_NONE, 1, 0));
-    require_true(out[53] == 8 && out[67] == |tape|::LOAD && out[68] == 0 && out[69] == 4);
+    require_true(out[47] == 248 && out[58] == |tape|::LOAD && out[59] == 0 && out[60] == 4);
     require_true(!|frame|::read_home(@mutable t, @mutable out[..], @func, |bound|::PHYS_REG_NONE, 2, 0));
     |frame|::leave(@mutable t, @mutable out[..], @func);
-    require_true(out[72] == 16 && out[86] == |tape|::LOAD && out[87] == 31 && out[88] == 4);
-    require_true(t.length == 102 && out[91] == 16 && out[99] == |tape|::SUB && out[100] == 1);
+    require_true(out[63] == 240 && out[74] == |tape|::LOAD && out[75] == 31 && out[76] == 4);
+    require_true(t.length == 90 && out[79] == 16 && out[87] == |tape|::SUB && out[88] == 1);
     // The final function uses the same parameter stride as every other target.
     program.functions[|bound|::MAX_BOUND_FUNCTIONS - 1] = func;
     program.parameter_moves[(|bound|::MAX_BOUND_FUNCTIONS - 1) * |bound|::MAX_PARAMETERS + 7] = program.parameter_moves[7];
     t.length = 0;
     require_true(|frame|::enter(@mutable t, @mutable out[..], @program, |bound|::MAX_BOUND_FUNCTIONS - 1));
-    require_true(t.length == 51 && out[48] == |tape|::STORE && out[50] == 23);
+    require_true(t.length == 45 && out[42] == |tape|::STORE && out[44] == 23);
     program.functions[0].frame_size_bytes = 24;
     require_true(!|frame|::enter(@mutable t, @mutable out[..], @program, 0));
     program.functions[0].frame_size_bytes = 16;
@@ -161,13 +161,13 @@ public machine test_call_captures_all_arguments_before_permuting()
     t.writing = true;
     mutable out: [u8; 48];
     require_true(|frame|::marshal(@mutable t, @mutable out[..], @func, @arguments[..8], 0));
-    require_true(t.length == 48);
-    require_true(out[0] == |tape|::MOV && out[1] == 128 && out[2] == 23);
-    require_true(out[21] == |tape|::MOV && out[22] == 135 && out[23] == 16);
-    require_true(out[24] == |tape|::MOV && out[25] == 23 && out[26] == 135);
-    require_true(out[45] == |tape|::MOV && out[46] == 16 && out[47] == 128);
+    // R17..R22 are identity copies (elided); R16 <-> R23 swaps in 3 moves (9 bytes) via R128.
+    require_true(t.length == 9);
+    require_true(out[0] == |tape|::MOV && out[1] == 128 && out[2] == 16);
+    require_true(out[3] == |tape|::MOV && out[4] == 16 && out[5] == 23);
+    require_true(out[6] == |tape|::MOV && out[7] == 23 && out[8] == 128);
     require_true(!|frame|::marshal(@mutable t, @mutable out[..], @func, @arguments[..], 0));
-    require_true(t.length == 48);
+    require_true(t.length == 9);
 }
 
 public machine test_saturating_branches_target_the_final_store()
@@ -8687,6 +8687,199 @@ public machine test_alpha_console_read_slice_service()
     }
 }
 
+public machine test_alpha_compaction_stepping_fallthrough_and_parallel_copies()
+    crashes? Trap
+{
+    // 1. Saved-register stepping: callee saves/restores R24..R27 (4 regs) using
+    //    IMM R3, 8 + first slot_address + 3 * SUB R4, R3 (both enter and leave).
+    mutable prog: |bound|::BoundFramedMachineProgram;
+    prog.admitted = true;
+    prog.target_arch = |bound|::BOUND_ARCH_ALPHA;
+    prog.entry_machine_id = 1u64;
+    prog.function_count = 2u64;
+    prog.block_count = 5u64;
+    prog.instruction_count = 9u64;
+    prog.arguments.count = 3u64;
+
+    // Function 1 (entry): blocks 0..4 exercising fallthrough JMP, COND_BRANCH (fallthrough=next -> JNZ),
+    // COND_BRANCH (taken=next -> JZ), and a call into Function 2 with swapped args (R16 <-> R17).
+    prog.functions[0u64] = |bound|::BoundFunctionEntry {
+        machine_id: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 4u64,
+        entry_block_id: 1u64,
+        has_calls: true,
+        frame_size_bytes: 32u64,
+        callee_saved_count: 4u64,
+        callee_saved_mask: (1u32 << 24u32) | (1u32 << 25u32) | (1u32 << 26u32) | (1u32 << 27u32),
+        ..
+    };
+    // Function 2 (callee(a, b) -> a - b): saves R24..R27, overwrites them, returns R16 - R17.
+    prog.functions[1u64] = |bound|::BoundFunctionEntry {
+        machine_id: 2u64,
+        parameter_count: 2u64,
+        blocks_start: 4u64,
+        blocks_len: 1u64,
+        entry_block_id: 10u64,
+        frame_size_bytes: 32u64,
+        callee_saved_count: 4u64,
+        callee_saved_mask: (1u32 << 24u32) | (1u32 << 25u32) | (1u32 << 26u32) | (1u32 << 27u32),
+        ..
+    };
+
+    // Block 0 (id=1): R16 = 10, R17 = 52, R24 = 100 -> fallthrough JMP to block 1 (id=2).
+    prog.blocks[0u64] = |bound|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 3u64
+    };
+    prog.instructions[0u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 16u8,
+        immediate_value: 10u64,
+        ..
+    };
+    prog.instructions[1u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 17u8,
+        immediate_value: 52u64,
+        ..
+    };
+    prog.instructions[2u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 24u8,
+        immediate_value: 100u64,
+        ..
+    };
+    prog.terminators[0u64] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_JUMP,
+        taken_target_block: 2u64,
+        ..
+    };
+
+    // Block 1 (id=2): COND_BRANCH on R16 (nonzero) -> taken=3 (id=3, next block -> JZ only), fallthrough=4 (id=4).
+    prog.blocks[1u64] = |bound|::BoundBlockEntry {
+        block_id: 2u64,
+        instructions_start: 3u64,
+        instructions_len: 0u64
+    };
+    prog.terminators[1u64] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_COND_BRANCH,
+        condition_preg: 16u8,
+        taken_target_block: 3u64,
+        fallthrough_target_block: 4u64,
+        ..
+    };
+
+    // Block 2 (id=3): R18 = 0, COND_BRANCH on R18 (zero) -> taken=1 (id=1), fallthrough=4 (id=4, next block -> JNZ only).
+    prog.blocks[2u64] = |bound|::BoundBlockEntry {
+        block_id: 3u64,
+        instructions_start: 3u64,
+        instructions_len: 1u64
+    };
+    prog.instructions[3u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 18u8,
+        immediate_value: 0u64,
+        ..
+    };
+    prog.terminators[2u64] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_COND_BRANCH,
+        condition_preg: 18u8,
+        taken_target_block: 1u64,
+        fallthrough_target_block: 4u64,
+        ..
+    };
+
+    // Block 3 (id=4): call fn 2 with swapped args (R17=52, R16=10) -> returns 42 in R19; exit(R19 + R24 = 142).
+    prog.arguments.rows[0u64] = |bound|::CallArgument {
+        preg: 17u8,
+        target: |bound|::ScalarInput { register: 16u8, bytes: 8u8, .. },
+        ..
+    };
+    prog.arguments.rows[1u64] = |bound|::CallArgument {
+        preg: 16u8,
+        target: |bound|::ScalarInput { register: 17u8, bytes: 8u8, .. },
+        ..
+    };
+    prog.arguments.rows[2u64] = |bound|::CallArgument { preg: 19u8, .. };
+    prog.blocks[3u64] = |bound|::BoundBlockEntry {
+        block_id: 4u64,
+        instructions_start: 4u64,
+        instructions_len: 3u64
+    };
+    prog.instructions[4u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        destination_preg: 19u8,
+        call_target_id: 2u64,
+        call_arg_start: 0u64,
+        call_arg_count: 2u64,
+        ..
+    };
+    // Verify R24 survived callee's clobber: R19 = R19 + R24 (42 + 100 = 142).
+    prog.instructions[5u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_ADD_RR,
+        destination_preg: 19u8,
+        source_left_preg: 19u8,
+        source_right_preg: 24u8,
+        ..
+    };
+    prog.instructions[6u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        call_target_id: |encoding|::ALPHA_SERVICE_PROCESS_EXIT,
+        call_arg_start: 2u64,
+        call_arg_count: 1u64,
+        ..
+    };
+    prog.terminators[3u64].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+
+    // Function 2 block 4 (id=10): clobber R24 = 999, return R16 - R17 = 52 - 10 = 42.
+    prog.blocks[4u64] = |bound|::BoundBlockEntry {
+        block_id: 10u64,
+        instructions_start: 7u64,
+        instructions_len: 2u64
+    };
+    prog.instructions[7u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 24u8,
+        immediate_value: 999u64,
+        ..
+    };
+    prog.instructions[8u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_SUB_RR,
+        destination_preg: 16u8,
+        source_left_preg: 16u8,
+        source_right_preg: 17u8,
+        ..
+    };
+    prog.terminators[4u64] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 16u8,
+        ..
+    };
+
+    mutable code: [u8; 2048];
+    match |encoding|::encode(@prog, @mutable code[..]) {
+        |encoding|::Outcome::Ready { length } -> {
+            transition length > 0u64 && length <= 2048u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let empty_in: [u8; 0] = [];
+                    let run: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], length, @empty_in[..]);
+                    // 42 (from 52 - 10 with swapped args) + 100 (preserved R24) == 142.
+                    require_true(run.halted && !run.trapped && run.exit_code == 142u64);
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_alpha_frame_cases()
     satisfies AlphaFrameTests::run
     crashes? Trap
@@ -8731,4 +8924,5 @@ public machine test_alpha_frame_cases()
     test_alpha_package_builds_and_linking();
     test_alpha_relocatable_forward_call_patching();
     test_alpha_console_read_slice_service();
+    test_alpha_compaction_stepping_fallthrough_and_parallel_copies();
 }
