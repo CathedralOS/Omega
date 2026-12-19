@@ -55,7 +55,7 @@ use {psi_semantics_scalar_origins}/atomic_update.omg as sem_p2_053;
 use {psi_semantics_scalar_producers}/atomic_update.omg as sem_p2_054;
 use {psi_semantics_scalar_qualifications}/scalar_field_requirements.omg as sem_p2_055;
 use {psi_semantics_scalar_requirements}/arrival_storage.omg as sem_p2_056;
-use {psi_semantics_scalar_target_ranges}/calls.omg as sem_p2_057;
+use {psi_semantics_scalar_target_ranges}/analysis/calls.omg as sem_p2_057;
 use {psi_semantics_shared_mutation}/decoded_record.omg as sem_p2_058;
 use {psi_semantics_spin_observations_and_helpers}/retry_observation_region.omg as sem_p2_059;
 use {psi_semantics_spin_orbits_and_subjects}/spin_cases_and_subjects.omg as sem_p2_060;

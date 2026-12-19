@@ -2,7 +2,7 @@
 // evaluation for ground arithmetic proofs.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/src/scalars/conditions/scalar_target_ranges/scalar_target_ranges.rs`.
 
-use guards.omg as gd;
+use analysis/guards.omg as gd;
 
 public const GOAL_EXACT_ARITH: u8 = 0u8;
 public const GOAL_EXACT_CAST: u8 = 1u8;
