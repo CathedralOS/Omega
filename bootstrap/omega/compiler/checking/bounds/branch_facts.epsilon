@@ -1263,18 +1263,53 @@ machine OmegaScalarCompiler::impure_condition_implies(
         transition row.operator {
             OmegaBinaryOperatorKind::And -> conj(row)
             OmegaBinaryOperatorKind::Or -> disj(row)
+            _ -> cmp_leaf(row)
+        }
+    }
+    machine cmp_leaf(row: OmegaBinaryExpressionSyntax) {
+        transition (self.impure_leaf_operand(row.left) == 1) && (self.impure_leaf_operand(row.right) == 1) {
+            true -> self.predicate_implies(goal, condition, truth)
             _ -> 0
         }
     }
     machine conj(row: OmegaBinaryExpressionSyntax) {
         transition truth {
-            1 -> self.impure_condition_implies(goal, row.right, 1, depth - 1)
+            1 -> try_branch(row, 1)
             _ -> 0
         }
     }
     machine disj(row: OmegaBinaryExpressionSyntax) {
         transition truth {
-            0 -> self.impure_condition_implies(goal, row.right, 0, depth - 1)
+            0 -> try_branch(row, 0)
+            _ -> 0
+        }
+    }
+    machine try_branch(row: OmegaBinaryExpressionSyntax, want: i32) {
+        transition self.impure_condition_implies(goal, row.right, want, depth - 1) {
+            1 -> 1
+            _ -> try_left(row, want)
+        }
+    }
+    machine try_left(row: OmegaBinaryExpressionSyntax, want: i32) {
+        transition self.pure_value(row.right) {
+            1 -> self.impure_condition_implies(goal, row.left, want, depth - 1)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::impure_leaf_operand(@mutable self, expr: i32) -> i32 {
+    transition expr >= 0 {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Place -> 1
+            OmegaCheckedValueKind::Literal -> 1
+            OmegaCheckedValueKind::WideLiteral -> 1
+            OmegaCheckedValueKind::NegativeI32Literal -> 1
+            OmegaCheckedValueKind::ProjectedRead -> 1
             _ -> 0
         }
     }
