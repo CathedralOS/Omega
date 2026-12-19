@@ -1772,7 +1772,7 @@ fn byte_loops_require_avx2_deployment_and_opportunistic_vector_promotion() {
 }
 
 #[test]
-fn only_fully_inlined_direct_bodies_leave_the_executable_roster() {
+fn fully_inlined_bodies_stay_published_for_external_entries_and_boundary_owners() {
     use target_vocabulary::{
         LegalizedFunctionAbi, NativeExecutionFacts, NativeExecutionRoots,
         NativeFunctionPublication, NativePublicationFacts,
@@ -1823,16 +1823,24 @@ fn only_fully_inlined_direct_bodies_leave_the_executable_roster() {
         Vec::new(),
     )
     .unwrap();
-    let contracts = selected_instructions::SelectedProgramContracts::new(
-        Default::default(),
-        None,
-        Arc::from(abis),
-        NativePublicationFacts::seal(publication.into(), Default::default()).unwrap(),
-        Some(execution),
-    )
-    .unwrap();
-
-    for (exclusions, retained) in [(vec![], false), (vec![helper], true)] {
+    for (exclusions, boundary_owners, retained) in [
+        (vec![], vec![], false),
+        (vec![helper], vec![], true),
+        (vec![], vec![helper], true),
+    ] {
+        let contracts = selected_instructions::SelectedProgramContracts::new(
+            Default::default(),
+            None,
+            Arc::from(abis.clone()),
+            NativePublicationFacts::seal_with_boundary_owners(
+                publication.clone().into(),
+                Default::default(),
+                boundary_owners,
+            )
+            .unwrap(),
+            Some(execution.clone()),
+        )
+        .unwrap();
         Arc::make_mut(&mut program.plan).contracts = Arc::new(
             contracts
                 .clone()
