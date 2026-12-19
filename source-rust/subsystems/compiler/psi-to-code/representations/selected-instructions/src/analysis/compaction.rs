@@ -384,7 +384,9 @@ fn prune_dead_metadata_inner(
                     | crate::SelectedStructuralTransport::WholeValue { argument: r, .. } => {
                         *r = remap_vreg(*r);
                     }
-                    _ => {}
+                    crate::SelectedStructuralTransport::Unused
+                    | crate::SelectedStructuralTransport::ScalarReference { .. }
+                    | crate::SelectedStructuralTransport::Address { .. } => {}
                 }
             }
             if let Some(case) = &mut succ.structural_case {
@@ -462,7 +464,9 @@ pub fn successor_registers(
             | crate::SelectedStructuralTransport::WholeValue { argument: r, .. } => {
                 visit(EdgeRegister::Structural, r)
             }
-            _ => {}
+            crate::SelectedStructuralTransport::Unused
+            | crate::SelectedStructuralTransport::ScalarReference { .. }
+            | crate::SelectedStructuralTransport::Address { .. } => {}
         }
     }
     if let Some(case) = &succ.structural_case {

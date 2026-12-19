@@ -149,7 +149,14 @@ impl SelectedFunction {
                         .and_then(|signature| signature.result.as_ref())
                         .is_some_and(|result| result.place == place)
             }
-            _ => false,
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::StructuralObservation { .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | VirtualRegisterOrigin::SpillAddress { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. }
+            | VirtualRegisterOrigin::BlockParameter { .. }
+            | VirtualRegisterOrigin::InstructionResult { .. } => false,
         }
     }
 }

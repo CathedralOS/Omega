@@ -52,7 +52,10 @@ pub(super) fn plan(
                 }
                 needs_sse4_1 = true;
             }
-            _ => {}
+            VecDagNode::Broadcast(_)
+            | VecDagNode::Load { .. }
+            | VecDagNode::SignExtend { .. }
+            | VecDagNode::Binary { .. } => {}
         }
     }
     if needs_sse4_1 && !features.contains(X86TargetFeature::Sse4_1) {
@@ -195,7 +198,9 @@ pub(super) fn ordered_difference_ops(
                 Kind::PackedMinU32x8Reg,
                 Kind::PackedSubI32x8Reg,
             ),
-            _ => return None,
+            Operation::Ordered(_) | Operation::WrappedHalfwords | Operation::WrappedWords => {
+                return None;
+            }
         };
         return Some(((max, key), (min, key), (sub, key)));
     }
@@ -226,7 +231,9 @@ pub(super) fn ordered_difference_ops(
             SseIntegerOp::MinDoublewordsUnsigned,
             SseIntegerOp::SubDoublewords,
         ),
-        _ => return None,
+        Operation::Ordered(_) | Operation::WrappedHalfwords | Operation::WrappedWords => {
+            return None;
+        }
     };
     Some((
         (Kind::PackedSseBinary128Reg { operation: max }, key),
@@ -247,7 +254,7 @@ pub(super) fn absolute_instruction(
         return match operation {
             Operation::WrappedHalfwords => Some((Kind::PackedAbsI16x16Reg, key)),
             Operation::WrappedWords => Some((Kind::PackedAbsI32x8Reg, key)),
-            _ => None,
+            Operation::Ordered(_) | Operation::SignedHalfwords => None,
         };
     }
     let key = constraints.keys.packed_copy_128_reg?;
@@ -264,7 +271,7 @@ pub(super) fn absolute_instruction(
             },
             key,
         )),
-        _ => None,
+        Operation::Ordered(_) | Operation::SignedHalfwords => None,
     }
 }
 
@@ -338,7 +345,22 @@ impl VectorMemory {
             let key = match op {
                 VectorBinaryOp::SubF32x4 => constraints.keys.packed_sub_f32x8_reg?,
                 VectorBinaryOp::MulF32x4 => constraints.keys.packed_mul_f32x8_reg?,
-                _ => constraints.keys.packed_add_f32x8_reg?,
+                VectorBinaryOp::Difference { .. }
+                | VectorBinaryOp::AddU8x16
+                | VectorBinaryOp::SubU8x16
+                | VectorBinaryOp::BitAndU8x16
+                | VectorBinaryOp::BitOrU8x16
+                | VectorBinaryOp::BitXorU8x16
+                | VectorBinaryOp::AddI16x8
+                | VectorBinaryOp::SubI16x8
+                | VectorBinaryOp::MulI16x8
+                | VectorBinaryOp::AddU32x4
+                | VectorBinaryOp::SubI32x4
+                | VectorBinaryOp::MulI32x4
+                | VectorBinaryOp::BitAndU32x4
+                | VectorBinaryOp::BitOrU32x4
+                | VectorBinaryOp::BitXorU32x4
+                | VectorBinaryOp::AddF32x4 => constraints.keys.packed_add_f32x8_reg?,
             };
             return Some((kind, key));
         }

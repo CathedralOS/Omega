@@ -12,6 +12,8 @@ pub(super) fn derive_consecutive_tuples(
     let mut tuples = Vec::new();
     for block in &selected.blocks {
         for instruction in &block.instructions {
+            // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for lane-group ops.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (start_operand, count, expected_len) = match instruction.kind {
                 SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
                 | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem => {
@@ -71,6 +73,8 @@ pub(super) fn derive(
             continue;
         }
         for instruction in &block.instructions {
+            // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for copy-affinity forms.
+            #[allow(clippy::wildcard_enum_match_arm)]
             match instruction.kind {
                 SelectedInstructionKind::CopyI64
                 | SelectedInstructionKind::CopyFloat64

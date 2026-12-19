@@ -231,6 +231,8 @@ fn selected_group_rewinds_one_full_group_and_keeps_exact_memory_widths() {
         let mut reads = 0;
         let mut writes = 0;
         for instruction in &group.instructions {
+            // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog in test assertion.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (store, pair, offset) = match instruction.kind {
                 SelectedInstructionKind::PackedStore128Pair {
                     byte_offset,

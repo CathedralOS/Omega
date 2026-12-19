@@ -438,6 +438,8 @@ impl BlockEntry {
                 if !instruction.clobbers.is_empty() || !instruction.implicit_defs.is_empty() {
                     unit_writer_indices.push(index);
                 }
+                // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for copy-affinity forms.
+                #[allow(clippy::wildcard_enum_match_arm)]
                 match instruction.kind {
                     crate::SelectedInstructionKind::CopyI64
                     | crate::SelectedInstructionKind::CopyFloat64
@@ -622,7 +624,9 @@ impl BlockEntry {
                         } => {
                             referenced_register_bits.set_register(argument);
                         }
-                        _ => {}
+                        crate::SelectedStructuralTransport::Unused
+                        | crate::SelectedStructuralTransport::ScalarReference { .. }
+                        | crate::SelectedStructuralTransport::Address { .. } => {}
                     }
                 }
                 if let Some(case) = &successor.structural_case {

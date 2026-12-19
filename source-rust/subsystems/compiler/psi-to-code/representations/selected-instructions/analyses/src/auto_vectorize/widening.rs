@@ -36,7 +36,7 @@ impl Operation {
     pub(super) fn output_span(self, destination_bytes: u8) -> usize {
         match self {
             Self::Extend(Extension::UnsignedByte, _) => usize::from(destination_bytes / 2),
-            _ => 1,
+            Self::Extend(..) | Self::Product(..) | Self::Accumulate(..) => 1,
         }
     }
 
@@ -202,7 +202,20 @@ fn fused(dag: &[VecDagNode], op: VectorBinaryOp, lhs: usize, rhs: usize) -> Opti
             }
             None
         }
-        _ => None,
+        Binary::Difference { .. }
+        | Binary::AddU8x16
+        | Binary::SubU8x16
+        | Binary::BitAndU8x16
+        | Binary::BitOrU8x16
+        | Binary::BitXorU8x16
+        | Binary::SubI16x8
+        | Binary::SubI32x4
+        | Binary::BitAndU32x4
+        | Binary::BitOrU32x4
+        | Binary::BitXorU32x4
+        | Binary::AddF32x4
+        | Binary::SubF32x4
+        | Binary::MulF32x4 => None,
     }
 }
 

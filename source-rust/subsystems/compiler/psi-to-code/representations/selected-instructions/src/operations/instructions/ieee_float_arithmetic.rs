@@ -88,7 +88,9 @@ pub const fn is_float_bit_transfer(kind: SelectedInstructionKind) -> bool {
 pub const fn float_bit_transfer_properties(
     kind: SelectedInstructionKind,
 ) -> Option<(MachineAlternativeFamily, bool, bool)> {
-    Some(match kind {
+    // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for float/bit transfers.
+    #[allow(clippy::wildcard_enum_match_arm)]
+    let properties = match kind {
         SelectedInstructionKind::Float32ToBits => {
             (MachineAlternativeFamily::Float32ToBits, true, false)
         }
@@ -102,7 +104,8 @@ pub const fn float_bit_transfer_properties(
             (MachineAlternativeFamily::BitsToFloat64, false, true)
         }
         _ => return None,
-    })
+    };
+    Some(properties)
 }
 
 pub const fn ieee_float_arithmetic_is_trapping(form: IeeeFloatArithmeticForm) -> bool {

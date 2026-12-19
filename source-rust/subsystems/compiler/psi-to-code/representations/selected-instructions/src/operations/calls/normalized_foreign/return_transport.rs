@@ -636,7 +636,14 @@ fn copy_result(
                 byte_offset,
             }
         }
-        _ => return None,
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::InstructionScratch { .. }
+        | VirtualRegisterOrigin::StructuralObservation { .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::EntryParameter { .. }
+        | VirtualRegisterOrigin::BlockParameter { .. } => return None,
     };
     if input_value.scalar_type != output_value.scalar_type
         || input_value.class != output_value.class
@@ -750,6 +757,8 @@ fn private_transport(
     {
         return false;
     }
+    // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for private spill/copy transport.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match instruction.kind {
         SelectedInstructionKind::CopyI64 => {
             let [input, output] = instruction.operands.as_slice() else {

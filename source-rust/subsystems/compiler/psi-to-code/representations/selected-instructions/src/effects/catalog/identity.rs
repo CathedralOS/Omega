@@ -387,27 +387,37 @@ pub fn encode_machine_encoded_effects_identity<Sink: MachineIdentityBytes + ?Siz
             let t = target.0.to_le_bytes();
             bytes.identity_bytes(&[trap_tag, 3, t[0], t[1]]);
         }
-        control => {
-            let control_tag = match control {
-                MachineEncodedControlEffect::CrashV1 => 9,
-                MachineEncodedControlEffect::FallThroughOrTrapV1 => 10,
-                MachineEncodedControlEffect::FallThroughOrStopV1 => 15,
-                MachineEncodedControlEffect::PrivilegedStopV1 => 16,
-                MachineEncodedControlEffect::HostedExitOrTrapV1 => 7,
-                MachineEncodedControlEffect::HostedWriteReturnOrTrapV1 => 6,
-                MachineEncodedControlEffect::FallThroughV1 => 0,
-                MachineEncodedControlEffect::ConditionalRelativeBranchV1 => 1,
-                MachineEncodedControlEffect::ReturnFromActivationStackV1 => 2,
-                MachineEncodedControlEffect::DirectRelativeCallV1 => 4,
-                MachineEncodedControlEffect::DirectRelativeTailCallV1 => 17,
-                MachineEncodedControlEffect::IndirectExternalCallV1 => 14,
-                MachineEncodedControlEffect::IndirectTableCallOrTrapV1 => 13,
-                MachineEncodedControlEffect::SupervisorCallV1 => 11,
-                MachineEncodedControlEffect::AtomicRetryUntilCommitV1 => 12,
-                MachineEncodedControlEffect::UnconditionalRelativeBranchV1 => 5,
-                MachineEncodedControlEffect::ReturnIndirectRegisterV1 { .. } => unreachable!(),
-            };
-            bytes.identity_bytes(&[trap_tag, control_tag]);
+        MachineEncodedControlEffect::CrashV1 => bytes.identity_bytes(&[trap_tag, 9]),
+        MachineEncodedControlEffect::FallThroughOrTrapV1 => bytes.identity_bytes(&[trap_tag, 10]),
+        MachineEncodedControlEffect::FallThroughOrStopV1 => bytes.identity_bytes(&[trap_tag, 15]),
+        MachineEncodedControlEffect::PrivilegedStopV1 => bytes.identity_bytes(&[trap_tag, 16]),
+        MachineEncodedControlEffect::HostedExitOrTrapV1 => bytes.identity_bytes(&[trap_tag, 7]),
+        MachineEncodedControlEffect::HostedWriteReturnOrTrapV1 => {
+            bytes.identity_bytes(&[trap_tag, 6])
+        }
+        MachineEncodedControlEffect::FallThroughV1 => bytes.identity_bytes(&[trap_tag, 0]),
+        MachineEncodedControlEffect::ConditionalRelativeBranchV1 => {
+            bytes.identity_bytes(&[trap_tag, 1])
+        }
+        MachineEncodedControlEffect::ReturnFromActivationStackV1 => {
+            bytes.identity_bytes(&[trap_tag, 2])
+        }
+        MachineEncodedControlEffect::DirectRelativeCallV1 => bytes.identity_bytes(&[trap_tag, 4]),
+        MachineEncodedControlEffect::DirectRelativeTailCallV1 => {
+            bytes.identity_bytes(&[trap_tag, 17])
+        }
+        MachineEncodedControlEffect::IndirectExternalCallV1 => {
+            bytes.identity_bytes(&[trap_tag, 14])
+        }
+        MachineEncodedControlEffect::IndirectTableCallOrTrapV1 => {
+            bytes.identity_bytes(&[trap_tag, 13])
+        }
+        MachineEncodedControlEffect::SupervisorCallV1 => bytes.identity_bytes(&[trap_tag, 11]),
+        MachineEncodedControlEffect::AtomicRetryUntilCommitV1 => {
+            bytes.identity_bytes(&[trap_tag, 12])
+        }
+        MachineEncodedControlEffect::UnconditionalRelativeBranchV1 => {
+            bytes.identity_bytes(&[trap_tag, 5])
         }
     }
 }
@@ -1084,6 +1094,8 @@ pub(crate) const fn semantic_kind_tag(kind: MachineSemanticKind) -> u16 {
 }
 
 pub(crate) const fn semantic_kind_payload(kind: MachineSemanticKind) -> Option<u8> {
+    // Subset dispatch over the 600+ variant ISA `MachineSemanticKind` catalog for the 4 payload-carrying forms.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         MachineSemanticKind::AccessorScalarAccess(form) => Some(form.machine_payload()),
         MachineSemanticKind::NearestIeeeFloatArithmetic(form) => Some(form.machine_payload()),
@@ -1098,6 +1110,8 @@ pub const fn alternative_family_tag(family: MachineAlternativeFamily) -> u16 {
 }
 
 pub(crate) const fn alternative_family_payload(family: MachineAlternativeFamily) -> Option<u8> {
+    // Subset dispatch over the 600+ variant ISA `MachineAlternativeFamily` catalog for the 4 payload-carrying families.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match family {
         MachineAlternativeFamily::AccessorScalarAccess(form) => Some(form.machine_payload()),
         MachineAlternativeFamily::NearestIeeeFloatArithmetic(form) => Some(form.machine_payload()),

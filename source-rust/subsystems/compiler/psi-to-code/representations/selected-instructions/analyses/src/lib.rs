@@ -37,6 +37,7 @@
 //! use selected_instruction_analyses::cursor;
 //! ```
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[macro_use]
 mod macros;

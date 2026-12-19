@@ -46,7 +46,15 @@ impl<'function> FunctionIndex<'function> {
             .enumerate()
             .filter_map(|(position, register)| match register.origin {
                 VirtualRegisterOrigin::BlockParameter { block, .. } => Some((block, position)),
-                _ => None,
+                VirtualRegisterOrigin::ActivationOwner
+                | VirtualRegisterOrigin::InstructionScratch { .. }
+                | VirtualRegisterOrigin::StructuralObservation { .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::AbiTransport { .. }
+                | VirtualRegisterOrigin::EntryParameter { .. }
+                | VirtualRegisterOrigin::InstructionResult { .. } => None,
             })
             .collect::<Vec<_>>();
         if parameters.len() > 1 {
@@ -360,7 +368,10 @@ pub(crate) fn validate_transports(
                         .bindings
                         .iter()
                         .all(|binding| binding.transport == SelectedValueTransport::Unused) => {}
-                _ => return Err(mismatch()),
+                SelectedBlockOrigin::Source(_)
+                | SelectedBlockOrigin::Operation { .. }
+                | SelectedBlockOrigin::CaseDispatch { .. }
+                | SelectedBlockOrigin::EdgeTransfer { .. } => return Err(mismatch()),
             }
             validate_case_transport(function_index, &index, edge, destination)?;
             for binding in &edge.bindings {
@@ -387,7 +398,9 @@ pub(crate) fn validate_transports(
                     {
                         incoming_argument(function_index, &index, edge, parameter)?;
                     }
-                    _ => return Err(mismatch()),
+                    SelectedValueTransport::Unused | SelectedValueTransport::Registers { .. } => {
+                        return Err(mismatch());
+                    }
                 }
             }
             for destination in index.parameters_of(edge.block) {
@@ -592,7 +605,9 @@ fn validate_case_transport(
             {
                 incoming_argument(function_index, index, edge, parameter)?;
             }
-            _ => return Err(mismatch()),
+            SelectedCasePayloadTransport::Unmaterialized { .. }
+            | SelectedCasePayloadTransport::Unused
+            | SelectedCasePayloadTransport::Registers { .. } => return Err(mismatch()),
         }
     }
     Ok(())

@@ -43,6 +43,8 @@ fn narrow_maps_share_one_broadcast_across_paired_and_indexed_iterations() {
                 } else {
                     stored_operation(&mut function)
                 };
+                // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog in test fixture.
+                #[allow(clippy::wildcard_enum_match_arm)]
                 let key = match scalar {
                     Kind::WrappingAddI64 => constraints.keys.add_i64,
                     Kind::WrappingMultiplyI64 => constraints.keys.multiply_i64,

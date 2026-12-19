@@ -121,7 +121,24 @@ impl Diamond {
             } if instruction.kind == Kind::BranchIfZeroI64 => {
                 (instruction, when_nonzero, when_zero)
             }
-            _ => return None,
+            SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::Jump { .. }
+            | SelectedTerminator::ConditionalBranch { .. }
+            | SelectedTerminator::ConditionalBranchZero { .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | SelectedTerminator::Return { .. }
+            | SelectedTerminator::TailCall { .. } => return None,
         };
         let [mode] = instruction.operands.as_slice() else {
             return None;
@@ -215,6 +232,8 @@ pub(super) fn constant(entry: &SelectedBlock, mut register: VirtualRegisterId) -
         if !instruction.vreg_defs().any(|defined| defined == register) {
             continue;
         }
+        // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for constant propagation.
+        #[allow(clippy::wildcard_enum_match_arm)]
         match instruction.kind {
             Kind::MaterializeI64 { value } => return bits(value),
             Kind::CopyI64 => register = instruction.operands.first()?.virtual_register,
@@ -242,7 +261,9 @@ fn bound(
         I64LessOrEqual => (true, true),
         I64GreaterThan => (false, false),
         I64GreaterOrEqual => (false, true),
-        _ => return None,
+        Equal | NotEqual | U64LessThan | U64GreaterOrEqual | U64LessOrEqual | U64GreaterThan => {
+            return None;
+        }
     };
     let [yes, no, result] = select.operands.as_slice() else {
         return None;

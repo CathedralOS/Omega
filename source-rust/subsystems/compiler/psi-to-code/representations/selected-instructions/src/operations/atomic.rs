@@ -94,7 +94,13 @@ impl AtomicOperation {
         match self {
             Self::Load => 1,
             Self::CompareExchange | Self::CompareExchangeOnce => 3,
-            _ => 2,
+            Self::Store
+            | Self::FetchAdd
+            | Self::FetchSub
+            | Self::FetchAnd
+            | Self::FetchOr
+            | Self::FetchXor
+            | Self::Swap => 2,
         }
     }
 
