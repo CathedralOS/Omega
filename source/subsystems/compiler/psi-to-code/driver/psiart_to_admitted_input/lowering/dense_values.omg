@@ -440,7 +440,8 @@ machine operands(
             let op: |body|::ScalarOperation = ops[i];
             let local: bool = |body|::local_record_operation(op.kind);
             let use_left: bool = !local && op.left != 0;
-            let use_right: bool = (!local || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) && op.right != 0;
+            let use_right: bool = (!local || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED)
+                && op.right != 0;
             let left: u64 = match use_left {
                 true -> lookup(map, op.left),
                 false -> op.left

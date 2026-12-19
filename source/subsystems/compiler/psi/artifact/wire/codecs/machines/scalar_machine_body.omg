@@ -117,7 +117,8 @@ public machine local_record_operation(
 ) -> bool {
     kind == |structural|::OP_BYTE_SEQUENCE_READ || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
         || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || local_constructor(kind) || local_move(kind) || record_copy(kind) || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
-        || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind) || reference_operation(kind) || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP
+        || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind)
+        || reference_operation(kind) || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP
 }
 
 public machine direct_call(
@@ -1659,7 +1660,7 @@ public machine read_scalar_projection(
         |places|::decode_structural_path(@mutable reader, bytes, @mutable projection) != |err|::CODEC_OK -> false,
         // Evaluating a later scalar argument can read another home
         // while a shared byte descriptor is waiting for the call.
-        store || (locals.open_reference != 0 && (locals.open_reference > locals.slots.length || !locals.slots[locals.open_reference - 1].byte_view)) || locals.slots[place - 1].referent != 0 -> {
+        (locals.open_reference != 0 && (store || locals.open_reference > locals.slots.length || !locals.slots[locals.open_reference - 1].byte_view)) || locals.slots[place - 1].referent != 0 -> {
             let home: |local_records|::Place = locals.slots[place - 1];
             transition {
                 observe || place != locals.open_reference || home.referent == 0 || projection.len != 1 || projection.segments[0].tag != |places|::SEG_REFERENT ->
@@ -1698,7 +1699,29 @@ public machine read_scalar_projection(
                 false -> local_field_type(layout, place, member.first)
             };
             transition {
-                observe || value == 0 || obligation == 0 || element.tag == 0 || !same_type(op.result.scalar_type, element) -> false,
+                observe || value == 0 || obligation == 0 || element.tag == 0 -> false,
+                store -> {
+                    let stored: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    transition {
+                        last != 0 || home.extent == 0 || |local_records|::is_shared(locals, place) -> false,
+                        op.result.id != 0 || !same_type(op.result.scalar_type, unit_result_type()) -> false,
+                        stored.status != |err|::CODEC_OK || stored.value == 0 -> false,
+                        _ -> {
+                            pos.offset = reader.offset;
+                            op.left = place;
+                            op.right = stored.value;
+                            op.runtime_index = RuntimeIndex {
+                                value: value,
+                                obligation: obligation,
+                                extent: home.extent,
+                                field: 0,
+                                ..
+                            };
+                            true
+                        }
+                    }
+                },
+                !same_type(op.result.scalar_type, element) -> false,
                 last == 0 && home.extent == 0 -> false,
                 last != 0 && (member.storage == 0 || member.nested || member.width == 0 || member.first >= home.count || member.width > home.count - member.first) ->
                     false,
@@ -1741,9 +1764,24 @@ public machine read_scalar_projection(
         path.len == 1 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX -> {
             let index: u64 = path.segments[0].value;
             let element: ScalarType = admitted_type(locals.slots[place - 1].element);
-            transition |local_records|::array_index(locals, place, index) && element.tag != 0 && (observe || same_type(op.result.scalar_type, element)) {
-                false -> false,
-                true -> {
+            transition {
+                !|local_records|::array_index(locals, place, index) || element.tag == 0 -> false,
+                store -> {
+                    let stored: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    transition {
+                        |local_records|::is_shared(locals, place) || op.result.id != 0 || !same_type(op.result.scalar_type, unit_result_type()) -> false,
+                        stored.status != |err|::CODEC_OK || stored.value == 0 -> false,
+                        _ -> {
+                            pos.offset = reader.offset;
+                            op.left = place;
+                            op.right = stored.value;
+                            op.constant = index;
+                            true
+                        }
+                    }
+                },
+                !observe && !same_type(op.result.scalar_type, element) -> false,
+                _ -> {
                     pos.offset = reader.offset;
                     op.left = place;
                     op.constant = match observe {
@@ -1754,6 +1792,7 @@ public machine read_scalar_projection(
                 }
             }
         },
+        store -> false,
         !entry && path.segments[0].tag != |paths|::SEG_FIXED_INDEX && !|local_records|::readable_record(locals, place) -> false,
         _ -> {
             let invalid: u64 = locals.scalars.length;
@@ -5195,7 +5234,8 @@ machine check_array_reads(
             let observation: bool = storage_observation(operation.kind) && place > 0 && place <= body.layout.array_elements.length && body.layout.array_elements[place - 1].tag != 0;
             let view: bool = operation.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW;
             let slice: bool = operation.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
-            let read: bool = slice || view || measure || observation || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+            let array_write: bool = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+            let read: bool = slice || view || measure || observation || array_write || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
             let output: u64 = match operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY {
                 true -> place,
                 false -> operation.record_result.place
@@ -5247,7 +5287,7 @@ machine check_array_reads(
                     )
                 },
                 view -> array_use(table, body, definitions, slot, operation.right, true),
-                runtime.field == 0 && !array_use(table, body, definitions, slot, place, runtime.value != 0) -> false,
+                runtime.field == 0 && !array_use(table, body, definitions, slot, place, array_write || runtime.value != 0) -> false,
                 measure -> {
                     ops[index].left = 0;
                     true
@@ -6339,6 +6379,8 @@ machine valid_ops(
                 op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && !same_qualified_type(op.result.scalar_type, local_field_type(@body.layout, op.left, op.constant)) ->
                     false,
                 op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !same_qualified_type(visible_type(table, block_slot, params, body, ops, index, op.right), local_field_type(@body.layout, op.left, op.constant)) ->
+                    false,
+                op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && (op.left == 0 || op.left > body.layout.array_elements.length || !same_qualified_type(visible_type(table, block_slot, params, body, ops, index, op.right), body.layout.array_elements[op.left - 1])) ->
                     false,
                 local_constructor(op.kind) && !valid_initializers(locals, table, body, params, ops, arguments, block_slot, index, op, 0) -> false,
                 local_record_operation(op.kind) -> valid_ops(locals, table, body, params, ops, arguments, block_slot, index + 1, remaining - 1),

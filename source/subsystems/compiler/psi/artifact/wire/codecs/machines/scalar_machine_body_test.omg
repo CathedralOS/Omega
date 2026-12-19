@@ -7664,3 +7664,135 @@ public machine test_affine_call_keeps_only_factors_proved_before_narrowing()
     prior[0].result_interval.ty = |body|::signed_type(64);
     require_true(!|body|::term_range(linked, |body|::unsigned_type(16), @table, @caller, @args[..], @params[..0], @prior[..]).valid);
 }
+
+public machine test_projected_array_store_decodes_fixed_and_runtime_indices()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Fixed index store: place=1, path_len=1, SEG_FIXED_INDEX(2), index=2, stored_value=11.
+    mutable fixed_wire: [u8; 29];
+    fixed_wire[0] = 1;
+    fixed_wire[8] = 1;
+    fixed_wire[12] = |paths|::SEG_FIXED_INDEX;
+    fixed_wire[13] = 2;
+    fixed_wire[21] = 11;
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0].live = true;
+    locals.slots[0].extent = 4;
+    locals.slots[0].element = |body|::scalar_type_to_wire(|body|::unsigned_type(8));
+    mutable pos: |cursor|::Cursor;
+    mutable layout: |body|::FieldLayout;
+    mutable op: |body|::ScalarOperation;
+    op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    op.result.scalar_type = |body|::unit_result_type();
+
+    // Shared array parameter must be rejected.
+    locals.readable_parameters = |sets|::single(1);
+    require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    locals.readable_parameters = |sets|::PlaceSet { .. };
+
+    // Open reference must reject unrelated array writes.
+    locals.open_reference = 2;
+    require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    locals.open_reference = 0;
+
+    // Out-of-bounds fixed index, zero stored value, non-unit result, and truncated wire fail closed.
+    fixed_wire[13] = 4;
+    require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    fixed_wire[13] = 2;
+    fixed_wire[21] = 0;
+    require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    fixed_wire[21] = 11;
+    op.result.id = 5;
+    require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    op.result.id = 0;
+    require_true(!|body|::read_scalar_projection(@fixed_wire[..28], @mutable pos, @mutable op, @locals, @layout, true));
+
+    // Valid fixed-index store succeeds in non-entry blocks as well.
+    pos.offset = 0;
+    require_true(|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    require_true(pos.offset == fixed_wire.length && op.left == 1 && op.right == 11 && op.constant == 2 && op.runtime_index.value == 0);
+
+    // Runtime index store: place=1, path_len=1, SEG_RUNTIME_INDEX(6), value=7, obligation=9, stored_value=13.
+    mutable runtime_wire: [u8; 37];
+    runtime_wire[0] = 1;
+    runtime_wire[8] = 1;
+    runtime_wire[12] = |places|::SEG_RUNTIME_INDEX;
+    runtime_wire[13] = 7;
+    runtime_wire[21] = 9;
+    runtime_wire[29] = 13;
+    op = |body|::ScalarOperation {
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+
+    // Missing obligation, missing index, zero stored value, and shared array fail closed.
+    runtime_wire[21] = 0;
+    pos.offset = 0;
+    require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    runtime_wire[21] = 9;
+    runtime_wire[13] = 0;
+    pos.offset = 0;
+    require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    runtime_wire[13] = 7;
+    runtime_wire[29] = 0;
+    pos.offset = 0;
+    require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    runtime_wire[29] = 13;
+    locals.readable_parameters = |sets|::single(1);
+    pos.offset = 0;
+    require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    locals.readable_parameters = |sets|::PlaceSet { .. };
+
+    // Valid runtime-index store preserves place, stored value, index value, obligation, and extent.
+    pos.offset = 0;
+    require_true(|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    require_true(pos.offset == runtime_wire.length && op.left == 1 && op.right == 13);
+    require_true(op.runtime_index.value == 7 && op.runtime_index.obligation == 9 && op.runtime_index.extent == 4 && op.runtime_index.field == 0);
+}
+
+public machine test_projected_array_store_updates_fixed_and_invalidates_dynamic_sources()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 3,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
+    };
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult { entry_block: 1, block_count: 1, operation_count: 3, .. };
+    mutable args: [u64; 0];
+    mutable ops: [|body|::ScalarOperation; 3];
+    ops[0] = |body|::ScalarOperation {
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 1,
+        right: 3,
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        left: 1,
+        right: 10,
+        constant: 1,
+        ..
+    };
+    ops[2] = |body|::ScalarOperation {
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        left: 1,
+        right: 11,
+        runtime_index: |body|::RuntimeIndex { value: 5, obligation: 1, extent: 3, .. },
+        ..
+    };
+    // Fixed store to index 1 updates index 1 without clobbering disjoint index 0.
+    require_true(|conditions|::same(|sources|::source(@table, @caller, @args[..], @ops[..2], 1, 1, 0), |conditions|::Term::Value { id: 10 }));
+    require_true(|conditions|::same(|sources|::source(@table, @caller, @args[..], @ops[..2], 1, 0, 0), |conditions|::Term::Constant { bits: 0 }));
+    // Dynamic store to place 1 invalidates all static element facts for place 1.
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..3], 1, 1, 0) in |conditions|::Term::Invalid);
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..3], 1, 0, 0) in |conditions|::Term::Invalid);
+}
