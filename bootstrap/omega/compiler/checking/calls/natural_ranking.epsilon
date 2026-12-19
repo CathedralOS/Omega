@@ -3740,7 +3740,7 @@ machine OmegaScalarCompiler::base_rank_change(
             self.rank_scales[caller],
             self.rank_limits[target] - self.state_first_parameter(target),
             self.rank_limit_offsets[target] - self.state_first_parameter(target))
-        26 -> descending_record_field(arg_value, entry_slot,
+        26 -> descending_record_field(actual, entry_slot,
             self.rank_limit_offsets[caller], self.rank_limit_fields[caller])
         27 -> same_record_field_diff(actual, arg_value, entry_slot,
             self.rank_limit_offsets[caller], self.rank_limit_fields[caller],
@@ -4004,6 +4004,13 @@ machine OmegaScalarCompiler::base_rank_change(
         }
     }
     machine drf_root(arg: i32, caller_rec: i32, foff: i32, field: i32, b_root: i32) {
+        transition b_root >= 0 {
+            true -> drf_same(caller_rec, foff, field, b_root)
+            _ -> drf_root_src(caller_rec, foff, field,
+                self.rank_stable_record_root(caller, before, self.immutable_value_source(arg), foff))
+        }
+    }
+    machine drf_root_src(caller_rec: i32, foff: i32, field: i32, b_root: i32) {
         transition b_root >= 0 {
             true -> drf_same(caller_rec, foff, field, b_root)
             _ -> drf_result_upper(caller_rec, field)
