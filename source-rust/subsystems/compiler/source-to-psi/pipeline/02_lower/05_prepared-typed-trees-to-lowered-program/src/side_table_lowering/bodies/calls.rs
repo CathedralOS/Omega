@@ -797,11 +797,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     if actual != expected && self.context.conflicting_applications(actual, expected)
                     {
-                        return Err(crate::reject(
-                            self.machine_id,
-                            argument.source,
-                            "call argument differs from the parameter's generic application",
-                        ));
+                        let detail = if let Some(mismatch) = self.context.const_argument_mismatch(
+                            *parameter,
+                            argument.result.expect("matched record"),
+                        ) {
+                            format!(
+                                "{mismatch} while reading the body of `{}`",
+                                self.names.machine
+                            )
+                        } else {
+                            "call argument differs from the parameter's generic application"
+                                .to_owned()
+                        };
+                        return Err(crate::reject(self.machine_id, argument.source, detail));
                     }
                     if actual == expected
                         && !expected_qual.domains.is_empty()

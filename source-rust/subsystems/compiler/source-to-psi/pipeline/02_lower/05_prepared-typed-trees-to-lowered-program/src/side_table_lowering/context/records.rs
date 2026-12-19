@@ -38,6 +38,12 @@ impl<'a> SideTableContext<'a> {
                             [atom(Label::Name, &const_val.to_string())],
                         );
                     }
+                    if let Some(flag) = self.resolve_raw_const_arg_bool(raw_arg) {
+                        return compound(
+                            TypeForm::Named,
+                            [atom(Label::Name, if flag { "true" } else { "false" })],
+                        );
+                    }
                     if let Some(arg_ty) = TypeId::new(raw_arg)
                         && let Some(arg_row) = self.typed.type_pool.row(arg_ty)
                     {
@@ -476,16 +482,26 @@ impl<'a> SideTableContext<'a> {
             .type_parameters(definition.type_parameters);
         for ((parameter, required), supplied) in declarations.iter().zip(parameters).zip(arguments)
         {
-            if let (
-                CanonicalGenericArg::ConstU64(required),
-                CanonicalGenericArg::ConstU64(supplied),
-            ) = (required, supplied)
-                && required != supplied
-            {
-                let parameter = parameter.name.as_str(self.syntax);
-                return Some(format!(
-                    "the parameter requires `{name}` with `{parameter} = {required}` but this value supplies {supplied}"
-                ));
+            match (required, supplied) {
+                (
+                    CanonicalGenericArg::ConstU64(required),
+                    CanonicalGenericArg::ConstU64(supplied),
+                ) if required != supplied => {
+                    let parameter = parameter.name.as_str(self.syntax);
+                    return Some(format!(
+                        "type mismatch: the parameter it is passed for requires `{name}` with `{parameter} = {required}` but this value supplies {supplied}"
+                    ));
+                }
+                (
+                    CanonicalGenericArg::ConstBool(required),
+                    CanonicalGenericArg::ConstBool(supplied),
+                ) if required != supplied => {
+                    let parameter = parameter.name.as_str(self.syntax);
+                    return Some(format!(
+                        "type mismatch: the parameter it is passed for requires `{name}` with `{parameter} = {required}` but this value supplies {supplied}"
+                    ));
+                }
+                _ => {}
             }
         }
         None
