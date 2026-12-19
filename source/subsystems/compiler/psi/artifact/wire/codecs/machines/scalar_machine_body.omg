@@ -2376,9 +2376,9 @@ machine establish_reference(
     }
 }
 
-// A shared view subslice keeps a loan of its measured source. The
-// operation and its evidence use the same three SSA operands.
-machine subslice(
+// A view subslice keeps a loan of its measured source. The operation
+// and its evidence use the same three SSA operands.
+public machine subslice(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     op: @mutable ScalarOperation,
@@ -2395,12 +2395,12 @@ machine subslice(
     let result: u64 = produced.prefix.slot_id;
     let place: u64 = source.place;
     let byte_only: bool = op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
-    let source_allowed: bool = (locals.open_reference == 0 && |local_records|::is_shared(locals, place)) || place == locals.open_reference;
     pos.offset = reader.offset;
     transition {
-        status != |err|::CODEC_OK || source.path.len != 0 || source.access != |tags|::ACCESS_SHARED_BORROW -> false,
+        status != |err|::CODEC_OK || source.path.len != 0 -> false,
+        source.access != |tags|::ACCESS_SHARED_BORROW && source.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
         start.status != 0 || end.status != 0 || length.status != 0 || obligation.status != 0 -> false,
-        place == 0 || place > locals.slots.length || !source_allowed -> false,
+        place == 0 || place > locals.slots.length -> false,
         !locals.slots[place - 1].live || !locals.slots[place - 1].byte_view -> false,
         start.value == 0 || end.value == 0 || length.value == 0 || obligation.value == 0 -> false,
         result == 0 || result > locals.slots.length -> false,
@@ -2408,10 +2408,19 @@ machine subslice(
         _ -> {
             let source_home: |local_records|::Place = locals.slots[place - 1];
             let target_home: |local_records|::Place = locals.slots[result - 1];
+            let writable: bool = target_home.view_mutable;
+            let source_allowed: bool = place == locals.open_reference || (locals.open_reference == 0 && (|local_records|::is_shared(locals, place)
+                || (source_home.view_mutable && !|local_records|::is_write_only(locals, place))));
+            let access_ok: bool = match {
+                byte_only -> !writable && source.access == |tags|::ACCESS_SHARED_BORROW,
+                writable -> source.access == |tags|::ACCESS_MUTABLE_BORROW && source_home.view_mutable,
+                _ -> source.access == |tags|::ACCESS_SHARED_BORROW || (source.access == |tags|::ACCESS_MUTABLE_BORROW && source_home.view_mutable)
+            };
             let source_element: ScalarType = view_scalar_type(source_home);
             let target_element: ScalarType = view_scalar_type(target_home);
             let stride: u64 = view_stride(target_element);
             transition {
+                !source_allowed || !access_ok -> false,
                 stride == 0 || !same_type(source_element, target_element) || source_home.element_storage != target_home.element_storage -> false,
                 byte_only && !same_type(target_element, unsigned_type(8)) -> false,
                 !|local_records|::establish(produced, op.id, locals).live -> false,

@@ -8595,3 +8595,88 @@ public machine test_establish_element_view_from_embedded_record_array()
     require_true(pos.offset == wire.length && op.left == 2 && op.right == 1 && op.constant == 4 && op.runtime_index.field == 2);
     require_true(locals.open_reference == 2 && locals.slots[1].origin == 1 && locals.slots[1].live);
 }
+
+public machine test_mutable_element_view_subslice()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        byte_view: true,
+        view_mutable: true,
+        storage: 5,
+        first: 0,
+        count: 2,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        element_storage: 1,
+        view_element: |body|::scalar_type_to_wire(|body|::unsigned_type(32)),
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: false,
+        byte_view: true,
+        view_mutable: true,
+        storage: 6,
+        producer: 20,
+        first: 2,
+        count: 2,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        element_storage: 1,
+        view_element: |body|::scalar_type_to_wire(|body|::unsigned_type(32)),
+        ..
+    };
+    locals.writable_parameters = |sets|::single(1);
+    locals.closed = true;
+
+    // Wire: source.place=1 (0..8), source.access=MUTABLE(8), path_len=0 (9..13),
+    //       start=10 (13..21), end=11 (21..29), length=12 (29..37), obligation=13 (37..45).
+    mutable wire: [u8; 45];
+    wire[0] = 1;
+    wire[8] = |tags|::ACCESS_MUTABLE_BORROW;
+    wire[13] = 10;
+    wire[21] = 11;
+    wire[29] = 12;
+    wire[37] = 13;
+
+    let produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 2u64,
+            structural_type: 6u64,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE
+        },
+        ..
+    };
+
+    // Negative twin 1: mutable subslice of a shared view must fail closed.
+    locals.slots[0].view_mutable = false;
+    locals.readable_parameters = |sets|::single(1);
+    locals.writable_parameters = |sets|::PlaceSet { .. };
+    mutable pos: |cursor|::Cursor;
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 20,
+        kind: |structural|::OP_ELEMENT_VIEW_SUBSLICE,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+    require_true(!|body|::subslice(@wire[..], @mutable pos, @mutable op, @mutable locals, @produced));
+
+    // Negative twin 2: OP_BYTE_SEQUENCE_SUBSLICE must reject mutable access even on a mutable source.
+    locals.slots[0].view_mutable = true;
+    locals.readable_parameters = |sets|::single(1);
+    locals.writable_parameters = |sets|::single(1);
+    pos.offset = 0;
+    op.kind = |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
+    require_true(!|body|::subslice(@wire[..], @mutable pos, @mutable op, @mutable locals, @produced));
+
+    // Positive: mutable element-view subslice of mutable u32 slice parameter succeeds with stride 4 and tracks open_reference.
+    pos.offset = 0;
+    op.kind = |structural|::OP_ELEMENT_VIEW_SUBSLICE;
+    require_true(|body|::subslice(@wire[..], @mutable pos, @mutable op, @mutable locals, @produced));
+    require_true(pos.offset == wire.length && op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE);
+    require_true(op.left == 2 && op.right == 1 && op.constant == 4);
+    require_true(op.runtime_index.value == 10 && op.runtime_index.end == 11 && op.runtime_index.measurement == 12 && op.runtime_index.obligation == 13);
+    require_true(locals.open_reference == 2 && locals.slots[1].origin == 1 && locals.slots[1].live);
+}
