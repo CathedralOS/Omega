@@ -47,6 +47,8 @@ pub(super) fn fold_block(
     }
     let mut has_xor = false;
     let mut has_and = false;
+    let mut has_or = false;
+    let mut has_andnot = false;
     for inst in &block.instructions {
         if matches!(inst.kind, K::PackedBitXorU32x4Reg | K::PackedBitXorU64x2Reg) {
             has_xor = true;
@@ -55,19 +57,28 @@ pub(super) fn fold_block(
             K::PackedBitAndI16x8Reg | K::PackedBitAndU32x4Reg | K::PackedBitAndU8x16Reg
         ) {
             has_and = true;
+        } else if matches!(inst.kind, K::PackedBitOrU32x4Reg | K::PackedBitOrU8x16Reg) {
+            has_or = true;
+        } else if matches!(
+            inst.kind,
+            K::PackedBitAndNotI16x8Reg | K::PackedBitAndNotU32x4Reg
+        ) {
+            has_andnot = true;
         }
-        if has_xor && has_and {
+        if has_and && (has_xor || (has_or && has_andnot)) {
             break;
         }
     }
-    if !has_xor || !has_and {
+    if !has_and || (!has_xor && !(has_or && has_andnot)) {
         return;
     }
     let mut xors = StampMap::<Binary>::new();
     let mut ands = StampMap::<Binary>::new();
+    let mut andnots = StampMap::<Binary>::new();
     let mut ones = StampMap::<()>::new();
     let mut has_tracked_xor = false;
     let mut has_tracked_and = false;
+    let mut has_tracked_andnot = false;
     let mut has_tracked_ones = false;
     for (index, inst) in block.instructions.iter_mut().enumerate() {
         let [lhs, rhs, result] = inst.operands.as_slice() else {
@@ -131,9 +142,46 @@ pub(super) fn fold_block(
                     inst.kind = K::PackedBitAndNotI16x8Reg;
                     replace_operands(inst, key, row, &[mask, value, dst]);
                     transfer(xor, index);
+                    if track && bsl_target.is_some() {
+                        andnots.insert(
+                            dst.0,
+                            Binary {
+                                index,
+                                left: mask,
+                                right: value,
+                            },
+                        );
+                        has_tracked_andnot = true;
+                    }
                 } else if track && bsl_target.is_some() {
                     ands.insert(dst.0, producer);
                     has_tracked_and = true;
+                }
+            }
+            K::PackedBitAndNotI16x8Reg | K::PackedBitAndNotU32x4Reg => {
+                if track && bsl_target.is_some() {
+                    andnots.insert(dst.0, producer);
+                    has_tracked_andnot = true;
+                }
+            }
+            K::PackedBitOrU32x4Reg | K::PackedBitOrU8x16Reg => {
+                let blend = if bsl_target.is_some() && has_tracked_and && has_tracked_andnot {
+                    orders.into_iter().find_map(|(and_v, andnot_v)| {
+                        let and = *ands.get(and_v.0)?;
+                        let andnot = *andnots.get(andnot_v.0)?;
+                        let if_true = and.other(andnot.left)?;
+                        Some((and.index, andnot.index, andnot.left, if_true, andnot.right))
+                    })
+                } else {
+                    None
+                };
+                if let Some((and_idx, andnot_idx, mask, if_true, if_false)) = blend
+                    && let Some((key, row)) = bsl_target
+                {
+                    inst.kind = K::PackedBitSelectI16x8Reg;
+                    replace_operands(inst, key, row, &[mask, if_true, if_false, dst]);
+                    transfer(and_idx, index);
+                    transfer(andnot_idx, index);
                 }
             }
             K::PackedCmpEqI16x8Reg

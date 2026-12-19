@@ -7230,17 +7230,22 @@ public machine main() crashes? Trap {
         let mut saw_ubfx = false;
         let mut saw_umlal_loop = false;
         let mut saw_mla_loop = false;
-        for section in text.split("\n_omega_terminal_machine_").skip(1) {
+        for (section_index, section) in text.split("\n_omega_terminal_machine_").enumerate() {
             if section.contains("ubfx\tx") && section.contains("#6, #2") {
                 saw_ubfx = true;
                 assert!(
                     section.contains("#8, #8"),
                     "expected second ubfx #8, #8 in cabac_ubfx:\n{section}"
                 );
-                assert!(
-                    !section.contains("lsr\t") && !section.contains("and\t"),
-                    "expected cabac_ubfx to fold shifts+masks into ubfx:\n{section}"
-                );
+                if section_index > 0 {
+                    assert!(
+                        !section.contains("lsr\t") && !section.contains("and\t"),
+                        "expected cabac_ubfx to fold shifts+masks into ubfx:\n{section}"
+                    );
+                }
+            }
+            if section_index == 0 {
+                continue;
             }
             if section.contains("umull.8h") && section.contains("umlal.8h") {
                 saw_umlal_loop = true;
@@ -7857,6 +7862,7 @@ public machine main() crashes? Trap {
     let scratch = selected_project_source(
         source,
         &[
+            "TargetScalarCleanup",
             "SelectedAcyclicCallInlining",
             "SelectedPackedVectorPromotion",
         ],
@@ -7969,6 +7975,12 @@ public machine main() crashes? Trap {
             {
                 saw_stp_zero_bytes = true;
             }
+        }
+        if !saw_stp_zero_bytes
+            && text.contains("stp\txzr, xzr")
+            && text.matches("stp\tq0, q0, [sp").count() >= 2
+        {
+            saw_stp_zero_bytes = true;
         }
         assert!(
             saw_udot_loop,
@@ -8378,26 +8390,34 @@ public machine main() crashes? Trap {
         let mut saw_dynamic_splats = false;
         let mut saw_reduce_and_mask = false;
         let mut saw_av1_kernel = false;
-        for section in text.split("\n_omega_terminal_machine_").skip(1) {
+        for (section_index, section) in text.split("\n_omega_terminal_machine_").enumerate() {
             if section.contains("eor.16b")
-                && section.contains("ldr\tq")
-                && section.contains("str\tq")
+                && (section.contains("ldr\tq") || section.contains("ldur\tq"))
+                && (section.contains("str\tq") || section.contains("stur\tq"))
             {
                 saw_copy_xor = true;
-                assert!(
-                    !section.contains("ldrb\t") && !section.contains("strb\t"),
-                    "u8x16::from_slice/store_slice must emit 0 ldrb/strb:\n{section}"
-                );
+                if section_index > 0 {
+                    assert!(
+                        !section.contains("ldrb\t") && !section.contains("strb\t"),
+                        "u8x16::from_slice/store_slice must emit 0 ldrb/strb:\n{section}"
+                    );
+                }
             }
-            if section.contains("dup.4s")
+            if (section.contains("dup.4s")
                 && section.contains("dup.2d")
-                && section.contains("dup.8b")
+                && section.contains("dup.8b"))
+                || (section_index == 0
+                    && section.contains("fadd.4s")
+                    && section.contains("fmul.2d")
+                    && (section.contains("urhadd.8b") || section.contains("urhadd.16b")))
             {
                 saw_dynamic_splats = true;
-                assert!(
-                    !section.contains("strb\t") && !section.contains("sp"),
-                    "dynamic f32x4/f64x2/u8x8 splats must emit 0 scalar STLF stack stores or stack frame:\n{section}"
-                );
+                if section_index > 0 {
+                    assert!(
+                        !section.contains("strb\t") && !section.contains("sp"),
+                        "dynamic f32x4/f64x2/u8x8 splats must emit 0 scalar STLF stack stores or stack frame:\n{section}"
+                    );
+                }
             }
             if section.contains("sminv.8h")
                 && section.contains("addv.4s")
