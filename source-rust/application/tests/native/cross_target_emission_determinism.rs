@@ -1,13 +1,13 @@
-//! 8-target cross-compilation emission & byte-exact reproducibility torture suite.
+//! 9-target cross-compilation emission & byte-exact reproducibility torture suite.
 //!
 //! Compiles 16 diverse Omega programs (nested records, tagged sums, floats, slices,
 //! fixed/packed bitfield layouts, nested loops, 3-way mutual recursion, high integer &
 //! float register pressure, 14-argument ABI stress, indirect dispatch & existentials,
 //! linear/affine ownership & disjoint borrows, checked/trapping arithmetic, dense match
-//! diamond CFGs, rodata hashing, and a combined mini bytecode VM) to all 8 hosted & Wasm
+//! diamond CFGs, rodata hashing, and a combined mini bytecode VM) to all 9 hosted & Wasm
 //! targets:
 //!   `linux_x86_64`, `linux_arm64`, `macos_x86_64`, `macos_arm64`,
-//!   `windows_x86_64`, `windows_arm64`, `wasm32_wasi`, `wasm64_wasi`
+//!   `windows_x86_64`, `windows_arm64`, `wasm32_wasi`, `wasm32_wasi_p2`, `wasm64_wasi`
 //!
 //! For every (program x target) cell, verifies:
 //!   1. Clean compilation under `--every-validator` with zero ICEs and zero validator failures.
@@ -18,7 +18,7 @@ use platform_custody::temporary_directory::TemporaryDirectory;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-const ALL_TARGETS: [&str; 8] = [
+const ALL_TARGETS: [&str; 9] = [
     "linux_x86_64",
     "linux_arm64",
     "macos_x86_64",
@@ -26,6 +26,7 @@ const ALL_TARGETS: [&str; 8] = [
     "windows_x86_64",
     "windows_arm64",
     "wasm32_wasi",
+    "wasm32_wasi_p2",
     "wasm64_wasi",
 ];
 
@@ -38,7 +39,7 @@ const NATIVE_TARGETS: [&str; 6] = [
     "windows_arm64",
 ];
 
-const WASM_TARGETS: [&str; 2] = ["wasm32_wasi", "wasm64_wasi"];
+const WASM_TARGETS: [&str; 3] = ["wasm32_wasi", "wasm32_wasi_p2", "wasm64_wasi"];
 
 const STAGE_VALIDATORS: [(&str, &str); 3] = [
     ("TargetOperationCorrespondence", "target operations"),
@@ -70,6 +71,7 @@ machine build(builder: @mutable BuildPlan) {{
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry);
     Build::bind(builder, wasm32_wasi::ProgramEntry, |app|::entry);
+    Build::bind(builder, wasm32_wasi_p2::ProgramEntry, |app|::entry);
     Build::bind(builder, wasm64_wasi::ProgramEntry, |app|::entry);
 }}
 "#
@@ -79,7 +81,7 @@ machine build(builder: @mutable BuildPlan) {{
 fn artifact_filename(target: &str, product_name: &str) -> String {
     match target {
         "windows_x86_64" | "windows_arm64" => "omega-program.exe".to_owned(),
-        "wasm32_wasi" | "wasm64_wasi" => format!("{product_name}.wasm"),
+        "wasm32_wasi" | "wasm32_wasi_p2" | "wasm64_wasi" => format!("{product_name}.wasm"),
         _ => "omega-program".to_owned(),
     }
 }
@@ -369,7 +371,7 @@ fn validate_target_binary_header(program_name: &str, target: &str, bytes: &[u8])
                 "{program_name} ({target}): expected PE32+ optional magic 0x020B, got {optional_magic:#06x}"
             );
         }
-        "wasm32_wasi" | "wasm64_wasi" => {
+        "wasm32_wasi" | "wasm32_wasi_p2" | "wasm64_wasi" => {
             assert!(
                 bytes.len() >= 8,
                 "{program_name} ({target}): Wasm binary too short ({} bytes)",
@@ -377,16 +379,22 @@ fn validate_target_binary_header(program_name: &str, target: &str, bytes: &[u8])
             );
             assert_eq!(
                 &bytes[0..8],
-                b"\0asm\x01\x00\x00\x00",
-                "{program_name} ({target}): invalid Wasm module magic/version"
+                if target == "wasm32_wasi_p2" {
+                    b"\0asm\x0d\x00\x01\x00"
+                } else {
+                    b"\0asm\x01\x00\x00\x00"
+                },
+                "{program_name} ({target}): invalid Wasm magic/version"
             );
             let mut cursor = 8usize;
             let mut section_count = 0usize;
+            let mut has_core_module = false;
+            let mut has_component_export = false;
             while cursor < bytes.len() {
                 let section_id = bytes[cursor];
                 cursor += 1;
                 assert!(
-                    section_id <= 12,
+                    section_id <= if target == "wasm32_wasi_p2" { 11 } else { 12 },
                     "{program_name} ({target}): invalid Wasm section id {section_id}"
                 );
                 let section_size = read_uleb128_u32(bytes, &mut cursor).unwrap_or_else(|err| {
@@ -398,8 +406,25 @@ fn validate_target_binary_header(program_name: &str, target: &str, bytes: &[u8])
                     cursor + section_size,
                     bytes.len()
                 );
+                if target == "wasm32_wasi_p2" {
+                    if section_id == 1 {
+                        validate_target_binary_header(
+                            program_name,
+                            "wasm32_wasi",
+                            &bytes[cursor..cursor + section_size],
+                        );
+                        has_core_module = true;
+                    }
+                    has_component_export |= section_id == 11 && section_size > 0;
+                }
                 cursor += section_size;
                 section_count += 1;
+            }
+            if target == "wasm32_wasi_p2" {
+                assert!(
+                    has_core_module && has_component_export,
+                    "{program_name}: missing core module or component export"
+                );
             }
             assert!(
                 section_count >= 2,
@@ -437,7 +462,7 @@ fn compile_all_targets_once(
 
     assert!(
         output.status.success(),
-        "{program_name}: 8-target build failed (status {:?})\nstdout:\n{stdout}\nstderr:\n{stderr}\nreport:\n{report}",
+        "{program_name}: 9-target build failed (status {:?})\nstdout:\n{stdout}\nstderr:\n{stderr}\nreport:\n{report}",
         output.status.code()
     );
     assert!(
@@ -480,7 +505,7 @@ fn compile_all_targets_once(
     }
 }
 
-fn verify_program_across_all_eight_targets(program: &TortureProgram) -> Result<(), String> {
+fn verify_program_across_all_nine_targets(program: &TortureProgram) -> Result<(), String> {
     let scratch = TemporaryDirectory::create(&format!("cross-emit-{}", program.name), false)
         .map_err(|err| format!("{}: failed to create temp dir: {err}", program.name))?;
     let project_dir = scratch.path().join("project");
@@ -523,6 +548,24 @@ fn verify_program_across_all_eight_targets(program: &TortureProgram) -> Result<(
 
             validate_target_binary_header(program.name, target, &first_bytes);
             validate_target_binary_header(program.name, target, &second_bytes);
+            if target == "wasm32_wasi_p2" {
+                let first_wit = std::fs::read_to_string(first_path.with_extension("wit")).unwrap();
+                let second_wit =
+                    std::fs::read_to_string(second_path.with_extension("wit")).unwrap();
+                assert_eq!(
+                    first_wit, second_wit,
+                    "{}: WIT changed between builds",
+                    program.name
+                );
+                assert!(first_wit.contains("export wasi:cli/run@0.2.0;"));
+                assert!(
+                    first_bytes
+                        .windows(first_wit.len())
+                        .any(|window| window == first_wit.as_bytes()),
+                    "{}: embedded WIT differs from companion",
+                    program.name
+                );
+            }
 
             let first_hash = sha256_digest(&first_bytes);
             let second_hash = sha256_digest(&second_bytes);
@@ -1405,15 +1448,15 @@ fn sha256_matches_fips_known_vectors() {
 }
 
 #[test]
-fn all_sixteen_programs_emit_valid_deterministic_binaries_across_all_eight_targets() {
+fn all_sixteen_programs_emit_valid_deterministic_binaries_across_all_nine_targets() {
     assert!(
         TORTURE_PROGRAMS.len() >= 15,
         "expected at least 15 torture programs"
     );
     let mut failures = Vec::new();
     for program in TORTURE_PROGRAMS {
-        match verify_program_across_all_eight_targets(program) {
-            Ok(()) => eprintln!("[PASS] {} (8/8 targets, byte-identical)", program.name),
+        match verify_program_across_all_nine_targets(program) {
+            Ok(()) => eprintln!("[PASS] {} (9/9 targets, byte-identical)", program.name),
             Err(err) => {
                 eprintln!(
                     "[FAIL] {}: {}",
