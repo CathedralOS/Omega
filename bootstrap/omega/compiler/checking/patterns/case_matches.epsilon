@@ -2,7 +2,10 @@
 // the same case. The scrutinee has one typed storage cell for the whole match.
 machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owner: i32, state: i32,
     before: i32, expression: i32, expected: i32, row: OmegaExpressionSyntax) -> i32 {
-    transition true { true -> subject(self.expression_type(source, owner, state, before, self.pattern_operand(row.payload2))) }
+    transition row.payload5 >= 0 {
+        true -> self.check_tuple_case_match(source, owner, state, before, expression, expected, row)
+        _ -> subject(self.expression_type(source, owner, state, before, self.pattern_operand(row.payload2)))
+    }
     machine subject(kind: i32) {
         transition (self.inhabited_sum(kind) == 1) &&
             ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0)) {
@@ -113,6 +116,143 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
     }
     machine complete(declaration: i32, covered: i32) {
         transition covered == self.parser.data_items[declaration].case_count { true -> done() _ -> missing() }
+    }
+    machine done() {
+        self.value_kinds[expression] = OmegaCheckedValueKind::CaseMatch;
+        return 1;
+    }
+    machine missing() { self.record_reject(-1, 4, row.payload3); return 0; }
+    machine unsupported() { self.record_incomplete(4, row.payload3); return 0; }
+}
+
+machine OmegaScalarCompiler::check_tuple_case_match(@mutable self, source: @[u8], owner: i32, state: i32,
+    before: i32, expression: i32, expected: i32, row: OmegaExpressionSyntax) -> i32 {
+    let kind1: i32 = self.expression_type(source, owner, state, before, self.pattern_operand(row.payload2));
+    let kind2: i32 = self.expression_type(source, owner, state, before, self.pattern_operand(row.payload5));
+    transition (self.inhabited_sum(kind1) == 1) && (self.inhabited_sum(kind2) == 1) &&
+        ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0)) {
+        true -> checked_first(kind1, kind2)
+        _ -> unsupported()
+    }
+    machine checked_first(k1: i32, k2: i32) {
+        transition self.check_sum_transfer(source, owner, state, before, row.payload2, k1) {
+            1 -> checked_second(k1, k2)
+            _ -> 0
+        }
+    }
+    machine checked_second(k1: i32, k2: i32) {
+        transition self.check_sum_transfer(source, owner, state, before, row.payload5, k2) {
+            1 -> arm(k1 - 100000, k2 - 100000, row.payload0)
+            _ -> 0
+        }
+    }
+    machine arm(decl1: i32, decl2: i32, index: i32) {
+        transition index >= 0 {
+            true -> check_first_pat(decl1, decl2, index, self.parser.match_arms[index], self.pattern_scope)
+            _ -> fallback(decl1, decl2)
+        }
+    }
+    machine check_first_pat(decl1: i32, decl2: i32, index: i32, item: OmegaValueMatchArm, outer: i32) {
+        transition item.pattern.kind {
+            OmegaTransitionGuardKind::Always -> check_second_pat(decl1, decl2, index, item, -1, outer)
+            _ -> check_first_named(decl1, decl2, index, item, outer)
+        }
+    }
+    machine check_first_named(decl1: i32, decl2: i32, index: i32, item: OmegaValueMatchArm, outer: i32) {
+        let slot1: i32 = self.check_named_case(source, state, before, row.payload2, decl1, item.pattern);
+        transition slot1 >= 0 {
+            true -> check_second_pat(decl1, decl2, index, item, slot1 - self.parser.data_items[decl1].first_case, outer)
+            _ -> restore_fail(outer)
+        }
+    }
+    machine check_second_pat(decl1: i32, decl2: i32, index: i32, item: OmegaValueMatchArm, ord1: i32, outer: i32) {
+        transition item.second_pattern.kind {
+            OmegaTransitionGuardKind::Always -> result(decl1, decl2, index, item, ord1, -1, outer)
+            _ -> check_second_named(decl1, decl2, index, item, ord1, outer)
+        }
+    }
+    machine check_second_named(decl1: i32, decl2: i32, index: i32, item: OmegaValueMatchArm, ord1: i32, outer: i32) {
+        let slot2: i32 = self.check_named_case(source, state, before, row.payload5, decl2, item.second_pattern);
+        transition slot2 >= 0 {
+            true -> result(decl1, decl2, index, item, ord1, slot2 - self.parser.data_items[decl2].first_case, outer)
+            _ -> restore_fail(outer)
+        }
+    }
+    machine restore_fail(outer: i32) {
+        self.pattern_scope = outer;
+        return 0;
+    }
+    machine result(decl1: i32, decl2: i32, index: i32, item: OmegaValueMatchArm, ord1: i32, ord2: i32, outer: i32) {
+        self.match_arm_cases[index] = ord1;
+        self.match_arm_second_cases[index] = ord2;
+        let prev_tail: i32 = self.value_tail_expr;
+        transition prev_tail == expression {
+            true -> result_tail(decl1, decl2, item, outer, prev_tail)
+            _ -> result_plain(decl1, decl2, item, outer)
+        }
+    }
+    machine result_tail(decl1: i32, decl2: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32) {
+        self.value_tail_expr = item.value;
+        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        self.value_tail_expr = prev_tail;
+        self.pattern_scope = outer;
+        transition ok { 1 -> arm(decl1, decl2, item.next_arm) _ -> 0 }
+    }
+    machine result_plain(decl1: i32, decl2: i32, item: OmegaValueMatchArm, outer: i32) {
+        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        self.pattern_scope = outer;
+        transition ok { 1 -> arm(decl1, decl2, item.next_arm) _ -> 0 }
+    }
+    machine fallback(decl1: i32, decl2: i32) {
+        transition row.payload1 >= 0 {
+            true -> otherwise()
+            _ -> cover_outer(self.parser.data_items[decl1].case_count, self.parser.data_items[decl2].case_count, 0)
+        }
+    }
+    machine otherwise() {
+        let prev_tail: i32 = self.value_tail_expr;
+        transition prev_tail == expression {
+            true -> otherwise_tail(prev_tail)
+            _ -> otherwise_plain()
+        }
+    }
+    machine otherwise_tail(prev_tail: i32) {
+        self.value_tail_expr = row.payload1;
+        let ok: i32 = self.check_value(source, owner, state, before, row.payload1, expected);
+        self.value_tail_expr = prev_tail;
+        transition ok { 1 -> done() _ -> 0 }
+    }
+    machine otherwise_plain() {
+        transition self.check_value(source, owner, state, before, row.payload1, expected) {
+            1 -> done()
+            _ -> 0
+        }
+    }
+    machine cover_outer(n1: i32, n2: i32, c1: i32) {
+        transition c1 < n1 {
+            true -> cover_inner(n1, n2, c1, 0)
+            _ -> done()
+        }
+    }
+    machine cover_inner(n1: i32, n2: i32, c1: i32, c2: i32) {
+        transition c2 < n2 {
+            true -> cover_arm(n1, n2, c1, c2, row.payload0)
+            _ -> cover_outer(n1, n2, c1 + 1)
+        }
+    }
+    machine cover_arm(n1: i32, n2: i32, c1: i32, c2: i32, arm_idx: i32) {
+        transition arm_idx >= 0 {
+            true -> cover_match(n1, n2, c1, c2, arm_idx)
+            _ -> missing()
+        }
+    }
+    machine cover_match(n1: i32, n2: i32, c1: i32, c2: i32, arm_idx: i32) {
+        let a1: i32 = self.match_arm_cases[arm_idx];
+        let a2: i32 = self.match_arm_second_cases[arm_idx];
+        transition ((a1 < 0) || (a1 == c1)) && ((a2 < 0) || (a2 == c2)) {
+            true -> cover_inner(n1, n2, c1, c2 + 1)
+            _ -> cover_arm(n1, n2, c1, c2, self.parser.match_arms[arm_idx].next_arm)
+        }
     }
     machine done() {
         self.value_kinds[expression] = OmegaCheckedValueKind::CaseMatch;

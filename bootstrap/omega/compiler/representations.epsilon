@@ -1179,6 +1179,7 @@ data OmegaExpressionConsumer {
 // condition denotes a literal in the first form and a predicate in the second.
 data OmegaValueMatchArm {
     pattern: OmegaPatternSyntax;
+    second_pattern: OmegaPatternSyntax;
     condition: i32;
     value: i32;
     next_arm: i32;
@@ -1199,11 +1200,14 @@ data OmegaMatchExpressionFrame {
     enclosing_has_subject: i32;
     start: i32;
     subject: i32;
+    second_subject: i32;
+    tuple_match: i32;
     guarded: i32;
     integer_subject: i32;
     named_patterns: i32;
     reading_pattern: i32;
     pending_pattern: OmegaPatternSyntax;
+    pending_second_pattern: OmegaPatternSyntax;
     enclosing_pattern: OmegaPatternSyntax;
     first_arm: i32;
     last_arm: i32;

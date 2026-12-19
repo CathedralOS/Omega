@@ -297,7 +297,7 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
             OmegaExpressionKind::AssemblyInstruction -> expr_span_list(row.payload2, row.payload3)
             OmegaExpressionKind::TypeExpression -> type_inner(row.payload0)
             OmegaExpressionKind::Match -> expr_match(row)
-            OmegaExpressionKind::CaseMatch -> expr_match(row)
+            OmegaExpressionKind::CaseMatch -> expr_case_match(row)
             OmegaExpressionKind::CaseArmBody -> expr_one(row.payload2)
             OmegaExpressionKind::MatchPatternTest -> expr_match_pattern_test(row)
             _ -> step()
@@ -556,6 +556,10 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
         self.demand_push_expr(slot);
         transition true { true -> expr_span_list(slot + 1, remaining - 1) }
     }
+    machine expr_case_match(row: OmegaExpressionSyntax) {
+        self.demand_push_expr(row.payload5);
+        transition true { true -> expr_match(row) }
+    }
     machine expr_match(row: OmegaExpressionSyntax) {
         self.demand_push_expr(row.payload2);
         self.demand_push_expr(row.payload1);
@@ -569,6 +573,7 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
     }
     machine visit_match_arm(ma: OmegaValueMatchArm) {
         self.demand_pattern(source, ma.pattern);
+        self.demand_pattern(source, ma.second_pattern);
         self.demand_push_expr(ma.condition);
         self.demand_push_expr(ma.value);
         transition true { true -> expr_match_arm(ma.next_arm) }

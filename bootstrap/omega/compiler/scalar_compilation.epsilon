@@ -364,6 +364,7 @@ data OmegaScalarCompiler {
     // arm's target can resolve its binding names (zero means no arm).
     pattern_fields: [OmegaBoundCaseField; 16384];
     match_arm_cases: [i32; 16384];
+    match_arm_second_cases: [i32; 16384];
     match_case_marks: [i32; 16384];
     pattern_scope: i32;
     // Set only while checking one target of a checked Boolean transition.
@@ -14735,9 +14736,44 @@ machine OmegaScalarCompiler::eval_const_input(
     }
     machine int_binary_apply(bin: OmegaBinaryExpressionSyntax, op: i32, l_lo: i32, l_hi: i32, r_lo: i32, r_hi: i32) {
         transition expected {
-            65 -> unsupported(bin.operator_start)
+            65 -> signed64_op(bin, op, l_lo, l_hi, r_lo, r_hi)
             33 -> signed_op(bin, op, l_lo, r_lo)
             _ -> unsigned_op(bin, op, l_lo, l_hi, r_lo, r_hi)
+        }
+    }
+    machine signed64_op(bin: OmegaBinaryExpressionSyntax, op: i32, l_lo: i32, l_hi: i32, r_lo: i32, r_hi: i32) {
+        transition op {
+            0 -> signed64_add(bin, l_lo, l_hi, r_lo, r_hi)
+            1 -> signed64_sub(bin, l_lo, l_hi, r_lo, r_hi)
+            _ -> unsupported(bin.operator_start)
+        }
+    }
+    machine signed64_add(bin: OmegaBinaryExpressionSyntax, l_lo: i32, l_hi: i32, r_lo: i32, r_hi: i32) {
+        let l0: i32 = (l_lo & 65535) + (r_lo & 65535);
+        let l1: i32 = ((l_lo >> 16) & 65535) + ((r_lo >> 16) & 65535) + (l0 >> 16);
+        let h0: i32 = (l_hi & 65535) + (r_hi & 65535) + (l1 >> 16);
+        let h1: i32 = ((l_hi >> 16) & 65535) + ((r_hi >> 16) & 65535) + (h0 >> 16);
+        let sum_lo: i32 = ((l1 & 65535) << 16) | (l0 & 65535);
+        let sum_hi: i32 = ((h1 & 65535) << 16) | (h0 & 65535);
+        transition (((l_hi < 0) && (r_hi < 0) && (sum_hi >= 0)) ||
+            ((l_hi >= 0) && (r_hi >= 0) && (sum_hi < 0))) {
+            true -> rejected(12, bin.operator_start)
+            _ -> done(sum_lo, sum_hi)
+        }
+    }
+    machine signed64_sub(bin: OmegaBinaryExpressionSyntax, l_lo: i32, l_hi: i32, r_lo: i32, r_hi: i32) {
+        let nr_lo: i32 = r_lo ^ -1;
+        let nr_hi: i32 = r_hi ^ -1;
+        let l0: i32 = (l_lo & 65535) + (nr_lo & 65535) + 1;
+        let l1: i32 = ((l_lo >> 16) & 65535) + ((nr_lo >> 16) & 65535) + (l0 >> 16);
+        let h0: i32 = (l_hi & 65535) + (nr_hi & 65535) + (l1 >> 16);
+        let h1: i32 = ((l_hi >> 16) & 65535) + ((nr_hi >> 16) & 65535) + (h0 >> 16);
+        let diff_lo: i32 = ((l1 & 65535) << 16) | (l0 & 65535);
+        let diff_hi: i32 = ((h1 & 65535) << 16) | (h0 & 65535);
+        transition (((l_hi < 0) && (r_hi >= 0) && (diff_hi >= 0)) ||
+            ((l_hi >= 0) && (r_hi < 0) && (diff_hi < 0))) {
+            true -> rejected(12, bin.operator_start)
+            _ -> done(diff_lo, diff_hi)
         }
     }
     machine signed_op(bin: OmegaBinaryExpressionSyntax, op: i32, l: i32, r: i32) {

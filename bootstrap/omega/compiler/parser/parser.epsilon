@@ -884,6 +884,11 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             257 -> publish_match_arm()
             258 -> match_wildcard_tail()
             259 -> begin_guard_condition()
+            260 -> match_subject_delimiter()
+            261 -> tuple_pattern_first_token()
+            262 -> tuple_pattern_expect_comma()
+            263 -> tuple_pattern_second_token()
+            264 -> tuple_pattern_expect_close()
             19 -> requirement_token()
             23 -> type_constraint_end_token()
             24 -> array_element_token()
@@ -1176,6 +1181,11 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             257 -> incomplete_at_end()
             258 -> incomplete_at_end()
             259 -> incomplete_at_end()
+            260 -> incomplete_at_end()
+            261 -> incomplete_at_end()
+            262 -> incomplete_at_end()
+            263 -> incomplete_at_end()
+            264 -> incomplete_at_end()
             251 -> requirement_failure(source.len, source.len)
             252 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstName, source.len, source.len)
             253 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstColon, source.len, source.len)
@@ -5822,8 +5832,31 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine finish_comma_expression() {
         transition self.expression_group_count {
             0 -> finish_root_comma_expression()
+            1 -> finish_tuple_match_comma()
             _ -> incomplete_root()
         }
+    }
+    machine finish_tuple_match_comma() {
+        transition self.expression_consumer {
+            OmegaExpressionConsumer::TransitionHead -> finish_tuple_match_comma_check()
+            _ -> incomplete_root()
+        }
+    }
+    machine finish_tuple_match_comma_check() {
+        transition (self.match_depth > 0) &&
+            (self.match_frames[self.match_depth - 1].reading_arm_body == 0) &&
+            (self.match_frames[self.match_depth - 1].guarded == 0) &&
+            (self.match_frames[self.match_depth - 1].tuple_match == 0) &&
+            (self.expression_group_value_bases[0] == 0) &&
+            (self.expression_group_operator_bases[0] == 0) &&
+            (self.expression_group_prefix_bases[0] == 0) {
+            true -> finish_tuple_match_first_subject()
+            _ -> incomplete_root()
+        }
+    }
+    machine finish_tuple_match_first_subject() {
+        self.expression_group_count = 0;
+        transition true { true -> finish_framed_expression() }
     }
 
     machine finish_root_comma_expression() {
@@ -5852,6 +5885,16 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine finish_outer_right_parenthesis_expression() {
         transition self.expression_consumer {
             OmegaExpressionConsumer::CallArgument -> finish_framed_expression()
+            OmegaExpressionConsumer::TransitionHead -> finish_tuple_match_second_subject()
+            _ -> incomplete_root()
+        }
+    }
+    machine finish_tuple_match_second_subject() {
+        transition (self.match_depth > 0) &&
+            (self.match_frames[self.match_depth - 1].reading_arm_body == 0) &&
+            (self.match_frames[self.match_depth - 1].tuple_match == 1) &&
+            (self.match_frames[self.match_depth - 1].second_subject < 0) {
+            true -> finish_framed_expression()
             _ -> incomplete_root()
         }
     }
@@ -6808,8 +6851,30 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             OmegaPunctuationKind::ColonColon -> next_transition_guard_path_member()
             OmegaPunctuationKind::LeftBrace -> begin_transition_destructure()
             OmegaPunctuationKind::Arrow -> retain_path_transition_guard()
+            OmegaPunctuationKind::Comma -> retain_tuple_path_comma()
+            OmegaPunctuationKind::RightParen -> retain_tuple_path_close()
             _ -> incomplete_root()
         }
+    }
+    machine retain_tuple_path_comma() {
+        transition (self.match_depth > 0) && (self.match_frames[self.match_depth - 1].reading_pattern == 2) {
+            true -> retain_tuple_path_comma_ok()
+            _ -> incomplete_root()
+        }
+    }
+    machine retain_tuple_path_comma_ok() {
+        self.transition_guard.kind = OmegaTransitionGuardKind::Path;
+        transition true { true -> tuple_pattern_comma() }
+    }
+    machine retain_tuple_path_close() {
+        transition (self.match_depth > 0) && (self.match_frames[self.match_depth - 1].reading_pattern == 3) {
+            true -> retain_tuple_path_close_ok()
+            _ -> incomplete_root()
+        }
+    }
+    machine retain_tuple_path_close_ok() {
+        self.transition_guard.kind = OmegaTransitionGuardKind::Path;
+        transition true { true -> tuple_pattern_close() }
     }
 
     machine next_transition_guard_path_member() {
@@ -7258,8 +7323,35 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine transition_arrow_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::Arrow -> retain_transition_arrow()
+            OmegaPunctuationKind::Comma -> tuple_pattern_comma()
+            OmegaPunctuationKind::RightParen -> tuple_pattern_close()
             _ -> incomplete_root()
         }
+    }
+    machine tuple_pattern_comma() {
+        transition (self.match_depth > 0) && (self.match_frames[self.match_depth - 1].reading_pattern == 2) {
+            true -> tuple_pattern_save_first(self.match_depth - 1)
+            _ -> incomplete_root()
+        }
+    }
+    machine tuple_pattern_save_first(frame: i32) {
+        self.match_frames[frame].pending_pattern = self.transition_guard;
+        self.match_frames[frame].reading_pattern = 0;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(263) }
+    }
+    machine tuple_pattern_close() {
+        transition (self.match_depth > 0) && (self.match_frames[self.match_depth - 1].reading_pattern == 3) {
+            true -> tuple_pattern_save_second(self.match_depth - 1)
+            _ -> incomplete_root()
+        }
+    }
+    machine tuple_pattern_save_second(frame: i32) {
+        self.match_frames[frame].pending_second_pattern = self.transition_guard;
+        self.transition_guard = self.match_frames[frame].enclosing_pattern;
+        self.match_frames[frame].reading_pattern = 0;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(169) }
     }
 
     machine retain_transition_arrow() {
@@ -7566,6 +7658,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.match_frames[frame].enclosing_has_subject = self.transition_has_subject;
         self.match_frames[frame].start = self.scan.token_start;
         self.match_frames[frame].position = position;
+        self.match_frames[frame].second_subject = -1;
+        self.match_frames[frame].tuple_match = 0;
         self.match_frames[frame].guarded = 0;
         self.match_frames[frame].integer_subject = -1;
         self.match_frames[frame].named_patterns = 0;
@@ -7643,11 +7737,52 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine match_after_subject() {
-        self.match_frames[self.match_depth - 1].subject = self.expression_result;
-        transition self.match_frames[self.match_depth - 1].guarded {
+        let frame: i32 = self.match_depth - 1;
+        transition self.match_frames[frame].tuple_match {
+            1 -> match_after_second_subject(frame)
+            _ -> match_after_first_subject(frame)
+        }
+    }
+    machine match_after_first_subject(frame: i32) {
+        self.match_frames[frame].subject = self.expression_result;
+        transition self.match_frames[frame].guarded {
             1 -> match_true_arrow()
+            _ -> match_first_subject_delimiter(frame)
+        }
+    }
+    machine match_first_subject_delimiter(frame: i32) {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> match_first_subject_punct(frame)
             _ -> match_subject_delimiter()
         }
+    }
+    machine match_first_subject_punct(frame: i32) {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Comma -> match_begin_second_subject(frame)
+            _ -> match_subject_delimiter()
+        }
+    }
+    machine match_begin_second_subject(frame: i32) {
+        self.match_frames[frame].tuple_match = 1;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(259) }
+    }
+    machine match_after_second_subject(frame: i32) {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> match_after_second_subject_punct(frame)
+            _ -> incomplete_root()
+        }
+    }
+    machine match_after_second_subject_punct(frame: i32) {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::RightParen -> match_finish_tuple_subject(frame)
+            _ -> incomplete_root()
+        }
+    }
+    machine match_finish_tuple_subject(frame: i32) {
+        self.match_frames[frame].second_subject = self.expression_result;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(260) }
     }
     machine match_subject_delimiter() {
         transition self.scan.token_kind {
@@ -7669,6 +7804,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine match_true_guard() {
+        transition self.match_frames[self.match_depth - 1].tuple_match {
+            1 -> tuple_match_first_pattern()
+            _ -> scalar_or_named_match_guard()
+        }
+    }
+    machine scalar_or_named_match_guard() {
         transition self.reference_token(source) {
             OmegaTokenKind::Identifier -> first_named_pattern()
             OmegaTokenKind::Integer -> integer_match_subject()
@@ -7677,11 +7818,138 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             _ -> incomplete_root()
         }
     }
+    machine tuple_match_first_pattern() {
+        self.match_frames[self.match_depth - 1].named_patterns = 1;
+        transition true { true -> tuple_match_pattern_token(0) }
+    }
+    machine tuple_match_pattern_token(allow_close: i32) {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> tuple_match_pattern_punct(allow_close)
+            OmegaTokenKind::Identifier -> tuple_match_wildcard()
+            _ -> incomplete_root()
+        }
+    }
+    machine tuple_match_pattern_punct(allow_close: i32) {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::LeftParen -> begin_tuple_pattern()
+            OmegaPunctuationKind::RightBrace -> tuple_match_close_brace(allow_close)
+            _ -> incomplete_root()
+        }
+    }
+    machine tuple_match_close_brace(allow_close: i32) {
+        transition allow_close {
+            1 -> finish_match_expression(-1)
+            _ -> incomplete_root()
+        }
+    }
+    machine tuple_match_wildcard() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "_") {
+            1 -> match_wildcard()
+            _ -> incomplete_root()
+        }
+    }
+    machine begin_tuple_pattern() {
+        self.match_frames[self.match_depth - 1].enclosing_pattern = self.transition_guard;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(261) }
+    }
+    machine tuple_pattern_first_token() {
+        transition self.reference_token(source) {
+            OmegaTokenKind::Identifier -> tuple_pattern_first_id()
+            _ -> incomplete_root()
+        }
+    }
+    machine tuple_pattern_first_id() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "_") {
+            1 -> tuple_pattern_first_wild()
+            _ -> tuple_pattern_first_named()
+        }
+    }
+    machine tuple_pattern_first_wild() {
+        let frame: i32 = self.match_depth - 1;
+        self.match_frames[frame].pending_pattern.kind = OmegaTransitionGuardKind::Always;
+        self.match_frames[frame].pending_pattern.path_member_count = 0;
+        self.match_frames[frame].pending_pattern.pattern_field_count = 0;
+        self.match_frames[frame].pending_pattern.start = self.scan.token_start;
+        self.match_frames[frame].pending_pattern.end = self.scan.token_end;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(262) }
+    }
+    machine tuple_pattern_first_named() {
+        self.match_frames[self.match_depth - 1].reading_pattern = 2;
+        transition true { true -> begin_transition_guard_path() }
+    }
+    machine tuple_pattern_expect_comma() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> tuple_pattern_expect_comma_punct()
+            _ -> incomplete_root()
+        }
+    }
+    machine tuple_pattern_expect_comma_punct() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Comma -> tuple_pattern_after_wild_comma()
+            _ -> incomplete_root()
+        }
+    }
+    machine tuple_pattern_after_wild_comma() {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(263) }
+    }
+    machine tuple_pattern_second_token() {
+        transition self.reference_token(source) {
+            OmegaTokenKind::Identifier -> tuple_pattern_second_id()
+            _ -> incomplete_root()
+        }
+    }
+    machine tuple_pattern_second_id() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "_") {
+            1 -> tuple_pattern_second_wild()
+            _ -> tuple_pattern_second_named()
+        }
+    }
+    machine tuple_pattern_second_wild() {
+        let frame: i32 = self.match_depth - 1;
+        self.match_frames[frame].pending_second_pattern.kind = OmegaTransitionGuardKind::Always;
+        self.match_frames[frame].pending_second_pattern.path_member_count = 0;
+        self.match_frames[frame].pending_second_pattern.pattern_field_count = 0;
+        self.match_frames[frame].pending_second_pattern.start = self.scan.token_start;
+        self.match_frames[frame].pending_second_pattern.end = self.scan.token_end;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(264) }
+    }
+    machine tuple_pattern_second_named() {
+        self.match_frames[self.match_depth - 1].reading_pattern = 3;
+        transition true { true -> begin_transition_guard_path() }
+    }
+    machine tuple_pattern_expect_close() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> tuple_pattern_expect_close_punct()
+            _ -> incomplete_root()
+        }
+    }
+    machine tuple_pattern_expect_close_punct() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::RightParen -> tuple_pattern_after_wild_close(self.match_depth - 1)
+            _ -> incomplete_root()
+        }
+    }
+    machine tuple_pattern_after_wild_close(frame: i32) {
+        self.transition_guard = self.match_frames[frame].enclosing_pattern;
+        self.match_frames[frame].reading_pattern = 0;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(169) }
+    }
     machine first_named_pattern() {
         self.match_frames[self.match_depth - 1].named_patterns = 1;
         transition true { true -> named_match_identifier() }
     }
     machine named_match_next_pattern() {
+        transition self.match_frames[self.match_depth - 1].tuple_match {
+            1 -> tuple_match_pattern_token(1)
+            _ -> named_match_next_single()
+        }
+    }
+    machine named_match_next_single() {
         transition self.reference_token(source) {
             OmegaTokenKind::Identifier -> named_match_identifier()
             OmegaTokenKind::Punctuation -> named_match_end()
@@ -8607,6 +8875,17 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         let arm: i32 = self.match_arm_count;
         self.match_arm_count = arm + 1;
         self.match_arms[arm].pattern = self.match_frames[frame].pending_pattern;
+        self.match_arms[arm].second_pattern = self.match_frames[frame].pending_second_pattern;
+        transition self.match_frames[frame].tuple_match {
+            1 -> retain_match_arm_tail(frame, arm)
+            _ -> clear_second_pattern(frame, arm)
+        }
+    }
+    machine clear_second_pattern(frame: i32, arm: i32) {
+        self.match_arms[arm].second_pattern.kind = OmegaTransitionGuardKind::Always;
+        transition true { true -> retain_match_arm_tail(frame, arm) }
+    }
+    machine retain_match_arm_tail(frame: i32, arm: i32) {
         self.match_arms[arm].condition = self.match_frames[frame].subject;
         self.match_arms[arm].value = self.expression_result;
         self.match_arms[arm].next_arm = -1;
@@ -8833,12 +9112,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         let index: i32 = self.expression_count;
         let node: OmegaExpressionSyntax = self.expressions[index];
         transition frame.named_patterns {
-            1 -> finish_match_node(frame, index, node, false_expr, OmegaExpressionKind::CaseMatch, frame.subject)
-            _ -> finish_match_node(frame, index, node, false_expr, OmegaExpressionKind::Match, frame.integer_subject)
+            1 -> finish_match_node(frame, index, node, false_expr, OmegaExpressionKind::CaseMatch, frame.subject, frame.second_subject)
+            _ -> finish_match_node(frame, index, node, false_expr, OmegaExpressionKind::Match, frame.integer_subject, 0)
         }
     }
     machine finish_match_node(frame: OmegaMatchExpressionFrame, index: i32, node: OmegaExpressionSyntax,
-        false_expr: i32, kind: OmegaExpressionKind, subject: i32) {
+        false_expr: i32, kind: OmegaExpressionKind, subject: i32, extra: i32) {
         let value: OmegaExpressionSyntax = node;
         value.kind = kind;
         value.path_kind = OmegaPathExpressionKind::Name;
@@ -8847,7 +9126,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         value.payload2 = subject;
         value.payload3 = frame.start;
         value.payload4 = self.scan.token_end;
-        value.payload5 = 0;
+        value.payload5 = extra;
         self.expressions[index] = value;
         self.expression_count = index + 1;
         self.expression_result = index;
@@ -10724,6 +11003,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
                 retain_struct_field_value_path()
             OmegaExpressionConsumer::TransitionPatternFieldValue ->
                 retain_path_expression()
+            OmegaExpressionConsumer::TransitionHead -> retain_path_expression()
             _ -> incomplete_root()
         }
     }
