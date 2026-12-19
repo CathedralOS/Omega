@@ -525,3 +525,130 @@ public machine remap_start_execution_field_error(
         false -> field_error_kind
     }
 }
+
+public data EntryScalarFieldSpec [copy] {
+    argument_index: u64;
+    field_id: u64;
+    is_boolean: bool;
+    value: u64;
+}
+
+public data EntryBooleanFieldSpec [copy] {
+    argument_index: u64;
+    field_id: u64;
+    value: bool;
+}
+
+public data MergeEntryFieldsResult [copy] {
+    ok: bool;
+    written: u64;
+}
+
+/// 1:1 port of `#23373` `merge_entry_scalar_fields`: preserves every supplied
+/// `scalar_fields` entry and appends converted `boolean_fields` entries into
+/// caller-owned `out` without dropping scalar fields when boolean fields exist.
+public machine merge_entry_scalar_fields(
+    scalar_fields: @[EntryScalarFieldSpec],
+    boolean_fields: @[EntryBooleanFieldSpec],
+    out: @mutable [EntryScalarFieldSpec]
+) -> MergeEntryFieldsResult {
+    transition scalar_fields.length > out.length || boolean_fields.length > out.length - scalar_fields.length {
+        true -> MergeEntryFieldsResult { ok: false, written: 0u64 },
+        false -> {
+            copy_scalar_loop(scalar_fields, out, 0u64);
+            copy_boolean_loop(boolean_fields, out, scalar_fields.length, 0u64);
+            MergeEntryFieldsResult {
+                ok: true,
+                written: scalar_fields.length + boolean_fields.length
+            }
+        }
+    }
+
+    machine copy_scalar_loop(
+        src: @[EntryScalarFieldSpec],
+        dst: @mutable [EntryScalarFieldSpec],
+        index: u64
+    )
+        requires src.length <= dst.length
+        requires index <= src.length
+        terminates by src.length - index
+    {
+        transition index < src.length {
+            false -> {},
+            true -> {
+                dst[index] = src[index];
+                copy_scalar_loop(src, dst, index + 1u64)
+            }
+        }
+    }
+
+    machine copy_boolean_loop(
+        src: @[EntryBooleanFieldSpec],
+        dst: @mutable [EntryScalarFieldSpec],
+        base: u64,
+        index: u64
+    )
+        requires base <= dst.length
+        requires src.length <= dst.length - base
+        requires index <= src.length
+        terminates by src.length - index
+    {
+        transition index < src.length {
+            false -> {},
+            true -> {
+                let entry: EntryBooleanFieldSpec = src[index];
+                let encoded: u64 = match entry.value {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                dst[base + index] = EntryScalarFieldSpec {
+                    argument_index: entry.argument_index,
+                    field_id: entry.field_id,
+                    is_boolean: true,
+                    value: encoded
+                };
+                copy_boolean_loop(src, dst, base, index + 1u64)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `#23373` `classify_scalar_field_argument_error`: attributes a
+/// `FIELD_ERR_SCALAR_FIELD_INVALID` error to `FIELD_ERR_BOOLEAN_FIELD_INVALID`
+/// only when `(argument_index, field_id)` actually originated in `boolean_fields`.
+public machine classify_scalar_field_argument_error(
+    field_error_kind: u32,
+    argument_index: u64,
+    field_id: u64,
+    boolean_fields: @[EntryBooleanFieldSpec]
+) -> u32 {
+    match field_error_kind != FIELD_ERR_SCALAR_FIELD_INVALID {
+        true -> field_error_kind,
+        false ->
+            match matches_boolean_field_loop(boolean_fields, argument_index, field_id, 0u64) {
+                true -> FIELD_ERR_BOOLEAN_FIELD_INVALID,
+                false -> FIELD_ERR_SCALAR_FIELD_INVALID
+            }
+    }
+
+    machine matches_boolean_field_loop(
+        fields: @[EntryBooleanFieldSpec],
+        arg_idx: u64,
+        fid: u64,
+        index: u64
+    ) -> bool
+        requires index <= fields.length
+        terminates by fields.length - index
+    {
+        transition index < fields.length {
+            false -> false,
+            true -> {
+                let entry: EntryBooleanFieldSpec = fields[index];
+                match entry.argument_index == arg_idx && entry.field_id == fid {
+                    true -> true,
+                    false -> matches_boolean_field_loop(fields, arg_idx, fid, index + 1u64)
+                }
+            }
+        }
+    }
+}

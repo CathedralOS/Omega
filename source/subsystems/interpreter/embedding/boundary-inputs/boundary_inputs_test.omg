@@ -3292,3 +3292,98 @@ public machine test_wired_type_contents_bitset_slice_entrypoints()
     let lk_promoted: |sfbc|::TypeContentsLookup = |bie|::bi_type_contents_lookup_slice(@known_words[..], @requiring_words[..], 130u64);
     require_true(lk_promoted.known && !lk_promoted.required);
 }
+
+public machine test_out_of_range_field_primitive_and_byte_array_indices_rejected()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    let empty_fields: [|avi|::ArgumentFieldRef; 0] = [];
+    let empty_indices: [u64; 0] = [];
+    let segments: [u32; 1] = [1u32];
+    let arguments: [|avi|::PathSliceRange; 1] = [|avi|::PathSliceRange { opaque_identity: 1u64, segment_start_index: 0u64, segment_length: 0u64 }];
+    let zero_args: [u64; 1] = [0u64];
+    let empty_erased: [|avi|::ErasedFieldEntry; 0] = [];
+    let initializers: [|avi|::InitializerEntry; 1] = [|avi|::InitializerEntry { argument_index: 0u64, is_zero_initialized: true }];
+    let empty_places: [|avi|::PathSliceRange; 0] = [];
+
+    // 1. Valid in-range inputs succeed.
+    let ok_scalar: [|avi|::ArgumentFieldRef; 1] = [|avi|::ArgumentFieldRef { argument_index: 0u64, field_id: 1u64 }];
+    let ok_bool: [|avi|::ArgumentFieldRef; 1] = [|avi|::ArgumentFieldRef { argument_index: 0u64, field_id: 2u64 }];
+    let ok_prim: [u64; 1] = [0u64];
+    let ok_bytes: [u64; 1] = [0u64];
+    let ok_res: |avi|::InputIndexValidationResult = |bie|::bi_validate_structural_input_indices(1u64, @ok_scalar[..], @ok_bool[..], @ok_prim[..], @ok_bytes[..]);
+    require_true(ok_res.status == |avi|::INIT_STATUS_OK);
+
+    // 2. Out-of-range scalar field -> INIT_STATUS_SCALAR_FIELD_ARG_INVALID with exact (argument_index, field_id).
+    let bad_scalar: [|avi|::ArgumentFieldRef; 1] = [|avi|::ArgumentFieldRef { argument_index: 5u64, field_id: 11u64 }];
+    let scalar_err: |avi|::InputIndexValidationResult = |avi|::validate_structural_input_initialization_checked(
+        @segments[..],
+        @arguments[..],
+        1u64,
+        @bad_scalar[..],
+        @empty_fields[..],
+        @empty_indices[..],
+        @empty_indices[..],
+        @zero_args[..],
+        1u64,
+        @empty_erased[..],
+        0u64,
+        @initializers[..],
+        1u64,
+        @empty_places[..],
+        0u64
+    );
+    require_true(scalar_err.status == |avi|::INIT_STATUS_SCALAR_FIELD_ARG_INVALID && scalar_err.argument_index == 5u64 && scalar_err.field_id == 11u64);
+
+    // 3. Out-of-range boolean field -> INIT_STATUS_BOOLEAN_FIELD_ARG_INVALID.
+    let bad_bool: [|avi|::ArgumentFieldRef; 1] = [|avi|::ArgumentFieldRef { argument_index: 3u64, field_id: 12u64 }];
+    let bool_err: |avi|::InputIndexValidationResult = |bie|::bi_validate_structural_input_indices(
+        1u64,
+        @empty_fields[..],
+        @bad_bool[..],
+        @empty_indices[..],
+        @empty_indices[..]
+    );
+    require_true(bool_err.status == |avi|::INIT_STATUS_BOOLEAN_FIELD_ARG_INVALID && bool_err.argument_index == 3u64 && bool_err.field_id == 12u64);
+
+    // 4. Out-of-range primitive value -> INIT_STATUS_PRIMITIVE_VALUE_ARG_INVALID.
+    let bad_prim: [u64; 1] = [2u64];
+    let prim_err: |avi|::InputIndexValidationResult = |bie|::bi_validate_structural_input_indices(
+        1u64,
+        @empty_fields[..],
+        @empty_fields[..],
+        @bad_prim[..],
+        @empty_indices[..]
+    );
+    require_true(prim_err.status == |avi|::INIT_STATUS_PRIMITIVE_VALUE_ARG_INVALID && prim_err.argument_index == 2u64);
+
+    // 5. Out-of-range byte array -> INIT_STATUS_BYTE_ARRAY_ARG_INVALID.
+    let bad_bytes: [u64; 1] = [4u64];
+    let bytes_err: |avi|::InputIndexValidationResult = |bie|::bi_validate_structural_input_indices(
+        1u64,
+        @empty_fields[..],
+        @empty_fields[..],
+        @empty_indices[..],
+        @bad_bytes[..]
+    );
+    require_true(bytes_err.status == |avi|::INIT_STATUS_BYTE_ARRAY_ARG_INVALID && bytes_err.argument_index == 4u64);
+
+    // 6. Out-of-range prior initializer fails closed instead of being silently skipped.
+    let bad_inits: [|avi|::InitializerEntry; 2] = [
+        |avi|::InitializerEntry { argument_index: 9u64, is_zero_initialized: true },
+        |avi|::InitializerEntry { argument_index: 0u64, is_zero_initialized: false }
+    ];
+    require_true(|avi|::validate_structural_input_initialization(
+        @segments[..],
+        @arguments[..],
+        1u64,
+        @zero_args[..],
+        1u64,
+        @empty_erased[..],
+        0u64,
+        @bad_inits[..],
+        2u64,
+        @empty_places[..],
+        0u64
+    ) == |avi|::INIT_STATUS_ZERO_INITIALIZED_INVALID);
+}
