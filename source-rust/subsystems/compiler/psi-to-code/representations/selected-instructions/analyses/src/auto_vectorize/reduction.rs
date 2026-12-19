@@ -68,7 +68,9 @@ impl ForwardedBases {
                 destination,
                 ..
             } => binding.source_indices.is_empty() && self.forwards(destination, source),
-            _ => false,
+            SelectedStructuralTransport::ScalarReference { .. }
+            | SelectedStructuralTransport::WholeValue { .. }
+            | SelectedStructuralTransport::Address { .. } => false,
         }
     }
 }
@@ -146,7 +148,7 @@ impl Recurrence {
                 {
                     Some((parameter, argument))
                 }
-                _ => None,
+                SelectedValueTransport::Unused | SelectedValueTransport::Registers { .. } => None,
             });
         let (accumulator, mut result) = carried.next()?;
         if carried.next().is_some() || limit == LoopLimit::Register(accumulator) {
@@ -235,7 +237,11 @@ impl Recurrence {
                 keys.packed_fma_f32x4_reg?;
                 (lhs, Some(rhs), dag.len() - 1)
             }
-            _ => return None,
+            VecDagNode::Broadcast(_)
+            | VecDagNode::Widening(_)
+            | VecDagNode::Load { .. }
+            | VecDagNode::SignExtend { .. }
+            | VecDagNode::Binary { .. } => return None,
         };
         let leaves = &dag[..leaf_len];
         if !leaves

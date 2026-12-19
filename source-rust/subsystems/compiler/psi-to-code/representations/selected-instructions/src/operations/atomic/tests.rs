@@ -55,7 +55,12 @@ fn atomic_forms_have_unique_dense_identities_and_exact_operand_roles() {
                 AtomicOperation::CompareExchange if form.width == AtomicWidth::Bits128 => 7,
                 AtomicOperation::CompareExchange => 4,
                 AtomicOperation::CompareExchangeOnce => 5,
-                _ => 3,
+                AtomicOperation::FetchAdd
+                | AtomicOperation::FetchSub
+                | AtomicOperation::FetchAnd
+                | AtomicOperation::FetchOr
+                | AtomicOperation::FetchXor
+                | AtomicOperation::Swap => 3,
             }
         );
         assert_eq!(

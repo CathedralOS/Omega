@@ -30,6 +30,8 @@ impl Extension {
     };
 
     pub(super) fn from_instruction(kind: Kind) -> Option<Self> {
+        // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for integer extend ops.
+        #[allow(clippy::wildcard_enum_match_arm)]
         let (bits, signed) = match kind {
             Kind::ZeroExtendU8 => (8, false),
             Kind::ZeroExtendU16 => (16, false),
@@ -85,7 +87,9 @@ impl Value {
                 Self::Sum(seed, form, term, Some(outer))
             }
             Self::Zero | Self::One => self,
-            _ => return None,
+            Self::Invariant(_) | Self::Index | Self::Next | Self::Negated(..) | Self::Sum(..) => {
+                return None;
+            }
         })
     }
 
@@ -136,7 +140,7 @@ pub(super) fn select(
         | Condition::U64LessOrEqual
         | Condition::I64LessThan
         | Condition::I64LessOrEqual => (when_false, when_true),
-        _ => return None,
+        Condition::Equal | Condition::NotEqual => return None,
     };
     let signed_compare = matches!(
         condition,

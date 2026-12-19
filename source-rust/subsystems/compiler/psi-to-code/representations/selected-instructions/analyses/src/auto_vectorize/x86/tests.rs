@@ -82,6 +82,8 @@ fn check_transfers(
     // in the original body. Check both ranges independently.
     let mut transfers = [0u32; 3];
     for instruction in &body.instructions {
+        // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog in test assertion.
+        #[allow(clippy::wildcard_enum_match_arm)]
         let (role, width, offset, scale) = match instruction.kind {
             Kind::PackedLoad128Indexed { byte_offset, scale } => {
                 (SelectedMemoryAccessRole::ReadPlace, 16, byte_offset, scale)
@@ -135,7 +137,30 @@ fn check_transfers(
             SelectedMemoryAccessRole::ReadPlace if access.place == PlaceId::new(3).unwrap() => {
                 &mut transfers[2]
             }
-            _ => panic!("incorrect packed transfer {access:?}"),
+            SelectedMemoryAccessRole::ReadReturnedView { .. }
+            | SelectedMemoryAccessRole::ReadByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+            | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::ReadElementView { .. }
+            | SelectedMemoryAccessRole::WriteElementView { .. }
+            | SelectedMemoryAccessRole::ReadPlace
+            | SelectedMemoryAccessRole::WritePlace
+            | SelectedMemoryAccessRole::ReadBacking
+            | SelectedMemoryAccessRole::WriteBacking
+            | SelectedMemoryAccessRole::ReadBackingSpan
+            | SelectedMemoryAccessRole::WriteBackingSpan
+            | SelectedMemoryAccessRole::ReadLocal { .. }
+            | SelectedMemoryAccessRole::WriteLocal { .. }
+            | SelectedMemoryAccessRole::AddressLocal { .. }
+            | SelectedMemoryAccessRole::WriteOutgoing { .. }
+            | SelectedMemoryAccessRole::AddressOutgoing { .. } => {
+                panic!("incorrect packed transfer {access:?}")
+            }
         };
         assert_eq!(offset, (*ordinal * width) as i32);
         assert_eq!(access.byte_offset, *ordinal * width);

@@ -95,7 +95,16 @@ impl PointerOrigin {
                 {
                     Self::Parameter(place)
                 }
-                _ => Self::Undefined,
+                VirtualRegisterOrigin::ActivationOwner
+                | VirtualRegisterOrigin::InstructionScratch { .. }
+                | VirtualRegisterOrigin::StructuralObservation { .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::AbiTransport { .. }
+                | VirtualRegisterOrigin::EntryParameter { .. }
+                | VirtualRegisterOrigin::BlockParameter { .. }
+                | VirtualRegisterOrigin::InstructionResult { .. } => Self::Undefined,
             })
             .collect();
         for block in &function.blocks {

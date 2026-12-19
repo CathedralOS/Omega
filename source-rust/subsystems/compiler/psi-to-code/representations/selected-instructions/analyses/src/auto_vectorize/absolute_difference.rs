@@ -71,12 +71,14 @@ impl Operation {
                 Kind::PackedAbsI32x4Reg,
                 constraints.keys.packed_abs_i32x4_reg?,
             )),
-            _ => None,
+            Self::Ordered(_) | Self::SignedHalfwords => None,
         }
     }
 }
 
 fn load_width(kind: Kind) -> Option<Extension> {
+    // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for indexed load widths.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let (bytes, signed) = match kind {
         Kind::Load8Indexed => (1, false),
         Kind::Load16Indexed => (2, false),
@@ -101,6 +103,8 @@ fn load_width(kind: Kind) -> Option<Extension> {
 // The original loop still owns the work and proof sites.
 fn admitted_subtraction(instruction: &SelectedInstruction) -> bool {
     let provenance = &instruction.provenance;
+    // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for subtraction forms.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match instruction.kind {
         Kind::WrappingSubtractI64 => !provenance.has_any_obligations(),
         Kind::ExactSubtractI64 { obligation, .. } => {
@@ -418,7 +422,16 @@ pub(super) fn recognize(
             match value {
                 Value::Next if parameter == index => {}
                 Value::Sum(seed, ..) if parameter == seed && seed != index => {}
-                _ => return None,
+                Value::Invariant(_)
+                | Value::Index
+                | Value::Next
+                | Value::Zero
+                | Value::One
+                | Value::Input(..)
+                | Value::Delta(..)
+                | Value::Negated(..)
+                | Value::Magnitude(..)
+                | Value::Sum(..) => return None,
             }
             *slots.next()? = Some((parameter, value));
         }

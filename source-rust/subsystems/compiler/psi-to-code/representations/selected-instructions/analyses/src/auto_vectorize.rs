@@ -118,7 +118,11 @@ fn vectorize_scalar_loops_with_policy(
         },
         match catalog.architecture() {
             target::Architecture::X86_64 => target::NativeTarget::linux_x64(),
-            _ => target::NativeTarget::macos_arm64(),
+            target::Architecture::Aarch64
+            | target::Architecture::Wasm32
+            | target::Architecture::Wasm64
+            | target::Architecture::Alpha
+            | target::Architecture::Riscv64 => target::NativeTarget::macos_arm64(),
         },
         constraints,
         catalog,
@@ -294,7 +298,7 @@ pub fn vectorize_scalar_loops(
                 };
                 plan
             }
-            _ => (memory, vec128_class),
+            LoopIsa::Unavailable | LoopIsa::Neon => (memory, vec128_class),
         };
         transform_loop(
             function,

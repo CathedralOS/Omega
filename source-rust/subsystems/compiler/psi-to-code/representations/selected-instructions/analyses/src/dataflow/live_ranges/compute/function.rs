@@ -187,7 +187,16 @@ pub(crate) fn compute_function(
             {
                 Some(instruction)
             }
-            _ => None,
+            selected_instructions::VirtualRegisterOrigin::ActivationOwner
+            | selected_instructions::VirtualRegisterOrigin::InstructionScratch { .. }
+            | selected_instructions::VirtualRegisterOrigin::StructuralObservation { .. }
+            | selected_instructions::VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | selected_instructions::VirtualRegisterOrigin::SpillAddress { .. }
+            | selected_instructions::VirtualRegisterOrigin::StructuralParameter { .. }
+            | selected_instructions::VirtualRegisterOrigin::AbiTransport { .. }
+            | selected_instructions::VirtualRegisterOrigin::EntryParameter { .. }
+            | selected_instructions::VirtualRegisterOrigin::BlockParameter { .. }
+            | selected_instructions::VirtualRegisterOrigin::InstructionResult { .. } => None,
         };
         for &row_idx in row_indices {
             let row = &operand_slice[row_idx as usize];

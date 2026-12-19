@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Pre-allocation target-selected instruction representation (`SelectedInstructionPlan`),
 // target machine-effect catalogs (`MachineEffectCatalog`), and pre-allocation

@@ -22,7 +22,9 @@ pub(super) fn analyze_loop_at_header(
         {
             source
         }
-        _ => return Err("header_not_source"),
+        SelectedBlockOrigin::Operation { .. }
+        | SelectedBlockOrigin::CaseDispatch { .. }
+        | SelectedBlockOrigin::EdgeTransfer { .. } => return Err("header_not_source"),
     };
     let bases = reduction::ForwardedBases::parse(header).ok_or("invalid_base_reload")?;
     let reloads = bases.instruction_count();
@@ -86,7 +88,23 @@ pub(super) fn analyze_loop_at_header(
                 diamond = Some(choice);
                 continue;
             }
-            _ => return Err("chain_non_jump"),
+            SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::ConditionalBranch { .. }
+            | SelectedTerminator::ConditionalBranchZero { .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | SelectedTerminator::Return { .. }
+            | SelectedTerminator::TailCall { .. } => return Err("chain_non_jump"),
         };
         loop_blocks[loop_block_count] = cur_id;
         loop_block_count += 1;
@@ -117,6 +135,8 @@ pub(super) fn analyze_loop_at_header(
                 promoted && matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. });
             has_conversion |= promoted && signed_lane_width(inst.kind).is_some();
             has_narrow_store |= promoted && is_narrow_store(inst.kind);
+            // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for store width inference.
+            #[allow(clippy::wildcard_enum_match_arm)]
             match inst.kind {
                 SelectedInstructionKind::Store {
                     byte_offset,
@@ -429,7 +449,23 @@ pub(super) fn analyze_loop_at_header(
         .terminator
     {
         SelectedTerminator::Jump { successor, .. } => &successor.bindings,
-        _ => return Err("backedge_not_jump"),
+        SelectedTerminator::EliminateEmpty { .. }
+        | SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::OperationTrap { .. }
+        | SelectedTerminator::Crash { .. }
+        | SelectedTerminator::PrivilegeExit { .. }
+        | SelectedTerminator::HostedExitProcess { .. }
+        | SelectedTerminator::ConditionalBranch { .. }
+        | SelectedTerminator::ConditionalBranchZero { .. }
+        | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+        | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+        | SelectedTerminator::Return { .. }
+        | SelectedTerminator::TailCall { .. } => return Err("backedge_not_jump"),
     };
 
     let place_index = place_index_opt.get_or_insert_with(|| MemoryPlaceIndex::build(function));
@@ -545,7 +581,10 @@ pub(super) fn analyze_loop_at_header(
             {
                 Some(UniformScalar::Float32(source))
             }
-            _ => None,
+            ScalarType::Boolean
+            | ScalarType::Integer(_)
+            | ScalarType::IeeeFloat(_)
+            | ScalarType::Callable(_) => None,
         }
     };
     let live_in = |source: VirtualRegisterId| -> Option<VirtualRegisterId> {
@@ -590,6 +629,8 @@ pub(super) fn analyze_loop_at_header(
                 if iv_updated_in_place && inst.vreg_uses().any(|used| used == iv) {
                     return None;
                 }
+                // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for vectorizable loop ops.
+                #[allow(clippy::wildcard_enum_match_arm)]
                 match inst.kind {
                     // 1. CopyI64: track iv aliases, iv backedge update, or transparent value copy.
                     SelectedInstructionKind::CopyI64 => {
@@ -1211,7 +1252,28 @@ pub(super) fn analyze_loop_at_header(
                                     IeeeFloatArithmeticOperation::Multiply => {
                                         VectorBinaryOp::MulF32x4
                                     }
-                                    _ => return None,
+                                    IeeeFloatArithmeticOperation::DirectedBinary { .. }
+                                    | IeeeFloatArithmeticOperation::DirectedSquareRoot { .. }
+                                    | IeeeFloatArithmeticOperation::DirectedFusedMultiplyAdd {
+                                        ..
+                                    }
+                                    | IeeeFloatArithmeticOperation::Divide
+                                    | IeeeFloatArithmeticOperation::Minimum
+                                    | IeeeFloatArithmeticOperation::Maximum
+                                    | IeeeFloatArithmeticOperation::Negate
+                                    | IeeeFloatArithmeticOperation::SquareRoot
+                                    | IeeeFloatArithmeticOperation::ConvertFormat
+                                    | IeeeFloatArithmeticOperation::FromInteger(_)
+                                    | IeeeFloatArithmeticOperation::TruncateToInteger { .. }
+                                    | IeeeFloatArithmeticOperation::MultiplyThenAdd
+                                    | IeeeFloatArithmeticOperation::FusedMultiplyAdd
+                                    | IeeeFloatArithmeticOperation::IsNan
+                                    | IeeeFloatArithmeticOperation::IsInfinite
+                                    | IeeeFloatArithmeticOperation::IsFinite
+                                    | IeeeFloatArithmeticOperation::IsNormal
+                                    | IeeeFloatArithmeticOperation::IsSubnormal
+                                    | IeeeFloatArithmeticOperation::Classify
+                                    | IeeeFloatArithmeticOperation::Compare(_) => return None,
                                 }
                             }
                             _ => {

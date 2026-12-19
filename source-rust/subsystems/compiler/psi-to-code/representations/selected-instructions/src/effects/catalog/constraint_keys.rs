@@ -258,7 +258,9 @@ impl SelectedConstraintKeys {
                     crate::AtomicOperation::FetchAnd
                     | crate::AtomicOperation::FetchOr
                     | crate::AtomicOperation::FetchXor => self.rows.atomic_bitwise_update,
-                    _ => self.rows.atomic_update,
+                    crate::AtomicOperation::FetchAdd
+                    | crate::AtomicOperation::FetchSub
+                    | crate::AtomicOperation::Swap => self.rows.atomic_update,
                 };
             }
             MachineSemanticKind::NearestIeeeFloatArithmetic(form) => {
@@ -287,7 +289,27 @@ impl SelectedConstraintKeys {
                             domain: crate::IeeeFloatToIntegerDomain::Trapping,
                             ..
                         } => self.rows.ieee_float_conversion_control,
-                        _ => self.rows.ieee_float_unary,
+                        crate::IeeeFloatArithmeticOperation::DirectedBinary { .. }
+                        | crate::IeeeFloatArithmeticOperation::DirectedSquareRoot { .. }
+                        | crate::IeeeFloatArithmeticOperation::DirectedFusedMultiplyAdd {
+                            ..
+                        }
+                        | crate::IeeeFloatArithmeticOperation::Add
+                        | crate::IeeeFloatArithmeticOperation::Subtract
+                        | crate::IeeeFloatArithmeticOperation::Multiply
+                        | crate::IeeeFloatArithmeticOperation::Divide
+                        | crate::IeeeFloatArithmeticOperation::Minimum
+                        | crate::IeeeFloatArithmeticOperation::Maximum
+                        | crate::IeeeFloatArithmeticOperation::Negate
+                        | crate::IeeeFloatArithmeticOperation::SquareRoot
+                        | crate::IeeeFloatArithmeticOperation::ConvertFormat
+                        | crate::IeeeFloatArithmeticOperation::FromInteger(_)
+                        | crate::IeeeFloatArithmeticOperation::TruncateToInteger { .. }
+                        | crate::IeeeFloatArithmeticOperation::MultiplyThenAdd
+                        | crate::IeeeFloatArithmeticOperation::FusedMultiplyAdd
+                        | crate::IeeeFloatArithmeticOperation::Compare(_) => {
+                            self.rows.ieee_float_unary
+                        }
                     },
                     2 => self.rows.ieee_float_arithmetic,
                     3 => self.rows.ieee_float_ternary,

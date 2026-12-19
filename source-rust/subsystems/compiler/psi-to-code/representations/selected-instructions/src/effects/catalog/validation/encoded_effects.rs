@@ -67,6 +67,8 @@ pub(super) fn validate_encoded_effects(
             | MachineSemanticKind::PrivilegeSystemReturn
             | MachineSemanticKind::PrivilegeSystemReturnFullContext
     ) {
+        // Subset dispatch over the 4 privileged return forms admitted by the enclosing `matches!` guard.
+        #[allow(clippy::wildcard_enum_match_arm)]
         let (expected_reads, expected_memory): (&[u16], MachineEncodedMemoryEffect) =
             match declaration.semantic {
                 MachineSemanticKind::PrivilegeInterruptReturn => {
@@ -223,6 +225,8 @@ pub(super) fn validate_encoded_effects(
             .then_some(operand.operand)
         })
         .collect::<Vec<u16>>();
+    // Subset dispatch over the 600+ variant ISA `MachineSemanticKind` catalog for forms with contracted-read adjustments.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match declaration.semantic {
         // Returns consume their ABI return registers at the call boundary
         // rather than as explicit instruction operand reads.
@@ -249,7 +253,14 @@ pub(super) fn validate_encoded_effects(
             .clobbers
             .iter()
             .all(|unit| encoded.implicit_unit_clobbers.contains(unit)),
-        _ => encoded.implicit_unit_clobbers == constraint.clobbers,
+        MachineAlternativeApplicability::Always
+        | MachineAlternativeApplicability::ResultAliasesOperand { .. }
+        | MachineAlternativeApplicability::ResultAliasesOperandAndDistinctFromOperand { .. }
+        | MachineAlternativeApplicability::ResultAliasesOperands { .. }
+        | MachineAlternativeApplicability::ResultDistinctFromOperands { .. }
+        | MachineAlternativeApplicability::AtLeastOneOperandDoesNotAliasView { .. } => {
+            encoded.implicit_unit_clobbers == constraint.clobbers
+        }
     };
     if encoded.implicit_unit_defs != constraint.implicit_defs || !clobbers_match {
         return Err(());
@@ -409,6 +420,8 @@ pub(super) fn validate_encoded_effects(
     {
         return Err(());
     }
+    // Subset dispatch over the 600+ variant ISA `MachineSemanticKind` catalog for packed unary memory forms.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let expected_unary_memory = match declaration.semantic {
         MachineSemanticKind::PackedShiftRightArithmeticI16x8
         | MachineSemanticKind::PackedShiftRightArithmeticI32x4
@@ -523,6 +536,8 @@ pub(super) fn validate_encoded_effects(
             return Err(());
         }
     }
+    // Subset dispatch over the 600+ variant ISA `MachineSemanticKind` catalog for packed vector load/store forms.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let expected_vec_mem = match declaration.semantic {
         MachineSemanticKind::PackedLoad512 => Some((
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1,

@@ -193,7 +193,7 @@ impl BasePointerSource {
             Self::Field { byte_offset, .. } if byte_offset <= i32::MAX as u32 - 3 * 32 => {
                 byte_offset as i32
             }
-            _ => 0,
+            Self::Descriptor { .. } | Self::Direct { .. } | Self::Field { .. } => 0,
         }
     }
 

@@ -170,7 +170,7 @@ impl Demand {
                     demand.arithmetic += 1;
                     demand.arithmetic_q4 += u32::from(cost.recip_throughput_q4);
                 }
-                _ => return None,
+                VecDagNode::Widening(_) | VecDagNode::SignExtend { .. } => return None,
             }
         }
         if let LoopOutput::Reduce(sum) = candidate.output {

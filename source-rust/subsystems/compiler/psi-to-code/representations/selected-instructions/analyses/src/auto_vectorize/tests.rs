@@ -728,7 +728,12 @@ fn vectorizes_positive_twins_on_macos_arm64_and_linux_x86_64() {
                             operation: SseIntegerOp::AddFloat32,
                         },
                     ),
-                    _ => unreachable!(),
+                    TestLoopKind::I32Copy
+                    | TestLoopKind::TruncatedCopy
+                    | TestLoopKind::AliasingDstSrc
+                    | TestLoopKind::RecurrenceSubOne
+                    | TestLoopKind::NonUnitStride
+                    | TestLoopKind::CallInsideBody => unreachable!(),
                 }
             } else {
                 (1, expected_op)
@@ -1354,6 +1359,8 @@ fn assert_byte_induction(function: &SelectedFunction, shift: u8) {
     assert_eq!(when_less.block, body.id);
     let offset = body.instructions.last().unwrap().operands[0].virtual_register;
     for instruction in &body.instructions {
+        // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog in test assertion.
+        #[allow(clippy::wildcard_enum_match_arm)]
         match instruction.kind {
             SelectedInstructionKind::PackedLoad128Indexed { byte_offset, scale }
             | SelectedInstructionKind::PackedStore128Indexed { byte_offset, scale } => {
@@ -1391,7 +1398,22 @@ fn assert_byte_induction(function: &SelectedFunction, shift: u8) {
             );
             when_not_less
         }
-        _ => panic!("expected scalar or overlapping cleanup"),
+        SelectedTerminator::EliminateEmpty { .. }
+        | SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::OperationTrap { .. }
+        | SelectedTerminator::Crash { .. }
+        | SelectedTerminator::PrivilegeExit { .. }
+        | SelectedTerminator::HostedExitProcess { .. }
+        | SelectedTerminator::ConditionalBranch { .. }
+        | SelectedTerminator::ConditionalBranchZero { .. }
+        | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+        | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+        | SelectedTerminator::Return { .. }
+        | SelectedTerminator::TailCall { .. } => panic!("expected scalar or overlapping cleanup"),
     };
     let SelectedTerminator::ConditionalBranchU64GreaterOrEqual { when_not_less, .. } =
         &function.blocks[0].terminator
@@ -1545,7 +1567,14 @@ fn check_constant_loop(
         let shift = match kind {
             TestLoopKind::U8Add => 0,
             TestLoopKind::I16Add => 1,
-            _ => 2,
+            TestLoopKind::I32Mul
+            | TestLoopKind::I32Copy
+            | TestLoopKind::TruncatedCopy
+            | TestLoopKind::F32Add
+            | TestLoopKind::AliasingDstSrc
+            | TestLoopKind::RecurrenceSubOne
+            | TestLoopKind::NonUnitStride
+            | TestLoopKind::CallInsideBody => 2,
         };
         let lanes = 16 >> shift;
         if limit < 2 * lanes {
@@ -1590,7 +1619,24 @@ fn check_constant_loop(
                 assert_ne!(when_not_less.block, body.id);
             }
             SelectedTerminator::Jump { successor, .. } => assert_ne!(successor.block, body.id),
-            _ => panic!("the vector loop must take its backedge and fall through to the tail"),
+            SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::ConditionalBranch { .. }
+            | SelectedTerminator::ConditionalBranchZero { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | SelectedTerminator::Return { .. }
+            | SelectedTerminator::TailCall { .. } => {
+                panic!("the vector loop must take its backedge and fall through to the tail")
+            }
         }
     } else {
         assert_eq!(function, before);
@@ -2114,6 +2160,8 @@ fn check_signed_fields(target: NativeTarget, isa: LoopIsa) {
             available.keys.packed_shift_right_i32x4_reg = None;
         }
         for instruction in &mut function.blocks[1].instructions {
+            // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog in test mutation.
+            #[allow(clippy::wildcard_enum_match_arm)]
             match &mut instruction.kind {
                 Kind::ZeroExtendU8 => instruction.kind = conversion,
                 Kind::Store { byte_offset, .. } => *byte_offset = displacement,

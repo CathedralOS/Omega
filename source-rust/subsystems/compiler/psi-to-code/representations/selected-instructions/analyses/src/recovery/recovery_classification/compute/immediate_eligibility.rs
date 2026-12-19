@@ -61,6 +61,8 @@ pub(super) fn classify(
     // Reject proof-bearing arithmetic definitions explicitly so we never
     // rematerialize an operation that carries proof obligations instead of a
     // pure constant.
+    // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for rematerializable ops.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match defining.kind {
         SelectedInstructionKind::ExactAddI64 { .. }
         | SelectedInstructionKind::ExactAddI64Immediate { .. }

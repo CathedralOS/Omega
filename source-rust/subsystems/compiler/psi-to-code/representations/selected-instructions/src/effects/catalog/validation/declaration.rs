@@ -125,6 +125,8 @@ pub(super) fn validate_declaration_header(
             alternative.encoded.memory
                 == MachineEncodedMemoryEffect::PrivateCallbackMaterializationV1
         });
+    // Subset dispatch over the 600+ variant ISA `MachineSemanticKind` catalog; pure register forms default to `NoneV1`.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let expected_memory = match semantic {
         _ if callback_writes => crate::MachineMemoryEffect::PrivateCallbackMaterializationV1,
         _ if table_call => crate::MachineMemoryEffect::ReadPointerV1,
@@ -407,6 +409,8 @@ pub(super) fn validate_declaration_header(
             semantic,
         ));
     }
+    // Subset dispatch over the 600+ variant ISA `MachineSemanticKind` catalog; non-faulting forms default to `NeverV1`.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let expected_trap = match semantic {
         _ if callback_writes => MayArchitecturalFaultV1,
         _ if table_call => MayArchitecturalFaultV1,

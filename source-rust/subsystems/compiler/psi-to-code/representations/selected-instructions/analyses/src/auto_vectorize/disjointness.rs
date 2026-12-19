@@ -18,7 +18,21 @@ pub(super) fn match_header_branch(
         SelectedTerminator::ConditionalBranchU64GreaterThan { when_greater, .. } => {
             (when_greater, true)
         }
-        _ => return None,
+        SelectedTerminator::EliminateEmpty { .. }
+        | SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::OperationTrap { .. }
+        | SelectedTerminator::Crash { .. }
+        | SelectedTerminator::PrivilegeExit { .. }
+        | SelectedTerminator::HostedExitProcess { .. }
+        | SelectedTerminator::Jump { .. }
+        | SelectedTerminator::ConditionalBranch { .. }
+        | SelectedTerminator::ConditionalBranchZero { .. }
+        | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+        | SelectedTerminator::Return { .. }
+        | SelectedTerminator::TailCall { .. } => return None,
     };
     let (index, limit) = match (compare.kind, compare.operands.as_slice()) {
         (SelectedInstructionKind::CompareI64, [left, right]) => {
@@ -166,7 +180,13 @@ pub(super) fn resolve_memory_place(
                 VirtualRegisterOrigin::StructuralParameter { place, .. }
                 | VirtualRegisterOrigin::StructuralObservation { place, .. }
                 | VirtualRegisterOrigin::AbiTransport { place, .. } => return Some(place),
-                _ => {}
+                VirtualRegisterOrigin::ActivationOwner
+                | VirtualRegisterOrigin::InstructionScratch { .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. }
+                | VirtualRegisterOrigin::EntryParameter { .. }
+                | VirtualRegisterOrigin::BlockParameter { .. }
+                | VirtualRegisterOrigin::InstructionResult { .. } => {}
             }
         }
         let Some((def_inst_id, next)) = place_index.copy_or_load0_def(function, cur) else {
@@ -188,6 +208,8 @@ pub(super) fn resolve_memory_place(
 /// width can differ after the load, including when selection folded a cast.
 pub(super) fn unit_stride_load_bytes(kind: SelectedInstructionKind, promoted: bool) -> Option<u8> {
     use SelectedInstructionKind as Kind;
+    // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for unit-stride loads.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::Load8Indexed | Kind::Load8 { byte_offset: 0 } => Some(1),
         Kind::Load16Indexed | Kind::Load16 { byte_offset: 0 } => Some(2),
@@ -214,6 +236,8 @@ pub(super) fn is_narrow_store(kind: SelectedInstructionKind) -> bool {
 }
 
 pub(super) fn signed_lane_width(kind: SelectedInstructionKind) -> Option<u8> {
+    // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for sign-extend lane widths.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         SelectedInstructionKind::SignExtendI8 => Some(8),
         SelectedInstructionKind::SignExtendI16 => Some(16),
@@ -265,7 +289,7 @@ pub(super) fn field_root(
             }
             Some(root)
         }
-        _ => None,
+        BasePointerSource::Descriptor { .. } | BasePointerSource::Field { .. } => None,
     }
 }
 

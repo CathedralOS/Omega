@@ -233,6 +233,8 @@ pub enum SelectI64Condition {
 
 impl SelectI64Condition {
     pub const fn from_conditional_branch(kind: SelectedInstructionKind) -> Option<Self> {
+        // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for conditional branches.
+        #[allow(clippy::wildcard_enum_match_arm)]
         match kind {
             SelectedInstructionKind::ConditionalBranchZero => Some(Self::Equal),
             SelectedInstructionKind::ConditionalBranchNonZero => Some(Self::NotEqual),
@@ -251,6 +253,8 @@ impl SelectI64Condition {
     }
 
     pub const fn from_materialize_boolean(kind: SelectedInstructionKind) -> Option<Self> {
+        // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for boolean materializers.
+        #[allow(clippy::wildcard_enum_match_arm)]
         match kind {
             SelectedInstructionKind::MaterializeBooleanEqual => Some(Self::Equal),
             SelectedInstructionKind::MaterializeBooleanNotEqual => Some(Self::NotEqual),
@@ -1437,6 +1441,8 @@ pub enum SelectedInstructionKind {
 
 impl SelectedInstructionKind {
     pub const fn indexed_load_bytes(self) -> Option<u16> {
+        // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for fixed-width indexed loads.
+        #[allow(clippy::wildcard_enum_match_arm)]
         match self {
             Self::Load8Indexed => Some(1),
             Self::Load16Indexed => Some(2),
@@ -1447,6 +1453,8 @@ impl SelectedInstructionKind {
     }
 
     pub const fn call_target(self) -> Option<SelectedCallTarget> {
+        // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for internal calls.
+        #[allow(clippy::wildcard_enum_match_arm)]
         match self {
             Self::CallScalar { target }
             | Self::CallAggregate { target }
@@ -1458,6 +1466,8 @@ impl SelectedInstructionKind {
     }
 
     pub const fn machine_callee(self) -> Option<MachineId> {
+        // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for direct machine calls.
+        #[allow(clippy::wildcard_enum_match_arm)]
         match self {
             Self::InvokeNoNormal {
                 target: SelectedCallTarget::Machine(callee),
@@ -1479,19 +1489,17 @@ impl SelectedInstructionKind {
     }
 
     pub const fn call_alternative_key(self) -> MachineAlternativeKey {
-        MachineAlternativeKey {
-            family: match self {
-                Self::InvokeNoNormal { .. } => MachineAlternativeFamily::InvokeNoNormal,
-                Self::TailCall { .. } => MachineAlternativeFamily::TailCall,
-                Self::CallUnit { .. } => MachineAlternativeFamily::CallUnit,
-                Self::CallAggregate { .. } => MachineAlternativeFamily::CallAggregate,
-                Self::NormalizedForeignCall { .. } => {
-                    MachineAlternativeFamily::NormalizedForeignCall
-                }
-                _ => MachineAlternativeFamily::CallScalar,
-            },
-            variant: 0,
-        }
+        // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for call alternative families.
+        #[allow(clippy::wildcard_enum_match_arm)]
+        let family = match self {
+            Self::InvokeNoNormal { .. } => MachineAlternativeFamily::InvokeNoNormal,
+            Self::TailCall { .. } => MachineAlternativeFamily::TailCall,
+            Self::CallUnit { .. } => MachineAlternativeFamily::CallUnit,
+            Self::CallAggregate { .. } => MachineAlternativeFamily::CallAggregate,
+            Self::NormalizedForeignCall { .. } => MachineAlternativeFamily::NormalizedForeignCall,
+            _ => MachineAlternativeFamily::CallScalar,
+        };
+        MachineAlternativeKey { family, variant: 0 }
     }
 }
 

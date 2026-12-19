@@ -215,7 +215,7 @@ pub fn instantiate_foreign_call_constraint(
                     pointer: IndirectPointerLocation::Register(register),
                     ..
                 } => (*register, RegisterOperandAccess::Use),
-                _ => return None,
+                ValueLocation::Stack { .. } | ValueLocation::Indirect { .. } => return None,
             };
             append_operand(
                 &mut row,
