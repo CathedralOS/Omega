@@ -266,7 +266,13 @@ impl<'input> SideTableTyper<'input> {
                     }
                     self.local_bindings.truncate(saved_locals);
                 }
-                _ => {}
+                Item::Capability(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Use(_)
+                | Item::TypeAlias(_) => {}
             }
         }
     }
@@ -458,7 +464,21 @@ impl<'input> SideTableTyper<'input> {
                     self.active_type_equations.push((gp_ty, concrete));
                 }
             }
-            _ => {}
+            BinaryOperator::Add
+            | BinaryOperator::BitwiseAnd
+            | BinaryOperator::BitwiseOr
+            | BinaryOperator::BitwiseXor
+            | BinaryOperator::Divide
+            | BinaryOperator::Greater
+            | BinaryOperator::GreaterOrEqual
+            | BinaryOperator::Less
+            | BinaryOperator::LessOrEqual
+            | BinaryOperator::Modulo
+            | BinaryOperator::Multiply
+            | BinaryOperator::NotEqual
+            | BinaryOperator::ShiftLeft
+            | BinaryOperator::ShiftRight
+            | BinaryOperator::Subtract => {}
         }
     }
 
@@ -522,7 +542,28 @@ impl<'input> SideTableTyper<'input> {
                 }
                 Some(self.typed.type_pool.intern_data(sym_raw))
             }
-            _ => {
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::ZeroValue(_) => {
                 let name = self.simple_identifier_text(expr)?;
                 builtin_type_from_name(&mut self.typed.type_pool, name)
             }

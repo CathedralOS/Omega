@@ -277,7 +277,15 @@ impl<'input> SideTableTyper<'input> {
                         span,
                     );
                 }
-                _ => {}
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Named(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => {}
             }
         }
         let Some(application) = &argument.application else {
@@ -365,7 +373,24 @@ impl<'input> SideTableTyper<'input> {
                             .collect();
                         (symbol, arguments)
                     }
-                    _ => continue,
+                    TypeKind::Unit
+                    | TypeKind::Bool
+                    | TypeKind::Never
+                    | TypeKind::Str
+                    | TypeKind::Int
+                    | TypeKind::Float
+                    | TypeKind::UntypedInt
+                    | TypeKind::UntypedFloat
+                    | TypeKind::GenericParam
+                    | TypeKind::Reference
+                    | TypeKind::Slice
+                    | TypeKind::Array
+                    | TypeKind::Tuple
+                    | TypeKind::Machine
+                    | TypeKind::MathematicalSort
+                    | TypeKind::MathematicalInteger
+                    | TypeKind::PolicyInteger
+                    | TypeKind::ConstInteger => continue,
                 };
                 if parent_symbol == target_trait {
                     return Some(parent_arguments);
@@ -977,7 +1002,29 @@ impl<'input> SideTableTyper<'input> {
                     ExpressionNode::Name { .. } => self
                         .named_binding(call.receiver)
                         .and_then(|binding| binding.domain),
-                    _ => None,
+                    ExpressionNode::Match(_)
+                    | ExpressionNode::Block(_)
+                    | ExpressionNode::SavedSubject(_)
+                    | ExpressionNode::ArrayLiteral(_)
+                    | ExpressionNode::Atomic(_)
+                    | ExpressionNode::Binary(_)
+                    | ExpressionNode::Boolean(_)
+                    | ExpressionNode::Cast(_)
+                    | ExpressionNode::Call(_)
+                    | ExpressionNode::Float(_)
+                    | ExpressionNode::UndeterminedNaN(_)
+                    | ExpressionNode::Indexed(_)
+                    | ExpressionNode::Integer(_)
+                    | ExpressionNode::Membership(_)
+                    | ExpressionNode::Member(_)
+                    | ExpressionNode::Borrow(_)
+                    | ExpressionNode::Range(_)
+                    | ExpressionNode::RequirementBinding(_)
+                    | ExpressionNode::StructLiteral(_)
+                    | ExpressionNode::String(_)
+                    | ExpressionNode::Unary(_)
+                    | ExpressionNode::TypeExpression(_)
+                    | ExpressionNode::ZeroValue(_) => None,
                 };
                 if atomic_domain.is_some() {
                     let check_atomic_operand_domain =
@@ -1229,11 +1276,32 @@ impl<'input> SideTableTyper<'input> {
                     let destination_type = match destination {
                         Destination::Result => Some(self.state_return_type_ref),
                         Destination::Local(reference) => Some(reference),
-                        _ => None,
+                        Destination::Value
+                        | Destination::ArrayElement
+                        | Destination::Field { .. }
+                        | Destination::Assignment
+                        | Destination::Argument
+                        | Destination::Pattern
+                        | Destination::RecordPattern
+                        | Destination::Arm(_)
+                        | Destination::DomainMembership
+                        | Destination::RemovedDomain(_) => None,
                     };
                     let required_domain = match destination {
                         Destination::RemovedDomain(domain) => Some(domain),
-                        _ => destination_type.and_then(|reference| self.binding_domain(reference)),
+                        Destination::Value
+                        | Destination::Local(_)
+                        | Destination::ArrayElement
+                        | Destination::Field { .. }
+                        | Destination::Assignment
+                        | Destination::Result
+                        | Destination::Argument
+                        | Destination::Pattern
+                        | Destination::RecordPattern
+                        | Destination::Arm(_)
+                        | Destination::DomainMembership => {
+                            destination_type.and_then(|reference| self.binding_domain(reference))
+                        }
                     };
                     let mut compatible = same_arity_candidates.iter().filter(|&&(_, sig)| {
                         let Some(row) = self.typed.type_pool.row(sig) else {
@@ -1421,10 +1489,41 @@ impl<'input> SideTableTyper<'input> {
                 ExpressionNode::TypeExpression(reference) => {
                     match self.ast.type_references.type_reference(*reference) {
                         TypeReferenceNode::Generic { arguments, .. } => Some(*arguments),
-                        _ => None,
+                        TypeReferenceNode::Reference { .. }
+                        | TypeReferenceNode::Constrained { .. }
+                        | TypeReferenceNode::FixedArray { .. }
+                        | TypeReferenceNode::Slice { .. }
+                        | TypeReferenceNode::StaticSelection(_)
+                        | TypeReferenceNode::ConstructorCarrier(_)
+                        | TypeReferenceNode::Callable { .. }
+                        | TypeReferenceNode::ConstExpression(_)
+                        | TypeReferenceNode::Named(_)
+                        | TypeReferenceNode::SomeOpening(_)
+                        | TypeReferenceNode::Unit => None,
                     }
                 }
-                _ => None,
+                ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Name { .. }
+                | ExpressionNode::Range(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::ZeroValue(_) => None,
             };
             if let Some(arguments) = arguments {
                 for &argument in self.ast.type_references.type_reference_handles(arguments) {

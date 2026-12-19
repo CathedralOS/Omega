@@ -193,7 +193,17 @@ impl<'input> SideTableTyper<'input> {
                     TypeReferenceNode::ConstExpression(expr) => {
                         self.eval_const_u64(*expr, depth + 1)
                     }
-                    _ => None,
+                    TypeReferenceNode::Reference { .. }
+                    | TypeReferenceNode::Constrained { .. }
+                    | TypeReferenceNode::FixedArray { .. }
+                    | TypeReferenceNode::Slice { .. }
+                    | TypeReferenceNode::Generic { .. }
+                    | TypeReferenceNode::StaticSelection(_)
+                    | TypeReferenceNode::ConstructorCarrier(_)
+                    | TypeReferenceNode::Callable { .. }
+                    | TypeReferenceNode::Named(_)
+                    | TypeReferenceNode::SomeOpening(_)
+                    | TypeReferenceNode::Unit => None,
                 }
             }
             FixedArrayLength::Expression(expr_ref) => {
@@ -201,7 +211,17 @@ impl<'input> SideTableTyper<'input> {
                     TypeReferenceNode::ConstExpression(expr) => {
                         self.eval_const_u64(*expr, depth + 1)
                     }
-                    _ => None,
+                    TypeReferenceNode::Reference { .. }
+                    | TypeReferenceNode::Constrained { .. }
+                    | TypeReferenceNode::FixedArray { .. }
+                    | TypeReferenceNode::Slice { .. }
+                    | TypeReferenceNode::Generic { .. }
+                    | TypeReferenceNode::StaticSelection(_)
+                    | TypeReferenceNode::ConstructorCarrier(_)
+                    | TypeReferenceNode::Callable { .. }
+                    | TypeReferenceNode::Named(_)
+                    | TypeReferenceNode::SomeOpening(_)
+                    | TypeReferenceNode::Unit => None,
                 }
             }
             FixedArrayLength::ConstCall(_) => None,
@@ -236,7 +256,16 @@ impl<'input> SideTableTyper<'input> {
                             self.resolved.type_symbol(self.dense_index, owner_ref)?,
                             self.ast.type_references.type_reference_handles(*arguments),
                         ),
-                        _ => return None,
+                        TypeReferenceNode::Reference { .. }
+                        | TypeReferenceNode::Constrained { .. }
+                        | TypeReferenceNode::FixedArray { .. }
+                        | TypeReferenceNode::Slice { .. }
+                        | TypeReferenceNode::StaticSelection(_)
+                        | TypeReferenceNode::ConstructorCarrier(_)
+                        | TypeReferenceNode::Callable { .. }
+                        | TypeReferenceNode::ConstExpression(_)
+                        | TypeReferenceNode::SomeOpening(_)
+                        | TypeReferenceNode::Unit => return None,
                     };
                 let data_item = self.ast.roots.items.iter().copied().find(|&item| {
                     self.resolved.item_symbol(self.dense_index, item) == Some(owner_sym)
@@ -254,7 +283,9 @@ impl<'input> SideTableTyper<'input> {
                         DataMember::Field(field) if field.name.as_str(self.ast) == field_name => {
                             Some(field.type_reference)
                         }
-                        _ => None,
+                        DataMember::Field(_) | DataMember::Variant(_) | DataMember::Retired(_) => {
+                            None
+                        }
                     })?;
                 let subst: Vec<(SymbolId, TypeReferenceHandle)> = self
                     .ast
@@ -272,7 +303,28 @@ impl<'input> SideTableTyper<'input> {
                     .collect();
                 Some((field_type, subst))
             }
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         }
     }
 
@@ -363,7 +415,14 @@ impl<'input> SideTableTyper<'input> {
                     BinaryOperator::ShiftRight => u32::try_from(right)
                         .ok()
                         .and_then(|shift| left.checked_shr(shift)),
-                    _ => None,
+                    BinaryOperator::And
+                    | BinaryOperator::Equal
+                    | BinaryOperator::Greater
+                    | BinaryOperator::GreaterOrEqual
+                    | BinaryOperator::Less
+                    | BinaryOperator::LessOrEqual
+                    | BinaryOperator::NotEqual
+                    | BinaryOperator::Or => None,
                 }
             }
             ExpressionNode::Cast(cast) => self.fold_const_u64(cast.value, depth + 1)?,
@@ -380,7 +439,24 @@ impl<'input> SideTableTyper<'input> {
                     None
                 }
             }
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
     }
 
@@ -409,7 +485,25 @@ impl<'input> SideTableTyper<'input> {
                 self.expression_references_const_generic_param(unary.operand, depth + 1)
             }
             ExpressionNode::Call(_) => true,
-            _ => false,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => false,
         }
     }
 
@@ -472,7 +566,22 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
             }
-            _ => {}
+            BinaryOperator::Add
+            | BinaryOperator::BitwiseAnd
+            | BinaryOperator::BitwiseOr
+            | BinaryOperator::BitwiseXor
+            | BinaryOperator::Divide
+            | BinaryOperator::Equal
+            | BinaryOperator::Greater
+            | BinaryOperator::GreaterOrEqual
+            | BinaryOperator::Less
+            | BinaryOperator::LessOrEqual
+            | BinaryOperator::Modulo
+            | BinaryOperator::Multiply
+            | BinaryOperator::NotEqual
+            | BinaryOperator::ShiftLeft
+            | BinaryOperator::ShiftRight
+            | BinaryOperator::Subtract => {}
         }
     }
 
@@ -551,7 +660,29 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
             }
-            _ => {}
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => {}
         }
     }
 
@@ -570,7 +701,28 @@ impl<'input> SideTableTyper<'input> {
                     None
                 }
             }
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::ZeroValue(_) => None,
         }
     }
 
@@ -749,7 +901,18 @@ impl<'input> SideTableTyper<'input> {
                 lifetime: Some(ident),
                 ..
             } => Some(ident.as_str(self.ast)),
-            _ => None,
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::Generic { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => None,
         }
     }
 }

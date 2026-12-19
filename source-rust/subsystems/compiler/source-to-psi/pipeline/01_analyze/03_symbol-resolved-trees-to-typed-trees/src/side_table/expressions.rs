@@ -127,7 +127,29 @@ impl<'input> SideTableTyper<'input> {
                 land(binary.left);
                 land(binary.right);
             }
-            _ => {}
+            ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => {}
         }
     }
 
@@ -771,7 +793,28 @@ impl<'input> SideTableTyper<'input> {
                 widths[index] = match self.ast.expressions.expression(field.value) {
                     ExpressionNode::String(bytes) => bytes.len() as u64,
                     ExpressionNode::ArrayLiteral(elements) => elements.len() as u64,
-                    _ => return None,
+                    ExpressionNode::Match(_)
+                    | ExpressionNode::Block(_)
+                    | ExpressionNode::SavedSubject(_)
+                    | ExpressionNode::Atomic(_)
+                    | ExpressionNode::Binary(_)
+                    | ExpressionNode::Boolean(_)
+                    | ExpressionNode::Cast(_)
+                    | ExpressionNode::Call(_)
+                    | ExpressionNode::Float(_)
+                    | ExpressionNode::UndeterminedNaN(_)
+                    | ExpressionNode::Indexed(_)
+                    | ExpressionNode::Integer(_)
+                    | ExpressionNode::Membership(_)
+                    | ExpressionNode::Member(_)
+                    | ExpressionNode::Borrow(_)
+                    | ExpressionNode::Name { .. }
+                    | ExpressionNode::Range(_)
+                    | ExpressionNode::RequirementBinding(_)
+                    | ExpressionNode::StructLiteral(_)
+                    | ExpressionNode::Unary(_)
+                    | ExpressionNode::TypeExpression(_)
+                    | ExpressionNode::ZeroValue(_) => return None,
                 };
             }
         }
@@ -1308,7 +1351,24 @@ impl<'input> SideTableTyper<'input> {
                 }
                 let owner_symbol = match carrier_row.kind {
                     TypeKind::Data | TypeKind::GenericInstance => carrier_row.data_first,
-                    _ => {
+                    TypeKind::Unit
+                    | TypeKind::Bool
+                    | TypeKind::Never
+                    | TypeKind::Str
+                    | TypeKind::Int
+                    | TypeKind::Float
+                    | TypeKind::UntypedInt
+                    | TypeKind::UntypedFloat
+                    | TypeKind::GenericParam
+                    | TypeKind::Reference
+                    | TypeKind::Slice
+                    | TypeKind::Array
+                    | TypeKind::Tuple
+                    | TypeKind::Machine
+                    | TypeKind::MathematicalSort
+                    | TypeKind::MathematicalInteger
+                    | TypeKind::PolicyInteger
+                    | TypeKind::ConstInteger => {
                         self.record_refusal(
                             TypeRefusalKind::UnknownField,
                             span,
@@ -1519,7 +1579,24 @@ impl<'input> SideTableTyper<'input> {
                             );
                             (Some(row.data_first), bindings)
                         }
-                        _ => (None, Vec::new()),
+                        TypeKind::Unit
+                        | TypeKind::Bool
+                        | TypeKind::Never
+                        | TypeKind::Str
+                        | TypeKind::Int
+                        | TypeKind::Float
+                        | TypeKind::UntypedInt
+                        | TypeKind::UntypedFloat
+                        | TypeKind::GenericParam
+                        | TypeKind::Reference
+                        | TypeKind::Slice
+                        | TypeKind::Array
+                        | TypeKind::Tuple
+                        | TypeKind::Machine
+                        | TypeKind::MathematicalSort
+                        | TypeKind::MathematicalInteger
+                        | TypeKind::PolicyInteger
+                        | TypeKind::ConstInteger => (None, Vec::new()),
                     })
                     .unwrap_or((None, Vec::new()));
 
@@ -1887,7 +1964,16 @@ impl<'input> SideTableTyper<'input> {
             match self.ast.type_references.type_reference(type_ref) {
                 TypeReferenceNode::Reference { referee, .. } => type_ref = *referee,
                 TypeReferenceNode::Constrained { base_type, .. } => type_ref = *base_type,
-                _ => break,
+                TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Named(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => break,
             }
         }
         let TypeReferenceNode::Generic { arguments, .. } =

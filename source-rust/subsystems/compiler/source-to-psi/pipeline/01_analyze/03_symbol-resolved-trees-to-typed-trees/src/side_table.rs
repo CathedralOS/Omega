@@ -245,7 +245,17 @@ pub fn type_resolved_member_types(
         .iter()
         .filter_map(|&handle| match ast.items.item(handle) {
             Item::Domain(domain) => Some((domain.target_type, domain.name.source_span())),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         });
     for (reference, span) in domains.chain(references.iter().copied()) {
         if typer.lower_type_reference(reference, span).is_none() {
@@ -1001,7 +1011,9 @@ impl<'input> SideTableTyper<'input> {
                         LifetimeBinding::Parameter(index) => applied
                             .get(*index)
                             .and_then(|name| self.lifetime_binding(name.as_str(self.ast))),
-                        other => Some(*other),
+                        other @ LifetimeBinding::Unresolved
+                        | other @ LifetimeBinding::Static
+                        | other @ LifetimeBinding::Inferred => Some(*other),
                     };
                     selected.is_some()
                         && selected == self.lifetime_binding(expected.as_str(self.ast))

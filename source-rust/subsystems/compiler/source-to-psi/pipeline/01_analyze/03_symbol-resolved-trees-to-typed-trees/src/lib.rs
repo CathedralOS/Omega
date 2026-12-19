@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Stage 03 type-checks frozen `SyntaxTrees` paired with Stage 02's
 // `ResolvedSideTable` into an additive `TypedSideTable` without cloning syntax

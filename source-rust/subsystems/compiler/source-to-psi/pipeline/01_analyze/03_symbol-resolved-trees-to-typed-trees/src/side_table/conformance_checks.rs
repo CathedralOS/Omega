@@ -65,7 +65,30 @@ impl<'input> SideTableTyper<'input> {
                         out.push((pos, is_upper, bound));
                     }
                 }
-                _ => {}
+                ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Name { .. }
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => {}
             }
         }
         out
@@ -465,7 +488,17 @@ impl<'input> SideTableTyper<'input> {
                                 lifetime_arguments.as_slice(),
                                 self.ast.type_references.type_reference_handles(*arguments),
                             ),
-                            _ => (&[][..], &[][..]),
+                            TypeReferenceNode::Reference { .. }
+                            | TypeReferenceNode::Constrained { .. }
+                            | TypeReferenceNode::FixedArray { .. }
+                            | TypeReferenceNode::Slice { .. }
+                            | TypeReferenceNode::StaticSelection(_)
+                            | TypeReferenceNode::ConstructorCarrier(_)
+                            | TypeReferenceNode::Callable { .. }
+                            | TypeReferenceNode::ConstExpression(_)
+                            | TypeReferenceNode::Named(_)
+                            | TypeReferenceNode::SomeOpening(_)
+                            | TypeReferenceNode::Unit => (&[][..], &[][..]),
                         };
                     let lifetime_subst: Vec<(String, CanonicalLifetime)> = alias
                         .lifetime_parameters
@@ -508,7 +541,15 @@ impl<'input> SideTableTyper<'input> {
                     }
                     (*signature, lifetime_subst, type_subst)
                 }
-                _ => return None,
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => return None,
             };
 
         let callable_sig = self.ast.items.state_signature(callable_sig_handle);
@@ -669,7 +710,9 @@ impl<'input> SideTableTyper<'input> {
                 );
                 let canonical_length = match length {
                     FixedArrayLength::Literal(count) => Some(*count),
-                    _ => None,
+                    FixedArrayLength::ConstParameter(_)
+                    | FixedArrayLength::ConstCall(_)
+                    | FixedArrayLength::Expression(_) => None,
                 };
                 CanonicalBinderType::FixedArray {
                     element: Box::new(canonical_element),
@@ -756,7 +799,11 @@ impl<'input> SideTableTyper<'input> {
                     arguments: canonical_arguments,
                 }
             }
-            _ => CanonicalBinderType::Other,
+            TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::SomeOpening(_) => CanonicalBinderType::Other,
         }
     }
 
@@ -795,7 +842,27 @@ impl<'input> SideTableTyper<'input> {
                     normalize_expr(ast, bin.left, param_names),
                     normalize_expr(ast, bin.right, param_names)
                 ),
-                _ => format!("?{expr:?}"),
+                ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => format!("?{expr:?}"),
             }
         }
         let mut out = Vec::new();
