@@ -5807,24 +5807,47 @@ public machine main() -> bool {
     }
 }
 
+fn publish_with_optimizations(
+    source_text: &str,
+    optimizations: PsiOptimizationSelections,
+) -> CanonicalTerminalArtifact {
+    let (syntax, sources) = parse_fixture_raw(source_text);
+    let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
+    request.resolution.sources = Some(Arc::new(sources));
+    request.optimization = optimizations;
+    let produced = publish_syntax_via_side_tables(request)
+        .unwrap_or_else(|errors| panic!("publication failed: {errors:?}"));
+    produced
+        .into_portable_publication()
+        .expect("portable publication seal must succeed")
+}
+
+#[test]
+fn crash_guard_survives_branch_cleanup_and_dead_scalar_elimination() {
+    use optimization::PsiOptimization;
+
+    // Matching false unwraps the comparison and swaps the outgoing edges.
+    // Only the crash site's predicate still needs the original condition.
+    let source = r#"
+public machine main(value: u64) crashes? Trap {
+    match value <= 1024 {
+        false -> { crash Trap; },
+        true -> {}
+    };
+}
+"#;
+    let passes = PsiOptimizationSelections::new([
+        PsiOptimization::ControlFlowCleanup,
+        PsiOptimization::DeadPureScalarElimination,
+    ])
+    .expect("valid control-flow and liveness passes");
+    let _ = publish_with_optimizations(source, passes);
+}
+
 #[test]
 fn stage_05_preserves_unoptimized_runtime_constants_and_boolean_comparisons() {
     use optimization::PsiOptimization;
     use terminal_psi::OperationKind;
-
-    let publish_with_optimizations = |source_text: &str,
-                                      optimizations: PsiOptimizationSelections|
-     -> CanonicalTerminalArtifact {
-        let (syntax, sources) = parse_fixture_raw(source_text);
-        let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
-        request.resolution.sources = Some(Arc::new(sources));
-        request.optimization = optimizations;
-        let produced = publish_syntax_via_side_tables(request)
-            .unwrap_or_else(|errors| panic!("publication failed: {errors:?}"));
-        produced
-            .into_portable_publication()
-            .expect("portable publication seal must succeed")
-    };
 
     let count_ops = |artifact: &CanonicalTerminalArtifact,
                      predicate: &dyn Fn(&OperationKind) -> bool|
