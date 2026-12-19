@@ -295,17 +295,20 @@ fn reaching_fact(
                 .iter()
                 .enumerate()
                 .find_map(|(operation_index, operation)| {
-                    (operation.id == target).then(|| match &operation.kind {
-                        OperationKind::AtomicAccess { place, path, .. } => Some((
-                            block_index,
-                            block.id,
-                            operation_index,
-                            AbstractAtomicLocation {
-                                root: *place,
-                                path: path.clone(),
-                            },
-                        )),
-                        _ => None,
+                    (operation.id == target).then(|| {
+                        if let OperationKind::AtomicAccess { place, path, .. } = &operation.kind {
+                            Some((
+                                block_index,
+                                block.id,
+                                operation_index,
+                                AbstractAtomicLocation {
+                                    root: *place,
+                                    path: path.clone(),
+                                },
+                            ))
+                        } else {
+                            None
+                        }
                     })
                 })
         })
@@ -434,6 +437,10 @@ fn latest_write(
             other_path,
         )
     };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 120+ variant PSI OperationKind catalog"
+    )]
     match &operation.kind {
         OperationKind::AtomicAccess {
             place: other_root,

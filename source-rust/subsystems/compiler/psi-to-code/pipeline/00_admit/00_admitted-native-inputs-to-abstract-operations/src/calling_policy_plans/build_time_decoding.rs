@@ -527,7 +527,18 @@ pub(crate) fn struct_parts<'a>(
 ) -> Result<&'a [(String, BuildTimeValue)], String> {
     match value {
         BuildTimeValue::Struct { fields, .. } => Ok(fields),
-        other => Err(format!("{context} is not a struct: {other:?}")),
+        other @ BuildTimeValue::Unit
+        | other @ BuildTimeValue::LayoutTarget(_)
+        | other @ BuildTimeValue::Int(_)
+        | other @ BuildTimeValue::Bool(_)
+        | other @ BuildTimeValue::Float(_)
+        | other @ BuildTimeValue::UndeterminedNaN(_)
+        | other @ BuildTimeValue::Text(_)
+        | other @ BuildTimeValue::Case { .. }
+        | other @ BuildTimeValue::Array(_)
+        | other @ BuildTimeValue::StaticCallable { .. } => {
+            Err(format!("{context} is not a struct: {other:?}"))
+        }
     }
 }
 
@@ -537,7 +548,18 @@ fn case_parts<'a>(
 ) -> Result<(&'a str, &'a [(String, BuildTimeValue)]), String> {
     match value {
         BuildTimeValue::Case { variant, payload } => Ok((variant.as_str(), payload.as_slice())),
-        other => Err(format!("{context} is not a case value: {other:?}")),
+        other @ BuildTimeValue::Unit
+        | other @ BuildTimeValue::LayoutTarget(_)
+        | other @ BuildTimeValue::Int(_)
+        | other @ BuildTimeValue::Bool(_)
+        | other @ BuildTimeValue::Float(_)
+        | other @ BuildTimeValue::UndeterminedNaN(_)
+        | other @ BuildTimeValue::Text(_)
+        | other @ BuildTimeValue::Struct { .. }
+        | other @ BuildTimeValue::Array(_)
+        | other @ BuildTimeValue::StaticCallable { .. } => {
+            Err(format!("{context} is not a case value: {other:?}"))
+        }
     }
 }
 
@@ -557,21 +579,54 @@ pub(crate) fn field<'a>(
 pub(crate) fn uint(value: &BuildTimeValue, context: &str) -> Result<u64, String> {
     match value {
         BuildTimeValue::Int(value) => Ok(*value as u64),
-        other => Err(format!("{context} is not an integer: {other:?}")),
+        other @ BuildTimeValue::Unit
+        | other @ BuildTimeValue::LayoutTarget(_)
+        | other @ BuildTimeValue::Bool(_)
+        | other @ BuildTimeValue::Float(_)
+        | other @ BuildTimeValue::UndeterminedNaN(_)
+        | other @ BuildTimeValue::Text(_)
+        | other @ BuildTimeValue::Struct { .. }
+        | other @ BuildTimeValue::Case { .. }
+        | other @ BuildTimeValue::Array(_)
+        | other @ BuildTimeValue::StaticCallable { .. } => {
+            Err(format!("{context} is not an integer: {other:?}"))
+        }
     }
 }
 
 fn bool_value(value: &BuildTimeValue, context: &str) -> Result<bool, String> {
     match value {
         BuildTimeValue::Bool(value) => Ok(*value),
-        other => Err(format!("{context} is not a bool: {other:?}")),
+        other @ BuildTimeValue::Unit
+        | other @ BuildTimeValue::LayoutTarget(_)
+        | other @ BuildTimeValue::Int(_)
+        | other @ BuildTimeValue::Float(_)
+        | other @ BuildTimeValue::UndeterminedNaN(_)
+        | other @ BuildTimeValue::Text(_)
+        | other @ BuildTimeValue::Struct { .. }
+        | other @ BuildTimeValue::Case { .. }
+        | other @ BuildTimeValue::Array(_)
+        | other @ BuildTimeValue::StaticCallable { .. } => {
+            Err(format!("{context} is not a bool: {other:?}"))
+        }
     }
 }
 
 fn text<'a>(value: &'a BuildTimeValue, context: &str) -> Result<&'a [u8], String> {
     match value {
         BuildTimeValue::Text(value) => Ok(value),
-        other => Err(format!("{context} is not text: {other:?}")),
+        other @ BuildTimeValue::Unit
+        | other @ BuildTimeValue::LayoutTarget(_)
+        | other @ BuildTimeValue::Int(_)
+        | other @ BuildTimeValue::Bool(_)
+        | other @ BuildTimeValue::Float(_)
+        | other @ BuildTimeValue::UndeterminedNaN(_)
+        | other @ BuildTimeValue::Struct { .. }
+        | other @ BuildTimeValue::Case { .. }
+        | other @ BuildTimeValue::Array(_)
+        | other @ BuildTimeValue::StaticCallable { .. } => {
+            Err(format!("{context} is not text: {other:?}"))
+        }
     }
 }
 

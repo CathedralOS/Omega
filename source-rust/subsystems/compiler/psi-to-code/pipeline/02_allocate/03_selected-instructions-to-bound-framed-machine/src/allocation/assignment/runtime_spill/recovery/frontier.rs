@@ -70,7 +70,19 @@ fn failed(error: &RegisterHomeError) -> Option<Register> {
             function: 0,
             register,
         } => Some(VirtualRegisterId(*register)),
-        _ => None,
+        RegisterHomeError::RootMismatch
+        | RegisterHomeError::FunctionMismatch { .. }
+        | RegisterHomeError::VirtualRegisterMismatch { .. }
+        | RegisterHomeError::UnresolvedEntryTransitions { .. }
+        | RegisterHomeError::NoLivePoints { .. }
+        | RegisterHomeError::IntervalOverflow { .. }
+        | RegisterHomeError::NoCommonCandidate { .. }
+        | RegisterHomeError::UnknownOrIncompatibleView { .. }
+        | RegisterHomeError::NoCompatibleHome { .. }
+        | RegisterHomeError::UnsupportedTiedTopology { .. }
+        | RegisterHomeError::UnsupportedEdgeTransfer { .. }
+        | RegisterHomeError::TiedRegistersInterfere { .. }
+        | RegisterHomeError::NoCommonTiedComponent { .. } => None,
     }
 }
 

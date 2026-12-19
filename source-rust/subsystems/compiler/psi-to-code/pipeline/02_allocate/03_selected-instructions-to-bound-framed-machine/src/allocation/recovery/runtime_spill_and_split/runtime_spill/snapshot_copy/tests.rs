@@ -15,6 +15,10 @@ fn instruction(
     registers: &[u32],
 ) -> SelectedInstruction {
     let keys = environment.selected_keys();
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     let key = match kind {
         SelectedInstructionKind::MaterializeI64 { .. } => keys.materialize_i64,
         SelectedInstructionKind::AddressOffset { .. } => keys.address_offset.unwrap(),

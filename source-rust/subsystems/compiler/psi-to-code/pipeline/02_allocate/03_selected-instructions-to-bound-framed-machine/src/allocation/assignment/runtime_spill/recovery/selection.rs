@@ -44,7 +44,16 @@ impl<'ranges> FailedDomain<'ranges> {
                 register,
                 ..
             } => (*function, *register, true),
-            _ => return None,
+            crate::allocation::RegisterHomeError::RootMismatch
+            | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
+            | crate::allocation::RegisterHomeError::VirtualRegisterMismatch { .. }
+            | crate::allocation::RegisterHomeError::NoLivePoints { .. }
+            | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
+            | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView { .. }
+            | crate::allocation::RegisterHomeError::UnsupportedTiedTopology { .. }
+            | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer { .. }
+            | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
+            | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => return None,
         };
         let function_ranges = range_functions.get(function)?;
         let mut domain = if let Some(index) = batch_indices.get(function).and_then(Option::as_ref) {
@@ -366,7 +375,18 @@ impl<'ranges> FailedDomain<'ranges> {
                         *function == self.function
                             && components.leader(VirtualRegisterId(*register)) != component
                     }
-                    _ => false,
+                    crate::allocation::RegisterHomeError::RootMismatch
+                    | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
+                    | crate::allocation::RegisterHomeError::VirtualRegisterMismatch { .. }
+                    | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions { .. }
+                    | crate::allocation::RegisterHomeError::NoLivePoints { .. }
+                    | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
+                    | crate::allocation::RegisterHomeError::NoCommonCandidate { .. }
+                    | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView { .. }
+                    | crate::allocation::RegisterHomeError::UnsupportedTiedTopology { .. }
+                    | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer { .. }
+                    | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
+                    | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => false,
                 });
             };
             return;
@@ -404,7 +424,30 @@ impl<'ranges> FailedDomain<'ranges> {
                                     || neighbors.binary_search(&leader).is_err()
                                     || interferes_with_failed(leader))
                         }
-                        _ => false,
+                        crate::allocation::RegisterHomeError::RootMismatch
+                        | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
+                        | crate::allocation::RegisterHomeError::VirtualRegisterMismatch {
+                            ..
+                        }
+                        | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions {
+                            ..
+                        }
+                        | crate::allocation::RegisterHomeError::NoLivePoints { .. }
+                        | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
+                        | crate::allocation::RegisterHomeError::NoCommonCandidate { .. }
+                        | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView {
+                            ..
+                        }
+                        | crate::allocation::RegisterHomeError::UnsupportedTiedTopology {
+                            ..
+                        }
+                        | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer {
+                            ..
+                        }
+                        | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
+                        | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => {
+                            false
+                        }
                     });
                     return;
                 }
@@ -458,7 +501,30 @@ impl<'ranges> FailedDomain<'ranges> {
                                 && index.units_overlap_mask(reg, victim_unit_mask);
                             leader != component && (!is_relieved || interferes_with_failed(leader))
                         }
-                        _ => false,
+                        crate::allocation::RegisterHomeError::RootMismatch
+                        | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
+                        | crate::allocation::RegisterHomeError::VirtualRegisterMismatch {
+                            ..
+                        }
+                        | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions {
+                            ..
+                        }
+                        | crate::allocation::RegisterHomeError::NoLivePoints { .. }
+                        | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
+                        | crate::allocation::RegisterHomeError::NoCommonCandidate { .. }
+                        | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView {
+                            ..
+                        }
+                        | crate::allocation::RegisterHomeError::UnsupportedTiedTopology {
+                            ..
+                        }
+                        | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer {
+                            ..
+                        }
+                        | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
+                        | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => {
+                            false
+                        }
                     });
                     return;
                 }
@@ -489,7 +555,18 @@ impl<'ranges> FailedDomain<'ranges> {
                             || relieved.binary_search(&leader).is_err()
                             || interferes_with_failed(leader))
                 }
-                _ => false,
+                crate::allocation::RegisterHomeError::RootMismatch
+                | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
+                | crate::allocation::RegisterHomeError::VirtualRegisterMismatch { .. }
+                | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions { .. }
+                | crate::allocation::RegisterHomeError::NoLivePoints { .. }
+                | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
+                | crate::allocation::RegisterHomeError::NoCommonCandidate { .. }
+                | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView { .. }
+                | crate::allocation::RegisterHomeError::UnsupportedTiedTopology { .. }
+                | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer { .. }
+                | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
+                | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => false,
             });
             return;
         }
@@ -519,7 +596,18 @@ impl<'ranges> FailedDomain<'ranges> {
                 leader != component
                     && (relieved.binary_search(&leader).is_err() || interferes_with_failed(leader))
             }
-            _ => false,
+            crate::allocation::RegisterHomeError::RootMismatch
+            | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
+            | crate::allocation::RegisterHomeError::VirtualRegisterMismatch { .. }
+            | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions { .. }
+            | crate::allocation::RegisterHomeError::NoLivePoints { .. }
+            | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
+            | crate::allocation::RegisterHomeError::NoCommonCandidate { .. }
+            | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView { .. }
+            | crate::allocation::RegisterHomeError::UnsupportedTiedTopology { .. }
+            | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer { .. }
+            | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
+            | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => false,
         });
     }
 
@@ -733,7 +821,16 @@ pub(super) fn candidate_position<Priority: Ord + Copy>(
                 .iter()
                 .position(|candidate| *candidate == (*function, VirtualRegisterId(*register)));
         }
-        _ => return None,
+        crate::allocation::RegisterHomeError::RootMismatch
+        | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
+        | crate::allocation::RegisterHomeError::VirtualRegisterMismatch { .. }
+        | crate::allocation::RegisterHomeError::NoLivePoints { .. }
+        | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
+        | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView { .. }
+        | crate::allocation::RegisterHomeError::UnsupportedTiedTopology { .. }
+        | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer { .. }
+        | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
+        | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => return None,
     };
     roster
         .iter()
@@ -1183,7 +1280,16 @@ pub(super) fn select_roster_candidate(
             let pos = roster.active_position(VirtualRegisterId(*register))?;
             return Some(roster.entries[pos as usize]);
         }
-        _ => return None,
+        crate::allocation::RegisterHomeError::RootMismatch
+        | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
+        | crate::allocation::RegisterHomeError::VirtualRegisterMismatch { .. }
+        | crate::allocation::RegisterHomeError::NoLivePoints { .. }
+        | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
+        | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView { .. }
+        | crate::allocation::RegisterHomeError::UnsupportedTiedTopology { .. }
+        | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer { .. }
+        | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
+        | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => return None,
     };
     let domain = domain?;
     if domain.function() != roster.function {
@@ -1637,13 +1743,23 @@ fn rematerializable_kind(
         | selected_instructions::VirtualRegisterOrigin::AbiTransport { instruction, .. } => {
             instruction
         }
-        _ => return None,
+        selected_instructions::VirtualRegisterOrigin::ActivationOwner
+        | selected_instructions::VirtualRegisterOrigin::StructuralObservation { .. }
+        | selected_instructions::VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        | selected_instructions::VirtualRegisterOrigin::SpillAddress { .. }
+        | selected_instructions::VirtualRegisterOrigin::StructuralParameter { .. }
+        | selected_instructions::VirtualRegisterOrigin::EntryParameter { .. }
+        | selected_instructions::VirtualRegisterOrigin::BlockParameter { .. } => return None,
     };
     let block_index = body.blocks.instruction_block(definition)?;
     let inst_index = body
         .blocks
         .instruction_index_in_block(block_index, definition)?;
     let defined = body.blocks[block_index].instructions.get(inst_index)?;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     match defined.kind {
         // Hosted targets regenerate a zero vector with one MOVI or VPXOR.
         selected_instructions::SelectedInstructionKind::PackedMaterializeZero

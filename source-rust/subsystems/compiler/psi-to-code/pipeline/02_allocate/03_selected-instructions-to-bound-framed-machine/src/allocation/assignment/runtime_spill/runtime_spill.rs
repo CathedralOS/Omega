@@ -112,7 +112,10 @@ impl RuntimeSpillSource {
     ) -> &register_environment::ValidatedTargetRegisterEnvironment {
         match self {
             Self::PreLegalityLiveRanges { ranges, .. } => ranges.register_environment(),
-            _ => self
+            Self::Legality(_)
+            | Self::DeclinedFixedView(_)
+            | Self::FixedViewCopies(_)
+            | Self::ActiveResidentRematerialization(_) => self
                 .legality_stage()
                 .expect("legality-backed spill source")
                 .register_environment(),
@@ -122,7 +125,10 @@ impl RuntimeSpillSource {
     pub(crate) fn selections(&self) -> &optimization_core::OptimizationSelections {
         match self {
             Self::PreLegalityLiveRanges { ranges, .. } => ranges.selections(),
-            _ => self
+            Self::Legality(_)
+            | Self::DeclinedFixedView(_)
+            | Self::FixedViewCopies(_)
+            | Self::ActiveResidentRematerialization(_) => self
                 .legality_stage()
                 .expect("legality-backed spill source")
                 .selections(),
@@ -132,7 +138,10 @@ impl RuntimeSpillSource {
     pub(crate) fn budget_per_pass(&self) -> optimization_core::OptimizationWorkBudget {
         match self {
             Self::PreLegalityLiveRanges { ranges, .. } => ranges.budget_per_pass(),
-            _ => self
+            Self::Legality(_)
+            | Self::DeclinedFixedView(_)
+            | Self::FixedViewCopies(_)
+            | Self::ActiveResidentRematerialization(_) => self
                 .legality_stage()
                 .expect("legality-backed spill source")
                 .budget_per_pass(),
@@ -142,7 +151,10 @@ impl RuntimeSpillSource {
     pub(crate) fn history(&self) -> &SelectedOptimizationRecord {
         match self {
             Self::PreLegalityLiveRanges { ranges, .. } => ranges.record(),
-            _ => self
+            Self::Legality(_)
+            | Self::DeclinedFixedView(_)
+            | Self::FixedViewCopies(_)
+            | Self::ActiveResidentRematerialization(_) => self
                 .legality_stage()
                 .expect("legality-backed spill source")
                 .record(),

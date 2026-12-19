@@ -19,6 +19,10 @@ pub(crate) fn lower(
     unit_affine_locals: &[StructuralLiteral<'_>],
     lowered_unit_affine_locals: &mut Vec<LoweredAffineLocal>,
 ) -> Result<AbstractOperation, LoweringError> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 120+ variant PSI OperationKind catalog; parent router is exhaustive"
+    )]
     Ok(match &operation.kind {
         OperationKind::EstablishNativeCodeLayout { machine } => {
             let result =

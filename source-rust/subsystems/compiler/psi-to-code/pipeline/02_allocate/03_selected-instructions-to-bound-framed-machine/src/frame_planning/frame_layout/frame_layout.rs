@@ -288,7 +288,8 @@ fn function_layout(
         {
             Some(u64::from(saved_size_bytes))
         }
-        _ => None,
+        FrameContinuationCustody::CallerActivationStack { .. }
+        | FrameContinuationCustody::LinkRegister { .. } => None,
     };
     let (storage, local_storage_slots) = place_storage(
         outgoing_extent,

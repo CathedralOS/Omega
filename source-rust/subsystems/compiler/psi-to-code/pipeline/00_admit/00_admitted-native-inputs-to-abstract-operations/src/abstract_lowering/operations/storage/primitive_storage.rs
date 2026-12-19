@@ -35,7 +35,11 @@ pub(crate) fn parameter(
                     return Some(parameter);
                 }
             }
-            _ => {}
+            StructuralPlaceKind::Result
+            | StructuralPlaceKind::OperationResult { .. }
+            | StructuralPlaceKind::ByteSequenceLiteral { .. }
+            | StructuralPlaceKind::ProviderAttachment { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. } => {}
         }
     }
     machine
@@ -96,7 +100,18 @@ pub(crate) fn scalar_type(
 ) -> Option<ScalarType> {
     match terminal_psi::find_structural_type(types, identity)?.shape {
         StructuralTypeShape::PrimitiveScalar(scalar_type) => Some(scalar_type),
-        _ => None,
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => None,
     }
 }
 
@@ -107,6 +122,10 @@ pub(crate) fn lower(
     types: &[StructuralTypeDeclaration],
     values: &crate::abstract_lowering::operations::ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 120+ variant PSI OperationKind catalog"
+    )]
     match operation.kind {
         OperationKind::EstablishPrimitiveLocal {
             value,

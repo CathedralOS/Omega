@@ -12,6 +12,10 @@ pub(crate) fn lower(
 ) -> Result<AbstractOperation, LoweringError> {
     let invalid = || LoweringError::VerifiedIeeeFloatMalformed(operation.id);
     let result = operation.result.scalar().ok_or_else(invalid)?;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 120+ variant PSI OperationKind catalog; parent router is exhaustive"
+    )]
     Ok(match &operation.kind {
         OperationKind::FloatResultPolicy { policy } => {
             let Some(format) = result.scalar_type.as_ieee_float() else {

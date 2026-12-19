@@ -270,6 +270,10 @@ fn structural_result_capture(
             position = position.checked_add(1)?;
             store = block.instructions.get(position)?;
         }
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+        )]
         let actual = match store.kind {
             Kind::Store {
                 byte_offset,

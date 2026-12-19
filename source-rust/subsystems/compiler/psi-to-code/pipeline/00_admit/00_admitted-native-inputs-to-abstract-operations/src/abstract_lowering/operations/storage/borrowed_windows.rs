@@ -20,6 +20,10 @@ pub(crate) fn lower(
     structural_types: &[StructuralTypeDeclaration],
     packages: &terminal_semantics::packages::CheckedPackageSites,
 ) -> Result<AbstractOperation, LoweringError> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 120+ variant PSI OperationKind catalog"
+    )]
     match &operation.kind {
         OperationKind::MoveStructuralField {
             source,
@@ -448,7 +452,9 @@ pub(crate) fn source_signature(
                     return Some(SourceSignature::from_operation_result(result));
                 }
             }
-            _ => {}
+            StructuralPlaceKind::Result
+            | StructuralPlaceKind::ProviderAttachment { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. } => {}
         }
     }
     if let Some(parameter) = machine.structural_parameter(place) {

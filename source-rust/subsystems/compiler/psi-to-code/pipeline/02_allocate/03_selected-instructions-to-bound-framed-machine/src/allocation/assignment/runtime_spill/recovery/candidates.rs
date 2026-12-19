@@ -66,7 +66,11 @@ pub(super) fn is_recovery_candidate(
                 )
             }) || body.is_entry_register(register)
         }
-        _ => body.is_entry_register(register),
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::EntryParameter { .. } => body.is_entry_register(register),
     }
 }
 
@@ -242,7 +246,7 @@ impl LoopUseIndex {
                         if weight > 0 {
                             let access_cost = match occ.access {
                                 RegisterOperandAccess::UseDef => 2,
-                                _ => 1,
+                                RegisterOperandAccess::Use | RegisterOperandAccess::Def => 1,
                             };
                             total = total.saturating_add(weight.saturating_mul(access_cost));
                         }
@@ -267,7 +271,7 @@ impl LoopUseIndex {
                         if depth > 0 {
                             let access_cost = match occ.access {
                                 RegisterOperandAccess::UseDef => 2,
-                                _ => 1,
+                                RegisterOperandAccess::Use | RegisterOperandAccess::Def => 1,
                             };
                             total = total.saturating_add(
                                 loop_depth_weight(depth).saturating_mul(access_cost),
@@ -1034,7 +1038,7 @@ pub(super) fn compute_loop_uses(
                     if weight > 0 {
                         let access_cost = match occ.access {
                             RegisterOperandAccess::UseDef => 2,
-                            _ => 1,
+                            RegisterOperandAccess::Use | RegisterOperandAccess::Def => 1,
                         };
                         total = total.saturating_add(weight.saturating_mul(access_cost));
                     }
@@ -1068,7 +1072,7 @@ pub(super) fn compute_loop_uses(
                     if depth > 0 {
                         let access_cost = match occ.access {
                             RegisterOperandAccess::UseDef => 2,
-                            _ => 1,
+                            RegisterOperandAccess::Use | RegisterOperandAccess::Def => 1,
                         };
                         total = total
                             .saturating_add(loop_depth_weight(depth).saturating_mul(access_cost));

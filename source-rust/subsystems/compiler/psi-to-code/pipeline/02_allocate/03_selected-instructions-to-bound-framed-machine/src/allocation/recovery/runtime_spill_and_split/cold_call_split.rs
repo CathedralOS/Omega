@@ -443,7 +443,12 @@ fn emit_cold_store(
                 SpillTransferKind::Packed512Indirect => {
                     SelectedInstructionKind::PackedStore512 { byte_offset: 0 }
                 }
-                _ => unreachable!(),
+                SpillTransferKind::GprWordDirectFrame
+                | SpillTransferKind::GprWordIndirectLoad
+                | SpillTransferKind::FloatWordDirectFrame
+                | SpillTransferKind::FloatWordCarrierDirectFrame
+                | SpillTransferKind::FloatWordCarrierIndirectLoad
+                | SpillTransferKind::Packed128DirectFrame => unreachable!(),
             };
             out_insts.push(crate::allocation::rewrites::instruction(
                 store_id,
@@ -606,7 +611,12 @@ fn emit_cold_reload(
                 SpillTransferKind::Packed512Indirect => {
                     SelectedInstructionKind::PackedLoad512 { byte_offset: 0 }
                 }
-                _ => unreachable!(),
+                SpillTransferKind::GprWordDirectFrame
+                | SpillTransferKind::GprWordIndirectLoad
+                | SpillTransferKind::FloatWordDirectFrame
+                | SpillTransferKind::FloatWordCarrierDirectFrame
+                | SpillTransferKind::FloatWordCarrierIndirectLoad
+                | SpillTransferKind::Packed128DirectFrame => unreachable!(),
             };
             out_insts.push(crate::allocation::rewrites::instruction(
                 load_id,

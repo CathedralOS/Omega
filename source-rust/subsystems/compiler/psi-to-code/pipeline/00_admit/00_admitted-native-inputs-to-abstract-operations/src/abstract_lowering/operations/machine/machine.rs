@@ -74,7 +74,11 @@ pub(super) fn lower_machine(
                 structural_type,
                 ..
             } => unit_affine_locals.push((place, declaration_ordinal, structural_type)),
-            _ => {}
+            StructuralPlaceKind::Parameter { .. }
+            | StructuralPlaceKind::BlockParameter { .. }
+            | StructuralPlaceKind::Result
+            | StructuralPlaceKind::OperationResult { .. }
+            | StructuralPlaceKind::ProviderAttachment { .. } => {}
         }
     }
     let mut lowered_unit_affine_locals = Vec::new();

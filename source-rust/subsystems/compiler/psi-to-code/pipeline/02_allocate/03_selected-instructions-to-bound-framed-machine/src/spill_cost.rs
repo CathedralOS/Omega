@@ -14,6 +14,10 @@ pub(crate) fn candidate_bytes(function: &SelectedFunction) -> Option<usize> {
             .chain(std::iter::once(terminator_instruction(&block.terminator)))
             .peekable();
         while let Some(instruction) = stream.next() {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+            )]
             let bytes = match instruction.kind {
                 Kind::FrameAddress {
                     slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
@@ -48,7 +52,11 @@ pub(crate) fn indirect_transfer(
     if address.vreg_defs().next()? != next.vreg_uses().next()? {
         return None;
     }
-    Some(match next.kind {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
+    let transfer = match next.kind {
         Kind::Load64 { byte_offset: 0 } => (false, 8),
         Kind::PackedLoad128 { byte_offset: 0 } => (false, 16),
         Kind::PackedLoad256 { byte_offset: 0 } => (false, 32),
@@ -57,5 +65,6 @@ pub(crate) fn indirect_transfer(
         Kind::PackedStore256 { byte_offset: 0 } => (true, 32),
         Kind::PackedStore512 { byte_offset: 0 } => (true, 64),
         _ => return None,
-    })
+    };
+    Some(transfer)
 }

@@ -221,16 +221,17 @@ impl<'a, K> IntoIterator for &'a FlatSet<K> {
 }
 
 use abstract_operations::{
-    AbstractCallTarget, AbstractFunction, AbstractFunctionResult, AbstractOperation,
-    AbstractStructuralBinding, AbstractStructuralCallResult, AbstractSuccessor,
-    IntegerArithmeticOperator, StructuralCopyPath, StructuralScalarStoreDestination, ValueBinding,
+    AbstractAtomicEvent, AbstractBoundaryResult, AbstractCallTarget, AbstractFunction,
+    AbstractFunctionResult, AbstractOperation, AbstractStructuralBinding,
+    AbstractStructuralCallResult, AbstractSuccessor, IntegerArithmeticOperator, StructuralCopyPath,
+    StructuralScalarStoreDestination, ValueBinding,
 };
 use semantic_vocabulary::{
     BlockId, IntegerType, IntegerValue, MachineId, OperationId, PlaceId, ScalarType, ValueId,
 };
 use terminal_psi::{
-    StructuralArgument, StructuralParameterDeclaration, StructuralPathSegment,
-    TerminalAffineCleanupAction,
+    RecordFieldValue, RegisterAccessEvent, StructuralArgument, StructuralParameterDeclaration,
+    StructuralPathSegment, TerminalAffineCleanupAction, control_flow::ByteSequenceOperand,
 };
 
 /// Fuse adjacent unit-stride `0..n` counted loops in `function` until fixpoint.
@@ -466,6 +467,10 @@ pub(super) fn build_predecessor_map(function: &AbstractFunction) -> FlatMap<Bloc
 }
 
 fn visit_terminator_targets(op: &AbstractOperation, mut visit: impl FnMut(BlockId)) {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "only branching AbstractOperation terminators have successor blocks"
+    )]
     match op {
         AbstractOperation::Jump { target, .. } => visit(*target),
         AbstractOperation::Conditional {
@@ -534,6 +539,10 @@ fn collect_length_sources(function: &AbstractFunction) -> FlatMap<ValueId, Place
     let mut rows = Vec::new();
     for block in &function.blocks {
         for op in &block.operations {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "only sequence-length AbstractOperation variants define length-to-place facts"
+            )]
             match op {
                 AbstractOperation::ByteSequenceLength { result, source, .. }
                 | AbstractOperation::ElementViewLength { result, source, .. }
@@ -570,6 +579,10 @@ fn extract_edge_bindings(
     &[AbstractStructuralBinding],
     &[TerminalAffineCleanupAction],
 )> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "only Jump and Conditional terminators carry scalar/structural loop edge bindings"
+    )]
     match term {
         AbstractOperation::Jump {
             target: t,
@@ -1320,6 +1333,20 @@ fn check_legality_and_plan(
         }
     }
 
+    // Verify every surviving block can remap references to eliminated H2/bridge
+    // parameters before committing to fusion.
+    if (!exit_value_map.is_empty() || !exit_place_map.is_empty())
+        && !can_substitute_surviving_ops(
+            function,
+            &eliminated_blocks,
+            l1,
+            &exit_value_map,
+            &exit_place_map,
+        )
+    {
+        return None;
+    }
+
     Some(FusionPlan {
         l1: l1.clone(),
         l2: l2.clone(),
@@ -1505,7 +1532,11 @@ fn apply_fusion(function: &mut AbstractFunction, plan: FusionPlan) {
                 continue;
             }
             for op in &mut block.operations {
-                let _ = substitute_op(op, &plan.exit_value_map, &plan.exit_place_map);
+                let substituted = substitute_op(op, &plan.exit_value_map, &plan.exit_place_map);
+                debug_assert!(
+                    substituted,
+                    "plan_fusion must validate surviving block substitution before apply_fusion"
+                );
             }
         }
     }
@@ -1587,6 +1618,10 @@ fn classify_memory_access(
             IndexKind::Other
         }
     };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "only allowlisted indexed memory AbstractOperation variants are memory accesses; non-memory allowlisted ops return Some(None)"
+    )]
     match op {
         AbstractOperation::ByteSequenceRead { source, index, .. } => {
             if !source.path.is_empty() {
@@ -1673,6 +1708,10 @@ fn written_scalar_value(
     op: &AbstractOperation,
     scalar_types: &FlatMap<ValueId, ScalarType>,
 ) -> Option<(ValueId, Option<ScalarType>)> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "only the three allowlisted scalar-store AbstractOperation variants produce a forwarded write value"
+    )]
     match op {
         AbstractOperation::ByteSequenceWrite { value, .. }
         | AbstractOperation::ElementViewWrite { value, .. } => {
@@ -1686,6 +1725,10 @@ fn written_scalar_value(
 }
 
 fn read_scalar_result(op: &AbstractOperation) -> Option<(ValueId, ScalarType)> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "only the three allowlisted scalar-read AbstractOperation variants participate in SSA read forwarding"
+    )]
     match op {
         AbstractOperation::ByteSequenceRead { result, .. }
         | AbstractOperation::ElementViewRead { result, .. }
@@ -1776,7 +1819,11 @@ fn defined_scalar_value_and_type(op: &AbstractOperation) -> Option<(ValueId, Sca
             target_type,
             ..
         } => Some((*result, *target_type)),
-        AbstractOperation::ByteSequenceRead { result, .. }
+        AbstractOperation::ActivateTaskRegister { result, .. }
+        | AbstractOperation::ReloadSegmentDescriptors { result, .. }
+        | AbstractOperation::ReadSegmentSelector { result, .. }
+        | AbstractOperation::ReadTaskRegister { result, .. }
+        | AbstractOperation::ByteSequenceRead { result, .. }
         | AbstractOperation::ByteSequenceLength { result, .. }
         | AbstractOperation::ElementViewRead { result, .. }
         | AbstractOperation::ElementViewLength { result, .. }
@@ -1792,12 +1839,95 @@ fn defined_scalar_value_and_type(op: &AbstractOperation) -> Option<(ValueId, Sca
         | AbstractOperation::SelectMachine { result, .. } => {
             Some((result.value, result.scalar_type))
         }
+        AbstractOperation::RegisterAccess { result, .. } => {
+            result.map(|scalar| (scalar.value, scalar.scalar_type))
+        }
         AbstractOperation::Call {
             result,
             scalar_type,
             ..
         } => Some((*result, *scalar_type)),
-        _ => None,
+        AbstractOperation::CallStructural { result, .. } => match result {
+            AbstractStructuralCallResult::Scalar(scalar) => {
+                Some((scalar.value, scalar.scalar_type))
+            }
+            AbstractStructuralCallResult::Unit
+            | AbstractStructuralCallResult::Structural { .. } => None,
+        },
+        AbstractOperation::BoundaryCall { result, .. } => match result {
+            AbstractBoundaryResult::Scalar(scalar) => Some((scalar.value, scalar.scalar_type)),
+            AbstractBoundaryResult::Unit | AbstractBoundaryResult::Structural(_) => None,
+        },
+        AbstractOperation::AtomicEvent { event, .. } => match event {
+            AbstractAtomicEvent::Load { result, .. }
+            | AbstractAtomicEvent::ReadModifyWrite { prior: result, .. }
+            | AbstractAtomicEvent::Swap { prior: result, .. }
+            | AbstractAtomicEvent::CompareExchange {
+                observed: result, ..
+            } => Some((result.value, result.scalar_type)),
+            AbstractAtomicEvent::Store { .. }
+            | AbstractAtomicEvent::CompareExchangeOnce { .. }
+            | AbstractAtomicEvent::Fence { .. } => None,
+        },
+        AbstractOperation::EstablishActivationClaim { .. }
+        | AbstractOperation::ReleaseActivationClaim { .. }
+        | AbstractOperation::SplitActivationClaim { .. }
+        | AbstractOperation::MergeActivationClaim { .. }
+        | AbstractOperation::EstablishNativeCodeLayout { .. }
+        | AbstractOperation::GlobalDescriptorTable { .. }
+        | AbstractOperation::FxState { .. }
+        | AbstractOperation::EstablishScalarArray { .. }
+        | AbstractOperation::EstablishStructuralArray { .. }
+        | AbstractOperation::EstablishPrimitiveLocal { .. }
+        | AbstractOperation::PrimitiveLocalStore { .. }
+        | AbstractOperation::ByteSequenceSubslice { .. }
+        | AbstractOperation::ByteSequenceWrite { .. }
+        | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
+        | AbstractOperation::ByteSequenceStore { .. }
+        | AbstractOperation::StructuralByteSequenceFieldStore { .. }
+        | AbstractOperation::StructuralByteViewFieldStore { .. }
+        | AbstractOperation::EstablishElementView { .. }
+        | AbstractOperation::ElementViewWrite { .. }
+        | AbstractOperation::ElementViewSubslice { .. }
+        | AbstractOperation::ElementViewFixedArray { .. }
+        | AbstractOperation::WriteOnlyPrimitiveStore { .. }
+        | AbstractOperation::StructuralScalarFieldStore { .. }
+        | AbstractOperation::MoveStructuralField { .. }
+        | AbstractOperation::MoveStructuralValue { .. }
+        | AbstractOperation::DecomposeStructuralValue { .. }
+        | AbstractOperation::TransformContent { .. }
+        | AbstractOperation::PackedIntegerUnary { .. }
+        | AbstractOperation::PackedIntegerBinary { .. }
+        | AbstractOperation::PackedFloatUnary { .. }
+        | AbstractOperation::PackedFloatBinary { .. }
+        | AbstractOperation::PackedIntegerTernary { .. }
+        | AbstractOperation::PackedFloatTernary { .. }
+        | AbstractOperation::StructuralLeafCopy { .. }
+        | AbstractOperation::StoreStructuralField { .. }
+        | AbstractOperation::EstablishCase { .. }
+        | AbstractOperation::EstablishByteSequenceConcatenation { .. }
+        | AbstractOperation::EstablishByteSequenceLiteral { .. }
+        | AbstractOperation::EstablishTrivialAffineLocal { .. }
+        | AbstractOperation::EstablishZeroedStructural { .. }
+        | AbstractOperation::EstablishStructuralLocal { .. }
+        | AbstractOperation::EstablishRecord { .. }
+        | AbstractOperation::PortWrite { .. }
+        | AbstractOperation::Jump { .. }
+        | AbstractOperation::Conditional { .. }
+        | AbstractOperation::StructuralCase { .. }
+        | AbstractOperation::Return { .. }
+        | AbstractOperation::ReturnUnit { .. }
+        | AbstractOperation::ReturnStructural { .. }
+        | AbstractOperation::EstablishAccessReference { .. }
+        | AbstractOperation::BorrowAt { .. }
+        | AbstractOperation::UpgradeMutability { .. }
+        | AbstractOperation::EstablishReference { .. }
+        | AbstractOperation::ReleaseReference { .. }
+        | AbstractOperation::EliminateEmpty { .. }
+        | AbstractOperation::InvokeNoNormal { .. }
+        | AbstractOperation::ExternalCompletion { .. }
+        | AbstractOperation::Crash { .. }
+        | AbstractOperation::PrivilegeExit { .. } => None,
     }
 }
 
@@ -1840,11 +1970,26 @@ fn visit_used_scalar_values(op: &AbstractOperation, mut visit: impl FnMut(ValueI
             visit(*right);
             visit(*addend);
         }
+        AbstractOperation::EstablishActivationClaim { committed, .. } => visit(*committed),
+        AbstractOperation::SplitActivationClaim { committed_at, .. } => visit(*committed_at),
+        AbstractOperation::ActivateTaskRegister { selector, .. }
+        | AbstractOperation::ReloadSegmentDescriptors { selector, .. } => visit(*selector),
+        AbstractOperation::EstablishScalarArray { elements, .. } => {
+            for &element in elements {
+                visit(element);
+            }
+        }
         AbstractOperation::ByteSequenceRead { index, length, .. }
         | AbstractOperation::ElementViewRead { index, length, .. }
         | AbstractOperation::StructuralByteSequenceFieldRead { index, length, .. } => {
             visit(*index);
             visit(*length);
+        }
+        AbstractOperation::ByteSequencePredicate { operand, .. } => visit(operand.length()),
+        AbstractOperation::ByteSequenceEqual { left, right, .. }
+        | AbstractOperation::EstablishByteSequenceConcatenation { left, right, .. } => {
+            visit(left.length());
+            visit(right.length());
         }
         AbstractOperation::ByteSequenceWrite {
             index,
@@ -1887,6 +2032,64 @@ fn visit_used_scalar_values(op: &AbstractOperation, mut visit: impl FnMut(ValueI
         AbstractOperation::ByteSequenceStore { length, .. }
         | AbstractOperation::StructuralByteSequenceFieldStore { length, .. }
         | AbstractOperation::ElementViewFixedArray { length, .. } => visit(*length),
+        AbstractOperation::EstablishCase { fields, .. }
+        | AbstractOperation::EstablishRecord { fields, .. } => {
+            for field in fields {
+                match &field.value {
+                    RecordFieldValue::PendingScalar { value }
+                    | RecordFieldValue::Scalar { value, .. } => visit(*value),
+                    RecordFieldValue::Uninitialized | RecordFieldValue::Structural(_) => {}
+                }
+            }
+        }
+        AbstractOperation::AtomicEvent { event, .. } => match event {
+            AbstractAtomicEvent::Store { value, .. } | AbstractAtomicEvent::Swap { value, .. } => {
+                visit(*value);
+            }
+            AbstractAtomicEvent::ReadModifyWrite { operand, .. } => visit(*operand),
+            AbstractAtomicEvent::CompareExchange {
+                expected,
+                replacement,
+                ..
+            }
+            | AbstractAtomicEvent::CompareExchangeOnce {
+                expected,
+                replacement,
+                ..
+            } => {
+                visit(*expected);
+                visit(*replacement);
+            }
+            AbstractAtomicEvent::Load { .. } | AbstractAtomicEvent::Fence { .. } => {}
+        },
+        AbstractOperation::RegisterAccess { event, .. } => match event {
+            RegisterAccessEvent::Write { value, .. } => visit(*value),
+            RegisterAccessEvent::PortRead { port }
+            | RegisterAccessEvent::PortRead16 { port }
+            | RegisterAccessEvent::PortRead32 { port } => visit(*port),
+            RegisterAccessEvent::PortWrite { port, value }
+            | RegisterAccessEvent::PortWrite16 { port, value }
+            | RegisterAccessEvent::PortWrite32 { port, value } => {
+                visit(*port);
+                visit(*value);
+            }
+            RegisterAccessEvent::ModelSpecificRead { index }
+            | RegisterAccessEvent::ModelSpecificEntryWrite { index, .. } => visit(*index),
+            RegisterAccessEvent::ModelSpecificWrite { index, value } => {
+                visit(*index);
+                visit(*value);
+            }
+            RegisterAccessEvent::CpuPause
+            | RegisterAccessEvent::PrefetchRead { .. }
+            | RegisterAccessEvent::ProcessorHalt
+            | RegisterAccessEvent::SwapGsBase
+            | RegisterAccessEvent::SoftwareInterrupt { .. }
+            | RegisterAccessEvent::MemoryFence { .. }
+            | RegisterAccessEvent::InterruptControl { .. }
+            | RegisterAccessEvent::Read { .. }
+            | RegisterAccessEvent::CpuFeatureProbe(_)
+            | RegisterAccessEvent::TimeStampCounterRead => {}
+        },
         AbstractOperation::Call { arguments, .. }
         | AbstractOperation::CallStructural { arguments, .. }
         | AbstractOperation::BoundaryCall { arguments, .. }
@@ -1899,6 +2102,21 @@ fn visit_used_scalar_values(op: &AbstractOperation, mut visit: impl FnMut(ValueI
                 && let Some(selector) = callee.selector()
             {
                 visit(selector);
+            }
+        }
+        AbstractOperation::BorrowAt {
+            address,
+            element_count,
+            ..
+        } => {
+            visit(*address);
+            if let Some(count) = element_count {
+                visit(*count);
+            }
+        }
+        AbstractOperation::PrivilegeExit { operands, .. } => {
+            for &operand in operands {
+                visit(operand);
             }
         }
         AbstractOperation::Jump { bindings, .. } => {
@@ -1920,7 +2138,54 @@ fn visit_used_scalar_values(op: &AbstractOperation, mut visit: impl FnMut(ValueI
             }
         }
         AbstractOperation::Return { value, .. } => visit(*value),
-        _ => {}
+        AbstractOperation::ReleaseActivationClaim { .. }
+        | AbstractOperation::MergeActivationClaim { .. }
+        | AbstractOperation::EstablishNativeCodeLayout { .. }
+        | AbstractOperation::MachineAddress { .. }
+        | AbstractOperation::ReadSegmentSelector { .. }
+        | AbstractOperation::ReadTaskRegister { .. }
+        | AbstractOperation::GlobalDescriptorTable { .. }
+        | AbstractOperation::FxState { .. }
+        | AbstractOperation::ObserveStorageLocation { .. }
+        | AbstractOperation::EstablishStructuralArray { .. }
+        | AbstractOperation::PrimitiveScalarRead { .. }
+        | AbstractOperation::StructuralCaseMembership { .. }
+        | AbstractOperation::StructuralByteViewFieldStore { .. }
+        | AbstractOperation::StructuralByteSequenceFieldLength { .. }
+        | AbstractOperation::ByteSequenceLength { .. }
+        | AbstractOperation::EstablishElementView { .. }
+        | AbstractOperation::ElementViewLength { .. }
+        | AbstractOperation::MoveStructuralField { .. }
+        | AbstractOperation::MoveStructuralValue { .. }
+        | AbstractOperation::DecomposeStructuralValue { .. }
+        | AbstractOperation::TransformContent { .. }
+        | AbstractOperation::PackedIntegerUnary { .. }
+        | AbstractOperation::PackedIntegerBinary { .. }
+        | AbstractOperation::PackedFloatUnary { .. }
+        | AbstractOperation::PackedFloatBinary { .. }
+        | AbstractOperation::PackedIntegerTernary { .. }
+        | AbstractOperation::PackedFloatTernary { .. }
+        | AbstractOperation::StructuralLeafCopy { .. }
+        | AbstractOperation::StoreStructuralField { .. }
+        | AbstractOperation::EstablishByteSequenceLiteral { .. }
+        | AbstractOperation::EstablishTrivialAffineLocal { .. }
+        | AbstractOperation::EstablishZeroedStructural { .. }
+        | AbstractOperation::EstablishStructuralLocal { .. }
+        | AbstractOperation::SelectMachine { .. }
+        | AbstractOperation::PortWrite { .. }
+        | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::IeeeFloatConstant { .. }
+        | AbstractOperation::BooleanConstant { .. }
+        | AbstractOperation::StructuralScalarFieldRead { .. }
+        | AbstractOperation::StructuralCase { .. }
+        | AbstractOperation::ReturnUnit { .. }
+        | AbstractOperation::ReturnStructural { .. }
+        | AbstractOperation::EstablishAccessReference { .. }
+        | AbstractOperation::UpgradeMutability { .. }
+        | AbstractOperation::EstablishReference { .. }
+        | AbstractOperation::ReleaseReference { .. }
+        | AbstractOperation::EliminateEmpty { .. }
+        | AbstractOperation::Crash { .. } => {}
     }
 }
 
@@ -1930,10 +2195,114 @@ fn sub_val(v: &mut ValueId, map: &FlatMap<ValueId, ValueId>) {
     }
 }
 
-fn sub_arg(arg: &mut StructuralArgument, place_map: &FlatMap<PlaceId, PlaceTarget>) {
-    if let Some(target) = place_map.get(&arg.place) {
-        arg.place = target.place;
+fn sub_place(place: &mut PlaceId, place_map: &FlatMap<PlaceId, PlaceTarget>) {
+    if let Some(target) = place_map.get(place) {
+        *place = target.place;
     }
+}
+
+fn sub_arg(arg: &mut StructuralArgument, place_map: &FlatMap<PlaceId, PlaceTarget>) {
+    sub_place(&mut arg.place, place_map);
+}
+
+fn sub_byte_sequence_operand(
+    operand: &mut ByteSequenceOperand,
+    val_map: &FlatMap<ValueId, ValueId>,
+    place_map: &FlatMap<PlaceId, PlaceTarget>,
+) {
+    match operand {
+        ByteSequenceOperand::Whole { source, length }
+        | ByteSequenceOperand::Field { source, length, .. } => {
+            sub_arg(source, place_map);
+            sub_val(length, val_map);
+        }
+    }
+}
+
+fn sub_cleanup_actions(
+    actions: &mut [TerminalAffineCleanupAction],
+    place_map: &FlatMap<PlaceId, PlaceTarget>,
+) {
+    for action in actions {
+        match action {
+            TerminalAffineCleanupAction::DiscardRoot(place)
+            | TerminalAffineCleanupAction::RetireHome(place) => sub_place(place, place_map),
+            TerminalAffineCleanupAction::DiscardResidual(discard) => {
+                sub_place(&mut discard.place, place_map);
+            }
+            TerminalAffineCleanupAction::InvokeOwned(cleanup) => {
+                sub_arg(&mut cleanup.subject, place_map);
+            }
+        }
+    }
+}
+
+fn sub_store_destination(
+    destination: &mut StructuralScalarStoreDestination,
+    place_map: &FlatMap<PlaceId, PlaceTarget>,
+) -> bool {
+    match destination {
+        StructuralScalarStoreDestination::Parameter(param) => {
+            if let Some(target) = place_map.get(&param.place) {
+                if let Some(decl) = &target.param_decl {
+                    *param = decl.clone();
+                } else {
+                    return false;
+                }
+            }
+            true
+        }
+        StructuralScalarStoreDestination::OwnedResult { .. } => true,
+        StructuralScalarStoreDestination::OwnedBlockParameter { parameter, .. } => {
+            !place_map.contains_key(&parameter.place)
+        }
+    }
+}
+
+fn can_substitute_store_destination(
+    destination: &StructuralScalarStoreDestination,
+    place_map: &FlatMap<PlaceId, PlaceTarget>,
+) -> bool {
+    match destination {
+        StructuralScalarStoreDestination::Parameter(param) => place_map
+            .get(&param.place)
+            .is_none_or(|target| target.param_decl.is_some()),
+        StructuralScalarStoreDestination::OwnedResult { .. } => true,
+        StructuralScalarStoreDestination::OwnedBlockParameter { parameter, .. } => {
+            !place_map.contains_key(&parameter.place)
+        }
+    }
+}
+
+fn can_substitute_surviving_ops(
+    function: &AbstractFunction,
+    eliminated_blocks: &FlatSet<BlockId>,
+    l1: &CountedLoop,
+    _val_map: &FlatMap<ValueId, ValueId>,
+    place_map: &FlatMap<PlaceId, PlaceTarget>,
+) -> bool {
+    for block in &function.blocks {
+        if block.block == l1.header
+            || block.block == l1.body
+            || eliminated_blocks.contains(&block.block)
+        {
+            continue;
+        }
+        for op in &block.operations {
+            if let AbstractOperation::WriteOnlyPrimitiveStore { destination, .. }
+            | AbstractOperation::StructuralScalarFieldStore { destination, .. }
+            | AbstractOperation::StoreStructuralField { destination, .. }
+            | AbstractOperation::MoveStructuralField {
+                source: destination,
+                ..
+            } = op
+                && !can_substitute_store_destination(destination, place_map)
+            {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn substitute_op(
@@ -1949,8 +2318,20 @@ fn substitute_op(
         } => {
             sub_arg(obs, place_map);
         }
-        AbstractOperation::BooleanConstant { .. } | AbstractOperation::IeeeFloatConstant { .. } => {
-        }
+        AbstractOperation::IntegerConstant { observed: None, .. }
+        | AbstractOperation::BooleanConstant { .. }
+        | AbstractOperation::IeeeFloatConstant { .. }
+        | AbstractOperation::EstablishNativeCodeLayout { .. }
+        | AbstractOperation::MachineAddress { .. }
+        | AbstractOperation::ReadSegmentSelector { .. }
+        | AbstractOperation::ReadTaskRegister { .. }
+        | AbstractOperation::EstablishByteSequenceLiteral { .. }
+        | AbstractOperation::EstablishTrivialAffineLocal { .. }
+        | AbstractOperation::EstablishZeroedStructural { .. }
+        | AbstractOperation::EstablishStructuralLocal { .. }
+        | AbstractOperation::SelectMachine { .. }
+        | AbstractOperation::PortWrite { .. }
+        | AbstractOperation::Crash { .. } => {}
         AbstractOperation::BooleanNot { operand, .. }
         | AbstractOperation::IntegerBitwiseNot { operand, .. }
         | AbstractOperation::IntegerBitOp { operand, .. }
@@ -1979,17 +2360,123 @@ fn substitute_op(
         AbstractOperation::FloatResultPolicy { policy, .. } => {
             policy.map_operands(&mut |value| val_map.get(&value).copied().unwrap_or(value));
         }
+        AbstractOperation::NearestIeeeFloatFusedMultiplyAdd {
+            left,
+            right,
+            addend,
+            ..
+        } => {
+            sub_val(left, val_map);
+            sub_val(right, val_map);
+            sub_val(addend, val_map);
+        }
+        AbstractOperation::EstablishActivationClaim { committed, .. } => {
+            sub_val(committed, val_map);
+        }
+        AbstractOperation::ReleaseActivationClaim { source, .. }
+        | AbstractOperation::GlobalDescriptorTable { source, .. }
+        | AbstractOperation::FxState { source, .. }
+        | AbstractOperation::MoveStructuralValue { source, .. }
+        | AbstractOperation::PackedIntegerUnary { source, .. }
+        | AbstractOperation::PackedFloatUnary { source, .. }
+        | AbstractOperation::EstablishAccessReference { source, .. }
+        | AbstractOperation::UpgradeMutability { source, .. }
+        | AbstractOperation::EstablishReference { source, .. } => sub_arg(source, place_map),
+        AbstractOperation::SplitActivationClaim {
+            source,
+            committed_at,
+            ..
+        } => {
+            sub_arg(source, place_map);
+            sub_val(committed_at, val_map);
+        }
+        AbstractOperation::MergeActivationClaim { lower, upper, .. } => {
+            sub_arg(lower, place_map);
+            sub_arg(upper, place_map);
+        }
+        AbstractOperation::ActivateTaskRegister {
+            gdt,
+            task_state,
+            selector,
+            scratch,
+            ..
+        } => {
+            sub_arg(gdt, place_map);
+            sub_arg(task_state, place_map);
+            sub_val(selector, val_map);
+            sub_arg(scratch, place_map);
+        }
+        AbstractOperation::ReloadSegmentDescriptors {
+            gdt,
+            selector,
+            scratch,
+            ..
+        } => {
+            sub_arg(gdt, place_map);
+            sub_val(selector, val_map);
+            sub_arg(scratch, place_map);
+        }
+        AbstractOperation::EstablishScalarArray { elements, .. } => {
+            for element in elements {
+                sub_val(element, val_map);
+            }
+        }
+        AbstractOperation::EstablishStructuralArray { elements, .. } => {
+            for element in elements {
+                sub_arg(element, place_map);
+            }
+        }
+        AbstractOperation::EstablishPrimitiveLocal { value, .. } => {
+            sub_val(&mut value.value, val_map);
+        }
+        AbstractOperation::PrimitiveLocalStore {
+            destination, value, ..
+        } => {
+            sub_place(destination, place_map);
+            sub_val(&mut value.value, val_map);
+        }
+        AbstractOperation::DecomposeStructuralValue { subject, .. } => sub_arg(subject, place_map),
+        AbstractOperation::TransformContent {
+            source, parents, ..
+        } => {
+            sub_arg(source, place_map);
+            for parent in parents {
+                sub_arg(parent, place_map);
+            }
+        }
+        AbstractOperation::PackedIntegerBinary { left, right, .. }
+        | AbstractOperation::PackedFloatBinary { left, right, .. } => {
+            sub_arg(left, place_map);
+            sub_arg(right, place_map);
+        }
+        AbstractOperation::PackedIntegerTernary { a, b, c, .. }
+        | AbstractOperation::PackedFloatTernary { a, b, c, .. } => {
+            sub_arg(a, place_map);
+            sub_arg(b, place_map);
+            sub_arg(c, place_map);
+        }
         AbstractOperation::Call { arguments, .. } => {
             for argument in arguments {
                 sub_val(argument, val_map);
             }
         }
         AbstractOperation::CallStructural {
+            callee,
             arguments,
             structural_arguments,
             ..
+        } => {
+            for argument in arguments {
+                sub_val(argument, val_map);
+            }
+            for argument in structural_arguments {
+                sub_arg(argument, place_map);
+            }
+            if let AbstractCallTarget::Callable { callee, .. } = callee {
+                sub_val(callee, val_map);
+            }
         }
-        | AbstractOperation::BoundaryCall {
+        AbstractOperation::BoundaryCall {
             arguments,
             structural_arguments,
             ..
@@ -2010,16 +2497,17 @@ fn substitute_op(
             for argument in structural_arguments {
                 sub_arg(argument, place_map);
             }
-            if let AbstractOperation::CallStructural {
-                callee: AbstractCallTarget::Callable { callee, .. },
-                ..
-            } = op
-            {
-                sub_val(callee, val_map);
-            }
         }
         AbstractOperation::ByteSequenceLength { source, .. }
         | AbstractOperation::ElementViewLength { source, .. } => {
+            sub_arg(source, place_map);
+        }
+        AbstractOperation::EstablishElementView {
+            destination,
+            source,
+            ..
+        } => {
+            sub_place(destination, place_map);
             sub_arg(source, place_map);
         }
         AbstractOperation::ByteSequenceRead {
@@ -2037,6 +2525,37 @@ fn substitute_op(
             sub_arg(source, place_map);
             sub_val(index, val_map);
             sub_val(length, val_map);
+        }
+        AbstractOperation::ByteSequenceSubslice {
+            source,
+            start,
+            end,
+            length,
+            ..
+        }
+        | AbstractOperation::ElementViewSubslice {
+            source,
+            start,
+            end,
+            length,
+            ..
+        } => {
+            sub_arg(source, place_map);
+            sub_val(start, val_map);
+            sub_val(end, val_map);
+            sub_val(length, val_map);
+        }
+        AbstractOperation::ElementViewFixedArray { source, length, .. } => {
+            sub_arg(source, place_map);
+            sub_val(length, val_map);
+        }
+        AbstractOperation::ByteSequencePredicate { operand, .. } => {
+            sub_byte_sequence_operand(operand, val_map, place_map);
+        }
+        AbstractOperation::ByteSequenceEqual { left, right, .. }
+        | AbstractOperation::EstablishByteSequenceConcatenation { left, right, .. } => {
+            sub_byte_sequence_operand(left, val_map, place_map);
+            sub_byte_sequence_operand(right, val_map, place_map);
         }
         AbstractOperation::ByteSequenceWrite {
             destination,
@@ -2057,28 +2576,190 @@ fn substitute_op(
             sub_val(value, val_map);
             sub_val(length, val_map);
         }
-        AbstractOperation::PrimitiveScalarRead { source, .. } => {
-            if let Some(target) = place_map.get(source) {
-                *source = target.place;
-            }
+        AbstractOperation::StructuralByteSequenceFieldByteStore {
+            destination,
+            index,
+            value,
+            length,
+            ..
+        } => {
+            sub_place(destination, place_map);
+            sub_val(index, val_map);
+            sub_val(value, val_map);
+            sub_val(length, val_map);
+        }
+        AbstractOperation::ByteSequenceStore {
+            destination,
+            source,
+            length,
+            ..
+        }
+        | AbstractOperation::StructuralByteSequenceFieldStore {
+            destination,
+            source,
+            length,
+            ..
+        } => {
+            sub_place(destination, place_map);
+            sub_place(source, place_map);
+            sub_val(length, val_map);
+        }
+        AbstractOperation::StructuralByteViewFieldStore {
+            destination,
+            source,
+            ..
+        } => {
+            sub_place(destination, place_map);
+            sub_place(source, place_map);
+        }
+        AbstractOperation::StructuralByteSequenceFieldRead {
+            source,
+            index,
+            length,
+            ..
+        } => {
+            sub_place(source, place_map);
+            sub_val(index, val_map);
+            sub_val(length, val_map);
+        }
+        AbstractOperation::PrimitiveScalarRead { source, .. }
+        | AbstractOperation::ObserveStorageLocation { source, .. }
+        | AbstractOperation::StructuralCaseMembership { source, .. }
+        | AbstractOperation::StructuralByteSequenceFieldLength { source, .. }
+        | AbstractOperation::StructuralLeafCopy { source, .. }
+        | AbstractOperation::StructuralScalarFieldRead { source, .. }
+        | AbstractOperation::ReleaseReference { source, .. }
+        | AbstractOperation::EliminateEmpty { source, .. } => {
+            sub_place(source, place_map);
         }
         AbstractOperation::WriteOnlyPrimitiveStore {
             destination, value, ..
+        }
+        | AbstractOperation::StructuralScalarFieldStore {
+            destination, value, ..
         } => {
             sub_val(&mut value.value, val_map);
-            if let StructuralScalarStoreDestination::Parameter(param) = destination
-                && let Some(target) = place_map.get(&param.place)
-            {
-                if let Some(decl) = &target.param_decl {
-                    *param = decl.clone();
-                } else {
-                    return false;
+            if !sub_store_destination(destination, place_map) {
+                return false;
+            }
+        }
+        AbstractOperation::MoveStructuralField { source, .. } => {
+            if !sub_store_destination(source, place_map) {
+                return false;
+            }
+        }
+        AbstractOperation::StoreStructuralField {
+            destination, value, ..
+        } => {
+            sub_arg(value, place_map);
+            if !sub_store_destination(destination, place_map) {
+                return false;
+            }
+        }
+        AbstractOperation::EstablishCase { fields, .. }
+        | AbstractOperation::EstablishRecord { fields, .. } => {
+            for field in fields {
+                match &mut field.value {
+                    RecordFieldValue::PendingScalar { value }
+                    | RecordFieldValue::Scalar { value, .. } => sub_val(value, val_map),
+                    RecordFieldValue::Structural(arg) => sub_arg(arg, place_map),
+                    RecordFieldValue::Uninitialized => {}
                 }
+            }
+        }
+        AbstractOperation::AtomicEvent { event, .. } => match event {
+            AbstractAtomicEvent::Load { location, .. } => {
+                sub_place(&mut location.root, place_map);
+            }
+            AbstractAtomicEvent::Store {
+                location, value, ..
+            }
+            | AbstractAtomicEvent::Swap {
+                location, value, ..
+            } => {
+                sub_place(&mut location.root, place_map);
+                sub_val(value, val_map);
+            }
+            AbstractAtomicEvent::ReadModifyWrite {
+                location, operand, ..
+            } => {
+                sub_place(&mut location.root, place_map);
+                sub_val(operand, val_map);
+            }
+            AbstractAtomicEvent::CompareExchange {
+                location,
+                expected,
+                replacement,
+                ..
+            }
+            | AbstractAtomicEvent::CompareExchangeOnce {
+                location,
+                expected,
+                replacement,
+                ..
+            } => {
+                sub_place(&mut location.root, place_map);
+                sub_val(expected, val_map);
+                sub_val(replacement, val_map);
+            }
+            AbstractAtomicEvent::Fence { .. } => {}
+        },
+        AbstractOperation::RegisterAccess { event, .. } => match event {
+            RegisterAccessEvent::PrefetchRead { source, .. } => sub_place(source, place_map),
+            RegisterAccessEvent::Write { value, .. } => sub_val(value, val_map),
+            RegisterAccessEvent::PortRead { port }
+            | RegisterAccessEvent::PortRead16 { port }
+            | RegisterAccessEvent::PortRead32 { port } => sub_val(port, val_map),
+            RegisterAccessEvent::PortWrite { port, value }
+            | RegisterAccessEvent::PortWrite16 { port, value }
+            | RegisterAccessEvent::PortWrite32 { port, value } => {
+                sub_val(port, val_map);
+                sub_val(value, val_map);
+            }
+            RegisterAccessEvent::ModelSpecificRead { index }
+            | RegisterAccessEvent::ModelSpecificEntryWrite { index, .. } => {
+                sub_val(index, val_map);
+            }
+            RegisterAccessEvent::ModelSpecificWrite { index, value } => {
+                sub_val(index, val_map);
+                sub_val(value, val_map);
+            }
+            RegisterAccessEvent::CpuPause
+            | RegisterAccessEvent::ProcessorHalt
+            | RegisterAccessEvent::SwapGsBase
+            | RegisterAccessEvent::SoftwareInterrupt { .. }
+            | RegisterAccessEvent::MemoryFence { .. }
+            | RegisterAccessEvent::InterruptControl { .. }
+            | RegisterAccessEvent::Read { .. }
+            | RegisterAccessEvent::CpuFeatureProbe(_)
+            | RegisterAccessEvent::TimeStampCounterRead => {}
+        },
+        AbstractOperation::BorrowAt {
+            address,
+            element_count,
+            ..
+        } => {
+            sub_val(address, val_map);
+            if let Some(count) = element_count {
+                sub_val(count, val_map);
+            }
+        }
+        AbstractOperation::PrivilegeExit {
+            operands,
+            restored_registers,
+            ..
+        } => {
+            for operand in operands {
+                sub_val(operand, val_map);
+            }
+            if let Some(restored) = restored_registers {
+                sub_arg(restored, place_map);
             }
         }
         AbstractOperation::Jump {
             bindings,
             structural_bindings,
+            cleanup_actions,
             ..
         } => {
             for b in bindings {
@@ -2087,6 +2768,7 @@ fn substitute_op(
             for sb in structural_bindings {
                 sub_arg(&mut sb.argument, place_map);
             }
+            sub_cleanup_actions(cleanup_actions, place_map);
         }
         AbstractOperation::Conditional {
             condition,
@@ -2101,17 +2783,39 @@ fn substitute_op(
                 for sb in &mut succ.structural_bindings {
                     sub_arg(&mut sb.argument, place_map);
                 }
+                sub_cleanup_actions(&mut succ.cleanup_actions, place_map);
             }
         }
-        AbstractOperation::Return { value, .. } => {
+        AbstractOperation::StructuralCase { source, cases, .. } => {
+            sub_place(source, place_map);
+            for case in cases {
+                for sb in &mut case.structural_bindings {
+                    sub_arg(&mut sb.argument, place_map);
+                }
+                sub_cleanup_actions(&mut case.cleanup_actions, place_map);
+            }
+        }
+        AbstractOperation::Return {
+            value,
+            cleanup_actions,
+            ..
+        } => {
             sub_val(value, val_map);
+            sub_cleanup_actions(cleanup_actions, place_map);
         }
-        AbstractOperation::ReturnStructural { source, .. } => {
-            if let Some(target) = place_map.get(source) {
-                *source = target.place;
-            }
+        AbstractOperation::ReturnUnit {
+            cleanup_actions, ..
+        } => {
+            sub_cleanup_actions(cleanup_actions, place_map);
         }
-        _ => {}
+        AbstractOperation::ReturnStructural {
+            source,
+            cleanup_actions,
+            ..
+        } => {
+            sub_place(source, place_map);
+            sub_cleanup_actions(cleanup_actions, place_map);
+        }
     }
     true
 }
@@ -2206,10 +2910,20 @@ fn collect_reachable_and_address_taken(
     let mut address_taken = FlatSet::new();
     for f in functions {
         for op in f.operations() {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "only address-taking and indirect-selection AbstractOperation variants expose machine targets"
+            )]
             match op {
                 AbstractOperation::MachineAddress { machine, .. }
                 | AbstractOperation::EstablishNativeCodeLayout { machine, .. } => {
                     address_taken.insert(*machine);
+                }
+                AbstractOperation::RegisterAccess {
+                    event: RegisterAccessEvent::ModelSpecificEntryWrite { target, .. },
+                    ..
+                } => {
+                    address_taken.insert(*target);
                 }
                 AbstractOperation::SelectMachine { .. } => {
                     // Conservatively mark all machines if a dynamic selector exists.
@@ -2509,6 +3223,10 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
             return None;
         }
         let ops = &blk.operations;
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "exit chain recognizer only admits Jump and ReturnUnit terminators"
+        )]
         match ops.last()? {
             AbstractOperation::Jump {
                 target,
@@ -3009,6 +3727,10 @@ fn max_operation_id(function: &AbstractFunction) -> u64 {
 }
 
 fn set_operation_id(op: &mut AbstractOperation, id: OperationId) {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "only called on is_allowed_body_op operations cloned during tail-chained loop fusion"
+    )]
     match op {
         AbstractOperation::IntegerConstant { psi_operation, .. }
         | AbstractOperation::BooleanConstant { psi_operation, .. }
@@ -3039,6 +3761,10 @@ fn set_operation_id(op: &mut AbstractOperation, id: OperationId) {
 }
 
 fn set_defined_scalar_value(op: &mut AbstractOperation, new_val: ValueId) {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "only called on is_allowed_body_op operations cloned during tail-chained loop fusion"
+    )]
     match op {
         AbstractOperation::IntegerConstant { result, .. }
         | AbstractOperation::BooleanConstant { result, .. }
@@ -3608,12 +4334,13 @@ mod tests {
             unreachable!()
         };
         *left = val(10);
-        let increment = body.operations.into_iter().filter(|op| match op {
-            AbstractOperation::IntegerConstant { result, .. }
-            | AbstractOperation::IntegerArithmetic { result, .. } => {
-                *result == val(9) || *result == val(10)
-            }
-            _ => false,
+        let increment = body.operations.into_iter().filter(|op| {
+            matches!(
+                op,
+                AbstractOperation::IntegerConstant { result, .. }
+                    | AbstractOperation::IntegerArithmetic { result, .. }
+                    if *result == val(9) || *result == val(10)
+            )
         });
         ops.splice(0..0, std::iter::once(length.clone()).chain(increment));
         let mut expected = f.clone();
@@ -3732,12 +4459,11 @@ mod tests {
 
         // H1 now exits directly to blk(7).
         let h1 = func.block(blk(2)).unwrap();
-        match h1.operations.last().unwrap() {
-            AbstractOperation::Conditional { when_false, .. } => {
-                assert_eq!(when_false.target, blk(7));
-            }
-            other => panic!("expected Conditional, got {other:?}"),
-        }
+        let last = h1.operations.last().unwrap();
+        let AbstractOperation::Conditional { when_false, .. } = last else {
+            panic!("expected Conditional, got {last:?}");
+        };
+        assert_eq!(when_false.target, blk(7));
 
         // B1 keeps the store to tmp[i], eliminates the redundant ByteSequenceRead of tmp[i],
         // and forwards v_sum (val(8)) directly into the Multiply!
@@ -4796,5 +5522,126 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn substitute_and_visit_cover_non_loop_surviving_block_operations() {
+        let val_map = [(val(1), val(11)), (val(2), val(12)), (val(3), val(13))]
+            .into_iter()
+            .collect();
+        let place_map = [(
+            place(4),
+            PlaceTarget {
+                place: place(14),
+                param_decl: None,
+            },
+        )]
+        .into_iter()
+        .collect();
+
+        // NearestIeeeFloatFusedMultiplyAdd must remap all three operands.
+        let mut fma = AbstractOperation::NearestIeeeFloatFusedMultiplyAdd {
+            psi_operation: op_id(1),
+            result: val(20),
+            format: semantic_vocabulary::IeeeFloatFormat::Binary64,
+            left: val(1),
+            right: val(2),
+            addend: val(3),
+        };
+        assert!(substitute_op(&mut fma, &val_map, &place_map));
+        let mut used = Vec::new();
+        visit_used_scalar_values(&fma, |v| used.push(v));
+        assert_eq!(used, vec![val(11), val(12), val(13)]);
+
+        // EstablishRecord must visit and remap scalar and structural field initializers.
+        let mut record = AbstractOperation::EstablishRecord {
+            psi_operation: op_id(2),
+            result: terminal_psi::StructuralOperationResult {
+                place: place(21),
+                structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            },
+            instantiated: abstract_operations::InstantiatedFieldTypes::default(),
+            fields: vec![
+                terminal_psi::RecordFieldInitializer {
+                    field: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+                    value: RecordFieldValue::Scalar {
+                        value: val(1),
+                        range_obligation: None,
+                    },
+                },
+                terminal_psi::RecordFieldInitializer {
+                    field: semantic_vocabulary::StructuralFieldId::new(2).unwrap(),
+                    value: RecordFieldValue::Structural(whole_arg(place(4))),
+                },
+            ],
+        };
+        let mut record_used_before = Vec::new();
+        visit_used_scalar_values(&record, |v| record_used_before.push(v));
+        assert_eq!(record_used_before, vec![val(1)]);
+        assert!(substitute_op(&mut record, &val_map, &place_map));
+        let mut record_used_after = Vec::new();
+        visit_used_scalar_values(&record, |v| record_used_after.push(v));
+        assert_eq!(record_used_after, vec![val(11)]);
+        let AbstractOperation::EstablishRecord { fields, .. } = &record else {
+            unreachable!();
+        };
+        assert_eq!(
+            fields[1].value,
+            RecordFieldValue::Structural(whole_arg(place(14)))
+        );
+
+        // StructuralCase must remap source, successor structural bindings, and cleanup actions.
+        let mut case_op = AbstractOperation::StructuralCase {
+            psi_block: blk(1),
+            source: place(4),
+            path: Vec::new(),
+            cases: vec![abstract_operations::AbstractStructuralCaseSuccessor {
+                psi_edge: edge(1),
+                target: blk(2),
+                case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+                payloads: Vec::new(),
+                structural_bindings: vec![AbstractStructuralBinding {
+                    parameter: place(30),
+                    argument: whole_arg(place(4)),
+                }],
+                cleanup_actions: vec![TerminalAffineCleanupAction::DiscardRoot(place(4))],
+            }],
+        };
+        assert!(substitute_op(&mut case_op, &val_map, &place_map));
+        let AbstractOperation::StructuralCase { source, cases, .. } = &case_op else {
+            unreachable!();
+        };
+        assert_eq!(*source, place(14));
+        assert_eq!(cases[0].structural_bindings[0].argument.place, place(14));
+        assert_eq!(
+            cases[0].cleanup_actions[0],
+            TerminalAffineCleanupAction::DiscardRoot(place(14))
+        );
+
+        // OwnedBlockParameter store destination cannot silently remap to a different block.
+        let mut owned_store = AbstractOperation::WriteOnlyPrimitiveStore {
+            psi_operation: op_id(3),
+            destination: StructuralScalarStoreDestination::OwnedBlockParameter {
+                block: blk(5),
+                parameter: param_decl(place(4), 0, StructuralAccess::Owned),
+            },
+            path: Vec::new(),
+            value: AbstractResult {
+                value: val(1),
+                scalar_type: u64_ty(),
+            },
+            range_obligation: None,
+        };
+        let AbstractOperation::WriteOnlyPrimitiveStore { destination, .. } = &owned_store else {
+            unreachable!();
+        };
+        assert!(!can_substitute_store_destination(destination, &place_map));
+        assert!(!substitute_op(&mut owned_store, &val_map, &place_map));
     }
 }

@@ -13,6 +13,10 @@ pub(super) fn lower(
     structural_types: &[StructuralTypeDeclaration],
     value_types: &ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 120+ variant PSI OperationKind catalog; parent router is exhaustive"
+    )]
     Ok(match &operation.kind {
         OperationKind::PortWrite {
             service,

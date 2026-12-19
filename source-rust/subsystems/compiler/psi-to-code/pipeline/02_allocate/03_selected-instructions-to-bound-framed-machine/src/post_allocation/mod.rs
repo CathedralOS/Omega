@@ -210,7 +210,7 @@ impl OptimizedPostAllocationMachinePipelineError {
                 PostAllocationMachineOptimizationError::NoExecutor { optimization }
                 | PostAllocationMachineOptimizationError::TargetMismatch { optimization, .. },
             ) => Some(*optimization),
-            _ => None,
+            Self::PostAllocation(_) | Self::Optimization(_) => None,
         }
     }
 }

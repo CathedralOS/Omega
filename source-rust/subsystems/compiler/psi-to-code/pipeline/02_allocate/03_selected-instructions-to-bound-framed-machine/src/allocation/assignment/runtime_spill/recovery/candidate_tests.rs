@@ -1399,12 +1399,14 @@ fn failed_domain_isolates_disjoint_physical_unit_classes_and_retains_cross_class
 
 #[test]
 fn callee_saved_shortage_prefers_constrained_competitor_over_caller_saved_temp() {
+    use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
     use register_homes::{
-        AllocationConstraintSummary, FunctionAllocationLegality, VirtualRegisterAllocationLegality,
+        FunctionAllocationLegality, VirtualLegalitySpan, VirtualRegisterAllocationLegality,
     };
+    use register_model::{RegisterOperandAccess, RegisterViewId};
     use selected_instructions::{
-        LiveRangeFragment, LiveRangeOccurrence, LiveRangePoint, LiveRangePosition,
-        VirtualRegisterLiveRange,
+        LiveRangeFragment, LiveRangePoint, LivenessPosition, SelectedBlockId,
+        SelectedInstructionId, VirtualInterference, VirtualLiveRange, VirtualOccurrence,
     };
 
     let environment = register_environment::baseline_target_register_environment(
@@ -1413,51 +1415,44 @@ fn callee_saved_shortage_prefers_constrained_competitor_over_caller_saved_temp()
     .expect("baseline macos_arm64 register environment");
     let physical = environment.physical();
     let model = physical.model();
-    let x0 = model.view_named("x0").expect("x0").id;
-    let x19 = model.view_named("x19").expect("x19").id;
-    let x20 = model.view_named("x20").expect("x20").id;
-    let gpr64 = model.view_named("x0").expect("x0").class;
+    let find_view = |name: &str| -> RegisterViewId {
+        model
+            .views
+            .iter()
+            .find(|view| view.name == name)
+            .unwrap_or_else(|| panic!("missing AArch64 view `{name}`"))
+            .id
+    };
+    let x0 = find_view("x0");
+    let x19 = find_view("x19");
+    let x20 = find_view("x20");
+    let gpr64 = model.views[usize::from(x0.0)].class;
 
+    let make_occurrence = |point: u32, access: RegisterOperandAccess| VirtualOccurrence {
+        position: LivenessPosition(point),
+        point: LiveRangePoint(point),
+        instruction: SelectedInstructionId(point),
+        operand: 0,
+        access,
+    };
     let make_range = |id: u32, start: u32, end: u32, extra_occ: bool| {
         let mut occurrences = vec![
-            LiveRangeOccurrence {
-                point: LiveRangePoint(start),
-                position: LiveRangePosition::Instruction {
-                    block: 0,
-                    instruction: start,
-                },
-                kind: selected_instructions::LiveRangeOccurrenceKind::Def,
-                operand: None,
-            },
-            LiveRangeOccurrence {
-                point: LiveRangePoint(end),
-                position: LiveRangePosition::Instruction {
-                    block: 0,
-                    instruction: end,
-                },
-                kind: selected_instructions::LiveRangeOccurrenceKind::Use,
-                operand: None,
-            },
+            make_occurrence(start, RegisterOperandAccess::Def),
+            make_occurrence(end, RegisterOperandAccess::Use),
         ];
         if extra_occ {
-            occurrences.push(LiveRangeOccurrence {
-                point: LiveRangePoint(start + 1),
-                position: LiveRangePosition::Instruction {
-                    block: 0,
-                    instruction: start + 1,
-                },
-                kind: selected_instructions::LiveRangeOccurrenceKind::Use,
-                operand: None,
-            });
+            occurrences.push(make_occurrence(start + 1, RegisterOperandAccess::Use));
         }
-        VirtualRegisterLiveRange {
+        VirtualLiveRange {
             virtual_register: VirtualRegisterId(id),
+            class: gpr64,
             fragments: vec![LiveRangeFragment {
-                block: 0,
+                block: SelectedBlockId(0),
                 start: LiveRangePoint(start),
                 end: LiveRangePoint(end),
             }],
             occurrences,
+            fixed_constraints: Vec::new(),
             edge_connectors: Vec::new(),
         }
     };
@@ -1468,40 +1463,53 @@ fn callee_saved_shortage_prefers_constrained_competitor_over_caller_saved_temp()
     // (extra_occurrences = 0). Spilling v2 cannot free x19/x20 for v0, so v1
     // must be chosen ahead of v2.
     let ranges = FunctionLiveRanges {
-        function: 0,
-        block_count: 1,
+        machine: MachineId::new(1).unwrap(),
+        block_domains: Vec::new(),
         virtual_registers: vec![
             make_range(0, 0, 10, false),
             make_range(1, 0, 10, true),
             make_range(2, 2, 6, false),
         ],
+        architectural_units: Vec::new(),
         interference: vec![
-            selected_instructions::VirtualRegisterInterference {
+            VirtualInterference {
                 lower: VirtualRegisterId(0),
                 higher: VirtualRegisterId(1),
             },
-            selected_instructions::VirtualRegisterInterference {
+            VirtualInterference {
                 lower: VirtualRegisterId(0),
                 higher: VirtualRegisterId(2),
             },
-            selected_instructions::VirtualRegisterInterference {
+            VirtualInterference {
                 lower: VirtualRegisterId(1),
                 higher: VirtualRegisterId(2),
             },
-        ],
+        ]
+        .into(),
+        tied_pairs: Vec::new(),
         edge_transfers: Vec::new(),
+        copy_affinities: Vec::new(),
+        consecutive_tuples: Vec::new(),
+        early_clobbers: Vec::new(),
     };
 
-    let make_legality = |id: u32, candidates: Vec<register_model::RegisterViewId>| {
+    let make_legality = |id: u32, mut candidates: Vec<RegisterViewId>| {
+        candidates.sort_unstable();
         VirtualRegisterAllocationLegality {
             virtual_register: VirtualRegisterId(id),
             class: gpr64,
-            candidate_views: candidates,
-            constraints: AllocationConstraintSummary::default(),
+            spans: vec![VirtualLegalitySpan {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(0),
+                end: LiveRangePoint(10),
+                candidates: candidates.into(),
+            }],
+            early_clobber_points: Vec::new(),
+            entry_transitions: Vec::new(),
         }
     };
     let legality = FunctionAllocationLegality {
-        function: 0,
+        machine: MachineId::new(1).unwrap(),
         virtual_registers: vec![
             make_legality(0, vec![x19, x20]),
             make_legality(1, vec![x19, x20]),

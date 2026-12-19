@@ -343,7 +343,10 @@ fn take_owned_selected_plan(
             program.optimization_unit,
             program.work_schedule,
         ),
-        other => {
+        other @ RuntimeSpillStepRewrite::FixedOccurrences(_)
+        | other @ RuntimeSpillStepRewrite::Split(_)
+        | other @ RuntimeSpillStepRewrite::Spill(_)
+        | other @ RuntimeSpillStepRewrite::Rematerialization(_) => {
             let selected = other.selected();
             (
                 selected.selected_plan().clone(),
@@ -514,7 +517,16 @@ fn recover_single_function_pass(
             | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions {
                 function, ..
             } => Some(*function),
-            _ => None,
+            crate::allocation::RegisterHomeError::RootMismatch
+            | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
+            | crate::allocation::RegisterHomeError::VirtualRegisterMismatch { .. }
+            | crate::allocation::RegisterHomeError::NoLivePoints { .. }
+            | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
+            | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView { .. }
+            | crate::allocation::RegisterHomeError::UnsupportedTiedTopology { .. }
+            | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer { .. }
+            | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
+            | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => None,
         };
         if let Some(f) = failure_function
             && batch_indices.get(f).is_none_or(Option::is_none)
@@ -541,7 +553,19 @@ fn recover_single_function_pass(
                         register,
                         ..
                     } if *function == f => out.push(VirtualRegisterId(*register)),
-                    _ => {}
+                    crate::allocation::RegisterHomeError::RootMismatch
+                    | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
+                    | crate::allocation::RegisterHomeError::VirtualRegisterMismatch { .. }
+                    | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions { .. }
+                    | crate::allocation::RegisterHomeError::NoLivePoints { .. }
+                    | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
+                    | crate::allocation::RegisterHomeError::NoCommonCandidate { .. }
+                    | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView { .. }
+                    | crate::allocation::RegisterHomeError::NoCompatibleHome { .. }
+                    | crate::allocation::RegisterHomeError::UnsupportedTiedTopology { .. }
+                    | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer { .. }
+                    | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
+                    | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => {}
                 }
             };
             push_failure(&failure, &mut focus);
@@ -620,7 +644,19 @@ fn recover_single_function_pass(
                         function,
                         register,
                     } if *function == pressured => Some(VirtualRegisterId(*register)),
-                    _ => None,
+                    crate::allocation::RegisterHomeError::RootMismatch
+                    | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
+                    | crate::allocation::RegisterHomeError::VirtualRegisterMismatch { .. }
+                    | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions { .. }
+                    | crate::allocation::RegisterHomeError::NoLivePoints { .. }
+                    | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
+                    | crate::allocation::RegisterHomeError::NoCommonCandidate { .. }
+                    | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView { .. }
+                    | crate::allocation::RegisterHomeError::NoCompatibleHome { .. }
+                    | crate::allocation::RegisterHomeError::UnsupportedTiedTopology { .. }
+                    | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer { .. }
+                    | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
+                    | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => None,
                 });
             // Reserve up to 8 cold interfering local addresses as scratch
             // headroom so rematerialized address reloads and arithmetic
@@ -1283,7 +1319,10 @@ fn recover_single_function_pass(
             RuntimeSpillStepRewrite::Spill(bounded) => {
                 failed_crossing.and_then(|probe| probe.reuse_for(bounded))
             }
-            _ => None,
+            RuntimeSpillStepRewrite::FixedOccurrences(_)
+            | RuntimeSpillStepRewrite::Split(_)
+            | RuntimeSpillStepRewrite::Rematerialization(_)
+            | RuntimeSpillStepRewrite::Merged(_) => None,
         };
         #[cfg(feature = "allocation-research")]
         super::trace::event(format_args!(

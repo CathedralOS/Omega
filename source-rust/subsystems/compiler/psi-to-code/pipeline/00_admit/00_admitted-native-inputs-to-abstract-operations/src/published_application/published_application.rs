@@ -101,7 +101,8 @@ fn prepare_published_application<Publisher>(
                 target::ForeignSharedLibraryExportTarget::Function { machine_id } => {
                     Some(*machine_id)
                 }
-                _ => None,
+                target::ForeignSharedLibraryExportTarget::Unresolved
+                | target::ForeignSharedLibraryExportTarget::Data { .. } => None,
             };
             let matching_machine = publication
                 .selected_export_machine(target_name, path, explicit)

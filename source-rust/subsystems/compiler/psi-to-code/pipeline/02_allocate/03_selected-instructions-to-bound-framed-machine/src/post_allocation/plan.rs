@@ -475,6 +475,10 @@ fn build_instruction(
                 .flat_map(|op| op.write_units.iter().copied()),
         ),
     );
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     let address = match selected.kind {
         Kind::Load64 { byte_offset } => Some(Address::Load64 {
             base_operand: 0,

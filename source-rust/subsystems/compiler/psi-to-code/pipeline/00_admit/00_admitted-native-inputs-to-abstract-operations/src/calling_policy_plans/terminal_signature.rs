@@ -185,7 +185,11 @@ impl CanonicalCallingSignature {
                 terminal_psi::StructuralAccess::Owned => {
                     recipes.value(parameter.structural_type)?
                 }
-                _ => recipes.reference(parameter.structural_type)?,
+                terminal_psi::StructuralAccess::SharedBorrow
+                | terminal_psi::StructuralAccess::MutableBorrow
+                | terminal_psi::StructuralAccess::WriteOnlyBorrow => {
+                    recipes.reference(parameter.structural_type)?
+                }
             };
             let (_, root) = values.value_type(recipes.recipes(), recipe)?;
             validate_fresh_native_parameter_identity(

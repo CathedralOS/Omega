@@ -438,7 +438,8 @@ pub(crate) fn plan_inputs_and_review(
                 execution
             }
             direct_boundary_bindings::DirectBoundaryExecution::CheckedMachine { .. } => continue,
-            _ => {
+            direct_boundary_bindings::DirectBoundaryExecution::Foreign(_)
+            | direct_boundary_bindings::DirectBoundaryExecution::Intrinsic(_) => {
                 return Err(refuse(
                     "core primitive lost its exact native execution".into(),
                 ));

@@ -97,6 +97,10 @@ pub(crate) fn is_scalar_float_scratch_def(
     function: &SelectedFunction,
     inst: &selected_instructions::SelectedInstruction,
 ) -> bool {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     match inst.kind {
         SelectedInstructionKind::ScalarFloatBinaryReg { .. }
         | SelectedInstructionKind::ScalarFloatUnaryReg { .. }

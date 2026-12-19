@@ -174,7 +174,9 @@ pub(super) fn from_terminal(
                         );
                     }
                 }
-                _ => {
+                program_entry_contracts::ProgramStorageEntryRootRole::Image
+                | program_entry_contracts::ProgramStorageEntryRootRole::InitialStorage
+                | program_entry_contracts::ProgramStorageEntryRootRole::ProcessArguments => {
                     return Err("UEFI physical entry declared an unsupported parameter role".into());
                 }
             }

@@ -1266,7 +1266,13 @@ fn origin_at(
             place,
             byte_offset,
         },
-        _ => return Err(FixedOccurrencesError::UnsupportedCarrier),
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::InstructionScratch { .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. } => {
+            return Err(FixedOccurrencesError::UnsupportedCarrier);
+        }
     })
 }
 
@@ -1298,7 +1304,13 @@ fn copy(
         | VirtualRegisterOrigin::BlockParameter { source_value, .. } => {
             instruction.provenance.values.push(source_value)
         }
-        _ => {}
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::InstructionScratch { .. }
+        | VirtualRegisterOrigin::StructuralObservation { .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::AbiTransport { .. } => {}
     }
     instruction
 }

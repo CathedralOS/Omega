@@ -12,6 +12,10 @@ pub(crate) fn lower(
     operation: &Operation,
     value_types: &ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 120+ variant PSI OperationKind catalog"
+    )]
     let (policy, direction, value, count) = match &operation.kind {
         OperationKind::WrappingIntegerShiftLeft { value, count } => (
             IntegerShiftPolicy::Wrapping,

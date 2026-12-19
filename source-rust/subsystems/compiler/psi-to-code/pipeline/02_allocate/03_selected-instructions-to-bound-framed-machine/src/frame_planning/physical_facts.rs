@@ -80,7 +80,7 @@ pub fn temporary_stack_bounds(
                         byte_count,
                         ..
                     } => Some(u32::from(byte_count)),
-                    _ => None,
+                    selected_instructions::MachineEncodedStackEffect::UnchangedV1 | selected_instructions::MachineEncodedStackEffect::PopBytesV1 { .. } | selected_instructions::MachineEncodedStackEffect::CallReturnAddressLifecycleV1 { .. } => None,
                 })
                 .max()
                 .unwrap_or(0);

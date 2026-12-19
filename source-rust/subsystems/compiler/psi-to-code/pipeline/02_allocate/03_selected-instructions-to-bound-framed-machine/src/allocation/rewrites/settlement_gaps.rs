@@ -32,7 +32,8 @@ pub(crate) fn remap(
         // the rewritten instruction's final index (`positions`).
         let table = match settlement.settlement {
             SelectedBoundarySettlementPayload::ClaimCompletion(_) => boundaries,
-            _ => positions,
+            SelectedBoundarySettlementPayload::HostedExitProcessI32 { .. }
+            | SelectedBoundarySettlementPayload::HostedWriteByteI32 { .. } => positions,
         };
         settlement.instruction_index = *table.get(settlement.instruction_index as usize)?;
     }

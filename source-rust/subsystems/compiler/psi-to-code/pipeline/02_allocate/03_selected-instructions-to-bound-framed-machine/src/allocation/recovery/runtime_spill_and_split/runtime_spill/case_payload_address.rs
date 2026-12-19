@@ -97,6 +97,10 @@ pub(crate) fn case_payload_address_corresponds(
             return false;
         };
         let producer = &instructions[definition];
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+        )]
         match producer.kind {
             SelectedInstructionKind::AddressOffset { byte_offset } => {
                 if !clean_edge_instruction(producer) {

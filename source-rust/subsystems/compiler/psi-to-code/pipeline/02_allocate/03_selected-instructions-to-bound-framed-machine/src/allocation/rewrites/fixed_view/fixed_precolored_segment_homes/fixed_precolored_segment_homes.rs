@@ -119,7 +119,7 @@ impl OptimizedFixedPrecoloredSegmentHomeCustodyError {
             | Self::SegmentHomes(FixedPrecoloredSegmentHomeError::Work(
                 WorkDefect::BudgetExceeded { .. },
             )) => Some(FixedPrecoloredSegmentHomeDecline::BudgetExceeded),
-            _ => None,
+            Self::FixedIntervals(_) | Self::SplitRequirements(_) | Self::SegmentHomes(_) => None,
         }
     }
 }
