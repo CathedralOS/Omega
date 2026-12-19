@@ -49,7 +49,7 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
         }
     }
     machine branch(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm) {
-        transition (item.next_arm < 0) && (fallback < 0) {
+        transition (item.next_arm < 0) && (fallback < 0) && (item.guard < 0) {
             true -> finish(item.value, done)
             _ -> compare(index, fallback, subject, second, done, item, self.tape.new_label())
         }
@@ -78,7 +78,7 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
     machine compare_second(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
         transition (second >= 0) && (self.match_arm_second_cases[index] >= 0) {
             true -> emit_second_check(index, fallback, subject, second, done, item, next)
-            _ -> emit_arm_body(fallback, subject, second, done, item, next)
+            _ -> compare_guard(fallback, subject, second, done, item, next)
         }
     }
     machine emit_second_check(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
@@ -86,6 +86,18 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
             (self.tape.emit_rr(10, 0, 0) == 1) &&
             (self.tape.emit_imm(2, self.match_arm_second_cases[index], 0) == 1) &&
             (self.emit_comparison_result(16, 0, 2, 1) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) {
+            true -> compare_guard(fallback, subject, second, done, item, next)
+            _ -> 0
+        }
+    }
+    machine compare_guard(fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
+        transition item.guard >= 0 {
+            true -> emit_guard_check(fallback, subject, second, done, item, next)
+            _ -> emit_arm_body(fallback, subject, second, done, item, next)
+        }
+    }
+    machine emit_guard_check(fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
+        transition (self.emit_value(item.guard) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) {
             true -> emit_arm_body(fallback, subject, second, done, item, next)
             _ -> 0
         }

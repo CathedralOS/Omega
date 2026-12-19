@@ -668,8 +668,9 @@ machine OmegaScalarCompiler::syntax_no_mut_pass(
         }
     }
     machine case_match_arm(row: OmegaValueMatchArm) {
-        transition self.syntax_no_mut_pass(source, state, before, row.value, 0, depth - 1) {
-            1 -> case_match_arms(row.next_arm)
+        transition ((row.guard < 0) || (self.syntax_no_mut_pass(source, state, before, row.guard, 0, depth - 1) == 1)) &&
+            (self.syntax_no_mut_pass(source, state, before, row.value, 0, depth - 1) == 1) {
+            true -> case_match_arms(row.next_arm)
             _ -> 0
         }
     }
@@ -1819,8 +1820,9 @@ machine OmegaScalarCompiler::read_only_value(@mutable self, expression: i32, dep
         }
     }
     machine case_match_arm(row: OmegaValueMatchArm) {
-        transition self.read_only_value(row.value, depth - 1) {
-            1 -> case_match_arms(row.next_arm)
+        transition ((row.guard < 0) || (self.read_only_value(row.guard, depth - 1) == 1)) &&
+            (self.read_only_value(row.value, depth - 1) == 1) {
+            true -> case_match_arms(row.next_arm)
             _ -> 0
         }
     }

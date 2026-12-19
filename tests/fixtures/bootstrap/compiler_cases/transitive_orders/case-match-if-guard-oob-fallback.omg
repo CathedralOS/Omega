@@ -1,0 +1,17 @@
+data Pick [copy] {
+    case Index(idx: u64);
+    case None;
+}
+
+machine bad(p: Pick, buf: @[u8]) -> u8 {
+    match p {
+        Pick::Index { idx } if idx < buf.length -> 1u8,
+        Pick::Index { idx } -> buf[idx],
+        Pick::None -> 0u8
+    }
+}
+
+machine main() -> u8 {
+    let arr: [u8; 2] = [1u8, 2u8];
+    bad(Pick::None, @arr[..])
+}

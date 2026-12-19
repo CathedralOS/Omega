@@ -1,0 +1,24 @@
+data Side [copy] {
+    case Val(n: u8);
+    case Empty;
+}
+
+machine combine(a: Side, b: Side) -> u8 {
+    match (a, b) {
+        (Side::Val { n as x }, Side::Val { n as y }) if x == y -> 42u8,
+        (Side::Val { n as x }, Side::Val { n as y }) if x < y -> 17u8,
+        (Side::Val { .. }, _) -> 9u8,
+        _ -> 3u8
+    }
+}
+
+machine main() -> u8 {
+    let r1: u8 = combine(Side::Val { n: 5u8 }, Side::Val { n: 5u8 });
+    let r2: u8 = combine(Side::Val { n: 2u8 }, Side::Val { n: 8u8 });
+    let r3: u8 = combine(Side::Val { n: 9u8 }, Side::Val { n: 1u8 });
+    let r4: u8 = combine(Side::Empty, Side::Val { n: 1u8 });
+    transition r1 == 42u8 && r2 == 17u8 && r3 == 9u8 && r4 == 3u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

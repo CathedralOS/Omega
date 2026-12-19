@@ -1,0 +1,16 @@
+data Flag [copy] {
+    case On;
+    case Off;
+}
+
+machine bad(a: Flag, b: Flag, k: bool) -> u8 {
+    match (a, b) {
+        (Flag::On, Flag::On) if k -> 1u8,
+        (Flag::On, Flag::Off) -> 2u8,
+        (Flag::Off, _) -> 3u8
+    }
+}
+
+machine main() -> u8 {
+    bad(Flag::Off, Flag::Off, true)
+}

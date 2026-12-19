@@ -1,0 +1,34 @@
+data Pass [copy] {
+    case Constants;
+    case Machines;
+    case Records;
+}
+
+data Root [copy] {
+    case Constant(val: u8);
+    case Machine(val: u8);
+    case Data(val: u8);
+}
+
+machine route(root: Root, phase: Pass) -> u8 {
+    match root {
+        _ if phase in Pass::Constants && !(root in Root::Constant) -> 1u8,
+        _ if phase in Pass::Machines && !(root in Root::Machine) -> 2u8,
+        Root::Machine { val } -> val,
+        _ if phase in Pass::Records -> 3u8,
+        Root::Constant { val } -> val,
+        _ -> 9u8
+    }
+}
+
+machine main() -> u8 {
+    let a: u8 = route(Root::Machine { val: 42u8 }, Pass::Constants);
+    let b: u8 = route(Root::Machine { val: 42u8 }, Pass::Machines);
+    let c: u8 = route(Root::Data { val: 7u8 }, Pass::Machines);
+    let d: u8 = route(Root::Constant { val: 15u8 }, Pass::Records);
+    let e: u8 = route(Root::Constant { val: 15u8 }, Pass::Constants);
+    transition a == 1u8 && b == 42u8 && c == 2u8 && d == 3u8 && e == 15u8 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}

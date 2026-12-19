@@ -1,0 +1,15 @@
+data Pick [copy] {
+    case Index(idx: u64);
+    case None;
+}
+
+machine bad(p: Pick) -> u8 {
+    match p {
+        Pick::Index { idx } if idx -> 1u8,
+        _ -> 2u8
+    }
+}
+
+machine main() -> u8 {
+    bad(Pick::None)
+}

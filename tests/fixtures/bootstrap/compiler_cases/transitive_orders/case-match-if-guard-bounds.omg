@@ -1,0 +1,21 @@
+data Pick [copy] {
+    case Index(idx: u64);
+    case None;
+}
+
+machine load(p: Pick, buf: @[u8]) -> u8 {
+    match p {
+        Pick::Index { idx } if idx < buf.length -> buf[idx],
+        _ -> 0u8
+    }
+}
+
+machine main() -> u8 {
+    let arr: [u8; 3] = [10u8, 42u8, 99u8];
+    let hit: u8 = load(Pick::Index { idx: 1u64 }, @arr[..]);
+    let miss: u8 = load(Pick::Index { idx: 5u64 }, @arr[..]);
+    transition hit == 42u8 && miss == 0u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
