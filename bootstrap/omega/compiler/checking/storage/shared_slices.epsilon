@@ -2137,9 +2137,13 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine midpoint_varsum_check(origin: i32, row: OmegaBinaryExpressionSyntax, vs_slot: i32, try_local: i32) {
         let rcell: i32 = self.ordered_scalar_cell(source, state_index, before, right, 1, 1);
         let rslice: i32 = self.checked_slice_length_slot(right);
-        transition ((rcell >= 0) && ((vs_slot == rcell) ||
-                (self.parameter_order(source, state_index, before, vs_slot, 0, rcell, 0, guard, truth, 0) == 1))) ||
-            ((rslice >= 0) && (self.parameter_order(source, state_index, before, vs_slot, 0, rslice, 8, guard, truth, 0) == 1)) {
+        transition ((vs_slot >= 65536) && (rslice >= 0) &&
+                (((vs_slot - 65536) == rslice) ||
+                 (self.parameter_order(source, state_index, before, vs_slot - 65536, 8, rslice, 8, guard, truth, 0) == 1))) ||
+            ((vs_slot < 65536) &&
+             (((rcell >= 0) && ((vs_slot == rcell) ||
+                 (self.parameter_order(source, state_index, before, vs_slot, 0, rcell, 0, guard, truth, 0) == 1))) ||
+              ((rslice >= 0) && (self.parameter_order(source, state_index, before, vs_slot, 0, rslice, 8, guard, truth, 0) == 1)))) {
             true -> 1
             _ -> midpoint_varsum_retry(origin, row, try_local)
         }
@@ -4115,7 +4119,10 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine midpoint_len_varsum(expr: i32, row: OmegaBinaryExpressionSyntax, vs_slot: i32) {
         transition (vs_slot >= 0) &&
-            (self.parameter_order(source, state_index, before, vs_slot, 0, slot, 8, guard, truth, 0) == 1) {
+            (((vs_slot >= 65536) && (((vs_slot - 65536) == slot) ||
+                (self.parameter_order(source, state_index, before, vs_slot - 65536, 8, slot, 8, guard, truth, 0) == 1))) ||
+             ((vs_slot < 65536) &&
+                (self.parameter_order(source, state_index, before, vs_slot, 0, slot, 8, guard, truth, 0) == 1))) {
             true -> 1
             _ -> midpoint_len_varsum_local(expr, row)
         }
@@ -4143,7 +4150,10 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         let vs_slot: i32 = self.variable_sum_upper_slot(source, state_index, self.local_befores[lslot],
             row.left, row.right, self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], strict, 0);
         transition (vs_slot >= 0) &&
-            (self.parameter_order(source, state_index, before, vs_slot, 0, slot, 8, guard, truth, 0) == 1) {
+            (((vs_slot >= 65536) && (((vs_slot - 65536) == slot) ||
+                (self.parameter_order(source, state_index, before, vs_slot - 65536, 8, slot, 8, guard, truth, 0) == 1))) ||
+             ((vs_slot < 65536) &&
+                (self.parameter_order(source, state_index, before, vs_slot, 0, slot, 8, guard, truth, 0) == 1))) {
             true -> 1
             _ -> entry_minimum()
         }

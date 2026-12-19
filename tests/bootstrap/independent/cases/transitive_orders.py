@@ -33351,6 +33351,287 @@ public machine main() -> u8 {
     return pos, negs
 
 
+
+def arith_slice_const_pattern_and_affine_match_cases():
+    """PR #162: affine tail match moves, const-arith match patterns, guarded mut field/local facts, and SliceExtent sum bounds."""
+    def pos_case(name, src):
+        wire, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, 42)
+
+    def neg_case(name, src, status, needle):
+        wire, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, (status, rows[0][1] + src.index(needle)))
+
+    pos_affine_match = b"""public data WireReader { offset: u64; }
+public data ReadU64Result { status: u8; value: u64; }
+
+public machine read_u64(r: @mutable WireReader, bytes: @[u8]) -> ReadU64Result {
+    ReadU64Result { status: 0u8, value: 42u64 }
+}
+
+public machine read_id(r: @mutable WireReader, bytes: @[u8]) -> ReadU64Result {
+    let res: ReadU64Result = read_u64(r, bytes);
+    match res.status != 0u8 {
+        true -> res,
+        _ -> match res.value == 0u64 {
+            true -> ReadU64Result { status: 2u8, value: 0u64 },
+            _ -> res
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable r: WireReader = WireReader { offset: 0u64 };
+    let buf: [u8; 2] = [1u8, 2u8];
+    let got: ReadU64Result = read_id(@mutable r, @buf[..]);
+    match got.value == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_const_arith_pattern = b"""const MAX_OPS_POOL: u64 = 100u64;
+
+machine decode_op_status(raw_cursor: u64) -> u8 {
+    match raw_cursor {
+        MAX_OPS_POOL + 1u64 -> 42u8,
+        MAX_OPS_POOL + 2u64 -> 2u8,
+        MAX_OPS_POOL - 1u64 -> 3u8,
+        _ -> 4u8
+    }
+}
+
+public machine main() -> u8 {
+    match decode_op_status(101u64) == 42u8 &&
+        decode_op_status(102u64) == 2u8 &&
+        decode_op_status(99u64) == 3u8 &&
+        decode_op_status(5u64) == 4u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    pos_mut_field_sub = b"""public data Cursor { buffered_count: u64; }
+
+public machine peek(cursor: @mutable Cursor, lookahead: u64) -> u64 {
+    transition lookahead < 16u64 {
+        false -> 0u64,
+        true -> {
+            let needed: u64 = lookahead + 1u64;
+            let to_scan: u64 = match needed > cursor.buffered_count {
+                true -> needed - cursor.buffered_count,
+                false -> 0u64
+            };
+            to_scan
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable c: Cursor = Cursor { buffered_count: 2u64 };
+    match peek(@mutable c, 5u64) == 4u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_mut_local_wrapper_call = b"""const MAX_VREGS: u64 = 100u64;
+
+machine callee(zero: u64) -> bool
+    requires zero <= MAX_VREGS - 3u64
+{
+    let sign: u64 = zero + 1u64;
+    sign > 0u64
+}
+
+machine status(ok: bool) -> u8 {
+    match ok { true -> 42u8, false -> 3u8 }
+}
+
+public machine caller(first: u64) -> u8 {
+    mutable next: u64 = first;
+    let a: u64 = 1u64;
+    transition {
+        a >= MAX_VREGS -> 1u8,
+        next > MAX_VREGS - 3u64 -> 2u8,
+        _ -> status(callee(next))
+    }
+}
+
+public machine main() -> u8 { caller(10u64) }
+"""
+
+    pos_slice_extent_sub1_half = b"""machine last_ref(pool: @[u8], off: u64, remaining: u64) -> u64
+    requires off <= pool.length
+    requires remaining <= pool.length - off
+{
+    match remaining == 0u64 {
+        true -> 0u64,
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            let pos: u64 = off + idx;
+            pool[pos] as u64
+        }
+    }
+}
+
+machine bsearch_mid(domains: @[u8], lo: u64, len: u64) -> u64
+    requires lo <= domains.length && len <= domains.length - lo
+{
+    transition len == 0u64 {
+        true -> domains.length,
+        false -> {
+            let half: u64 = len / 2u64;
+            let mid: u64 = lo + half;
+            domains[mid] as u64
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u8; 3] = [10u8, 22u8, 20u8];
+    let x: u64 = last_ref(@a[..], 1u64, 2u64);
+    let y: u64 = bsearch_mid(@a[..], 0u64, 3u64);
+    match x == 20u64 && y == 22u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_slice_extent_field_sum = b"""data PathSlice [copy] { start: u64; len: u64; }
+
+machine cmp_seg(segments: @[u8], left: PathSlice, depth: u64) -> u8
+    requires left.start <= segments.length && left.len <= segments.length - left.start
+    requires depth <= left.len
+{
+    transition {
+        depth == left.len -> 0u8,
+        _ -> segments[left.start + depth]
+    }
+}
+
+machine run_cmp(segments: @[u8], ps: PathSlice) -> u8 {
+    match ps.start <= segments.length && ps.len <= segments.length - ps.start {
+        true -> cmp_seg(segments, ps, 0u64),
+        false -> 1u8
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u8; 3] = [10u8, 42u8, 99u8];
+    let ps: PathSlice = PathSlice { start: 1u64, len: 2u64 };
+    run_cmp(@a[..], ps)
+}
+"""
+
+    neg_affine_moved = b"""public data ReadU64Result { status: u8; value: u64; }
+machine consume(x: ReadU64Result) -> u8 { x.status }
+public machine bad(flag: bool) -> ReadU64Result {
+    let res: ReadU64Result = ReadU64Result { status: 0u8, value: 42u64 };
+    let _c: u8 = consume(res);
+    match flag {
+        true -> res,
+        _ -> ReadU64Result { status: 1u8, value: 0u64 }
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+
+    neg_const_arith_overflow = b"""const MAX_U64: u64 = 18446744073709551615u64;
+machine bad(raw: u64) -> u8 {
+    match raw {
+        MAX_U64 + 1u64 -> 1u8,
+        _ -> 2u8
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+
+    neg_nonconst_arith_pattern = b"""machine bad(raw: u64, x: u64) -> u8
+    requires x < 100u64
+{
+    match raw {
+        x + 1u64 -> 1u8,
+        _ -> 2u8
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+
+    neg_mut_field_mutated_before_sub = b"""public data Cursor { buffered_count: u64; }
+public machine bad(cursor: @mutable Cursor, lookahead: u64) -> u64 {
+    transition lookahead < 16u64 {
+        false -> 0u64,
+        true -> {
+            let needed: u64 = lookahead + 1u64;
+            transition needed > cursor.buffered_count {
+                false -> 0u64,
+                true -> {
+                    cursor.buffered_count = 100u64;
+                    needed - cursor.buffered_count
+                }
+            }
+        }
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+
+    neg_mut_local_unguarded_call = b"""const MAX_VREGS: u64 = 100u64;
+machine callee(zero: u64) -> bool
+    requires zero <= MAX_VREGS - 3u64
+{
+    zero == 0u64
+}
+machine status(ok: bool) -> u8 {
+    match ok { true -> 42u8, false -> 3u8 }
+}
+public machine bad(first: u64) -> u8 {
+    mutable next: u64 = first;
+    let a: u64 = 1u64;
+    transition {
+        a >= MAX_VREGS -> 1u8,
+        _ -> status(callee(next))
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+
+    neg_slice_half_without_nonzero = b"""machine bad(domains: @[u8], lo: u64, len: u64) -> u8
+    requires lo <= domains.length && len <= domains.length - lo
+{
+    let half: u64 = len / 2u64;
+    let mid: u64 = lo + half;
+    domains[mid]
+}
+public machine main() -> u8 { 42u8 }
+"""
+
+    neg_slice_field_without_strict = b"""data PathSlice [copy] { start: u64; len: u64; }
+machine bad(segments: @[u8], left: PathSlice, depth: u64) -> u8
+    requires left.start <= segments.length && left.len <= segments.length - left.start
+    requires depth <= left.len
+{
+    segments[left.start + depth]
+}
+public machine main() -> u8 { 42u8 }
+"""
+
+    return (
+        [
+            pos_case("affine-record-tail-match-pr162", pos_affine_match),
+            pos_case("const-arith-match-pattern-pr162", pos_const_arith_pattern),
+            pos_case("mut-field-guarded-sub-pr162", pos_mut_field_sub),
+            pos_case("mut-local-transition-wrapper-call-pr162", pos_mut_local_wrapper_call),
+            pos_case("slice-extent-sub1-and-half-index-pr162", pos_slice_extent_sub1_half),
+            pos_case("slice-extent-param-field-sum-index-pr162", pos_slice_extent_field_sum),
+        ],
+        [
+            neg_case("affine-record-moved-before-match-refused-pr162", neg_affine_moved, 2, b"public machine bad"),
+            neg_case("const-arith-match-overflow-refused-pr162", neg_const_arith_overflow, 2, b"+ 1u64"),
+            neg_case("nonconst-arith-match-pattern-refused-pr162", neg_nonconst_arith_pattern, 2, b"match raw"),
+            neg_case("mut-field-mutated-before-sub-refused-pr162", neg_mut_field_mutated_before_sub, 2, b"- cursor.buffered_count"),
+            neg_case("mut-local-unguarded-wrapper-call-refused-pr162", neg_mut_local_unguarded_call, 2, b"callee(next)"),
+            neg_case("slice-extent-half-without-nonzero-refused-pr162", neg_slice_half_without_nonzero, 2, b"domains[mid]"),
+            neg_case("slice-extent-field-without-strict-refused-pr162", neg_slice_field_without_strict, 2, b"segments[left.start + depth]"),
+        ],
+    )
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -33843,6 +34124,9 @@ if __name__ == "__main__":
     f1_pr161_pos, f1_pr161_neg = fail1_slice_metadata_two_phase_wide_ranks_and_field_order_cases()
     programs.extend(f1_pr161_pos)
     refusals.extend(f1_pr161_neg)
+    as_pr162_pos, as_pr162_neg = arith_slice_const_pattern_and_affine_match_cases()
+    programs.extend(as_pr162_pos)
+    refusals.extend(as_pr162_neg)
     run_cases(__doc__, programs, refusals)
 
 

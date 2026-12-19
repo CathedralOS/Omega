@@ -706,7 +706,9 @@ machine OmegaScalarCompiler::syntax_top_expr_no_mut(
     machine top_call(call: OmegaCallExpressionSyntax) {
         return (call.machine_argument_count == 0) &&
             ((call.has_receiver == 0) || (self.syntax_no_mut_pass(source, state, before, call.receiver, 0, 64) == 1)) &&
-            (self.syntax_call_args_no_mut(source, state, before, call.first_argument, call.argument_count) == 1);
+            ((self.syntax_call_args_no_mut(source, state, before, call.first_argument, call.argument_count) == 1) ||
+             ((call.has_receiver == 0) && (call.argument_count == 1) &&
+              (self.syntax_top_expr_no_mut(source, state, before, self.parser.call_arguments[call.first_argument]) == 1)));
     }
 }
 
@@ -786,7 +788,7 @@ machine OmegaScalarCompiler::check_match_value(
     }
     machine tail_arm(outer: OmegaBranchFact, first: i32, count: i32, prev_tail: i32) {
         self.value_tail_expr = value;
-        let checked: i32 = self.check_value(source, owner, state_index, before, value, expected);
+        let checked: i32 = self.check_owned_value(source, owner, state_index, before, value, expected, 1);
         self.value_tail_expr = prev_tail;
         self.restore_branch_scope(outer, first, count);
         return checked;
@@ -924,6 +926,27 @@ machine OmegaScalarCompiler::check_guarded_transition(
     }
     machine always_non_block(row: OmegaTransitionStatementSyntax) {
         transition self.pure_transition_target(row) {
+            1 -> plain()
+            _ -> always_check_mut(row)
+        }
+    }
+    machine always_check_mut(row: OmegaTransitionStatementSyntax) {
+        transition row.target_kind {
+            OmegaTransitionTargetKind::Result -> always_result_no_mut(row)
+            OmegaTransitionTargetKind::Machine -> always_machine_no_mut(row)
+            _ -> plain_stable()
+        }
+    }
+    machine always_result_no_mut(row: OmegaTransitionStatementSyntax) {
+        transition self.syntax_top_expr_no_mut(source, state_index, before, row.result_expression) {
+            1 -> plain()
+            _ -> plain_stable()
+        }
+    }
+    machine always_machine_no_mut(row: OmegaTransitionStatementSyntax) {
+        transition (self.syntax_call_args_no_mut(source, state_index, before, row.first_argument, row.argument_count) == 1) ||
+            ((row.argument_count == 1) &&
+             (self.syntax_top_expr_no_mut(source, state_index, before, self.parser.call_arguments[row.first_argument]) == 1)) {
             1 -> plain()
             _ -> plain_stable()
         }
