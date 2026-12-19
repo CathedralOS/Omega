@@ -1,0 +1,192 @@
+// Expected exit: 0.
+// Expected output contains: bcf7628c
+use impulse.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/numeric/numeric_policy.omg as policy;
+use {omega}/language/core/authority/process_authority.omg;
+use {system}/console.omg;
+
+domain u8::Subcell;
+domain u8::Speed;
+
+data Components<Value [copy]> [copy] {
+    horizontal: [Value; 8];
+    vertical: [Value; 8];
+}
+
+data World {
+    position: Components<u8 in Subcell>;
+    velocity: Components<u8 in Speed>;
+    heat: [u8; 16];
+    events: [|layout|::LayoutStorage<|impulse|::Impulse, |impulse|::Packed>; 4];
+}
+
+machine event(entity: u3, vertical: bool, strength: u4) -> |layout|::LayoutStorage<|impulse|::Impulse, |impulse|::Packed> {
+    mutable pulse: |layout|::LayoutStorage<|impulse|::Impulse, |impulse|::Packed>;
+    pulse.entity = entity;
+    pulse.vertical = vertical;
+    pulse.strength = strength;
+    pulse
+}
+
+machine add_speed(speed: u8 in Speed, amount: u8) -> u8 in Speed {
+    let boosted: u8 in |policy|::Saturating = (speed as -Speed + |policy|::Saturating) + (amount as + |policy|::Saturating);
+    boosted as - |policy|::Saturating +Speed
+}
+
+machine dispatch(world: @mutable World, slot: u64) requires slot < 4 {
+    let pulse: |layout|::LayoutStorage<|impulse|::Impulse, |impulse|::Packed> = world.events[slot];
+    let entity: u64 = pulse.entity as u64;
+    let strength: u8 = pulse.strength as u8;
+    transition pulse.vertical {
+        true -> vertical(world, entity, strength),
+        false -> horizontal(world, entity, strength)
+    }
+    machine vertical(world: @mutable World, entity: u64, strength: u8) requires entity < 8 {
+        world.velocity.vertical[entity] = add_speed(world.velocity.vertical[entity], strength);
+    }
+    machine horizontal(world: @mutable World, entity: u64, strength: u8) requires entity < 8 {
+        world.velocity.horizontal[entity] = add_speed(world.velocity.horizontal[entity], strength);
+    }
+}
+
+// Q2.6 positions wrap at four cells. Heat is sampled before any deposits.
+machine cell(column: u8 in Subcell, row: u8 in Subcell) -> u64 ensures result < 16 {
+    ((row as -Subcell) as u64 / 64) * 4 + (column as -Subcell) as u64 / 64
+}
+
+machine advance(position: u8 in Subcell, speed: u8 in Speed) -> u8 in Subcell {
+    let moved: u8 in |policy|::Wrapping = (position as -Subcell + |policy|::Wrapping) + (speed as -Speed + |policy|::Wrapping);
+    moved as - |policy|::Wrapping +Subcell
+}
+
+machine slow(speed: u8 in Speed, heat: u8) -> u8 in Speed {
+    let cooled: u8 in |policy|::Saturating = (speed as -Speed + |policy|::Saturating) - ((heat / 192) as + |policy|::Saturating);
+    cooled as - |policy|::Saturating +Speed
+}
+
+// Each cell retains one quarter and passes one quarter east across the seam.
+machine diffuse(previous: @[u8; 16], next: @mutable [u8; 16], index: u64)
+    requires index < 16
+    terminates by index -> Nat::IncreasingTo(16)
+{
+    let west: u64 = (index / 4) * 4 + (index + 3) % 4;
+    next[index] = previous[index] / 4 + previous[west] / 4;
+    transition index < 15 {
+        true -> diffuse(previous, next, index + 1),
+        false -> done()
+    }
+    machine done() {}
+}
+
+machine integrate(world: @mutable World, next: @mutable [u8; 16], entity: u64)
+    requires entity < 8
+    terminates by entity -> Nat::IncreasingTo(8)
+{
+    let column: u8 in Subcell = world.position.horizontal[entity];
+    let row: u8 in Subcell = world.position.vertical[entity];
+    let heat: u8 = world.heat[cell(column, row)];
+    let east: u8 in Speed = slow(world.velocity.horizontal[entity], heat);
+    let south: u8 in Speed = slow(world.velocity.vertical[entity], heat);
+    let moved_column: u8 in Subcell = advance(column, east);
+    let moved_row: u8 in Subcell = advance(row, south);
+    world.velocity.horizontal[entity] = east;
+    world.velocity.vertical[entity] = south;
+    world.position.horizontal[entity] = moved_column;
+    world.position.vertical[entity] = moved_row;
+    let destination: u64 = cell(moved_column, moved_row);
+    let deposited: u8 in |policy|::Saturating = (next[destination] as + |policy|::Saturating) + 144;
+    next[destination] = deposited as - |policy|::Saturating;
+    transition entity < 7 {
+        true -> integrate(world, next, entity + 1),
+        false -> done()
+    }
+    machine done() {}
+}
+
+machine fold(values: @[u8], cursor: u64, checksum: u32 in |policy|::Wrapping) -> u32 in |policy|::Wrapping
+    requires cursor < values.length
+    terminates by (cursor, values.length) -> Nat::BoundedDistance
+{
+    let updated: u32 in |policy|::Wrapping = checksum * 31 + (values[cursor] as u32 + |policy|::Wrapping);
+    transition cursor + 1 < values.length {
+        true -> fold(values, cursor + 1, updated),
+        false -> updated
+    }
+}
+
+machine tick(world: @mutable World, remaining: u64, slot: u64, checksum: u32 in |policy|::Wrapping) -> u32
+    requires remaining > 0 && slot < 4
+    terminates by remaining -> Nat::Descending
+{
+    dispatch(world, slot);
+    mutable next: [u8; 16];
+    diffuse(@world.heat, @mutable next, 0);
+    integrate(world, @mutable next, 0);
+    world.heat = next;
+    let columns: u32 in |policy|::Wrapping = fold(@world.position.horizontal[..] as [-Subcell], 0, checksum);
+    let rows: u32 in |policy|::Wrapping = fold(@world.position.vertical[..] as [-Subcell], 0, columns);
+    let east: u32 in |policy|::Wrapping = fold(@world.velocity.horizontal[..] as [-Speed], 0, rows);
+    let south: u32 in |policy|::Wrapping = fold(@world.velocity.vertical[..] as [-Speed], 0, east);
+    let upper: u32 in |policy|::Wrapping = fold(@world.heat[0..8], 0, south);
+    let lower: u32 in |policy|::Wrapping = fold(@world.heat[8..16], 0, upper);
+    transition remaining > 1 {
+        true -> tick(world, remaining - 1, (slot + 1) % 4, lower),
+        false -> (lower as - |policy|::Wrapping)
+    }
+}
+
+machine simulate(ticks: u64) -> u32 requires ticks > 0 {
+    mutable world: World;
+    world.position.horizontal = [4u8 as +Subcell, 7u8 as +Subcell, 63u8 as +Subcell, 66u8 as +Subcell, 125u8 as +Subcell, 129u8 as +Subcell, 192u8 as +Subcell, 247u8 as +Subcell];
+    world.position.vertical = [9u8 as +Subcell, 6u8 as +Subcell, 67u8 as +Subcell, 61u8 as +Subcell, 128u8 as +Subcell, 130u8 as +Subcell, 191u8 as +Subcell, 249u8 as +Subcell];
+    world.velocity.horizontal = [2u8 as +Speed, 3u8 as +Speed, 5u8 as +Speed, 7u8 as +Speed, 9u8 as +Speed, 11u8 as +Speed, 13u8 as +Speed, 15u8 as +Speed];
+    world.velocity.vertical = [3u8 as +Speed, 2u8 as +Speed, 7u8 as +Speed, 5u8 as +Speed, 11u8 as +Speed, 9u8 as +Speed, 15u8 as +Speed, 13u8 as +Speed];
+    world.events = [event(0, false, 11), event(3, true, 7), event(5, false, 13), event(7, true, 9)];
+    tick(@mutable world, ticks, 0, 17u32 as + |policy|::Wrapping)
+}
+
+machine report(checksum: u32, divisor: u32)
+    requires divisor > 0
+    terminates by divisor -> Nat::Descending
+    reaches |process_authority|::StandardOutput
+{
+    let digits: @[u8] = "0123456789abcdef";
+    let digit: u64 = ((checksum / divisor) % 16) as u64;
+    |console|::Console::write_byte(digits[digit] as i32);
+    transition divisor >= 16 {
+        true -> report(checksum, divisor / 16),
+        false -> newline()
+    }
+    machine newline() {
+        |console|::Console::write_line("");
+    }
+}
+
+machine entry_start() reaches |process_authority|::StandardOutput {
+    report(simulate(32), 0x10000000);
+}
+
+public trait Checks {
+    machine trajectory() crashes? Trap reaches |process_authority|::StandardOutput;
+}
+
+machine packed_schedule_and_trajectory()
+    satisfies Checks::trajectory
+    crashes? Trap
+    reaches |process_authority|::StandardOutput
+{
+    let pulse: |layout|::LayoutStorage<|impulse|::Impulse, |impulse|::Packed> = event(3, true, 7);
+    let bytes: @[u8; 1] = @pulse as @[u8; 1];
+    let first: u32 = simulate(1);
+    let cycle: u32 = simulate(4);
+    let checksum: u32 = simulate(32);
+    report(checksum, 0x10000000);
+    transition bytes[0] == 0x7b && first == 0x105944a0 && cycle == 0x5c3d74bc && checksum == 0xbcf7628c {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+
