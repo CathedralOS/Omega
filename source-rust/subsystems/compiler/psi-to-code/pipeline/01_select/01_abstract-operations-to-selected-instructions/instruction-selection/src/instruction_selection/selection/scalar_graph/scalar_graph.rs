@@ -2321,6 +2321,7 @@ impl Builder<'_> {
             Kind::WrappingShiftLeftI64
             | Kind::WrappingShiftRightI64
             | Kind::WrappingShiftRightU64 => keys.shift_i64,
+            Kind::Bmi2WrappingShiftI64 { .. } | Kind::Bmi2ExactShiftI64 { .. } => keys.add_i64,
             _ => {
                 return Err(SelectedInstructionError::custody_because(
                     "expected a binary word operation",

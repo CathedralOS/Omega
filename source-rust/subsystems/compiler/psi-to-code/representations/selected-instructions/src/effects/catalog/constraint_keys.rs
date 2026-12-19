@@ -791,6 +791,12 @@ impl SelectedConstraintKeys {
                     None => None,
                 };
             }
+            MachineSemanticKind::Bmi2WrappingShiftI64 | MachineSemanticKind::Bmi2ExactShiftI64 => {
+                return match self.rows.packed_copy_256_reg {
+                    Some(_) => Some(self.rows.add_i64),
+                    None => None,
+                };
+            }
             MachineSemanticKind::CopyFloat64 => return self.rows.copy_float64,
             MachineSemanticKind::PackedSubF32x4Reg => return self.rows.packed_sub_f32x4_reg,
             MachineSemanticKind::PackedMulF32x4Reg => return self.rows.packed_mul_f32x4_reg,

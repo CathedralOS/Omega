@@ -705,6 +705,10 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::WrappingShiftRightU64 => {
             MachineSemanticKind::WrappingShiftRightU64
         }
+        SelectedInstructionKind::Bmi2WrappingShiftI64 { .. } => {
+            MachineSemanticKind::Bmi2WrappingShiftI64
+        }
+        SelectedInstructionKind::Bmi2ExactShiftI64 { .. } => MachineSemanticKind::Bmi2ExactShiftI64,
         SelectedInstructionKind::ExactShiftLeftI64 { .. } => MachineSemanticKind::ExactShiftLeftI64,
         SelectedInstructionKind::ExactShiftRightI64 { .. } => {
             MachineSemanticKind::ExactShiftRightI64

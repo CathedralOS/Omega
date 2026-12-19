@@ -607,6 +607,35 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             &[0x4d, 0x89, 0xfb, 0x49, 0xd3, 0xfb],
         ),
         (
+            Kind::Bmi2WrappingShiftI64 {
+                direction: selected_instructions::instructions::Bmi2ShiftDirection::Left,
+            },
+            Family::Bmi2WrappingShiftI64,
+            0,
+            &["rax", "rdx", "r9"],
+            &[0xc4, 0x62, 0xe9, 0xf7, 0xc8],
+        ),
+        (
+            Kind::Bmi2WrappingShiftI64 {
+                direction: selected_instructions::instructions::Bmi2ShiftDirection::RightLogical,
+            },
+            Family::Bmi2WrappingShiftI64,
+            0,
+            &["r9", "r10", "r9"],
+            &[0xc4, 0x42, 0xab, 0xf7, 0xc9],
+        ),
+        (
+            Kind::Bmi2ExactShiftI64 {
+                direction: selected_instructions::instructions::Bmi2ShiftDirection::RightArithmetic,
+                obligation: ob,
+                accepted_fact: fact,
+            },
+            Family::Bmi2ExactShiftI64,
+            0,
+            &["rdi", "rsi", "rax"],
+            &[0xc4, 0xe2, 0xca, 0xf7, 0xc7],
+        ),
+        (
             Kind::BitwiseAndI64,
             Family::BitwiseAndI64,
             0,

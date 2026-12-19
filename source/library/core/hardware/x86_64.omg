@@ -19,6 +19,7 @@ public data Feature [copy] {
     case ShaNi;
     case CompareExchange16Bytes;
     case Avx512Vnni;
+    case Bmi2;
 }
 
 public machine cpu_supports(

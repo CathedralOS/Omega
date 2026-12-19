@@ -248,8 +248,100 @@ pub(crate) fn promote_and_simplify_with_contracts(
         functions.iter_mut().try_for_each(run)?;
     }
     promote_avx_byte_loops(functions, contracts, environment, &keys);
+    promote_bmi2_shifts(functions, contracts, environment, &keys);
     insert_module_late_vzeroupper(functions, contracts, environment, &keys);
     Ok(())
+}
+
+/// Upgrade surviving variable 64-bit shifts to 3-operand zero-clobber BMI2
+/// `shlx`/`shrx`/`sarx` on x86-64 deployments that guarantee `Feature::Bmi2`.
+/// Runs after all scalar immediate/strength-reduction passes so constant-count
+/// shifts still fold to immediate shifts first.
+fn promote_bmi2_shifts(
+    functions: &mut [SelectedFunction],
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) {
+    if environment.target().architecture != target::Architecture::X86_64
+        || !contracts.is_some_and(|contracts| {
+            contracts
+                .x86_deployment_features()
+                .with_implied()
+                .contains(target::X86TargetFeature::Bmi2)
+        })
+    {
+        return;
+    }
+    let add_key = keys.add_i64;
+    let Some(add_row) = environment.constraint(add_key) else {
+        return;
+    };
+    use selected_instructions::instructions::Bmi2ShiftDirection as Dir;
+    for func in functions {
+        for block in &mut func.blocks {
+            for inst in &mut block.instructions {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over variable shift kinds in 600+ variant SelectedInstructionKind"
+                )]
+                let replacement = match inst.kind {
+                    SelectedInstructionKind::WrappingShiftLeftI64 => {
+                        Some(SelectedInstructionKind::Bmi2WrappingShiftI64 {
+                            direction: Dir::Left,
+                        })
+                    }
+                    SelectedInstructionKind::WrappingShiftRightU64 => {
+                        Some(SelectedInstructionKind::Bmi2WrappingShiftI64 {
+                            direction: Dir::RightLogical,
+                        })
+                    }
+                    SelectedInstructionKind::WrappingShiftRightI64 => {
+                        Some(SelectedInstructionKind::Bmi2WrappingShiftI64 {
+                            direction: Dir::RightArithmetic,
+                        })
+                    }
+                    SelectedInstructionKind::ExactShiftLeftI64 {
+                        obligation,
+                        accepted_fact,
+                    } => Some(SelectedInstructionKind::Bmi2ExactShiftI64 {
+                        direction: Dir::Left,
+                        obligation,
+                        accepted_fact,
+                    }),
+                    SelectedInstructionKind::ExactShiftRightU64 {
+                        obligation,
+                        accepted_fact,
+                    } => Some(SelectedInstructionKind::Bmi2ExactShiftI64 {
+                        direction: Dir::RightLogical,
+                        obligation,
+                        accepted_fact,
+                    }),
+                    SelectedInstructionKind::ExactShiftRightI64 {
+                        obligation,
+                        accepted_fact,
+                    } => Some(SelectedInstructionKind::Bmi2ExactShiftI64 {
+                        direction: Dir::RightArithmetic,
+                        obligation,
+                        accepted_fact,
+                    }),
+                    _ => None,
+                };
+                if let Some(new_kind) = replacement {
+                    inst.kind = new_kind;
+                    inst.constraint = add_key;
+                    for op in &mut inst.operands {
+                        op.fixed_view = None;
+                        op.early_clobber = false;
+                        op.tied_to = None;
+                    }
+                    inst.implicit_uses = add_row.implicit_uses.clone();
+                    inst.implicit_defs = add_row.implicit_defs.clone();
+                    inst.clobbers = add_row.clobbers.clone();
+                }
+            }
+        }
+    }
 }
 
 /// Upgrade surviving scalar byte-copy and zero-fill loops on AVX2 deployments.
