@@ -7567,9 +7567,8 @@ machine finished(
     }
 }
 
-machine finish_record(
-    artifact: @[u8],
-    calls: @[|requests|::Site],
+machine finish_record_with_binding(
+    binding: [u8; 32],
     receiver: u64,
     pending: |requests|::Pending,
     event: RunEvent,
@@ -7585,7 +7584,7 @@ machine finish_record(
             call.serial = serial + 1;
             call.receiver_root = receiver;
             vm.waiting.serial = call.serial;
-            vm.waiting.binding = |requests|::binding(artifact, calls);
+            vm.waiting.binding = binding;
             vm.waiting.depth = depth;
             vm.waiting.offset = vm.frames[depth - 1].op_offset;
             vm.waiting.used = vm.work.usage.total_units;
@@ -7593,6 +7592,64 @@ machine finish_record(
             RecordStart::Requested { call: call }
         }
     }
+}
+
+machine finish_record(
+    artifact: @[u8],
+    calls: @[|requests|::Site],
+    receiver: u64,
+    pending: |requests|::Pending,
+    event: RunEvent,
+    vm: @mutable |st|::InterpreterState
+) -> RecordStart {
+    let depth: u64 = vm.frame_depth;
+    let serial: u64 = vm.waiting.serial;
+    transition {
+        !pending.available -> finished(event, receiver),
+        receiver == 0 || depth == 0 || depth > |st|::MAX_CALL_DEPTH || serial == 18446744073709551615u64 -> finished(RunEvent::Unavailable, 0),
+        _ -> finish_record_with_binding(|requests|::binding(artifact, calls), receiver, pending, event, vm)
+    }
+}
+
+// Verified BLAKE3 binding digest matching `vm.waiting.binding`. Callers that
+// hold immutable `@[u8]` and `@[|requests|::Site]` borrows across a tight host
+// request loop call `verify_request_binding` once on entry and pass the
+// verified digest to `resume_verified_response` instead of re-hashing the
+// entire artifact on every suspend/resume cycle.
+public data VerifiedBindingResult [copy] {
+    case Refused;
+    case Verified(binding: [u8; 32]);
+}
+
+public machine verify_request_binding(
+    artifact: @[u8],
+    calls: @[|requests|::Site],
+    vm: @|st|::InterpreterState
+) -> VerifiedBindingResult {
+    transition !vm.waiting.call.available || vm.waiting.call.serial == 0 {
+        true -> VerifiedBindingResult::Refused,
+        false -> {
+            let binding: [u8; 32] = |requests|::binding(artifact, calls);
+            transition same_fingerprint(@binding, @vm.waiting.binding, 0) {
+                false -> VerifiedBindingResult::Refused,
+                true -> VerifiedBindingResult::Verified { binding: binding }
+            }
+        }
+    }
+}
+
+public machine resume_verified_response(
+    artifact: @[u8],
+    calls: @[|requests|::Site],
+    binding: @[u8; 32],
+    response: |requests|::Response,
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> RecordStart
+    terminates?
+{
+    let empty: [|aggregates|::Field; 0] = [];
+    resume_reply_with_binding(artifact, calls, $binding, response, @empty[..], "", tables, vm)
 }
 
 public machine resume_record_with_requests(
@@ -7671,9 +7728,10 @@ public machine resume_record_with_fields(
     resume_reply(artifact, calls, response, fields, bytes, tables, vm)
 }
 
-machine resume_reply(
+machine resume_reply_with_binding(
     artifact: @[u8],
     calls: @[|requests|::Site],
+    binding: [u8; 32],
     response: |requests|::Response,
     fields: @[|aggregates|::Field],
     bytes: @[u8],
@@ -7694,23 +7752,43 @@ machine resume_reply(
         depth == 0 || depth > |st|::MAX_CALL_DEPTH || depth != vm.waiting.depth || vm.work.usage.total_units != vm.waiting.used -> refused,
         vm.frames[depth - 1].machine_id != call.site.machine_id || vm.frames[depth - 1].op_offset != vm.waiting.offset -> refused,
         start > artifact.length || length > artifact.length - start -> refused,
+        !same_fingerprint(@binding, @vm.waiting.binding, 0) -> refused,
         _ -> {
-            let binding: [u8; 32] = |requests|::binding(artifact, calls);
-            transition {
-                !same_fingerprint(@binding, @vm.waiting.binding, 0) -> refused,
-                _ -> {
-                    let outcome: OpOutcome = supply_result(@artifact[start..start + length], fields, bytes, @summary, tables, vm, call, response);
-                    transition outcome.kind != 0 {
-                        true -> finished(outcome.event, 0),
-                        false -> {
-                            mutable pending: |requests|::Pending;
-                            let next: RunEvent = step_until_event(@artifact[start..start + length], @summary, tables, vm, calls, @mutable pending);
-                            finish_record(artifact, calls, call.receiver_root, pending, next, vm)
-                        }
-                    }
+            let outcome: OpOutcome = supply_result(@artifact[start..start + length], fields, bytes, @summary, tables, vm, call, response);
+            transition outcome.kind != 0 {
+                true -> finished(outcome.event, 0),
+                false -> {
+                    mutable pending: |requests|::Pending;
+                    let next: RunEvent = step_until_event(@artifact[start..start + length], @summary, tables, vm, calls, @mutable pending);
+                    finish_record_with_binding(binding, call.receiver_root, pending, next, vm)
                 }
             }
         }
+    }
+}
+
+machine resume_reply(
+    artifact: @[u8],
+    calls: @[|requests|::Site],
+    response: |requests|::Response,
+    fields: @[|aggregates|::Field],
+    bytes: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> RecordStart
+    terminates?
+{
+    let call: |requests|::Pending = vm.waiting.call;
+    let depth: u64 = vm.frame_depth;
+    let summary: |mi|::ModuleSummary = vm.waiting.summary;
+    let start: u64 = summary.sections.semantic_start;
+    let length: u64 = summary.sections.semantic_len;
+    transition {
+        !call.available || call.serial == 0 || !|requests|::answers(call, response) || call.aggregate != (fields.length != 0) || depth == 0 || depth > |st|::MAX_CALL_DEPTH || depth != vm.waiting.depth || vm.work.usage.total_units != vm.waiting.used || vm.frames[depth - 1].machine_id != call.site.machine_id || vm.frames[depth - 1].op_offset != vm.waiting.offset || start > artifact.length || length > artifact.length - start -> {
+            vm.waiting.call.available = false;
+            finished(RunEvent::SynchronizationRefused, 0)
+        },
+        _ -> resume_reply_with_binding(artifact, calls, |requests|::binding(artifact, calls), response, fields, bytes, tables, vm)
     }
 }
 

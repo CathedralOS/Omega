@@ -246,6 +246,62 @@ machine can_pause(
 
 // Keep the checked source call list, artifact and interpreter together
 // until the guest returns. Only a successful return exposes registrations.
+machine finish_step(
+    host: @mutable |dependencies|::Host,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    types: @[|records|::StructuralRow],
+    invocation: |engine|::RecordInvocation,
+    vm: @mutable |storage|::InterpreterState
+) -> |engine|::RecordStart {
+    let returned: |engine|::RecordInvocation = match {
+        !(invocation.event in |engine|::RunEvent::CompleteUnit) -> invocation,
+        |group_response|::capture(@mutable host.roots, semantic, identities, types, vm) -> invocation,
+        _ -> |engine|::RecordInvocation {
+                event: |engine|::RunEvent::SynchronizationRefused,
+                root_id: 0
+            }
+    };
+    |engine|::RecordStart::Finished { invocation: |dependencies|::complete(host, returned) }
+}
+
+machine drive_verified(
+    companion: @|source|::Companions,
+    host: @mutable |dependencies|::Host,
+    binding: @[u8; 32],
+    artifact: @[u8],
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    types: @[|records|::StructuralRow],
+    calls: @[|requests|::Site],
+    step: |engine|::RecordStart,
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |storage|::InterpreterState
+) -> |engine|::RecordStart
+    terminates?
+{
+    transition step {
+        |engine|::RecordStart::Finished { invocation } -> finish_step(host, semantic, identities, types, invocation, vm),
+        |engine|::RecordStart::Requested { call } -> {
+            transition call.serial == vm.waiting.serial && can_pause(companion, host, calls, @vm.waiting) {
+                true -> {
+                    // The declaration adapter advances last_serial only
+                    // after matching the acquired Product to this receiver.
+                    |engine|::RecordStart::Requested { call: vm.waiting.call }
+                },
+                false -> {
+                    let reply: |requests|::Response = match vm.waiting.call.aggregate {
+                        true -> |binding_response|::refuse(),
+                        false -> response(companion, host, artifact, semantic, identities, types, vm)
+                    };
+                    let next: |engine|::RecordStart = |engine|::resume_verified_response(artifact, calls, binding, reply, tables, vm);
+                    drive_verified(companion, host, binding, artifact, semantic, identities, types, calls, next, tables, vm)
+                }
+            }
+        }
+    }
+}
+
 public machine drive(
     companion: @|source|::Companions,
     host: @mutable |dependencies|::Host,
@@ -261,31 +317,31 @@ public machine drive(
     terminates?
 {
     transition step {
-        |engine|::RecordStart::Finished { invocation } -> {
-            let returned: |engine|::RecordInvocation = match {
-                !(invocation.event in |engine|::RunEvent::CompleteUnit) -> invocation,
-                |group_response|::capture(@mutable host.roots, semantic, identities, types, vm) -> invocation,
-                _ -> |engine|::RecordInvocation {
-                        event: |engine|::RunEvent::SynchronizationRefused,
-                        root_id: 0
-                    }
-            };
-            |engine|::RecordStart::Finished { invocation: |dependencies|::complete(host, returned) }
-        },
+        |engine|::RecordStart::Finished { invocation } -> finish_step(host, semantic, identities, types, invocation, vm),
         |engine|::RecordStart::Requested { call } -> {
             transition call.serial == vm.waiting.serial && can_pause(companion, host, calls, @vm.waiting) {
-                true -> {
-                    // The declaration adapter advances last_serial only
-                    // after matching the acquired Product to this receiver.
-                    |engine|::RecordStart::Requested { call: vm.waiting.call }
-                },
+                true -> |engine|::RecordStart::Requested { call: vm.waiting.call },
                 false -> {
-                    let reply: |requests|::Response = match vm.waiting.call.aggregate {
-                        true -> |binding_response|::refuse(),
-                        false -> response(companion, host, artifact, semantic, identities, types, vm)
-                    };
-                    let next: |engine|::RecordStart = |engine|::resume_record_response(artifact, calls, reply, tables, vm);
-                    drive(companion, host, artifact, semantic, identities, types, calls, next, tables, vm)
+                    transition |engine|::verify_request_binding(artifact, calls, vm) {
+                        |engine|::VerifiedBindingResult::Refused ->
+                            |engine|::RecordStart::Finished {
+                                invocation: |dependencies|::complete(
+                                    host,
+                                    |engine|::RecordInvocation {
+                                        event: |engine|::RunEvent::SynchronizationRefused,
+                                        root_id: 0
+                                    }
+                                )
+                            },
+                        |engine|::VerifiedBindingResult::Verified { binding } -> {
+                            let reply: |requests|::Response = match vm.waiting.call.aggregate {
+                                true -> |binding_response|::refuse(),
+                                false -> response(companion, host, artifact, semantic, identities, types, vm)
+                            };
+                            let next: |engine|::RecordStart = |engine|::resume_verified_response(artifact, calls, @binding, reply, tables, vm);
+                            drive_verified(companion, host, @binding, artifact, semantic, identities, types, calls, next, tables, vm)
+                        }
+                    }
                 }
             }
         }

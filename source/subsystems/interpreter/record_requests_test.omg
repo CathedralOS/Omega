@@ -623,3 +623,57 @@ public machine test_refuse_signed_and_qualified_ticket_results(
     _ = |eng|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
     |fixtures|::require_ok(!pending.available && bufs.vm.frames[0].ops_remaining == 2);
 }
+
+public machine test_verified_request_binding_resumes_and_refuses_mismatch(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies RecordRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable calls: [|requests|::Site; 2] = [site(), site()];
+    calls[1].operation_id = 203;
+    let first: |requests|::Pending = begin_pair(bufs, @calls[..]);
+    match |eng|::verify_request_binding(@bufs.semantic[..], @calls[..], @bufs.vm) {
+        |eng|::VerifiedBindingResult::Refused -> {
+            crash Trap;
+        },
+        |eng|::VerifiedBindingResult::Verified { binding } -> {
+            let reply1: |requests|::Response = |requests|::Response::Opaque {
+                reply: |requests|::Reply { serial: first.serial, result_type: 22, identity: 701 }
+            };
+            let next: |requests|::Pending = require_request(|eng|::resume_verified_response(
+                @bufs.semantic[..],
+                @calls[..],
+                @binding,
+                reply1,
+                @bufs.tables,
+                @mutable bufs.vm
+            ));
+            |fixtures|::require_ok(next.serial != first.serial && next.site.operation_id == 203 && next.result_place == 10);
+            let reply2: |requests|::Response = |requests|::Response::Opaque {
+                reply: |requests|::Reply { serial: next.serial, result_type: 22, identity: 702 }
+            };
+            match |eng|::resume_verified_response(@bufs.semantic[..], @calls[..], @binding, reply2, @bufs.tables, @mutable bufs.vm) {
+                |eng|::RecordStart::Requested { .. } -> {
+                    crash Trap;
+                },
+                |eng|::RecordStart::Finished { invocation } ->
+                    |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
+            };
+            |fixtures|::require_ok(bufs.vm.cell_count == 2 && bufs.vm.cells[1].opaque_identity == 702);
+        }
+    };
+    // Verifying with no pending call must refuse.
+    |fixtures|::require_ok(|eng|::verify_request_binding(@bufs.semantic[..], @calls[..], @bufs.vm) in |eng|::VerifiedBindingResult::Refused);
+    // Verifying after mutating the call table or artifact must refuse.
+    let renamed: |requests|::Pending = begin_pair(bufs, @calls[..]);
+    |fixtures|::require_ok(renamed.serial != 0);
+    calls[1].boundary_id = 14;
+    |fixtures|::require_ok(|eng|::verify_request_binding(@bufs.semantic[..], @calls[..], @bufs.vm) in |eng|::VerifiedBindingResult::Refused);
+    calls[1].boundary_id = 13;
+    let changed: |requests|::Pending = begin_pair(bufs, @calls[..]);
+    |fixtures|::require_ok(changed.serial != 0);
+    bufs.semantic[0] = 1;
+    |fixtures|::require_ok(|eng|::verify_request_binding(@bufs.semantic[..], @calls[..], @bufs.vm) in |eng|::VerifiedBindingResult::Refused);
+}
