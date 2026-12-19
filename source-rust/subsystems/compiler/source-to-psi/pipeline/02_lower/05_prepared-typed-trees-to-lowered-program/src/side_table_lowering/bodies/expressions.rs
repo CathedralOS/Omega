@@ -194,6 +194,32 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         Unserved::Expression("invalid float literal spelling"),
                     )
                 })?;
+                if literal.landing().is_none()
+                    && let Some(target_ty @ ValueType::Scalar(ScalarType::Integer(int_ty), _)) =
+                        result_type
+                    && let Some(exact_int) = bignum::BigRational::from_decimal_str(literal.text())
+                        .and_then(|exact| exact.to_integer_exact())
+                {
+                    let kind = if int_ty.sign() == IntegerSign::Signed {
+                        exact_int
+                            .to_i128()
+                            .map(|value| ExpressionKind::Integer(IntegerValue::Signed(value)))
+                            .unwrap_or_else(|| ExpressionKind::WideInteger(Box::new(exact_int)))
+                    } else if !exact_int.is_negative() {
+                        exact_int
+                            .to_u128()
+                            .map(|value| ExpressionKind::Integer(IntegerValue::Unsigned(value)))
+                            .unwrap_or_else(|| ExpressionKind::WideInteger(Box::new(exact_int)))
+                    } else {
+                        ExpressionKind::WideInteger(Box::new(exact_int))
+                    };
+                    return Ok(Expression {
+                        call_context: None,
+                        kind,
+                        result: Some(target_ty),
+                        source,
+                    });
+                }
                 let (format, ieee) = super::super::context::float_constant(
                     &literal,
                     result_type.and_then(ValueType::scalar),
@@ -391,6 +417,24 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 } else {
                     result_type
                 };
+                if let Some(ValueType::Record(record_id, _, _)) =
+                    expected.or(effective_array_result)
+                    && let Some(record) = self.context.records.get(record_id)
+                    && let StorageShape::FixedArray {
+                        length: terminal_psi::ArrayExtent::Literal(expected_length),
+                        ..
+                    } = record.shape
+                    && elements.len() as u64 != expected_length
+                {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        format!(
+                            "cannot prove array literal length ({}) matches target-dependent extent ({expected_length})",
+                            elements.len(),
+                        ),
+                    ));
+                }
                 Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::Array { elements },
@@ -1149,22 +1193,44 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ) {
                     if let (
                         ExpressionNode::Integer(literal),
-                        Some(peer_ty @ ValueType::Scalar(peer_scalar @ ScalarType::Integer(_), _)),
+                        Some(
+                            peer_ty @ ValueType::Scalar(
+                                peer_scalar @ ScalarType::Integer(peer_int),
+                                _,
+                            ),
+                        ),
                     ) = (
                         self.context.syntax.expressions.expression(binary.right),
                         left.result,
-                    ) && right.result != Some(ValueType::plain(peer_scalar))
+                    ) && literal.landing().is_none()
+                        && !(peer_int.is_address()
+                            && matches!(
+                                binary.operator,
+                                BinaryOperator::Add | BinaryOperator::Subtract
+                            ))
+                        && right.result != Some(ValueType::plain(peer_scalar))
                         && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
                     {
                         right.kind = ExpressionKind::Integer(coerced);
                         right.result = Some(ValueType::plain(peer_scalar));
                     } else if let (
                         ExpressionNode::Integer(literal),
-                        Some(peer_ty @ ValueType::Scalar(peer_scalar @ ScalarType::Integer(_), _)),
+                        Some(
+                            peer_ty @ ValueType::Scalar(
+                                peer_scalar @ ScalarType::Integer(peer_int),
+                                _,
+                            ),
+                        ),
                     ) = (
                         self.context.syntax.expressions.expression(binary.left),
                         right.result,
-                    ) && left.result != Some(ValueType::plain(peer_scalar))
+                    ) && literal.landing().is_none()
+                        && !(peer_int.is_address()
+                            && matches!(
+                                binary.operator,
+                                BinaryOperator::Add | BinaryOperator::Subtract
+                            ))
+                        && left.result != Some(ValueType::plain(peer_scalar))
                         && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
                     {
                         left.kind = ExpressionKind::Integer(coerced);
@@ -1725,10 +1791,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         if self.is_erased_field(record_id, None, field_name) {
                             continue;
                         }
-                        let field_index = metadata
-                            .field_names
-                            .iter()
-                            .position(|name| name == field_name)
+                        let qualified_field_name = field.qualifier.as_ref().map(|qualifier| {
+                            format!("{}::{field_name}", qualifier.as_str(self.context.syntax))
+                        });
+                        let field_index = qualified_field_name
+                            .as_deref()
+                            .and_then(|qualified| {
+                                metadata
+                                    .field_names
+                                    .iter()
+                                    .position(|name| name == qualified)
+                            })
+                            .or_else(|| {
+                                metadata
+                                    .field_names
+                                    .iter()
+                                    .position(|name| name == field_name)
+                            })
                             .or_else(|| erased.is_empty().then_some(ordinal))
                             .ok_or_else(|| {
                                 refuse(
@@ -1780,10 +1859,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         && let Some(target_decl) =
                                             self.context.machine_decl(target_plan.source)
                                     {
-                                        let target_base = target_trait
-                                            .split('<')
-                                            .next()
-                                            .unwrap_or(target_trait.as_str());
+                                        let target_base = field
+                                            .qualifier
+                                            .as_ref()
+                                            .map(|qualifier| qualifier.as_str(self.context.syntax))
+                                            .unwrap_or_else(|| {
+                                                target_trait
+                                                    .split('<')
+                                                    .next()
+                                                    .unwrap_or(target_trait.as_str())
+                                            });
                                         let mut allowed_traits = vec![target_base.to_owned()];
                                         let mut cursor = 0;
                                         while let Some(current_name) =
@@ -1960,6 +2045,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             }
                         }
                         Some(authored_count)
+                    } else if has_omissions {
+                        let missing = metadata
+                            .field_names
+                            .iter()
+                            .enumerate()
+                            .find_map(|(field_index, name)| {
+                                (!fields.iter().any(|(present, _)| *present == field_index))
+                                    .then_some(name.as_str())
+                            })
+                            .unwrap_or("a field");
+                        return Err(crate::reject(
+                            self.machine_id,
+                            source,
+                            format!("this literal omits `{missing}`"),
+                        ));
                     } else {
                         None
                     };
@@ -2178,11 +2278,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     position as usize
                 } else {
-                    match metadata
-                        .field_names
-                        .iter()
-                        .position(|name| name == &member_name)
-                    {
+                    let qualified_member_name = member.qualifier.as_ref().map(|qualifier| {
+                        format!("{}::{member_name}", qualifier.as_str(self.context.syntax))
+                    });
+                    match qualified_member_name
+                        .as_deref()
+                        .and_then(|qualified| {
+                            metadata
+                                .field_names
+                                .iter()
+                                .position(|name| name == qualified)
+                        })
+                        .or_else(|| {
+                            metadata
+                                .field_names
+                                .iter()
+                                .position(|name| name == &member_name)
+                        }) {
                         Some(index) => index,
                         None => {
                             if let Some(view) = is_access_view
@@ -2283,9 +2395,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             ));
                         }
                         *access = borrow.access;
+                        let element_qualification = view
+                            .result
+                            .and_then(|ty| match ty {
+                                ValueType::Record(record_id, _, _) => {
+                                    self.context.records.get(record_id).and_then(|record| {
+                                        match record.shape {
+                                            StorageShape::ElementView { qualification, .. } => {
+                                                Some(qualification)
+                                            }
+                                            _ => None,
+                                        }
+                                    })
+                                }
+                                _ => None,
+                            })
+                            .unwrap_or(crate::body::Qualification::NONE);
                         let view_rec = self.context.intern_collection_view_record(
                             *element,
-                            crate::body::Qualification::NONE,
+                            element_qualification,
                             structural_access,
                         );
                         view.result = Some(ValueType::record(view_rec));

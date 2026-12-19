@@ -145,6 +145,102 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             return self.recast_reference(cast.value, target, access, source);
         }
+        if cast.semantic_domain.is_empty()
+            && cast.domain == numerics::arithmetic::ArithmeticDomain::Exact
+            && let Some(target_ty @ ValueType::Scalar(ScalarType::Integer(target_int), _)) =
+                result_type
+        {
+            fn eval_anonymous_rational(
+                syntax: &syntax_trees::SyntaxTrees,
+                handle: ExpressionHandle,
+            ) -> Option<bignum::BigRational> {
+                match syntax.expressions.expression(handle) {
+                    ExpressionNode::Integer(literal) => {
+                        if literal.landing().is_some() {
+                            return None;
+                        }
+                        Some(bignum::BigRational::from_integer(literal.value_bignum()?))
+                    }
+                    ExpressionNode::Float(spelling) => {
+                        let literal = spelling.literal(syntax)?;
+                        if literal.landing().is_some() {
+                            return None;
+                        }
+                        bignum::BigRational::from_decimal_str(literal.text())
+                    }
+                    ExpressionNode::Binary(binary) => {
+                        let left = eval_anonymous_rational(syntax, binary.left)?;
+                        let right = eval_anonymous_rational(syntax, binary.right)?;
+                        match binary.operator {
+                            BinaryOperator::Add => Some(left.add(&right)),
+                            BinaryOperator::Subtract => Some(left.sub(&right)),
+                            BinaryOperator::Multiply => Some(left.mul(&right)),
+                            BinaryOperator::Divide => left.div(&right),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                }
+            }
+            if matches!(
+                self.context.syntax.expressions.expression(cast.value),
+                ExpressionNode::Binary(_) | ExpressionNode::Float(_)
+            ) && let Some(rational) = eval_anonymous_rational(self.context.syntax, cast.value)
+            {
+                let target_name = if target_int.is_address() {
+                    "address".to_owned()
+                } else {
+                    let prefix = if target_int.sign() == IntegerSign::Signed {
+                        "i"
+                    } else {
+                        "u"
+                    };
+                    match target_int.bits() {
+                        Some(bits) => format!("{prefix}{bits}"),
+                        None => prefix.to_owned(),
+                    }
+                };
+                let Some(exact_int) = rational.to_integer_exact() else {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        format!(
+                            "this anonymous calculation has the exact value {}/{} and lands in `{target_name}`",
+                            rational.numerator(),
+                            rational.denominator(),
+                        ),
+                    ));
+                };
+                if ScalarTerm::integer_literal(target_int, exact_int.clone()).is_err() {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        format!(
+                            "this anonymous calculation has the exact value {exact_int}, which does not fit in `{target_name}`",
+                        ),
+                    ));
+                }
+                let kind = if target_int.sign() == IntegerSign::Signed {
+                    exact_int
+                        .to_i128()
+                        .map(|value| ExpressionKind::Integer(IntegerValue::Signed(value)))
+                        .unwrap_or_else(|| ExpressionKind::WideInteger(Box::new(exact_int)))
+                } else if !exact_int.is_negative() {
+                    exact_int
+                        .to_u128()
+                        .map(|value| ExpressionKind::Integer(IntegerValue::Unsigned(value)))
+                        .unwrap_or_else(|| ExpressionKind::WideInteger(Box::new(exact_int)))
+                } else {
+                    ExpressionKind::WideInteger(Box::new(exact_int))
+                };
+                return Ok(Expression {
+                    call_context: None,
+                    kind,
+                    result: Some(target_ty),
+                    source,
+                });
+            }
+        }
         let mut operand = self.lower_expression(cast.value)?;
         // Removing a policy from a call constrains the overload before
         // erasure. Rebind only within the same group and parameter signature.

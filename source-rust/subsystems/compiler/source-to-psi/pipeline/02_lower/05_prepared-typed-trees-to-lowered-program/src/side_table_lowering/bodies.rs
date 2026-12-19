@@ -1618,6 +1618,37 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             _ => {}
         }
+        if let ExpressionKind::Borrow { access, .. } = place.kind
+            && let Some(referent_type) = place.result
+        {
+            let structural_access = match access {
+                language_core::ReferenceAccess::Shared => {
+                    terminal_psi::StructuralAccess::SharedBorrow
+                }
+                language_core::ReferenceAccess::Mutable => {
+                    terminal_psi::StructuralAccess::MutableBorrow
+                }
+                language_core::ReferenceAccess::WriteOnly => {
+                    terminal_psi::StructuralAccess::WriteOnlyBorrow
+                }
+            };
+            if let Ok(reference_record_id) = self.context.intern_reference_record(
+                self.machine_id,
+                referent_type,
+                structural_access,
+            ) {
+                let reference_qualification = referent_type.qualification();
+                let reference_regions = match referent_type {
+                    ValueType::Record(_, _, regions) => regions,
+                    _ => Default::default(),
+                };
+                place.result = Some(ValueType::Record(
+                    reference_record_id,
+                    reference_qualification,
+                    reference_regions,
+                ));
+            }
+        }
         let scalar_home = match place.result {
             Some(ValueType::Scalar(scalar, qualification)) => Some(
                 self.context

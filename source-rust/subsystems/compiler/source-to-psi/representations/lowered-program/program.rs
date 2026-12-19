@@ -661,8 +661,18 @@ pub enum LoweredBuildType {
         length: usize,
     },
     Slice(Box<LoweredBuildType>),
+    Constrained {
+        base: Box<LoweredBuildType>,
+        constraints: Box<[LoweredBuildConstraint]>,
+    },
     ConstUnsigned(u64),
     ConstBool(bool),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoweredBuildConstraint {
+    pub name: (String, source_text::SourceSpan),
+    pub arguments: Box<[LoweredBuildType]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

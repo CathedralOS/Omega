@@ -983,10 +983,27 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             {
                 self.coerce_literal_expression(arg_handle, &mut arg_expr, expected_ty);
             }
+            let is_reinterpreting_borrow = match &arg_expr.kind {
+                ExpressionKind::Borrow { place, window, .. } => {
+                    matches!(
+                        arg_expr.result,
+                        Some(ValueType::Record(rec_id, _, _))
+                            if matches!(
+                                self.context.records.get(rec_id).map(|rec| &rec.shape),
+                                Some(StorageShape::Reference { .. })
+                            )
+                    ) && (window.is_some()
+                        || params
+                            .get(position)
+                            .is_some_and(|expected| place.result != Some(*expected)))
+                }
+                _ => false,
+            };
             if let Some(access) = borrowed
                 .iter()
                 .find_map(|&(pos, acc)| (pos == position).then_some(acc))
-                && !matches!(arg_expr.kind, ExpressionKind::Borrow { .. })
+                && (!matches!(arg_expr.kind, ExpressionKind::Borrow { .. })
+                    || is_reinterpreting_borrow)
             {
                 let arg_source = arg_expr.source;
                 let is_ref_descriptor = matches!(

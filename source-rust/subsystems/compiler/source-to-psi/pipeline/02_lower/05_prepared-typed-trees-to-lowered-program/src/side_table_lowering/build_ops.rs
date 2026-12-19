@@ -871,6 +871,33 @@ fn lower_build_type(
         TypeReferenceNode::Slice { element_type } => Some(LoweredBuildType::Slice(Box::new(
             lower_build_type(lowerer, *element_type)?,
         ))),
+        TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } => {
+            let base = Box::new(lower_build_type(lowerer, *base_type)?);
+            let lowered_constraints = syntax
+                .type_references
+                .constraints(*constraints)
+                .iter()
+                .map(|constraint| {
+                    let arguments = syntax
+                        .type_references
+                        .type_reference_handles(constraint.arguments)
+                        .iter()
+                        .map(|&child| lower_build_type(lowerer, child))
+                        .collect::<Option<Box<[_]>>>()?;
+                    Some(terminal_check_tables::program::LoweredBuildConstraint {
+                        name: name_pair(&constraint.name),
+                        arguments,
+                    })
+                })
+                .collect::<Option<Box<[_]>>>()?;
+            Some(LoweredBuildType::Constrained {
+                base,
+                constraints: lowered_constraints,
+            })
+        }
         TypeReferenceNode::ConstExpression(expr_handle) => {
             let value = lowerer
                 .context

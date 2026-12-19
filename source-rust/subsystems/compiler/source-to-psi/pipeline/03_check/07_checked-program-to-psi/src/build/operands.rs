@@ -1,8 +1,8 @@
 // Publishes lowered Stage 05 Build declaration operands into `ProductDeclarationOperand` graphs for the `build` module without reading source text or syntax trees.
 use crate::declaration_selection::ProductDeclarationOperand;
 use crate::declaration_selection::product_operands::{
-    ProductArrayLength, ProductOperandName, ProductOperandType, ProductStaticApplication,
-    ProductStaticOperand, ProductStaticOperandGraph,
+    ProductArrayLength, ProductOperandConstraint, ProductOperandName, ProductOperandType,
+    ProductStaticApplication, ProductStaticOperand, ProductStaticOperandGraph,
 };
 use terminal_check_tables::program::{LoweredBuildOperand, LoweredBuildType};
 
@@ -66,6 +66,32 @@ fn capture_type(
         LoweredBuildType::Slice(element) => {
             let element_handle = capture_type(element, graph);
             ProductOperandType::Slice(element_handle)
+        }
+        LoweredBuildType::Constrained { base, constraints } => {
+            let base_handle = capture_type(base, graph);
+            let constraint_nodes = constraints
+                .iter()
+                .map(|constraint| {
+                    let ident = graph.names.insert(name(&constraint.name));
+                    if constraint.arguments.is_empty() {
+                        ProductOperandConstraint::Named(ident)
+                    } else {
+                        let arg_handles = constraint
+                            .arguments
+                            .iter()
+                            .map(|argument| capture_type(argument, graph))
+                            .collect::<Vec<_>>();
+                        ProductOperandConstraint::Domain {
+                            name: ident,
+                            arguments: graph.type_arguments.insert_many(arg_handles),
+                        }
+                    }
+                })
+                .collect::<Vec<_>>();
+            ProductOperandType::Constrained {
+                base: base_handle,
+                constraints: graph.constraints.insert_many(constraint_nodes),
+            }
         }
         LoweredBuildType::ConstUnsigned(value) => {
             // @Volatile: must match `application_identity`'s canonical unsigned

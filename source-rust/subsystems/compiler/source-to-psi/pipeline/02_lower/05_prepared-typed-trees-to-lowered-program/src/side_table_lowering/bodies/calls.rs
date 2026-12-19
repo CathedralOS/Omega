@@ -291,8 +291,28 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 boundary: boundary_id,
                 installed_interrupt: None,
             }
-        } else if call.receiver.is_valid() && !call.target_is_static && !target_name.is_empty() {
-            // Callable field call (`record.run(args)` where `run` has Callable type).
+        } else if call.receiver.is_valid()
+            && !target_name.is_empty()
+            && (!call.target_is_static
+                || (call.callee.is_valid()
+                    && matches!(
+                        self.context.syntax.expressions.expression(call.callee),
+                        ExpressionNode::Member(member) if member.qualifier.is_some()
+                    )))
+        {
+            // Callable field call (`record.run(args)` or `both.Left::op(args)`).
+            let qualified_target_name = if call.callee.is_valid()
+                && let ExpressionNode::Member(member) =
+                    self.context.syntax.expressions.expression(call.callee)
+                && let Some(qualifier) = &member.qualifier
+            {
+                Some(format!(
+                    "{}::{target_name}",
+                    qualifier.as_str(self.context.syntax)
+                ))
+            } else {
+                None
+            };
             let raw_recv = self.lower_expression(call.receiver)?;
             let base_recv = match raw_recv.kind {
                 ExpressionKind::Borrow { place, .. } => *place,
@@ -311,9 +331,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 self.context
                     .record_metadata_for(recv_rec_id)
                     .and_then(|meta| {
-                        meta.field_names
-                            .iter()
-                            .position(|name| name == &target_name)
+                        qualified_target_name
+                            .as_deref()
+                            .and_then(|qualified| {
+                                meta.field_names.iter().position(|name| name == qualified)
+                            })
+                            .or_else(|| {
+                                meta.field_names
+                                    .iter()
+                                    .position(|name| name == &target_name)
+                            })
                     })
             else {
                 let mut error = refuse(
@@ -742,9 +769,24 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .push((target, arg_pos, actual));
                 pushed_qualified_generic = true;
             }
+            let effective_actual_record = match arg_expr.result {
+                Some(ValueType::Record(actual_record, actual_qual, _)) => {
+                    let unwrapped = match self
+                        .context
+                        .records
+                        .get(actual_record)
+                        .map(|record| &record.shape)
+                    {
+                        Some(StorageShape::Reference { referent, .. }) => *referent,
+                        _ => actual_record,
+                    };
+                    Some((unwrapped, actual_qual))
+                }
+                _ => None,
+            };
             if !pushed_qualified_generic
                 && let Some(ValueType::Record(expected_record, expected_qual, _)) = expected
-                && let Some(ValueType::Record(actual_record, actual_qual, _)) = arg_expr.result
+                && let Some((actual_record, actual_qual)) = effective_actual_record
                 && expected_record == actual_record
                 && expected_qual.domains != actual_qual.domains
             {
