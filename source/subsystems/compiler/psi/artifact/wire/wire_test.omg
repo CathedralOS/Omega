@@ -1267,6 +1267,9 @@ public machine test_selected_boundary_declarations_keep_their_wire_coordinates()
     slots[2].envelope.invocation_count = 1;
     require_true(!|scalar_scope|::boundary_declarations(@rows[..], @slots[..], 4));
 
+    rows[1].synchronous_count = 1;
+    require_true(|scalar_scope|::boundary_declarations(@rows[..], @slots[..], 4));
+
     // An unselected scalar artifact has no installation context.
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
     counts.boundary_machine_count = 1;

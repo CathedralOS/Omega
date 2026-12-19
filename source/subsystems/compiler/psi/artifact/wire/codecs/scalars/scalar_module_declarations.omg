@@ -642,7 +642,7 @@ public machine boundary_declarations(
             row >= rows.length || slots[slot].owner_id != slot + 1 -> false,
             rows[row].boundary_id != slots[slot].owner_id || !rows[row].has_declaration -> false,
             !known(rows[row].identity, names) || !known(rows[row].owner, names) -> false,
-            slots[slot].envelope.service_reach_count != rows[row].ceiling_count || slots[slot].envelope.invocation_count != 0 -> false,
+            slots[slot].envelope.service_reach_count != rows[row].ceiling_count || slots[slot].envelope.invocation_count != rows[row].synchronous_count -> false,
             _ -> walk(rows, slots, names, row + 1, slot + 1)
         }
     }

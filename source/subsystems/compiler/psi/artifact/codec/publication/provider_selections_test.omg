@@ -336,7 +336,7 @@ machine checked_selection(
     // Reuse this two-method surface. The first boundary and the second
     // machine agree on one premise and two ordered guarantees. Only the
     // implementation carries obligation IDs (11 and 17).
-    mutable extended: [u8; 16518];
+    mutable extended: [u8; 16542];
     check(bytes.length <= 16384 && |codec_bytes|::write_bytes(@mutable extended[..], 0, bytes).ok);
     mutable clauses: [u8; 66];
     clauses[0] = 1;
@@ -392,6 +392,39 @@ machine checked_selection(
     tables.machines[1].contract.published_service_ceiling_start = 16506;
     tables.machines[1].contract.published_service_ceiling_count = 1;
     check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    // Synchronous entries are a separate promise. Matching reach alone
+    // cannot authorize a different service or a missing entry.
+    extended[16518] = 1;
+    extended[16522] = 10;
+    extended[16530] = 1;
+    extended[16534] = 10;
+    mutable synced: |catalog|::ModuleSectionCounts = counts;
+    synced.service_count = 2;
+    tables.services[1].service_id = 10;
+    tables.services[1].identity = 1;
+    tables.boundary_machines[1].owning_service = 10;
+    tables.boundary_machines[0].synchronous_start = 16518;
+    tables.boundary_machines[0].synchronous_count = 1;
+    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
+    tables.machines[1].contract.published_synchronous_entries_start = 16530;
+    tables.machines[1].contract.published_synchronous_entry_count = 1;
+    check(|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
+    let previous: u32 = tables.provider_selections[1].provider_identity;
+    tables.provider_selections[1].provider_identity = choice.provider_declaration;
+    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
+    tables.provider_selections[1].provider_identity = previous;
+    tables.boundary_machines[1].has_owning_service = false;
+    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
+    tables.boundary_machines[1].has_owning_service = true;
+    extended[16534] = 9;
+    extended[16522] = 9;
+    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
+    extended[16522] = 10;
+    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
+    tables.boundary_machines[0].synchronous_count = 0;
+    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
+    tables.machines[1].contract.published_synchronous_entry_count = 0;
+    tables.boundary_machines[1].owning_service = 9;
     extended[16486] = 8;
     check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
     extended[16486] = 9;
