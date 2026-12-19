@@ -6895,25 +6895,12 @@ public machine test_result_alternatives_reject_holes_and_wider_callees()
     require_true(|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
     ops[0].result_interval = high;
     require_true(|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
-    check_holes(@table.choices, allowed, word, 7);
-
-    machine check_holes(
-        table: @|choices|::Table,
-        required: |choices|::Span,
-        ty: |body|::ScalarType,
-        value: u64
-    )
-        crashes? Trap
-        terminates by value
-    {
-        match value > 4 {
-            true -> {
-                require_true(!|choices|::covers(table, required, |choices|::Span { .. }, |body|::literal_range(value, ty)));
-                check_holes(table, required, ty, value - 1);
-            },
-            false -> {}
-        }
-    }
+    ops[0].result_interval = |body|::literal_range(5, word);
+    require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    ops[0].result_interval = |body|::literal_range(6, word);
+    require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    ops[0].result_interval = |body|::literal_range(7, word);
+    require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
 }
 
 public machine test_mathematical_equation_preserves_both_operand_types()
