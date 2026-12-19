@@ -263,7 +263,7 @@ impl PrivateLinuxFilesystem {
                 b"." => Some(directory),
                 b".." => match &self.node(directory)?.contents {
                     Contents::Directory { parent, .. } => Some(*parent),
-                    _ => return Err(ENOTDIR),
+                    Contents::File(_) | Contents::Symlink(_) => return Err(ENOTDIR),
                 },
                 name => self.entry(directory, name),
             };

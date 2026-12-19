@@ -1637,6 +1637,8 @@ fn io_error_to_win32(error: io::Error) -> u32 {
         }
         return code;
     }
+    // `std::io::ErrorKind` is `#[non_exhaustive]`.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match error.kind() {
         io::ErrorKind::NotFound => ERROR_FILE_NOT_FOUND,
         io::ErrorKind::PermissionDenied => ERROR_ACCESS_DENIED,

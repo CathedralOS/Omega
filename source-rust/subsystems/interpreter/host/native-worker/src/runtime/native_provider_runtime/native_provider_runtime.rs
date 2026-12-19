@@ -676,47 +676,56 @@ impl NativeProviderSession for RetiredSession {
 pub(crate) mod test_session;
 
 fn geometry(shape: ValueShape, storage: NativeParameterStorage) -> io::Result<Geometry> {
+    let invalid_transport =
+        || invalid("native parameter storage disagrees with its exact physical value transport");
     match storage {
         NativeParameterStorage::OriginalReference {
             byte_size,
             alignment,
-        } if byte_size != 0
-            && alignment.is_power_of_two()
-            && (shape == ValueShape::integer(8, 8)
-                || (shape.class == ValueClass::BorrowedReference
-                    && shape.byte_size as usize == byte_size
-                    && usize::from(shape.alignment) == alignment)) =>
-        {
-            Ok(Geometry {
-                extent: 8,
-                alignment: 8,
-                referent: Some(BorrowGeometry::Fixed {
-                    extent: byte_size,
-                    alignment,
-                }),
-            })
+        } => {
+            if byte_size != 0
+                && alignment.is_power_of_two()
+                && (shape == ValueShape::integer(8, 8)
+                    || (shape.class == ValueClass::BorrowedReference
+                        && shape.byte_size as usize == byte_size
+                        && usize::from(shape.alignment) == alignment))
+            {
+                Ok(Geometry {
+                    extent: 8,
+                    alignment: 8,
+                    referent: Some(BorrowGeometry::Fixed {
+                        extent: byte_size,
+                        alignment,
+                    }),
+                })
+            } else {
+                Err(invalid_transport())
+            }
         }
-        NativeParameterStorage::OriginalByteView if shape == ValueShape::integer(16, 8) => {
-            Ok(Geometry {
-                extent: 16,
-                alignment: 8,
-                referent: Some(BorrowGeometry::ByteView),
-            })
+        NativeParameterStorage::OriginalByteView => {
+            if shape == ValueShape::integer(16, 8) {
+                Ok(Geometry {
+                    extent: 16,
+                    alignment: 8,
+                    referent: Some(BorrowGeometry::ByteView),
+                })
+            } else {
+                Err(invalid_transport())
+            }
         }
-        NativeParameterStorage::Value
+        NativeParameterStorage::Value => {
             if !matches!(
                 shape.class,
                 ValueClass::BorrowedReference | ValueClass::BorrowedScalarReference
-            ) =>
-        {
-            Ok(Geometry {
-                extent: shape.byte_size as usize,
-                alignment: usize::from(shape.alignment),
-                referent: None,
-            })
+            ) {
+                Ok(Geometry {
+                    extent: shape.byte_size as usize,
+                    alignment: usize::from(shape.alignment),
+                    referent: None,
+                })
+            } else {
+                Err(invalid_transport())
+            }
         }
-        _ => Err(invalid(
-            "native parameter storage disagrees with its exact physical value transport",
-        )),
     }
 }

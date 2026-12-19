@@ -182,7 +182,7 @@ impl PrivateLinuxFilesystem {
         let (node, current) = (open.node, open.offset as i64);
         let end = match &self.node(node)?.contents {
             Contents::File(bytes) => bytes.len() as i64,
-            _ => 0,
+            Contents::Directory { .. } | Contents::Symlink(_) => 0,
         };
         let base = match whence {
             0 => 0,
@@ -241,7 +241,7 @@ impl PrivateLinuxFilesystem {
         let (node, append, offset) = (open.node, open.append, open.offset);
         let length = match &self.node(node)?.contents {
             Contents::File(bytes) => bytes.len(),
-            _ => return Err(EISDIR),
+            Contents::Directory { .. } | Contents::Symlink(_) => return Err(EISDIR),
         };
         // Like Linux, an append-mode description writes at the end even for
         // a positioned write.
@@ -304,8 +304,11 @@ impl PrivateLinuxFilesystem {
                     return Err(ENOTEMPTY);
                 }
             }
-            _ if remove_directory => return Err(ENOTDIR),
-            _ => {}
+            Contents::File(_) | Contents::Symlink(_) => {
+                if remove_directory {
+                    return Err(ENOTDIR);
+                }
+            }
         }
         if lookup.trailing_slash && !remove_directory {
             return Err(ENOTDIR);

@@ -195,6 +195,8 @@ impl DarwinFilesystem {
     }
 
     pub fn errno_code(error: &io::Error) -> i32 {
+        // `std::io::ErrorKind` is `#[non_exhaustive]`.
+        #[allow(clippy::wildcard_enum_match_arm)]
         error.raw_os_error().unwrap_or(match error.kind() {
             io::ErrorKind::PermissionDenied => libc::EACCES,
             io::ErrorKind::NotFound => libc::ENOENT,

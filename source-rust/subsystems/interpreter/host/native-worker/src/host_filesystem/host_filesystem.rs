@@ -381,7 +381,7 @@ fn kernel_status(status: libc::c_long) -> io::Result<i64> {
     }
     match io::Error::last_os_error().raw_os_error() {
         Some(errno @ 1..=4095) => Ok(-i64::from(errno)),
-        _ => Err(io::Error::other(
+        Some(_) | None => Err(io::Error::other(
             "kernel trampoline returned no Linux errno",
         )),
     }

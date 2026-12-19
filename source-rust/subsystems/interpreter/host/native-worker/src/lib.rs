@@ -20,6 +20,7 @@
 // host interpreter or replaying side effects.
 
 #![deny(unsafe_op_in_unsafe_fn)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 mod host_clock;
 #[path = "host_filesystem/host_filesystem.rs"]
