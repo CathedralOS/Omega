@@ -87,8 +87,8 @@ fn producer_normalization(
         }
         SelectedInstructionKind::MaterializeI64 { value } => {
             let pattern = match value {
-                IntegerValue::Signed(value) => value as i64 as u64,
-                IntegerValue::Unsigned(value) => value as u64,
+                IntegerValue::Signed(value) => i64::try_from(value).ok()? as u64,
+                IntegerValue::Unsigned(value) => u64::try_from(value).ok()?,
             };
             Normalization::Pattern(pattern)
         }
@@ -184,7 +184,13 @@ pub(crate) fn admit<'source>(
     {
         return Err(RedundantExtensionError::ConstraintMismatch);
     }
-    if value_register.origin.is_entry_defined() || value_register.entry_fixed_view.is_some() {
+    if value_register.origin.is_entry_defined()
+        || value_register.entry_fixed_view.is_some()
+        || matches!(
+            value_register.origin,
+            VirtualRegisterOrigin::BlockParameter { .. }
+        )
+    {
         return Err(RedundantExtensionError::UnsupportedProducer);
     }
     let mut unique_producer: Option<(&SelectedInstruction, u16)> = None;
@@ -409,6 +415,49 @@ mod tests {
         assert_eq!(
             run_admit(&edge_fn, &environment, SelectedInstructionId(1)),
             Err(RedundantExtensionError::UnsupportedProducer)
+        );
+
+        // Negative twin 3: `value` carries a BlockParameter origin.
+        let mut block_param_fn = base_fn.clone();
+        block_param_fn.virtual_registers[1].origin = VirtualRegisterOrigin::BlockParameter {
+            block: SelectedBlockId(0),
+            source_value: ValueId::new(8).unwrap(),
+            parameter_index: 0,
+        };
+        assert_eq!(
+            run_admit(&block_param_fn, &environment, SelectedInstructionId(1)),
+            Err(RedundantExtensionError::UnsupportedProducer)
+        );
+    }
+
+    #[test]
+    fn producer_normalization_rejects_out_of_range_128_bit_materialize_i64() {
+        assert_eq!(
+            producer_normalization(
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(u128::from(u64::MAX) + 1),
+                },
+                0,
+            ),
+            None
+        );
+        assert_eq!(
+            producer_normalization(
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Signed(i128::from(i64::MAX) + 1),
+                },
+                0,
+            ),
+            None
+        );
+        assert_eq!(
+            producer_normalization(
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(255),
+                },
+                0,
+            ),
+            Some(Normalization::Pattern(255))
         );
     }
 }

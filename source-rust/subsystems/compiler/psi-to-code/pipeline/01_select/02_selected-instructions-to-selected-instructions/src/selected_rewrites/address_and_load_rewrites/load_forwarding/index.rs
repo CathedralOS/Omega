@@ -181,14 +181,29 @@ impl ForwardingIndex {
         if indexed {
             work.scan(function.virtual_registers.len())?;
             for register in &function.virtual_registers {
-                if let VirtualRegisterOrigin::InstructionResult { source_value, .. } =
-                    register.origin
-                {
-                    let literal = definitions
-                        .get(register.id.0 as usize)
-                        .ok_or(StoredLoadForwardingError::SourceMismatch)?
-                        .flatten();
-                    index.constants.push((source_value, literal));
+                match register.origin {
+                    VirtualRegisterOrigin::InstructionResult { source_value, .. } => {
+                        let literal = if register.entry_fixed_view.is_some() {
+                            None
+                        } else {
+                            definitions
+                                .get(register.id.0 as usize)
+                                .ok_or(StoredLoadForwardingError::SourceMismatch)?
+                                .flatten()
+                        };
+                        index.constants.push((source_value, literal));
+                    }
+                    VirtualRegisterOrigin::EntryParameter { source_value, .. }
+                    | VirtualRegisterOrigin::BlockParameter { source_value, .. }
+                    | VirtualRegisterOrigin::ScalarAbiAddress { source_value, .. } => {
+                        index.constants.push((source_value, None));
+                    }
+                    VirtualRegisterOrigin::ActivationOwner
+                    | VirtualRegisterOrigin::StructuralParameter { .. }
+                    | VirtualRegisterOrigin::InstructionScratch { .. }
+                    | VirtualRegisterOrigin::StructuralObservation { .. }
+                    | VirtualRegisterOrigin::SpillAddress { .. }
+                    | VirtualRegisterOrigin::AbiTransport { .. } => {}
                 }
             }
             // Selected functions can carry sparse source value IDs after inlining.
