@@ -36840,6 +36840,284 @@ public machine main() -> u8 { 0u8 }
     )
 
 
+def requires_mut_slice_offset_disj_widened_sum_and_field_litset_cases():
+    # 1. @mutable record-parameter field <= slice.length
+    pos_mut_rec_slice = b"""
+data Header [copy] {
+    count: u64;
+}
+
+machine touch(header: @mutable Header, buf: @mutable [u32]) -> u64
+    requires header.count <= buf.length
+{
+    match header.count < buf.length {
+        true -> {
+            buf[header.count] = 42u32;
+            header.count = header.count + 1u64;
+            42u64
+        },
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable h: Header = Header { count: 0u64 };
+    mutable buf: [u32; 2] = [0u32, 0u32];
+    let r: u64 = touch(@mutable h, @mutable buf[..]);
+    match r == 42u64 && h.count == 1u64 && buf[0] == 42u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_mut_rec_slice_oob = b"""
+data Header [copy] {
+    count: u64;
+}
+
+machine touch(header: @mutable Header, buf: @mutable [u32]) -> u64
+    requires header.count <= buf.length
+{
+    header.count
+}
+
+public machine main() -> u8 {
+    mutable h: Header = Header { count: 3u64 };
+    mutable buf: [u32; 2] = [0u32, 0u32];
+    let _r: u64 = touch(@mutable h, @mutable buf[..]);
+    42u8
+}
+"""
+
+    # 2. Exact offset disjunction: slot < C || slot - C <= D
+    pos_offset_disj = b"""
+machine msx64_off(slot: u64) -> u64
+    requires slot < 4u64 || slot - 4u64 <= 536870907u64
+{
+    match slot < 4u64 {
+        true -> slot,
+        false -> 32u64 + (slot - 4u64) * 8u64
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = msx64_off(2u64);
+    let b: u64 = msx64_off(5u64);
+    match a == 2u64 && b == 40u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_offset_disj_over = b"""
+machine msx64_off(slot: u64) -> u64
+    requires slot < 4u64 || slot - 4u64 <= 536870907u64
+{
+    slot
+}
+
+public machine main() -> u8 {
+    let _x: u64 = msx64_off(536870912u64);
+    42u8
+}
+"""
+    neg_offset_disj_mismatch = b"""
+machine bad_disj(slot: u64) -> u64
+    requires slot < 4u64 || slot - 5u64 <= 10u64
+{
+    slot
+}
+
+public machine main() -> u8 {
+    let _x: u64 = bad_disj(0u64);
+    42u8
+}
+"""
+
+    # 3. Widened cast in sum/difference bound: count <= C - (used as u64)
+    pos_widened_sum = b"""
+data Span [copy] {
+    start: u32;
+    count: u64;
+}
+
+machine append_span(used: u32, count: u64) -> Span
+    requires count <= 4294967295u64 - (used as u64)
+{
+    match used < 4294967295u32 && count > 0u64 {
+        true -> Span { start: used + 1u32, count: count },
+        false -> Span { start: 0u32, count: 0u64 }
+    }
+}
+
+public machine main() -> u8 {
+    let sp: Span = append_span(9u32, 32u64);
+    match sp.start == 10u32 && sp.count == 32u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_widened_sum_over = b"""
+machine append_span(used: u32, count: u64) -> u64
+    requires count <= 4294967295u64 - (used as u64)
+{
+    count
+}
+
+public machine main() -> u8 {
+    let _total: u64 = append_span(4294967290u32, 10u64);
+    42u8
+}
+"""
+
+    # 4. Nested immutable record-field LiteralSet
+    pos_nested_litset = b"""
+data Def [copy] {
+    shape_bytes: u32;
+}
+
+data ReadSpec [copy] {
+    def: Def;
+}
+
+machine extract_shape(spec: ReadSpec) -> u32
+    requires spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32
+{
+    spec.def.shape_bytes + 34u32
+}
+
+public machine main() -> u8 {
+    let r: u32 = extract_shape(ReadSpec { def: Def { shape_bytes: 8u32 } });
+    match r == 42u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_nested_litset_bad = b"""
+data Def [copy] {
+    shape_bytes: u32;
+}
+
+data ReadSpec [copy] {
+    def: Def;
+}
+
+machine extract_shape(spec: ReadSpec) -> u32
+    requires spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32
+{
+    spec.def.shape_bytes
+}
+
+public machine main() -> u8 {
+    let _r: u32 = extract_shape(ReadSpec { def: Def { shape_bytes: 3u32 } });
+    42u8
+}
+"""
+
+    # 5. Difference-by-one inclusive order: raw_end >= 1u64 && raw_end - 1u64 <= method_index
+    pos_diff_one_le = b"""
+machine check_raw(raw_end: u64, method_index: u64) -> u64
+    requires raw_end >= 1u64 && raw_end - 1u64 <= method_index
+{
+    raw_end - 1u64
+}
+
+public machine main() -> u8 {
+    let r: u64 = check_raw(43u64, 42u64);
+    match r == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_diff_one_le_over = b"""
+machine check_raw(raw_end: u64, method_index: u64) -> u64
+    requires raw_end >= 1u64 && raw_end - 1u64 <= method_index
+{
+    raw_end - 1u64
+}
+
+public machine main() -> u8 {
+    let _r: u64 = check_raw(44u64, 42u64);
+    42u8
+}
+"""
+
+    # 6. Unsigned != MAX(u32) and const-cast RHS (MAX_SPEC_ARGS as u32)
+    pos_not_max_and_const_cast = b"""
+const MAX_SPEC_ARGS: u64 = 64u64;
+const UNSELECTED_SLOT: u32 = 4294967295u32;
+
+machine link_entry(entry_id: u32, slot: u32) -> u32
+    requires entry_id > 0u32 && entry_id <= (MAX_SPEC_ARGS as u32) && slot != UNSELECTED_SLOT
+{
+    entry_id
+}
+
+public machine main() -> u8 {
+    let r: u32 = link_entry(42u32, 7u32);
+    match r == 42u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_not_max_refused = b"""
+const MAX_SPEC_ARGS: u64 = 64u64;
+const UNSELECTED_SLOT: u32 = 4294967295u32;
+
+machine link_entry(entry_id: u32, slot: u32) -> u32
+    requires entry_id > 0u32 && entry_id <= (MAX_SPEC_ARGS as u32) && slot != UNSELECTED_SLOT
+{
+    entry_id
+}
+
+public machine main() -> u8 {
+    let _r: u32 = link_entry(42u32, UNSELECTED_SLOT);
+    42u8
+}
+"""
+
+    p1, _, _, _ = encode([("app", 0)], [], [(0, pos_mut_rec_slice)], 0, b"main", paths=["main.omg"])
+    p2, _, _, _ = encode([("app", 0)], [], [(0, pos_offset_disj)], 0, b"main", paths=["main.omg"])
+    p3, _, _, _ = encode([("app", 0)], [], [(0, pos_widened_sum)], 0, b"main", paths=["main.omg"])
+    p4, _, _, _ = encode([("app", 0)], [], [(0, pos_nested_litset)], 0, b"main", paths=["main.omg"])
+    p5, _, _, _ = encode([("app", 0)], [], [(0, pos_diff_one_le)], 0, b"main", paths=["main.omg"])
+    p6, _, _, _ = encode([("app", 0)], [], [(0, pos_not_max_and_const_cast)], 0, b"main", paths=["main.omg"])
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_mut_rec_slice_oob)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_offset_disj_over)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_offset_disj_mismatch)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_widened_sum_over)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_nested_litset_bad)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_diff_one_le_over)], 0, b"main", paths=["main.omg"])
+    n7, _, _, n7r = encode([("app", 0)], [], [(0, neg_not_max_refused)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("mut-rec-field-slice-pr171", p1, 42),
+            ("offset-disj-equiv-pr171", p2, 42),
+            ("widened-cast-sum-bound-pr171", p3, 42),
+            ("nested-field-litset-pr171", p4, 42),
+            ("diff-const-one-le-pr171", p5, 42),
+            ("not-max-and-const-cast-pr171", p6, 42),
+        ],
+        [
+            ("mut-rec-field-slice-oob-refused-pr171", n1, (2, n1r[0][1] + neg_mut_rec_slice_oob.rindex(b"touch(@mutable h"))),
+            ("offset-disj-over-refused-pr171", n2, (2, n2r[0][1] + neg_offset_disj_over.rindex(b"msx64_off(536870912u64)"))),
+            ("offset-disj-mismatch-refused-pr171", n3, (2, n3r[0][1] + neg_offset_disj_mismatch.index(b"requires slot < 4u64"))),
+            ("widened-cast-sum-over-refused-pr171", n4, (2, n4r[0][1] + neg_widened_sum_over.rindex(b"append_span(4294967290u32"))),
+            ("nested-field-litset-bad-refused-pr171", n5, (2, n5r[0][1] + neg_nested_litset_bad.rindex(b"extract_shape(ReadSpec"))),
+            ("diff-const-one-le-over-refused-pr171", n6, (2, n6r[0][1] + neg_diff_one_le_over.rindex(b"check_raw(44u64"))),
+            ("not-max-refused-pr171", n7, (2, n7r[0][1] + neg_not_max_refused.rindex(b"link_entry(42u32"))),
+        ],
+    )
+
+
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -37365,6 +37643,9 @@ if __name__ == "__main__":
     of_pr170_pos, of_pr170_neg = operand_facts_diff_rank_rf_len_alias_scoped_shared_slice_disj_nonzero_and_widened_sum_cases()
     programs.extend(of_pr170_pos)
     refusals.extend(of_pr170_neg)
+    rq_pr171_pos, rq_pr171_neg = requires_mut_slice_offset_disj_widened_sum_and_field_litset_cases()
+    programs.extend(rq_pr171_pos)
+    refusals.extend(rq_pr171_neg)
     run_cases(__doc__, programs, refusals)
 
 

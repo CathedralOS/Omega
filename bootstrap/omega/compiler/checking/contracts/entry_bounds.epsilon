@@ -516,17 +516,30 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     }
     machine cast_right_path_cap(row: OmegaBinaryExpressionSyntax, expr: i32, target_width: i32) {
         transition self.bound_total < 16384 {
-            true -> cast_right_path(row, target_width,
+            true -> cast_right_path(row, expr, target_width,
                 self.unsigned_formal(source, state_index, 0, row.left, 1),
                 self.unsigned_formal(source, state_index, 0, expr, 1))
             _ -> unsupported()
         }
     }
-    machine cast_right_path(row: OmegaBinaryExpressionSyntax, target_width: i32, left_slot: i32, right_slot: i32) {
+    machine cast_right_path(row: OmegaBinaryExpressionSyntax, expr: i32, target_width: i32, left_slot: i32, right_slot: i32) {
         transition (left_slot >= 0) && (right_slot >= 0) &&
             (omega_unsigned_width(self.parameter_types[right_slot]) > 0) &&
             (omega_unsigned_width(self.parameter_types[right_slot]) <= target_width) {
             true -> cast_right_order(row, left_slot, right_slot)
+            _ -> cast_right_const(row, expr, target_width)
+        }
+    }
+    machine cast_right_const(row: OmegaBinaryExpressionSyntax, expr: i32, target_width: i32) {
+        let kind: i32 = self.place_types[row.left];
+        transition (omega_unsigned_width(kind) == target_width) &&
+            (self.resolve_exit_const_word(source, state_index, expr, 64) == 1) &&
+            (self.literal_high == 0) &&
+            ((target_width == 64) ||
+             (target_width == 32) ||
+             ((target_width == 16) && (self.literal_value >= 0) && (self.literal_value <= 65535)) ||
+             ((target_width == 8) && (self.literal_value >= 0) && (self.literal_value <= 255))) {
+            true -> endpoint(row, kind, self.literal_value, self.literal_high)
             _ -> unsupported()
         }
     }
@@ -775,8 +788,8 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine path_bound_member(row: OmegaBinaryExpressionSyntax, kind: i32) {
-        transition (kind == 64) && (self.bound_total < 16384) &&
-            (self.resolve_exit_const_word(source, state_index, row.right, 64) == 1) {
+        transition (omega_unsigned_width(kind) > 0) && (self.bound_total < 16384) &&
+            (self.resolve_exit_const_word(source, state_index, row.right, kind) == 1) {
             true -> endpoint(row, kind, self.literal_value, self.literal_high)
             _ -> ordered(row)
         }
@@ -939,9 +952,9 @@ machine OmegaScalarCompiler::decode_entry_predicate(
               (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
               (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)) ||
              ((self.place_indirect[left] == 1) &&
-              (self.parameter_types[root] >= 400000) && (self.parameter_types[root] < 404096) &&
-              (omega_slice_element(self.parameter_types[root]) == 0) &&
-              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0))) {
+              (((self.parameter_types[root] >= 400000) && (self.parameter_types[root] < 404096)) ||
+               ((self.parameter_types[root] >= 500000) && (self.parameter_types[root] < 504096))) &&
+              (omega_slice_element(self.parameter_types[root]) == 0))) {
             true -> retain_order_field(root, self.place_offsets[left], self.place_fields[left], slice, 8, -1, kind)
             _ -> unsupported()
         }
@@ -1081,14 +1094,22 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     }
     machine unsigned(row: OmegaBinaryExpressionSyntax, kind: i32, low: i32, high: i32) {
         transition (kind == 32) || (kind == 64) {
-            true -> upper(row, low, high)
+            true -> upper(row, kind, low, high)
             _ -> unsupported()
         }
     }
-    machine upper(row: OmegaBinaryExpressionSyntax, low: i32, high: i32) {
+    machine upper(row: OmegaBinaryExpressionSyntax, kind: i32, low: i32, high: i32) {
         transition row.operator {
             OmegaBinaryOperatorKind::Less -> wide(row, omega_previous_limb(low), omega_previous_high(low, high))
             OmegaBinaryOperatorKind::LessEqual -> wide(row, low, high)
+            OmegaBinaryOperatorKind::NotEqual -> upper_not_max(row, kind, low, high)
+            _ -> unsupported()
+        }
+    }
+    machine upper_not_max(row: OmegaBinaryExpressionSyntax, kind: i32, low: i32, high: i32) {
+        transition ((kind == 32) && (low == -1) && (high == 0)) ||
+            ((kind == 64) && (low == -1) && (high == -1)) {
+            true -> wide(row, -2, high)
             _ -> unsupported()
         }
     }
@@ -1114,8 +1135,15 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine nonzero(row: OmegaBinaryExpressionSyntax, value: i32) {
+        let kind: i32 = self.place_types[row.left];
         transition value == 0 {
             true -> retain(row, 1, -1)
+            _ -> nonzero_max(row, kind, value)
+        }
+    }
+    machine nonzero_max(row: OmegaBinaryExpressionSyntax, kind: i32, value: i32) {
+        transition ((kind == 8) && (value == 255)) || ((kind == 16) && (value == 65535)) {
+            true -> retain(row, 0, value - 1)
             _ -> unsupported()
         }
     }
@@ -1465,8 +1493,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
         transition bound.kind {
             OmegaEntryBoundKind::NoNul -> proved_order(index, self.prove_no_nul(source, state_index, self.byte_view_origin(argument), guard, truth))
             OmegaEntryBoundKind::Interval -> scalar_or_reference(index, bound, argument)
-            OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> proved_order(index, self.prove_literal_set(source, state_index, before,
-                argument, lit_first, lit_count, guard, truth))
+            OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> literal_set_call(index, bound, argument, lit_first, lit_count)
             OmegaEntryBoundKind::SignedRange{has_min, has_max} -> proved_order(index, self.prove_signed_range(source,
                 state_index, before, argument, has_min, bound.minimum, has_max, bound.maximum, guard, truth))
             OmegaEntryBoundKind::WideSignedBound{is_upper} -> wide_signed_call(index, bound, argument, is_upper)
@@ -1495,6 +1522,14 @@ machine OmegaScalarCompiler::prove_call_bounds(
                 conditional_slice_extent(index, bound, argument, flag_slot, flag_want, term, relation, width)
             OmegaEntryBoundKind::PlaceBool{want} -> proved_order(index,
                 self.prove_place_bool_entry(source, state_index, before, bound, argument, want, guard, truth))
+        }
+    }
+    machine literal_set_call(index: i32, bound: OmegaEntryBound, argument: i32, lit_first: i32, lit_count: i32) {
+        transition bound.field >= 0 {
+            true -> proved_order(index, self.prove_record_arg_literal_set(source, state_index, before,
+                argument, bound.offset, bound.field, lit_first, lit_count, guard, truth))
+            _ -> proved_order(index, self.prove_literal_set(source, state_index, before,
+                argument, lit_first, lit_count, guard, truth))
         }
     }
     machine wide_signed_call(index: i32, bound: OmegaEntryBound, argument: i32, is_upper: i32) {
@@ -2658,9 +2693,9 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
     machine try_shared_ref(arg_root: i32) {
         let first_p: i32 = self.state_first_parameter(state_index);
         transition (arg_root >= first_p) && (arg_root < first_p + self.state_parameter_count(state_index)) &&
-            (self.parameter_types[arg_root] >= 400000) && (self.parameter_types[arg_root] < 404096) &&
-            (omega_slice_element(self.parameter_types[arg_root]) == 0) &&
-            (self.parser.machine_parameters[self.parameter_syntax_row(arg_root)].is_mutable == 0) {
+            (((self.parameter_types[arg_root] >= 400000) && (self.parameter_types[arg_root] < 404096)) ||
+             ((self.parameter_types[arg_root] >= 500000) && (self.parameter_types[arg_root] < 504096))) &&
+            (omega_slice_element(self.parameter_types[arg_root]) == 0) {
             true -> try_root(argument, 0, arg_root, bound.offset)
             _ -> 0
         }
@@ -2668,6 +2703,14 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
     machine try_borrow(place: i32) {
         transition self.immutable_borrowed_record_place(state_index, place) {
             1 -> try_place(place, 1)
+            _ -> try_mutable_borrow(place)
+        }
+    }
+    machine try_mutable_borrow(place: i32) {
+        let root: i32 = self.place_roots[place];
+        transition (self.place_indirect[place] == 0) && (self.place_fields[place] < 0) &&
+            (root >= 65536) && (root < 81920) {
+            true -> try_place(place, 0)
             _ -> 0
         }
     }
@@ -3098,6 +3141,18 @@ machine OmegaScalarCompiler::decode_literal_disjunction(
     }
     machine unsupported(start: i32) {
         self.entry_literal_total = start;
+        transition self.decode_field_literal_disjunction(source, state_index, row) {
+            1 -> 1
+            _ -> try_offset()
+        }
+    }
+    machine try_offset() {
+        transition self.decode_offset_disjunction(source, state_index, row) {
+            1 -> 1
+            _ -> try_cond()
+        }
+    }
+    machine try_cond() {
         transition self.decode_conditional_order(source, state_index, row, site) {
             1 -> 1
             _ -> fail()
@@ -3106,6 +3161,399 @@ machine OmegaScalarCompiler::decode_literal_disjunction(
     machine fail() {
         self.record_incomplete(4, site);
         return 0;
+    }
+}
+
+// Decode a disjunction `p.f[.g...] == C1 || p.f[.g...] == C2 || ...` on an
+// immutable record-parameter field into an exact LiteralSet entry bound.
+machine OmegaScalarCompiler::decode_field_literal_disjunction(
+    @mutable self, source: @[u8], state_index: i32, row: OmegaBinaryExpressionSyntax
+) -> i32 {
+    let start: i32 = self.entry_literal_total;
+    transition self.bound_total < 16384 {
+        true -> first_leaf(start, row.left)
+        _ -> 0
+    }
+    machine first_leaf(start: i32, expr: i32) {
+        transition expr >= 0 {
+            true -> first_kind(start, expr, self.parser.expressions[expr])
+            _ -> rollback(start)
+        }
+    }
+    machine first_kind(start: i32, expr: i32, node: OmegaExpressionSyntax) {
+        transition node.kind {
+            OmegaExpressionKind::Binary -> first_op(start, self.parser.binary_expressions[node.payload0])
+            _ -> rollback(start)
+        }
+    }
+    machine first_op(start: i32, b: OmegaBinaryExpressionSyntax) {
+        transition b.operator {
+            OmegaBinaryOperatorKind::Or -> first_leaf(start, b.left)
+            OmegaBinaryOperatorKind::Equal -> probe_side(start, b.left, b.right, 1)
+            _ -> rollback(start)
+        }
+    }
+    machine probe_side(start: i32, place_expr: i32, lit_expr: i32, retry: i32) {
+        let saved_status: OmegaScalarCompilationStatus = self.status;
+        let saved_off: i32 = self.diagnostic_offset;
+        let ok: i32 = self.check_place(source, state_index, 0, place_expr, 0);
+        self.status = saved_status;
+        self.diagnostic_offset = saved_off;
+        let first: i32 = self.state_first_parameter(state_index);
+        let root: i32 = self.place_roots[place_expr];
+        transition (ok == 1) && (self.place_fields[place_expr] >= 0) &&
+            (omega_unsigned_width(self.place_types[place_expr]) > 0) &&
+            (root >= first) && (root < first + self.state_parameter_count(state_index)) &&
+            (((self.place_indirect[place_expr] == 0) &&
+              (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)) ||
+             ((self.place_indirect[place_expr] == 1) &&
+              (self.parameter_types[root] >= 400000) && (self.parameter_types[root] < 404096) &&
+              (omega_slice_element(self.parameter_types[root]) == 0))) {
+            true -> collect_both(start, root, self.place_offsets[place_expr], self.place_fields[place_expr], self.place_types[place_expr])
+            _ -> probe_retry(start, place_expr, lit_expr, retry)
+        }
+    }
+    machine probe_retry(start: i32, place_expr: i32, lit_expr: i32, retry: i32) {
+        transition retry {
+            1 -> probe_side(start, lit_expr, place_expr, 0)
+            _ -> rollback(start)
+        }
+    }
+    machine collect_both(start: i32, root: i32, off: i32, fld: i32, kind: i32) {
+        transition (self.collect_field_literal_disjunction(source, state_index, row.left, root, off, fld, kind, 32) == 1) &&
+            (self.collect_field_literal_disjunction(source, state_index, row.right, root, off, fld, kind, 32) == 1) &&
+            (self.entry_literal_total - start >= 2) {
+            true -> hull(start, root, off, fld, start + 1, self.entry_literal_values[start], self.entry_literal_values[start])
+            _ -> rollback(start)
+        }
+    }
+    machine hull(start: i32, root: i32, off: i32, fld: i32, cursor: i32, minimum: i32, maximum: i32) {
+        transition cursor < self.entry_literal_total {
+            true -> hull_step(start, root, off, fld, cursor, minimum, maximum, self.entry_literal_values[cursor])
+            _ -> retain(start, root, off, fld, minimum, maximum, self.entry_literal_total - start)
+        }
+    }
+    machine hull_step(start: i32, root: i32, off: i32, fld: i32, cursor: i32, minimum: i32, maximum: i32, value: i32) {
+        transition value < minimum {
+            true -> hull(start, root, off, fld, cursor + 1, value, maximum)
+            _ -> hull_max(start, root, off, fld, cursor, minimum, maximum, value)
+        }
+    }
+    machine hull_max(start: i32, root: i32, off: i32, fld: i32, cursor: i32, minimum: i32, maximum: i32, value: i32) {
+        transition value > maximum {
+            true -> hull(start, root, off, fld, cursor + 1, minimum, value)
+            _ -> hull(start, root, off, fld, cursor + 1, minimum, maximum)
+        }
+    }
+    machine retain(start: i32, root: i32, off: i32, fld: i32, minimum: i32, maximum: i32, count: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::LiteralSet(start, count);
+        self.entry_bounds[self.bound_total].root = root;
+        self.entry_bounds[self.bound_total].offset = off;
+        self.entry_bounds[self.bound_total].field = fld;
+        self.entry_bounds[self.bound_total].minimum = minimum;
+        self.entry_bounds[self.bound_total].maximum = maximum;
+        self.bound_total = self.bound_total + 1;
+        return 1;
+    }
+    machine rollback(start: i32) {
+        self.entry_literal_total = start;
+        return 0;
+    }
+}
+
+machine OmegaScalarCompiler::collect_field_literal_disjunction(
+    @mutable self, source: @[u8], state_index: i32, expr: i32,
+    root: i32, off: i32, fld: i32, kind: i32, depth: i32
+) -> i32 {
+    transition (expr >= 0) && (depth > 0) {
+        true -> kind_check()
+        _ -> 0
+    }
+    machine kind_check() {
+        transition self.parser.expressions[expr].kind {
+            OmegaExpressionKind::Binary -> op(self.parser.binary_expressions[self.parser.expressions[expr].payload0])
+            _ -> 0
+        }
+    }
+    machine op(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Or ->
+                (self.collect_field_literal_disjunction(source, state_index, row.left, root, off, fld, kind, depth - 1) == 1) &&
+                (self.collect_field_literal_disjunction(source, state_index, row.right, root, off, fld, kind, depth - 1) == 1)
+            OmegaBinaryOperatorKind::Equal -> leaf_side(row.left, row.right, 1)
+            _ -> 0
+        }
+    }
+    machine leaf_side(place_expr: i32, lit_expr: i32, retry: i32) {
+        let saved_status: OmegaScalarCompilationStatus = self.status;
+        let saved_off: i32 = self.diagnostic_offset;
+        let ok: i32 = self.check_place(source, state_index, 0, place_expr, 0);
+        self.status = saved_status;
+        self.diagnostic_offset = saved_off;
+        transition (ok == 1) && (self.place_roots[place_expr] == root) &&
+            (self.place_offsets[place_expr] == off) && (self.place_fields[place_expr] == fld) &&
+            (self.entry_literal_total < 4096) {
+            true -> lit_kind(lit_expr)
+            _ -> leaf_retry(place_expr, lit_expr, retry)
+        }
+    }
+    machine leaf_retry(place_expr: i32, lit_expr: i32, retry: i32) {
+        transition retry {
+            1 -> leaf_side(lit_expr, place_expr, 0)
+            _ -> 0
+        }
+    }
+    machine lit_kind(lit: i32) {
+        transition self.parser.expressions[lit].kind {
+            OmegaExpressionKind::Integer -> scan_lit(lit)
+            _ -> 0
+        }
+    }
+    machine scan_lit(lit: i32) {
+        self.scan_integer(source, self.parser.expressions[lit], omega_integer_policy_carrier(kind));
+        transition (self.literal_status == 1) && (self.literal_value >= 0) {
+            true -> push_lit(self.literal_value)
+            _ -> 0
+        }
+    }
+    machine push_lit(value: i32) {
+        self.entry_literal_values[self.entry_literal_total] = value;
+        self.entry_literal_total = self.entry_literal_total + 1;
+        return 1;
+    }
+}
+
+machine OmegaScalarCompiler::prove_record_arg_literal_set(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    argument: i32, bound_off: i32, bound_field: i32,
+    dst_first: i32, dst_count: i32, guard: i32, truth: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(argument);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Place -> place_set(origin)
+        OmegaCheckedValueKind::ForwardedReference -> ref_set(self.value_payloads[origin])
+        OmegaCheckedValueKind::Borrow -> borrow_set(self.value_payloads[origin])
+        OmegaCheckedValueKind::RecordLiteral -> lit_set(origin, 0)
+        _ -> 0
+    }
+    machine borrow_set(place: i32) {
+        transition self.immutable_borrowed_record_place(state_index, place) {
+            1 -> place_set(place)
+            _ -> 0
+        }
+    }
+    machine ref_set(root: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (root >= first) && (root < first + self.state_parameter_count(state_index)) &&
+            (self.parameter_types[root] >= 400000) && (self.parameter_types[root] < 404096) &&
+            (omega_slice_element(self.parameter_types[root]) == 0) {
+            true -> check_root(root, bound_off, 0)
+            _ -> 0
+        }
+    }
+    machine place_set(value: i32) {
+        let root: i32 = self.place_roots[value];
+        let off: i32 = self.place_offsets[value] + bound_off;
+        transition (root >= 0) && (self.place_indirect[value] == 0) {
+            true -> check_root(root, off, 0)
+            _ -> 0
+        }
+    }
+    machine check_root(root: i32, off: i32, member_idx: i32) {
+        transition member_idx < dst_count {
+            true -> test_member(root, off, member_idx, self.entry_literal_values[dst_first + member_idx])
+            _ -> check_guard(root, off)
+        }
+    }
+    machine test_member(root: i32, off: i32, member_idx: i32, val: i32) {
+        transition self.prove_place_bound(source, state_index, before, root, off, bound_field,
+            self.field_types[bound_field], val, val, guard, truth) {
+            1 -> 1
+            _ -> check_root(root, off, member_idx + 1)
+        }
+    }
+    machine check_guard(root: i32, off: i32) {
+        transition (self.guard_implies(OmegaGuardGoal::LiteralSet(root, off, dst_first, dst_count), guard, truth) == 1) ||
+            (self.statement_arm_goal(state_index, before, root, off, bound_field, self.field_types[bound_field],
+                OmegaGuardGoal::LiteralSet(root, off, dst_first, dst_count)) == 1) {
+            true -> 1
+            _ -> check_entry(root, off)
+        }
+    }
+    machine check_entry(root: i32, off: i32) {
+        transition (root >= 0) && (root < 65536) && (self.preserve_entry_place(state_index, before, root, off) == 1) {
+            true -> entry_next(root, off, 0)
+            _ -> 0
+        }
+    }
+    machine entry_next(root: i32, off: i32, idx: i32) {
+        transition idx < self.bound_count[state_index] {
+            true -> entry_check(root, off, idx, self.entry_bounds[self.bound_first[state_index] + idx])
+            _ -> 0
+        }
+    }
+    machine entry_check(root: i32, off: i32, idx: i32, b: OmegaEntryBound) {
+        transition b.kind {
+            OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> entry_match(root, off, idx, b, lit_first, lit_count)
+            _ -> entry_next(root, off, idx + 1)
+        }
+    }
+    machine entry_match(root: i32, off: i32, idx: i32, b: OmegaEntryBound, src_first: i32, src_count: i32) {
+        transition (b.root == root) && (b.offset == off) && (b.field == bound_field) &&
+            (self.literal_set_subset(src_first, src_count, dst_first, dst_count) == 1) {
+            true -> 1
+            _ -> entry_next(root, off, idx + 1)
+        }
+    }
+    machine lit_set(lit_expr: i32, base_off: i32) {
+        transition true {
+            true -> lit_scan(self.parser.struct_literals[self.parser.expressions[lit_expr].payload0], 0)
+        }
+    }
+    machine lit_scan(srow: OmegaStructLiteralSyntax, idx: i32) {
+        transition idx < srow.field_count {
+            true -> lit_field(srow, idx)
+            _ -> 0
+        }
+    }
+    machine lit_field(srow: OmegaStructLiteralSyntax, idx: i32) {
+        let fslot: i32 = self.struct_field_slots[srow.first_field + idx];
+        let foff: i32 = self.field_offsets[fslot];
+        transition (fslot == bound_field) && (foff == bound_off) {
+            true -> self.prove_literal_set(source, state_index, before,
+                self.parser.struct_literal_fields[srow.first_field + idx].value,
+                dst_first, dst_count, guard, truth)
+            _ -> lit_nested(srow, idx, fslot, foff)
+        }
+    }
+    machine lit_nested(srow: OmegaStructLiteralSyntax, idx: i32, fslot: i32, foff: i32) {
+        let ftype: i32 = self.field_types[fslot];
+        let fsize: i32 = self.type_size(source, ftype);
+        transition (ftype >= 100000) && (ftype < 400000) && (fsize > 0) &&
+            (bound_off >= foff) && (bound_off < foff + fsize) {
+            true -> lit_nested_try(srow, idx, foff)
+            _ -> lit_scan(srow, idx + 1)
+        }
+    }
+    machine lit_nested_try(srow: OmegaStructLiteralSyntax, idx: i32, foff: i32) {
+        transition self.prove_record_arg_literal_set(source, state_index, before,
+            self.parser.struct_literal_fields[srow.first_field + idx].value,
+            bound_off - foff, bound_field, dst_first, dst_count, guard, truth) {
+            1 -> 1
+            _ -> lit_scan(srow, idx + 1)
+        }
+    }
+}
+
+// Decode exact equivalence `(x < C) || (x - C <= D)` (or `x - C < D`, in either
+// operand order) on an immutable unsigned formal `x` into `Interval(0, C + M)`
+// when `C >= 1`, `M >= 0`, and `C + M` fits in both non-negative i32 and `x`.
+machine OmegaScalarCompiler::decode_offset_disjunction(
+    @mutable self, source: @[u8], state_index: i32, row: OmegaBinaryExpressionSyntax
+) -> i32 {
+    transition self.bound_total < 16384 {
+        true -> try_side(row.left, row.right, 1)
+        _ -> 0
+    }
+    machine try_side(guard_expr: i32, body_expr: i32, retry: i32) {
+        transition (guard_expr >= 0) && (body_expr >= 0) {
+            true -> try_guard_kind(guard_expr, body_expr, retry)
+            _ -> next_side(guard_expr, body_expr, retry)
+        }
+    }
+    machine try_guard_kind(guard_expr: i32, body_expr: i32, retry: i32) {
+        transition self.parser.expressions[guard_expr].kind {
+            OmegaExpressionKind::Binary -> try_body_kind(guard_expr, body_expr, retry)
+            _ -> next_side(guard_expr, body_expr, retry)
+        }
+    }
+    machine try_body_kind(guard_expr: i32, body_expr: i32, retry: i32) {
+        transition self.parser.expressions[body_expr].kind {
+            OmegaExpressionKind::Binary -> guard_op(
+                self.parser.binary_expressions[self.parser.expressions[guard_expr].payload0],
+                self.parser.binary_expressions[self.parser.expressions[body_expr].payload0], retry, guard_expr, body_expr)
+            _ -> next_side(guard_expr, body_expr, retry)
+        }
+    }
+    machine next_side(guard_expr: i32, body_expr: i32, retry: i32) {
+        transition retry {
+            1 -> try_side(body_expr, guard_expr, 0)
+            _ -> 0
+        }
+    }
+    machine guard_op(g: OmegaBinaryExpressionSyntax, b: OmegaBinaryExpressionSyntax,
+        retry: i32, gexpr: i32, bexpr: i32) {
+        transition g.operator {
+            OmegaBinaryOperatorKind::Less -> guard_slot(g.left, g.right, b, retry, gexpr, bexpr)
+            OmegaBinaryOperatorKind::Greater -> guard_slot(g.right, g.left, b, retry, gexpr, bexpr)
+            _ -> next_side(gexpr, bexpr, retry)
+        }
+    }
+    machine guard_slot(x_expr: i32, c_expr: i32, b: OmegaBinaryExpressionSyntax,
+        retry: i32, gexpr: i32, bexpr: i32) {
+        let slot: i32 = self.unsigned_formal(source, state_index, 0, x_expr, 1);
+        transition (slot >= 0) && (omega_unsigned_width(self.parameter_types[slot]) > 0) &&
+            (self.resolve_exit_const_word(source, state_index, c_expr, self.parameter_types[slot]) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 1) {
+            true -> body_op(slot, self.literal_value, b, retry, gexpr, bexpr)
+            _ -> next_side(gexpr, bexpr, retry)
+        }
+    }
+    machine body_op(slot: i32, c_val: i32, b: OmegaBinaryExpressionSyntax,
+        retry: i32, gexpr: i32, bexpr: i32) {
+        transition b.operator {
+            OmegaBinaryOperatorKind::LessEqual -> body_sub(slot, c_val, b.left, b.right, 0, retry, gexpr, bexpr)
+            OmegaBinaryOperatorKind::Less -> body_sub(slot, c_val, b.left, b.right, 1, retry, gexpr, bexpr)
+            OmegaBinaryOperatorKind::GreaterEqual -> body_sub(slot, c_val, b.right, b.left, 0, retry, gexpr, bexpr)
+            OmegaBinaryOperatorKind::Greater -> body_sub(slot, c_val, b.right, b.left, 1, retry, gexpr, bexpr)
+            _ -> next_side(gexpr, bexpr, retry)
+        }
+    }
+    machine body_sub(slot: i32, c_val: i32, sub_expr: i32, d_expr: i32, strict: i32,
+        retry: i32, gexpr: i32, bexpr: i32) {
+        transition self.parser.expressions[sub_expr].kind {
+            OmegaExpressionKind::Binary -> body_sub_op(slot, c_val,
+                self.parser.binary_expressions[self.parser.expressions[sub_expr].payload0],
+                d_expr, strict, retry, gexpr, bexpr)
+            _ -> next_side(gexpr, bexpr, retry)
+        }
+    }
+    machine body_sub_op(slot: i32, c_val: i32, sub: OmegaBinaryExpressionSyntax,
+        d_expr: i32, strict: i32, retry: i32, gexpr: i32, bexpr: i32) {
+        transition sub.operator {
+            OmegaBinaryOperatorKind::Subtract -> body_sub_check(slot, c_val, sub, d_expr, strict, retry, gexpr, bexpr)
+            _ -> next_side(gexpr, bexpr, retry)
+        }
+    }
+    machine body_sub_check(slot: i32, c_val: i32, sub: OmegaBinaryExpressionSyntax,
+        d_expr: i32, strict: i32, retry: i32, gexpr: i32, bexpr: i32) {
+        let kind: i32 = self.parameter_types[slot];
+        transition (self.unsigned_formal(source, state_index, 0, sub.left, 1) == slot) &&
+            (self.resolve_exit_const_word(source, state_index, sub.right, kind) == 1) &&
+            (self.literal_high == 0) && (self.literal_value == c_val) &&
+            (self.resolve_exit_const_word(source, state_index, d_expr, kind) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= strict) {
+            true -> retain(slot, c_val, self.literal_value - strict, omega_unsigned_width(kind))
+            _ -> next_side(gexpr, bexpr, retry)
+        }
+    }
+    machine retain(slot: i32, c_val: i32, m_val: i32, width: i32) {
+        transition (c_val <= 2147483647 - m_val) &&
+            ((width >= 32) || ((width == 16) && (c_val + m_val <= 65535)) || ((width == 8) && (c_val + m_val <= 255))) {
+            true -> save(slot, c_val + m_val)
+            _ -> 0
+        }
+    }
+    machine save(slot: i32, max_val: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::Interval;
+        self.entry_bounds[self.bound_total].root = slot;
+        self.entry_bounds[self.bound_total].offset = 0;
+        self.entry_bounds[self.bound_total].field = -1;
+        self.entry_bounds[self.bound_total].minimum = 0;
+        self.entry_bounds[self.bound_total].maximum = max_val;
+        self.bound_total = self.bound_total + 1;
+        return 1;
     }
 }
 
