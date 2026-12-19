@@ -4694,3 +4694,206 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         @mutable bufs.bridge_workspace.input_program
     ).ok);
 }
+
+public machine test_record_view_whole_element_copy_lowering(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
+    let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    let addr_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+
+    // Place 1: [Mix; 2] backing array (fields 0..6)
+    // Place 2: @[Mix] view descriptor (fields 6..8)
+    // Place 3: local Mix { a: u8, b: u32, c: u8 } copy destination (fields 8..11)
+    mutable locals: |places|::LocalFields;
+    locals.layout.first[0] = 0;
+    locals.layout.first[1] = 6;
+    locals.layout.first[2] = 8;
+    locals.layout.field_count = 11;
+    locals.layout.fields[0] = u8_type;
+    locals.layout.fields[1] = u32_type;
+    locals.layout.fields[2] = u8_type;
+    locals.layout.fields[3] = u8_type;
+    locals.layout.fields[4] = u32_type;
+    locals.layout.fields[5] = u8_type;
+    locals.layout.fields[6] = addr_type;
+    locals.layout.fields[7] = u64_type;
+    locals.layout.fields[8] = u8_type;
+    locals.layout.fields[9] = u32_type;
+    locals.layout.fields[10] = u8_type;
+    locals.layout.frame_required[0] = true;
+    locals.layout.byte_views = |sets|::single(2);
+    locals.next_register = 20;
+
+    mutable args: [u64; 1];
+
+    let zero_arr: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 1,
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 1,
+        right: 100,
+        constant: 6,
+        constant_high: 3,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    let s1: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        zero_arr,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s1.ok && s1.next_dest == 13);
+
+    let borrow_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2,
+        kind: |structural|::OP_ESTABLISH_ELEMENT_VIEW,
+        left: 2,
+        right: 1,
+        constant: 2,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        runtime_index: |scalar_body|::RuntimeIndex { field: 1, .. },
+        ..
+    };
+    let s2: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        borrow_op,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        13,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s2.ok && s2.next_dest == 14);
+
+    // Negative twin 1: stride too small for field c (offset 8 + size 1 > 8) fails closed.
+    let bad_stride_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3,
+        kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
+        left: 3,
+        right: 2,
+        constant: 8,
+        constant_high: 3,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        runtime_index: |scalar_body|::RuntimeIndex {
+            value: 5,
+            measurement: 6,
+            obligation: 7,
+            carrier: u64_type,
+            ..
+        },
+        ..
+    };
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        bad_stride_op,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        14,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+
+    // Negative twin 2: missing measurement (0) fails closed.
+    mutable bad_meas_op: |scalar_body|::ScalarOperation = bad_stride_op;
+    bad_meas_op.constant = 12;
+    bad_meas_op.runtime_index.measurement = 0;
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        bad_meas_op,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        14,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+
+    // Negative twin 3: non-view source (place 1) with runtime_index fails closed.
+    mutable bad_src_op: |scalar_body|::ScalarOperation = bad_stride_op;
+    bad_src_op.constant = 12;
+    bad_src_op.right = 1;
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        bad_src_op,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        14,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+
+    // Positive: whole-record copy from @[Mix] (place 2) -> local Mix (place 3) with stride=12, field_count=3.
+    // Re-init locals cleanly since negative twin 1 established place 3 before failing on field 2.
+    locals.homes[2] = |places|::RecordHome { .. };
+    let copy_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3,
+        kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
+        left: 3,
+        right: 2,
+        constant: 12,
+        constant_high: 3,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        runtime_index: |scalar_body|::RuntimeIndex {
+            value: 5,
+            measurement: 6,
+            obligation: 7,
+            carrier: u64_type,
+            ..
+        },
+        ..
+    };
+    let s3: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        copy_op,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        14,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    // Emits const(12) + mul + add (3 ops) + 3 * (load_field + zext) (6 ops) = 9 ops.
+    require_ok(s3.ok && s3.next_dest == 23);
+    let op_stride: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[14];
+    let op_load_a: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[17];
+    let op_load_b: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[19];
+    let op_load_c: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[21];
+    require_ok(op_stride.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && op_stride.immediate_magnitude == 12);
+    require_ok(op_load_a.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && op_load_a.storage_byte_offset == 0 && op_load_a.storage_access_bytes == 1);
+    require_ok(op_load_b.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && op_load_b.storage_byte_offset == 4 && op_load_b.storage_access_bytes == 4);
+    require_ok(op_load_c.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && op_load_c.storage_byte_offset == 8 && op_load_c.storage_access_bytes == 1);
+
+    // Reading field 1 (b: u32) from copied local Place 3 forwards the loaded register.
+    let read_b: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 4,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 3,
+        constant: 1,
+        result: |scalar_body|::ScalarValue { id: 99, scalar_type: u32_type },
+        ..
+    };
+    let s4: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        read_b,
+        |abstract_ir|::SCALAR_TYPE_U32,
+        false,
+        23,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s4.ok && s4.next_dest == 24);
+}

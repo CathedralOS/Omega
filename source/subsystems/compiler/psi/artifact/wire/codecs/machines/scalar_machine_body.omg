@@ -2687,6 +2687,37 @@ public machine establish_byte_view(
     }
 }
 
+machine view_copy_fields_match(
+    locals: @|local_records|::Locals,
+    layout: @FieldLayout,
+    source_home: |local_records|::Place,
+    target_place: u64,
+    field_index: u64
+) -> bool
+    requires field_index <= source_home.view_field_count
+    terminates by source_home.view_field_count - field_index
+{
+    transition field_index == source_home.view_field_count {
+        true -> true,
+        false -> {
+            let field_slot: u64 = source_home.view_field_first +| field_index;
+            transition field_slot >= locals.view_field_count || field_slot >= locals.view_fields.length {
+                true -> false,
+                false -> {
+                    let field: |local_records|::ViewField = locals.view_fields[field_slot];
+                    transition field.byte_size == 0 || field.byte_size > 8 || field.byte_offset > source_home.view_stride -| field.byte_size || !same_type(
+                            admitted_type(field.scalar),
+                            local_field_type(layout, target_place, field_index)
+                        ) {
+                        true -> false,
+                        false -> view_copy_fields_match(locals, layout, source_home, target_place, field_index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine read_operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -2906,10 +2937,12 @@ public machine read_operands(
             mutable path: |places|::StructuralPathList;
             let status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
             let field: bool = path.len != 0 && path.segments[0].tag == |places|::SEG_FIELD;
+            let runtime_view_copy: bool = path.len == 1 && path.segments[0].tag == |places|::SEG_RUNTIME_INDEX && source_id > 0 && source_id <= locals.slots.length
+                && locals.slots[source_id - 1].live && locals.slots[source_id - 1].byte_view && locals.slots[source_id - 1].view_field_count > 0;
             transition {
                 source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || source_id == produced.prefix.slot_id -> false,
                 // A live slot alone can belong to a sibling branch.
-                !field && !entry && !|local_records|::stable_record(locals, source_id) && !|local_records|::live_sum(locals, source_id) && !|local_records|::live_array(locals, source_id) ->
+                !field && !runtime_view_copy && !entry && !|local_records|::stable_record(locals, source_id) && !|local_records|::live_sum(locals, source_id) && !|local_records|::live_array(locals, source_id) ->
                     false,
                 _ -> {
                     locals.ordered = locals.ordered || !entry;
@@ -2918,6 +2951,21 @@ public machine read_operands(
                     op.right = source_id;
                     let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
                     transition {
+                        runtime_view_copy -> {
+                            let src_home: |local_records|::Place = locals.slots[source_id - 1];
+                            let idx_val: u64 = path.segments[0].u64_a;
+                            let obl_id: u64 = path.segments[0].u64_b;
+                            let readable_view: bool = !|local_records|::is_write_only(locals, source_id) && (!|local_records|::has_open_views(locals)
+                                || (|local_records|::is_open_view(locals, source_id) && !|local_records|::has_child_view(locals, source_id, true))
+                                || !|local_records|::open_view_aliases(locals, source_id, true));
+                            op.constant = src_home.view_stride;
+                            op.constant_high = home.count;
+                            op.runtime_index = RuntimeIndex { value: idx_val, obligation: obl_id, .. };
+                            idx_val != 0 && obl_id != 0 && readable_view && src_home.view_stride > 0 && src_home.view_stride <= 512 && home.live
+                                && !home.byte_view && home.referent == 0 && home.extent == 0 && home.case_count == 0 && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+                                && home.storage != 0 && home.storage == src_home.element_storage && home.count == src_home.view_field_count && home.count > 0
+                                && view_copy_fields_match(locals, layout, src_home, op.left, 0)
+                        },
                         !home.byte_view && |local_records|::open_view_aliases(locals, source_id, true) -> false,
                         home.byte_view && path.len != 0 -> false,
                         path.len == 0 && home.element.tag != 0 -> {
@@ -5631,6 +5679,28 @@ machine array_rows(
     }
 }
 
+machine latest_view_measurement(
+    ops: @[ScalarOperation],
+    first_op: u64,
+    cursor: u64,
+    place: u64,
+    index_val: u64
+) -> u64
+    requires cursor <= ops.length
+    terminates by cursor
+{
+    transition cursor <= first_op {
+        true -> 0,
+        false -> {
+            let candidate: u64 = cursor - 1;
+            transition is_view_measurement(ops, candidate, place) && ops[candidate].result.id != index_val {
+                true -> ops[candidate].result.id,
+                false -> latest_view_measurement(ops, first_op, candidate, place, index_val)
+            }
+        }
+    }
+}
+
 machine check_array_reads(
     params: @[ScalarValue],
     table: @ScalarBlocks,
@@ -5656,9 +5726,10 @@ machine check_array_reads(
             let view: bool = operation.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || operation.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
             let slice: bool = operation.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
             let view_write: bool = operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE;
+            let view_copy: bool = operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && operation.runtime_index.value != 0;
             let array_write: bool = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
             let field_store: bool = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
-            let read: bool = slice || view || view_write || measure || observation || array_write || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ
+            let read: bool = slice || view || view_write || view_copy || measure || observation || array_write || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ
                 || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
             let output: u64 = match operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY {
                 true -> place,
@@ -5703,6 +5774,18 @@ machine check_array_reads(
                     }
                 },
                 !read -> true,
+                view_copy -> {
+                    let carrier: ScalarType = visible_type(table, slot, params, body, ops, index, runtime.value);
+                    let block_first: u64 = match slot < table.rows.length {
+                        true -> table.rows[slot].first_op,
+                        false -> index
+                    };
+                    let meas_id: u64 = latest_view_measurement(ops, block_first, index, operation.right, runtime.value);
+                    let length_ty: ScalarType = visible_type(table, slot, params, body, ops, index, meas_id);
+                    ops[index].runtime_index.carrier = carrier;
+                    ops[index].runtime_index.measurement = meas_id;
+                    same_type(carrier, unsigned_type(64)) && meas_id != 0 && same_type(length_ty, carrier) && runtime.obligation != 0
+                },
                 operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || slice || view_write -> {
                     let carrier: ScalarType = visible_type(table, slot, params, body, ops, index, runtime.value);
                     let length: ScalarType = visible_type(table, slot, params, body, ops, index, runtime.measurement);
