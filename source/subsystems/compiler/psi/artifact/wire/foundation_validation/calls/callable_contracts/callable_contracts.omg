@@ -110,6 +110,22 @@ public data StructuralParamSpec [copy] {
 // 1:1 with `validate_callable_scalar_types` catalog + boundary-envelope parity checks.
 // Uses zero-copy binary search directly on `boundaries` when already strictly increasing by `id`,
 // falling back to sort + last-wins dedup in `scratch_bounds` otherwise.
+// The decoded catalog and the scratch-backed validator share the
+// same ordinal checks. IDs are one-based, table positions are not.
+public machine valid_contract(
+    row: CatalogContractSpec,
+    index: u64
+) -> bool {
+    row.id != 0 && row.id - 1 == index && row.identity_nonempty && (!row.has_requirement || row.requirement_nonempty)
+}
+
+public machine valid_machine_envelope(
+    row: MachineEnvelopeSpec,
+    index: u64
+) -> bool {
+    !row.present || (row.machine_id != 0 && row.machine_id - 1 == index && row.machine_has_declaration)
+}
+
 public machine validate_callable_catalog_and_envelopes(
     contracts: @[CatalogContractSpec],
     machine_envelopes: @[MachineEnvelopeSpec],
@@ -170,7 +186,7 @@ public machine validate_callable_catalog_and_envelopes(
             true -> ERR_OK,
             false -> {
                 let c: CatalogContractSpec = cs[idx];
-                match c.id == 0u64 || c.id - 1u64 != idx || (c.has_requirement && !c.requirement_nonempty) || !c.identity_nonempty {
+                match !valid_contract(c, idx) {
                     true -> ERR_STALE_CONTRACT_COORD,
                     false -> check_contracts(cs, idx + 1u64)
                 }
@@ -189,7 +205,7 @@ public machine validate_callable_catalog_and_envelopes(
             true -> ERR_OK,
             false -> {
                 let m: MachineEnvelopeSpec = ms[idx];
-                match m.present && (m.machine_id == 0u64 || m.machine_id - 1u64 != idx || !m.machine_has_declaration) {
+                match !valid_machine_envelope(m, idx) {
                     true -> ERR_STALE_MACHINE_ENVELOPE,
                     false -> check_machine_envs(ms, idx + 1u64)
                 }

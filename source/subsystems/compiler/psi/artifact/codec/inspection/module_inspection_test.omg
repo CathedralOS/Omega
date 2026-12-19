@@ -1848,3 +1848,56 @@ public machine test_selected_provider_requires_unique_schema_target_and_exact_cu
         |mi|::validate_declaration_references(@bufs.semantic[..96], @bufs.identities[..5], counts, @bufs.tables)
     }
 }
+
+public machine test_callable_rows_resolve_against_live_names_and_declarations(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
+    counts.callable_contract_count = 1;
+    counts.machine_envelope_count = 2;
+    counts.machine_count = 2;
+    bufs.identities[1] = |prefix|::IdentitySlot { start: 0, end: 1 };
+    bufs.identities[2] = |prefix|::IdentitySlot { start: 1, end: 2 };
+    bufs.tables.callable_contracts[0].contract_id = 1;
+    bufs.tables.callable_contracts[0].identity = 1;
+    bufs.tables.callable_contracts[0].has_requirement = true;
+    bufs.tables.callable_contracts[0].requirement = 2;
+    bufs.tables.machine_envelopes[0].present = false;
+    bufs.tables.machine_envelopes[1].present = true;
+    bufs.tables.machine_envelopes[1].owner_id = 2;
+    bufs.tables.machines[1].body.machine_id = 2;
+    bufs.tables.machines[1].contract.has_declaration = true;
+    require_ok(valid(bufs, @counts));
+    bufs.tables.callable_contracts[0].contract_id = 2;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.callable_contracts[0].contract_id = 1;
+    bufs.tables.callable_contracts[0].identity = 3;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.callable_contracts[0].identity = 1;
+    bufs.identities[2].end = 1;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.callable_contracts[0].has_requirement = false;
+    require_ok(valid(bufs, @counts));
+    bufs.tables.machine_envelopes[1].owner_id = 1;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.machine_envelopes[1].owner_id = 2;
+    bufs.tables.machines[1].contract.has_declaration = false;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.machines[1].contract.has_declaration = true;
+    counts.machine_count = 1;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.machine_envelopes[1].present = false;
+    require_ok(valid(bufs, @counts));
+    counts.callable_contract_count = bufs.tables.callable_contracts.length + 1;
+    require_ok(!valid(bufs, @counts));
+
+    machine valid(
+        bufs: @ModuleInspectionTestBufs,
+        counts: @|catalog|::ModuleSectionCounts
+    ) -> bool {
+        |mi|::validate_declaration_references("ab", @bufs.identities[..3], counts, @bufs.tables)
+    }
+}
