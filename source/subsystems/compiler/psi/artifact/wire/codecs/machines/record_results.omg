@@ -88,13 +88,13 @@ machine bind(
     let slot: u64 = home.first +| index;
     transition {
         index == fields.length -> true,
-        home.count != fields.length || home.case_count != 0 || slot >= body.layout.field_ids.length -> false,
-        body.layout.field_ids[slot] == 0 -> false,
+        home.count != fields.length || home.case_count != 0 || slot >= body.layout.field_keys.length -> false,
+        body.layout.field_keys[slot].depth == 0 -> false,
         _ -> {
             let ty: |scalar|::ScalarType = |scalar|::local_field_type(@body.layout, source, index);
             let term: |conditions|::Term = |sources|::source(table, body, arguments, prior, source, index, block);
             let value: |ranges|::ScalarInterval = |scalar|::term_range(term, ty, table, body, arguments, params, prior);
-            fields[index] = |predicates|::Field { source: 0, id: body.layout.field_ids[slot], value: value };
+            fields[index] = |predicates|::Field { source: 0, key: body.layout.field_keys[slot], value: value };
             transition value.valid && |scalar|::same_type(ty, value.ty) {
                 true -> bind(locals, table, params, prior, arguments, body, fields, block, source, index + 1),
                 false -> false
@@ -119,9 +119,9 @@ machine publish(
             let field: |predicates|::Field = fields[0];
             let declared: |ranges|::ScalarInterval = match requirements.length == 0 {
                 true -> |ranges|::full_range(field.value.ty),
-                false -> |rules|::field_range(requirements, |predicates|::Subject { root: 1,.. }, false, field.id, field.value.ty)
+                false -> |rules|::field_range(requirements, |predicates|::Subject { root: 1,.. }, false, field.key, field.value.ty)
             };
-            let ensured: |ranges|::ScalarInterval = |rules|::field_range(clauses, |predicates|::Subject { root: root,.. }, true, field.id, field.value.ty);
+            let ensured: |ranges|::ScalarInterval = |rules|::field_range(clauses, |predicates|::Subject { root: root,.. }, true, field.key, field.value.ty);
             let value: |ranges|::ScalarInterval = |ranges|::intersection(declared, ensured);
             output[0] = value;
             transition value.valid && value.lo <= value.hi {

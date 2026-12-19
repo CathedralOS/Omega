@@ -3867,7 +3867,11 @@ public machine test_sum_requirement_binds_only_the_selected_payload()
     ).ok);
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     mutable fields: [|predicates|::Field; 1];
-    fields[0] = |predicates|::Field { source: 0, id: 1, value: |body|::literal_range(50, word) };
+    fields[0] = |predicates|::Field {
+        source: 0,
+        key: |homes|::direct_field(1),
+        value: |body|::literal_range(50, word)
+    };
     require_true(|record_rules|::proves(@clauses[..], 1, @fields[..0]));
     require_true(|record_rules|::proves(@clauses[..], 2, @fields[..]));
     require_true(!|record_rules|::proves(@clauses[..], 3, @fields[..]));
@@ -3974,7 +3978,7 @@ public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
     let word: |body|::ScalarType = |body|::unsigned_type(16);
     fields[0] = |predicates|::Field {
         source: 0,
-        id: 1,
+        key: |homes|::direct_field(1),
         value: |ranges|::ScalarInterval { valid: true, lo: 2, hi: 8190, ty: word, divisor: 2 }
     };
     require_true(|record_rules|::proves(@even[..], 0, @fields[..]));
@@ -3998,7 +4002,7 @@ public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
     ).ok);
     fields[0] = |predicates|::Field {
         source: 0,
-        id: 2,
+        key: |homes|::direct_field(2),
         value: |body|::literal_range(60, |body|::signed_type(32))
     };
     require_true(|record_rules|::proves(@bound[..], 0, @fields[..]));
@@ -4029,7 +4033,7 @@ public machine test_record_updates_check_the_linked_argument_interval()
     let word: |body|::ScalarType = |body|::signed_type(32);
     mutable caller: |body|::ScalarBodyResult;
     caller.layout.fields[3] = word;
-    caller.layout.field_ids[3] = 2;
+    caller.layout.field_keys[3] = |homes|::direct_field(2);
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.slots[0] = |homes|::Place {
@@ -4063,14 +4067,14 @@ public machine test_record_updates_check_the_linked_argument_interval()
     prior[0].result_interval.hi = 61;
     require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
     prior[0].result_interval.hi = 60;
-    caller.layout.field_ids[3] = 1;
+    caller.layout.field_keys[3] = |homes|::direct_field(1);
     require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
 
     // Field 2 stays bounded when its neighbor changes. The exact same
     // write to field 2 has to establish that bound from scratch.
     locals.slots[0].count = 2;
     caller.layout.fields[4] = word;
-    caller.layout.field_ids[4] = 2;
+    caller.layout.field_keys[4] = |homes|::direct_field(2);
     op = |body|::ScalarOperation {
         kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
         left: 1,
@@ -4181,14 +4185,18 @@ public machine test_rust_record_result_clauses()
     ).ok);
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     mutable fields: [|predicates|::Field; 1];
-    fields[0] = |predicates|::Field { source: 0, id: 3, value: |body|::literal_range(40, word) };
+    fields[0] = |predicates|::Field {
+        source: 0,
+        key: |homes|::direct_field(3),
+        value: |body|::literal_range(40, word)
+    };
     require_true(|record_rules|::proves_return(@clauses[..], 1, @fields[..]) == clauses.length);
     require_true(|record_rules|::proves_return(@clauses[..], 2, @fields[..]) == 0);
     require_true(|record_rules|::proves_return(@clauses[..204], 1, @fields[..]) == 0);
     let result: |predicates|::Subject = |predicates|::Subject { root: 1, .. };
-    let exact: |ranges|::ScalarInterval = |record_rules|::field_range(@clauses[..], result, true, 3, word);
+    let exact: |ranges|::ScalarInterval = |record_rules|::field_range(@clauses[..], result, true, |homes|::direct_field(3), word);
     require_true(exact.valid && exact.lo == 40 && exact.hi == 40);
-    require_true(|record_rules|::field_range(@clauses[..], result, true, 2, word).hi > 90);
+    require_true(|record_rules|::field_range(@clauses[..], result, true, |homes|::direct_field(2), word).hi > 90);
     fields[0].value = |body|::literal_range(41, word);
     require_true(|record_rules|::proves_return(@clauses[..], 1, @fields[..]) == 0);
     fields[0].value = |body|::literal_range(40, word);
@@ -5495,8 +5503,8 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
     };
     caller.layout.fields[0] = word;
     caller.layout.fields[1] = word;
-    caller.layout.field_ids[0] = 1;
-    caller.layout.field_ids[1] = 2;
+    caller.layout.field_keys[0] = |homes|::direct_field(1);
+    caller.layout.field_keys[1] = |homes|::direct_field(2);
     caller.frame = |frames|::Frame { precise: true, writable: true, fields: 2, .. };
     let owner: |inputs|::Input = |inputs|::Input {
         place: 1,
@@ -5620,8 +5628,8 @@ public machine test_adjacent_stores_restore_equal_fields_only_from_the_same_valu
     mutable caller: |body|::ScalarBodyResult;
     caller.layout.fields[0] = word;
     caller.layout.fields[1] = word;
-    caller.layout.field_ids[0] = 2;
-    caller.layout.field_ids[1] = 3;
+    caller.layout.field_keys[0] = |homes|::direct_field(2);
+    caller.layout.field_keys[1] = |homes|::direct_field(3);
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
     mutable params: [|body|::ScalarValue; 1];
@@ -5647,18 +5655,76 @@ public machine test_adjacent_stores_restore_equal_fields_only_from_the_same_valu
         },
         ..
     };
+    mutable locals: |homes|::Locals;
     mutable last: |body|::ScalarOperation = prior[2];
     last.constant = 1;
-    |obligations|::join_stores(@mutable prior[..], 3, 3, @mutable last);
-    require_true(last.data_domain.preceding_stores == 0 && prior[2].data_domain.clauses.end == equal.length);
+    |obligations|::join_stores(@locals, @mutable prior[..], 3, 3, @mutable last);
+    require_true(last.data_domain.preceding_ops == 0 && prior[2].data_domain.clauses.end == equal.length);
     require_true(!|obligations|::proves(@equal[..], @caller, @table, @args[..0], @params[..0], @prior[..], last));
     last.left = 2;
-    |obligations|::join_stores(@mutable prior[..], 0, 3, @mutable last);
-    require_true(last.data_domain.preceding_stores == 0 && prior[2].data_domain.clauses.end == equal.length);
+    |obligations|::join_stores(@locals, @mutable prior[..], 0, 3, @mutable last);
+    require_true(last.data_domain.preceding_ops == 0 && prior[2].data_domain.clauses.end == equal.length);
     last.left = 1;
-    |obligations|::join_stores(@mutable prior[..], 0, 3, @mutable last);
-    require_true(last.data_domain.preceding_stores == 1 && prior[2].data_domain.clauses.end == 0);
+    |obligations|::join_stores(@locals, @mutable prior[..], 0, 3, @mutable last);
+    require_true(last.data_domain.preceding_ops == 1 && prior[2].data_domain.clauses.end == 0);
     require_true(|obligations|::proves(@equal[..], @caller, @table, @args[..0], @params[..0], @prior[..], last));
     last.right = 8;
     require_true(!|obligations|::proves(@equal[..], @caller, @table, @args[..0], @params[..0], @prior[..], last));
+}
+
+public machine test_nested_requirement_selects_the_complete_field_path()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Owner.left.value and Owner.right.value have the same leaf ID.
+    mutable bound: [u8; 72];
+    require_true(|bytes|::write_bytes(
+        @mutable bound[..],
+        0,
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    let word: |body|::ScalarType = |body|::signed_type(32);
+    mutable fields: [|predicates|::Field; 2];
+    fields[0].key.depth = 2;
+    fields[0].key.ids[0] = 1;
+    fields[0].key.ids[1] = 3;
+    fields[0].value = |body|::literal_range(61, word);
+    fields[1].key = fields[0].key;
+    fields[1].key.ids[0] = 2;
+    fields[1].value = |body|::literal_range(60, word);
+    require_true(|record_rules|::proves(@bound[..], 0, @fields[..]));
+    fields[0].value = |body|::literal_range(60, word);
+    fields[1].value = |body|::literal_range(61, word);
+    require_true(!|record_rules|::proves(@bound[..], 0, @fields[..]));
+    fields[1].key = |homes|::direct_field(3);
+    fields[1].value = |body|::literal_range(60, word);
+    require_true(!|record_rules|::proves(@bound[..], 0, @fields[..]));
+}
+
+public machine test_store_window_crosses_only_disjoint_shared_reads()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.writable_parameters = |sets|::single(1);
+    mutable ops: [|body|::ScalarOperation; 2];
+    ops[0].kind = |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
+    ops[0].left = 1;
+    ops[0].data_domain.clauses.end = 7;
+    mutable last: |body|::ScalarOperation = ops[0];
+    ops[1].kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
+    ops[1].left = 2;
+    |obligations|::join_stores(@locals, @mutable ops[..], 0, 2, @mutable last);
+    require_true(last.data_domain.preceding_ops == 0);
+    locals.readable_parameters = |sets|::single(2);
+    ops[1].left = 1;
+    |obligations|::join_stores(@locals, @mutable ops[..], 0, 2, @mutable last);
+    require_true(last.data_domain.preceding_ops == 0);
+    ops[1].left = 2;
+    ops[1].kind = |body|::UNIT_CALL;
+    |obligations|::join_stores(@locals, @mutable ops[..], 0, 2, @mutable last);
+    require_true(last.data_domain.preceding_ops == 0 && ops[0].data_domain.clauses.end == 7);
+    ops[1].kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
+    |obligations|::join_stores(@locals, @mutable ops[..], 0, 2, @mutable last);
+    require_true(last.data_domain.preceding_ops == 2 && ops[0].data_domain.clauses.end == 0);
 }
