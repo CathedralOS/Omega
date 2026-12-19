@@ -78,7 +78,31 @@ fn closed_with_endpoint_budget(
             )
             .map_err(FloatIntegerError::Semantic)
         }
-        _ => Ok(None),
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => Ok(None),
     }
 }
 

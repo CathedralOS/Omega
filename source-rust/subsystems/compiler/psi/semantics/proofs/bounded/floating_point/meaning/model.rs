@@ -106,7 +106,7 @@ impl Format {
                 let value = match self.decode(bits) {
                     Meaning::Zero(_) => 0,
                     Meaning::Finite(value) => value,
-                    _ => unreachable!(),
+                    Meaning::Infinity(_) | Meaning::NaN => unreachable!(),
                 };
                 ((value - magnitude).abs(), bits & 1)
             })

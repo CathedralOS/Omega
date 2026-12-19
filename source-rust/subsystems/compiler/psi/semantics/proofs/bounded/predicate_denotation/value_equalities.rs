@@ -863,7 +863,31 @@ fn proposition_cow_inner<'a>(
                         | Proposition::IntegerIeeeFloatExact { source, .. } => {
                             *source = new_source;
                         }
-                        _ => unreachable!(),
+                        Proposition::Truth
+                        | Proposition::Falsehood
+                        | Proposition::Atom(_)
+                        | Proposition::CpuSupports(_)
+                        | Proposition::Equal(..)
+                        | Proposition::LessThan(..)
+                        | Proposition::LessOrEqual(..)
+                        | Proposition::IntegerMathEqual(..)
+                        | Proposition::IntegerMathLessThan(..)
+                        | Proposition::IntegerMathLessOrEqual(..)
+                        | Proposition::IeeeFloatComparison { .. }
+                        | Proposition::ScalarIeeeFloatComparison { .. }
+                        | Proposition::StructuralCaseMembership { .. }
+                        | Proposition::Conjunction(_)
+                        | Proposition::Disjunction(_)
+                        | Proposition::Implication { .. }
+                        | Proposition::ContentConservation(_)
+                        | Proposition::FloatIntegerConversion(_)
+                        | Proposition::DeclarationIdentity(_)
+                        | Proposition::IsMere(_)
+                        | Proposition::Squash(_)
+                        | Proposition::Boxed(_)
+                        | Proposition::Universal { .. }
+                        | Proposition::PortWritten { .. }
+                        | Proposition::ModelSpecificWritten { .. } => unreachable!(),
                     }
                     Ok(Cow::Owned(updated))
                 }
@@ -919,7 +943,29 @@ fn proposition_cow_inner<'a>(
                         binder: *binder,
                         body: Box::new(new_inner),
                     },
-                    _ => unreachable!(),
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::Equal(..)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => unreachable!(),
                 })),
             }
         }
@@ -1241,7 +1287,45 @@ fn replace_unary_operand(original: &ScalarTerm, new_operand: ScalarTerm) -> Scal
                 },
             )
         }
-        _ => unreachable!("unary scalar term expected"),
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. } => unreachable!("unary scalar term expected"),
     }
 }
 
@@ -1417,6 +1501,23 @@ fn replace_binary_operands(
                 right,
             }
         }
-        _ => unreachable!("binary scalar term expected"),
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => unreachable!("binary scalar term expected"),
     }
 }

@@ -845,7 +845,39 @@ impl<'a> Elaboration<'a> {
                                     cur = W::Node(disjunction);
                                     continue 'drive;
                                 }
-                                _ => {
+                                ProofRule::IntegerFloatExact
+                                | ProofRule::StructuralCaseExhaustion
+                                | ProofRule::FloatIntegerConversion { .. }
+                                | ProofRule::ValueEqualityTransport { .. }
+                                | ProofRule::PredicateDenotation { .. }
+                                | ProofRule::Primitive(_)
+                                | ProofRule::SemanticAxiom { .. }
+                                | ProofRule::Assumption { .. }
+                                | ProofRule::ConjunctionIntroduction(_)
+                                | ProofRule::ConjunctionElimination { .. }
+                                | ProofRule::DisjunctionIntroduction { .. }
+                                | ProofRule::ImplicationElimination { .. }
+                                | ProofRule::EqualityTransitivity { .. }
+                                | ProofRule::EqualitySymmetry { .. }
+                                | ProofRule::IntegerOrderWeakening { .. }
+                                | ProofRule::IntegerOrderDiscreteness { .. }
+                                | ProofRule::IntegerMathOrderTranslation { .. }
+                                | ProofRule::IntegerMultiplyOrder { .. }
+                                | ProofRule::IntegerOrderAntisymmetry { .. }
+                                | ProofRule::IntegerSubtractOrder { .. }
+                                | ProofRule::IntegerAddOrder { .. }
+                                | ProofRule::IntegerSubtractAntitone { .. }
+                                | ProofRule::IntegerLessOrEqualTransitivity { .. }
+                                | ProofRule::IntegerStrictOrderTransitivity { .. }
+                                | ProofRule::IntegerOrderSubstitution { .. }
+                                | ProofRule::IntegerAffineBound { .. }
+                                | ProofRule::IntegerExactAddDefinitionBound { .. }
+                                | ProofRule::IntegerExactSubtractDefinitionBound { .. }
+                                | ProofRule::IntegerCastBound { .. }
+                                | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
+                                | ProofRule::IntegerPowerOfTwoOrder { .. }
+                                | ProofRule::IeeeFloatOrderChain(_)
+                                | ProofRule::FloatMeaningNormalization(_) => {
                                     let mut node = PartialNode::new(p)?;
                                     if let Some(c) = node.next_child() {
                                         pending.push(P::Children(node));
@@ -1160,7 +1192,32 @@ impl<'a> Elaboration<'a> {
                 // be exported as a proof for arbitrary inputs.
                 let relation = match &proof.conclusion {
                     Proposition::Implication { conclusion, .. } => conclusion.as_ref(),
-                    relation => relation,
+                    relation @ Proposition::Truth
+                    | relation @ Proposition::Falsehood
+                    | relation @ Proposition::Atom(_)
+                    | relation @ Proposition::CpuSupports(_)
+                    | relation @ Proposition::Equal(..)
+                    | relation @ Proposition::LessThan(..)
+                    | relation @ Proposition::LessOrEqual(..)
+                    | relation @ Proposition::IntegerMathEqual(..)
+                    | relation @ Proposition::IntegerMathLessThan(..)
+                    | relation @ Proposition::IntegerMathLessOrEqual(..)
+                    | relation @ Proposition::IeeeFloatComparison { .. }
+                    | relation @ Proposition::ScalarIeeeFloatComparison { .. }
+                    | relation @ Proposition::StructuralCaseMembership { .. }
+                    | relation @ Proposition::Conjunction(_)
+                    | relation @ Proposition::Disjunction(_)
+                    | relation @ Proposition::ContentConservation(_)
+                    | relation @ Proposition::FloatIntegerConversion(_)
+                    | relation @ Proposition::IeeeFloatIntegerExact { .. }
+                    | relation @ Proposition::IntegerIeeeFloatExact { .. }
+                    | relation @ Proposition::DeclarationIdentity(_)
+                    | relation @ Proposition::IsMere(_)
+                    | relation @ Proposition::Squash(_)
+                    | relation @ Proposition::Boxed(_)
+                    | relation @ Proposition::Universal { .. }
+                    | relation @ Proposition::PortWritten { .. }
+                    | relation @ Proposition::ModelSpecificWritten { .. } => relation,
                 };
                 if *j == crate::PrimitiveJudgment::ClosedIntegerRelation
                     && !subjects.is_empty()

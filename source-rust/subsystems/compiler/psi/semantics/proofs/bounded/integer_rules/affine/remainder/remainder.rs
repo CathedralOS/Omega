@@ -158,7 +158,30 @@ pub(super) fn map_bound(
                             if *scalar_type == form.integer_type() && *v >= -1
                     )
             }
-            _ => false,
+            Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => false,
         };
         let pos_ok = match divisor_pos {
             Proposition::LessThan(lower, divisor) => {
@@ -177,7 +200,31 @@ pub(super) fn map_bound(
                             if *scalar_type == form.integer_type() && *v >= 1
                     )
             }
-            _ => false,
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => false,
         };
         if !nonneg_ok || !pos_ok {
             return Err(IntegerAffineBoundConversionError::RootBoundMismatch);
@@ -190,7 +237,33 @@ pub(super) fn map_bound(
     let (lower, divisor, expected) = match root_bound {
         Proposition::LessThan(lower, divisor) => (lower, divisor, 0),
         Proposition::LessOrEqual(lower, divisor) => (lower, divisor, 1),
-        _ => return Err(IntegerAffineBoundConversionError::RootBoundMismatch),
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => {
+            return Err(IntegerAffineBoundConversionError::RootBoundMismatch);
+        }
     };
     if divisor != form.root()
         || !matches!(lower, ScalarTerm::Integer { scalar_type, value }
@@ -241,7 +314,48 @@ pub(super) fn check_dividend_witness(
             left,
             right,
         } => (scalar_type, left, right, true),
-        _ => return Ok(None),
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => return Ok(None),
     };
     let (dividend, divisor) = (left.as_ref(), right.as_ref());
     let is_value = |term: &ScalarTerm| matches!(term, ScalarTerm::Value { .. });
@@ -547,7 +661,48 @@ pub(super) fn check_multiple_witness(
                 true,
             )
         }
-        _ => return Ok(None),
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => return Ok(None),
     };
     if !scalar_type.is_computational() {
         return Ok(None);
@@ -636,7 +791,49 @@ pub(super) fn check_multiple_witness(
             used[slot] = true;
             *value
         }
-        _ => return Ok(None),
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => return Ok(None),
     };
     let divisor_big = big_integer_literal(IntegerMathLiteral::from_integer_value(divisor_value));
     if divisor_big.is_zero() {
@@ -654,7 +851,31 @@ pub(super) fn check_multiple_witness(
         let conjuncts: &[Proposition] = match root_bound {
             Proposition::Truth => &[],
             Proposition::Conjunction(parts) => parts.as_slice(),
-            single => std::slice::from_ref(single),
+            single @ Proposition::Falsehood
+            | single @ Proposition::Atom(_)
+            | single @ Proposition::CpuSupports(_)
+            | single @ Proposition::Equal(..)
+            | single @ Proposition::LessThan(..)
+            | single @ Proposition::LessOrEqual(..)
+            | single @ Proposition::IntegerMathEqual(..)
+            | single @ Proposition::IntegerMathLessThan(..)
+            | single @ Proposition::IntegerMathLessOrEqual(..)
+            | single @ Proposition::IeeeFloatComparison { .. }
+            | single @ Proposition::ScalarIeeeFloatComparison { .. }
+            | single @ Proposition::StructuralCaseMembership { .. }
+            | single @ Proposition::Disjunction(_)
+            | single @ Proposition::Implication { .. }
+            | single @ Proposition::ContentConservation(_)
+            | single @ Proposition::FloatIntegerConversion(_)
+            | single @ Proposition::IeeeFloatIntegerExact { .. }
+            | single @ Proposition::IntegerIeeeFloatExact { .. }
+            | single @ Proposition::DeclarationIdentity(_)
+            | single @ Proposition::IsMere(_)
+            | single @ Proposition::Squash(_)
+            | single @ Proposition::Boxed(_)
+            | single @ Proposition::Universal { .. }
+            | single @ Proposition::PortWritten { .. }
+            | single @ Proposition::ModelSpecificWritten { .. } => std::slice::from_ref(single),
         };
         for proposition in conjuncts {
             if let Proposition::IntegerMathEqual(left, right) = proposition {
@@ -770,10 +991,18 @@ pub(super) fn check_multiple_witness(
                             IntegerMathTerm::Multiply(Box::new(left_math), Box::new(right_math)),
                             multiply_polynomials(&left_poly, &right_poly)?,
                         )),
-                        _ => unreachable!(),
+                        IntegerMathTerm::IntegerLiteral(_)
+                        | IntegerMathTerm::MathValue { .. }
+                        | IntegerMathTerm::Embed(_)
+                        | IntegerMathTerm::ShiftLeft { .. }
+                        | IntegerMathTerm::Quotient(..)
+                        | IntegerMathTerm::Remainder(..) => unreachable!(),
                     }
                 }
-                _ => None,
+                IntegerMathTerm::MathValue { .. }
+                | IntegerMathTerm::ShiftLeft { .. }
+                | IntegerMathTerm::Quotient(..)
+                | IntegerMathTerm::Remainder(..) => None,
             }
         }
 
@@ -873,14 +1102,97 @@ pub(super) fn check_multiple_witness(
                             IntegerMathTerm::Multiply(Box::new(left_math), Box::new(right_math)),
                             multiply_polynomials(&left_poly, &right_poly)?,
                         ),
-                        _ => unreachable!(),
+                        ScalarTerm::DeclarationApplication { .. }
+                        | ScalarTerm::Application { .. }
+                        | ScalarTerm::StructuralRead { .. }
+                        | ScalarTerm::IeeeFloatLiteral(_)
+                        | ScalarTerm::Value { .. }
+                        | ScalarTerm::BooleanField { .. }
+                        | ScalarTerm::IntegerField { .. }
+                        | ScalarTerm::IeeeFloatField { .. }
+                        | ScalarTerm::ViewExtent { .. }
+                        | ScalarTerm::Boolean(_)
+                        | ScalarTerm::BooleanNot { .. }
+                        | ScalarTerm::BooleanEqual { .. }
+                        | ScalarTerm::IntegerEqual { .. }
+                        | ScalarTerm::IntegerLessThan { .. }
+                        | ScalarTerm::IntegerLessOrEqual { .. }
+                        | ScalarTerm::IntegerBitwiseAnd { .. }
+                        | ScalarTerm::IntegerBitwiseNot { .. }
+                        | ScalarTerm::IntegerWiden { .. }
+                        | ScalarTerm::IntegerExactCast { .. }
+                        | ScalarTerm::IntegerBitwiseOr { .. }
+                        | ScalarTerm::IntegerBitwiseXor { .. }
+                        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                        | ScalarTerm::WrappingIntegerShiftRight { .. }
+                        | ScalarTerm::ExactIntegerShiftLeft { .. }
+                        | ScalarTerm::ExactIntegerShiftRight { .. }
+                        | ScalarTerm::ExactIntegerDivide { .. }
+                        | ScalarTerm::ExactIntegerRemainder { .. }
+                        | ScalarTerm::WrappingIntegerDivide { .. }
+                        | ScalarTerm::WrappingIntegerRemainder { .. }
+                        | ScalarTerm::SaturatingIntegerDivide { .. }
+                        | ScalarTerm::SaturatingIntegerRemainder { .. }
+                        | ScalarTerm::Integer { .. }
+                        | ScalarTerm::WrappingIntegerAdd { .. }
+                        | ScalarTerm::SaturatingIntegerAdd { .. }
+                        | ScalarTerm::WrappingIntegerSubtract { .. }
+                        | ScalarTerm::SaturatingIntegerSubtract { .. }
+                        | ScalarTerm::WrappingIntegerMultiply { .. }
+                        | ScalarTerm::SaturatingIntegerMultiply { .. }
+                        | ScalarTerm::ByteSequencePredicate { .. }
+                        | ScalarTerm::WideInteger { .. }
+                        | ScalarTerm::IeeeFloatBits { .. } => unreachable!(),
                     };
                     if !authenticated {
                         push_carrier_bounds(&mut self.required_bounds, *ty, &math)?;
                     }
                     Some((math, poly))
                 }
-                _ => None,
+                ScalarTerm::DeclarationApplication { .. }
+                | ScalarTerm::Application { .. }
+                | ScalarTerm::StructuralRead { .. }
+                | ScalarTerm::IeeeFloatLiteral(_)
+                | ScalarTerm::Value { .. }
+                | ScalarTerm::BooleanField { .. }
+                | ScalarTerm::IntegerField { .. }
+                | ScalarTerm::IeeeFloatField { .. }
+                | ScalarTerm::ViewExtent { .. }
+                | ScalarTerm::Boolean(_)
+                | ScalarTerm::BooleanNot { .. }
+                | ScalarTerm::BooleanEqual { .. }
+                | ScalarTerm::IntegerEqual { .. }
+                | ScalarTerm::IntegerLessThan { .. }
+                | ScalarTerm::IntegerLessOrEqual { .. }
+                | ScalarTerm::IntegerBitwiseAnd { .. }
+                | ScalarTerm::IntegerBitwiseNot { .. }
+                | ScalarTerm::IntegerWiden { .. }
+                | ScalarTerm::IntegerExactCast { .. }
+                | ScalarTerm::IntegerBitwiseOr { .. }
+                | ScalarTerm::IntegerBitwiseXor { .. }
+                | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                | ScalarTerm::WrappingIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerShiftLeft { .. }
+                | ScalarTerm::ExactIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerAdd { .. }
+                | ScalarTerm::ExactIntegerSubtract { .. }
+                | ScalarTerm::ExactIntegerMultiply { .. }
+                | ScalarTerm::ExactIntegerDivide { .. }
+                | ScalarTerm::ExactIntegerRemainder { .. }
+                | ScalarTerm::WrappingIntegerDivide { .. }
+                | ScalarTerm::WrappingIntegerRemainder { .. }
+                | ScalarTerm::SaturatingIntegerDivide { .. }
+                | ScalarTerm::SaturatingIntegerRemainder { .. }
+                | ScalarTerm::Integer { .. }
+                | ScalarTerm::WrappingIntegerAdd { .. }
+                | ScalarTerm::SaturatingIntegerAdd { .. }
+                | ScalarTerm::WrappingIntegerSubtract { .. }
+                | ScalarTerm::SaturatingIntegerSubtract { .. }
+                | ScalarTerm::WrappingIntegerMultiply { .. }
+                | ScalarTerm::SaturatingIntegerMultiply { .. }
+                | ScalarTerm::ByteSequencePredicate { .. }
+                | ScalarTerm::WideInteger { .. }
+                | ScalarTerm::IeeeFloatBits { .. } => None,
             }
         }
     }

@@ -494,7 +494,48 @@ impl Denotation {
                 let bin_op = match scalar {
                     ScalarTerm::ExactIntegerAdd { .. } => BinaryOp::Add,
                     ScalarTerm::ExactIntegerSubtract { .. } => BinaryOp::Sub,
-                    _ => BinaryOp::Mul,
+                    ScalarTerm::DeclarationApplication { .. }
+                    | ScalarTerm::Application { .. }
+                    | ScalarTerm::StructuralRead { .. }
+                    | ScalarTerm::IeeeFloatLiteral(_)
+                    | ScalarTerm::Value { .. }
+                    | ScalarTerm::BooleanField { .. }
+                    | ScalarTerm::IntegerField { .. }
+                    | ScalarTerm::IeeeFloatField { .. }
+                    | ScalarTerm::ViewExtent { .. }
+                    | ScalarTerm::Boolean(_)
+                    | ScalarTerm::BooleanNot { .. }
+                    | ScalarTerm::BooleanEqual { .. }
+                    | ScalarTerm::IntegerEqual { .. }
+                    | ScalarTerm::IntegerLessThan { .. }
+                    | ScalarTerm::IntegerLessOrEqual { .. }
+                    | ScalarTerm::IntegerBitwiseAnd { .. }
+                    | ScalarTerm::IntegerBitwiseNot { .. }
+                    | ScalarTerm::IntegerWiden { .. }
+                    | ScalarTerm::IntegerExactCast { .. }
+                    | ScalarTerm::IntegerBitwiseOr { .. }
+                    | ScalarTerm::IntegerBitwiseXor { .. }
+                    | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                    | ScalarTerm::WrappingIntegerShiftRight { .. }
+                    | ScalarTerm::ExactIntegerShiftLeft { .. }
+                    | ScalarTerm::ExactIntegerShiftRight { .. }
+                    | ScalarTerm::ExactIntegerMultiply { .. }
+                    | ScalarTerm::ExactIntegerDivide { .. }
+                    | ScalarTerm::ExactIntegerRemainder { .. }
+                    | ScalarTerm::WrappingIntegerDivide { .. }
+                    | ScalarTerm::WrappingIntegerRemainder { .. }
+                    | ScalarTerm::SaturatingIntegerDivide { .. }
+                    | ScalarTerm::SaturatingIntegerRemainder { .. }
+                    | ScalarTerm::Integer { .. }
+                    | ScalarTerm::WrappingIntegerAdd { .. }
+                    | ScalarTerm::SaturatingIntegerAdd { .. }
+                    | ScalarTerm::WrappingIntegerSubtract { .. }
+                    | ScalarTerm::SaturatingIntegerSubtract { .. }
+                    | ScalarTerm::WrappingIntegerMultiply { .. }
+                    | ScalarTerm::SaturatingIntegerMultiply { .. }
+                    | ScalarTerm::ByteSequencePredicate { .. }
+                    | ScalarTerm::WideInteger { .. }
+                    | ScalarTerm::IeeeFloatBits { .. } => BinaryOp::Mul,
                 };
                 let (s_l, s_r, m_l, m_r) = (
                     self.fixed_scalar_term(left)?,
@@ -739,12 +780,62 @@ impl Denotation {
         let (strict, ml, mr) = match lifted {
             Proposition::IntegerMathLessThan(l, r) => (true, l, r),
             Proposition::IntegerMathLessOrEqual(l, r) => (false, l, r),
-            _ => return Ok(None),
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => return Ok(None),
         };
         let (sl, sr) = match goal {
             Proposition::LessThan(l, r) if strict => (l, r),
             Proposition::LessOrEqual(l, r) if !strict => (l, r),
-            _ => return Ok(None),
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => return Ok(None),
         };
         let int = self.integer_constant()?;
         let (ml_t, mr_t, sl_t, sr_t) = (
@@ -911,7 +1002,32 @@ impl Denotation {
                             continue 'descend;
                         }
                     }
-                    _ => None,
+                    Term::Dummy
+                    | Term::Variable(_)
+                    | Term::Sort(_)
+                    | Term::Pi { .. }
+                    | Term::Lambda { .. }
+                    | Term::Apply { .. }
+                    | Term::Sigma { .. }
+                    | Term::Pair { .. }
+                    | Term::Fst { .. }
+                    | Term::Snd { .. }
+                    | Term::Two
+                    | Term::TwoZero
+                    | Term::TwoOne
+                    | Term::CaseTwo { .. }
+                    | Term::Id { .. }
+                    | Term::Refl { .. }
+                    | Term::IdElim { .. }
+                    | Term::Empty
+                    | Term::EmptyElim { .. }
+                    | Term::Squash { .. }
+                    | Term::SquashIntro { .. }
+                    | Term::SquashElim { .. }
+                    | Term::Box { .. }
+                    | Term::BoxIntro { .. }
+                    | Term::BoxElim { .. }
+                    | Term::Constant { .. } => None,
                 }
             };
             loop {

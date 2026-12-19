@@ -757,7 +757,10 @@ impl Normalizer {
                 let prod = self.product(&left_form, &right_form)?;
                 self.merge(acc, prod, negate)
             }
-            _ => {
+            IntegerMathTerm::Embed(_)
+            | IntegerMathTerm::ShiftLeft { .. }
+            | IntegerMathTerm::Quotient(..)
+            | IntegerMathTerm::Remainder(..) => {
                 // Expand embedded exact arithmetic when it lifts cleanly so
                 // `Embed(x + 1)` cancels against `x + 1`, while leaving
                 // wrapping or saturating embeds opaque (or closed-evaluated).
@@ -830,7 +833,11 @@ pub fn integer_subject_offset(
                 return Some((*value, *source_type, big_integer_literal(*lit).negate()));
             }
         }
-        _ => {}
+        IntegerMathTerm::Embed(_)
+        | IntegerMathTerm::Multiply(..)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(..)
+        | IntegerMathTerm::Remainder(..) => {}
     }
     check_integer_math_term_size(term, term).ok()?;
     let form = Normalizer::default().normalize(term).ok()?;

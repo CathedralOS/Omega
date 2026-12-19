@@ -189,7 +189,7 @@ impl Denotation {
                     Some(prefix_value.add(prefix_value).add(&one))
                 }
                 NumeralCtor::Negate if positive => Some(prefix_value.negate()),
-                _ => None,
+                NumeralCtor::Double | NumeralCtor::Odd | NumeralCtor::Negate => None,
             };
             self.tables
                 .numeral_prefixes

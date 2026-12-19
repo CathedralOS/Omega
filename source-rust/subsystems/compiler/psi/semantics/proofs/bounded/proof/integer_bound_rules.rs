@@ -207,7 +207,32 @@ pub(crate) fn exact_definition_bound_relation(
     let matches_conclusion = match conclusion {
         Proposition::LessOrEqual(left, right) if lower => *left == literal && right == output,
         Proposition::LessOrEqual(left, right) => left == output && *right == literal,
-        _ => false,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => false,
     };
     if !matches_conclusion {
         return Err(ProofError::IntegerAffineBoundConversion(
@@ -245,7 +270,41 @@ pub(super) fn check_integer_exact_definition_bound(
             ExactDefinitionOperation::Subtract,
             AcceptedProofRule::IntegerExactSubtractDefinitionBound,
         ),
-        _ => unreachable!("dispatched check_integer_exact_definition_bound"),
+        ProofRule::IntegerFloatExact
+        | ProofRule::StructuralCaseExhaustion
+        | ProofRule::FloatIntegerConversion { .. }
+        | ProofRule::ValueEqualityTransport { .. }
+        | ProofRule::PredicateDenotation { .. }
+        | ProofRule::Primitive(_)
+        | ProofRule::SemanticAxiom { .. }
+        | ProofRule::Assumption { .. }
+        | ProofRule::ConjunctionIntroduction(_)
+        | ProofRule::ConjunctionElimination { .. }
+        | ProofRule::DisjunctionIntroduction { .. }
+        | ProofRule::DisjunctionElimination { .. }
+        | ProofRule::ImplicationIntroduction { .. }
+        | ProofRule::ImplicationElimination { .. }
+        | ProofRule::EqualityTransitivity { .. }
+        | ProofRule::EqualitySymmetry { .. }
+        | ProofRule::IntegerOrderWeakening { .. }
+        | ProofRule::IntegerOrderDiscreteness { .. }
+        | ProofRule::IntegerMathOrderTranslation { .. }
+        | ProofRule::IntegerMultiplyOrder { .. }
+        | ProofRule::IntegerOrderAntisymmetry { .. }
+        | ProofRule::IntegerSubtractOrder { .. }
+        | ProofRule::IntegerAddOrder { .. }
+        | ProofRule::IntegerSubtractAntitone { .. }
+        | ProofRule::IntegerLessOrEqualTransitivity { .. }
+        | ProofRule::IntegerStrictOrderTransitivity { .. }
+        | ProofRule::IntegerOrderSubstitution { .. }
+        | ProofRule::IntegerAffineBound { .. }
+        | ProofRule::IntegerCastBound { .. }
+        | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
+        | ProofRule::IntegerPowerOfTwoOrder { .. }
+        | ProofRule::IeeeFloatOrderChain(_)
+        | ProofRule::FloatMeaningNormalization(_) => {
+            unreachable!("dispatched check_integer_exact_definition_bound")
+        }
     };
     let RuleScope {
         context,
@@ -339,7 +398,41 @@ pub(super) fn check_integer_cited_bound(
             )?;
             cited
         }
-        _ => unreachable!("dispatched check_integer_cited_bound"),
+        ProofRule::IntegerFloatExact
+        | ProofRule::StructuralCaseExhaustion
+        | ProofRule::FloatIntegerConversion { .. }
+        | ProofRule::ValueEqualityTransport { .. }
+        | ProofRule::PredicateDenotation { .. }
+        | ProofRule::Primitive(_)
+        | ProofRule::SemanticAxiom { .. }
+        | ProofRule::Assumption { .. }
+        | ProofRule::ConjunctionIntroduction(_)
+        | ProofRule::ConjunctionElimination { .. }
+        | ProofRule::DisjunctionIntroduction { .. }
+        | ProofRule::DisjunctionElimination { .. }
+        | ProofRule::ImplicationIntroduction { .. }
+        | ProofRule::ImplicationElimination { .. }
+        | ProofRule::EqualityTransitivity { .. }
+        | ProofRule::EqualitySymmetry { .. }
+        | ProofRule::IntegerOrderWeakening { .. }
+        | ProofRule::IntegerOrderDiscreteness { .. }
+        | ProofRule::IntegerMathOrderTranslation { .. }
+        | ProofRule::IntegerMultiplyOrder { .. }
+        | ProofRule::IntegerOrderAntisymmetry { .. }
+        | ProofRule::IntegerSubtractOrder { .. }
+        | ProofRule::IntegerAddOrder { .. }
+        | ProofRule::IntegerSubtractAntitone { .. }
+        | ProofRule::IntegerLessOrEqualTransitivity { .. }
+        | ProofRule::IntegerStrictOrderTransitivity { .. }
+        | ProofRule::IntegerOrderSubstitution { .. }
+        | ProofRule::IntegerExactAddDefinitionBound { .. }
+        | ProofRule::IntegerExactSubtractDefinitionBound { .. }
+        | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
+        | ProofRule::IntegerPowerOfTwoOrder { .. }
+        | ProofRule::IeeeFloatOrderChain(_)
+        | ProofRule::FloatMeaningNormalization(_) => {
+            unreachable!("dispatched check_integer_cited_bound")
+        }
     };
     record_cited_axioms(acceptance, semantic_axioms, cited);
     Ok(())

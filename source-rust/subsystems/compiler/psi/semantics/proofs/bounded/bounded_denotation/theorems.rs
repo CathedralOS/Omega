@@ -324,7 +324,30 @@ fn copy_term(
                 }
             }
             Term::Dummy => return Err(BoundedTheoremError::OpenHypothesis),
-            other => {
+            other @ Term::Variable(_)
+            | other @ Term::Sort(_)
+            | other @ Term::Pi { .. }
+            | other @ Term::Lambda { .. }
+            | other @ Term::Apply { .. }
+            | other @ Term::Sigma { .. }
+            | other @ Term::Pair { .. }
+            | other @ Term::Fst { .. }
+            | other @ Term::Snd { .. }
+            | other @ Term::Two
+            | other @ Term::TwoZero
+            | other @ Term::TwoOne
+            | other @ Term::CaseTwo { .. }
+            | other @ Term::Id { .. }
+            | other @ Term::Refl { .. }
+            | other @ Term::IdElim { .. }
+            | other @ Term::Empty
+            | other @ Term::EmptyElim { .. }
+            | other @ Term::Squash { .. }
+            | other @ Term::SquashIntro { .. }
+            | other @ Term::SquashElim { .. }
+            | other @ Term::Box { .. }
+            | other @ Term::BoxIntro { .. }
+            | other @ Term::BoxElim { .. } => {
                 children_buf.clear();
                 for child in other.children() {
                     children_buf

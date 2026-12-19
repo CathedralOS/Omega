@@ -150,7 +150,9 @@ impl Denotation {
             {
                 self.integer_constant()
             }
-            _ => Err(BoundedDenotationError::Unsupported(UNSUPPORTED_PAYLOAD)),
+            ScalarType::Integer(_) | ScalarType::Callable(_) => {
+                Err(BoundedDenotationError::Unsupported(UNSUPPORTED_PAYLOAD))
+            }
         }
     }
 
@@ -375,7 +377,9 @@ impl Denotation {
                 };
                 self.scalar_term(&ScalarTerm::IeeeFloatLiteral(zero))?
             }
-            _ => self.math_literal(BigInt::from(0))?,
+            ScalarType::Integer(_) | ScalarType::Callable(_) => {
+                self.math_literal(BigInt::from(0))?
+            }
         };
         let scrutinee = self.constant(subject);
         let value = self.analyze_at(

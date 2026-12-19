@@ -100,7 +100,35 @@ fn bound_route(form: &CheckedIntegerAffineForm) -> BoundRoute {
             | ScalarTerm::WrappingIntegerRemainder { .. } => BoundRoute::DirectDivision,
             ScalarTerm::ExactIntegerShiftLeft { .. }
             | ScalarTerm::ExactIntegerShiftRight { .. } => BoundRoute::DirectShift,
-            _ => BoundRoute::Chain,
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => BoundRoute::Chain,
         },
         _ => BoundRoute::Chain,
     }
@@ -325,12 +353,63 @@ fn destructure_chain_root_bound<'a>(
             };
             (relation, evidence)
         }
-        _ => (root_bound, &[][..]),
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => (root_bound, &[][..]),
     };
     let (strict, bound_left, bound_right) = match relation {
         Proposition::LessOrEqual(left, right) => (false, left, right),
         Proposition::LessThan(left, right) => (true, left, right),
-        _ => return Err(IntegerAffineBoundConversionError::RootBoundNotLessOrEqual),
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => {
+            return Err(IntegerAffineBoundConversionError::RootBoundNotLessOrEqual);
+        }
     };
     let (bound, root_is_lower_endpoint) = if bound_left == form.root() {
         (bound_right, false)
@@ -415,7 +494,35 @@ fn map_correlated_add_bound(
     let lower = match evidence {
         Proposition::LessOrEqual(low, high) if low == form.root() && high == left.as_ref() => true,
         Proposition::LessOrEqual(low, high) if high == form.root() && low == left.as_ref() => false,
-        _ => return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch),
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => {
+            return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
+        }
     };
     let sum = directed_op_term(
         form,
@@ -613,7 +720,50 @@ fn map_direct_add_bound(
             left,
             right,
         } => (*scalar_type, left, right, true),
-        _ => return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch),
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => {
+            return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
+        }
     };
     if scalar_type != form.integer_type() {
         return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch);
@@ -686,7 +836,50 @@ fn map_direct_subtract_bound(
             left,
             right,
         } => (*scalar_type, left, right, true),
-        _ => return Err(IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch),
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => {
+            return Err(IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch);
+        }
     };
     if scalar_type != form.integer_type() {
         return Err(IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch);
@@ -784,7 +977,48 @@ fn map_wrapping_additive_bound(
             DirectSubtractEvidenceMismatch,
             DirectSubtractBoundOverflow,
         ),
-        _ => return Err(DirectAddEvidenceMismatch),
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => return Err(DirectAddEvidenceMismatch),
     };
     if integer != form.integer_type() {
         return Err(mismatch);
@@ -829,7 +1063,49 @@ fn map_direct_multiply_bound(
             left,
             right,
         } => (*scalar_type, left, right, false, true),
-        _ => return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch),
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => {
+            return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
+        }
     };
     if scalar_type != form.integer_type() {
         return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
@@ -907,7 +1183,48 @@ fn map_direct_division_bound(
             left,
             right,
         } => (scalar_type, left, right, true),
-        _ => return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch),
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => {
+            return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
+        }
     };
     if *scalar_type != form.integer_type() {
         return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
@@ -1201,7 +1518,50 @@ pub(crate) fn direct_math_leaf(
         {
             IntegerMathTerm::embed(term.clone())
         }
-        _ => None,
+        semantic_vocabulary::ScalarTerm::DeclarationApplication { .. }
+        | semantic_vocabulary::ScalarTerm::Application { .. }
+        | semantic_vocabulary::ScalarTerm::StructuralRead { .. }
+        | semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(_)
+        | semantic_vocabulary::ScalarTerm::Value { .. }
+        | semantic_vocabulary::ScalarTerm::BooleanField { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerField { .. }
+        | semantic_vocabulary::ScalarTerm::IeeeFloatField { .. }
+        | semantic_vocabulary::ScalarTerm::ViewExtent { .. }
+        | semantic_vocabulary::ScalarTerm::Boolean(_)
+        | semantic_vocabulary::ScalarTerm::BooleanNot { .. }
+        | semantic_vocabulary::ScalarTerm::BooleanEqual { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerEqual { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerLessThan { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerLessOrEqual { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerBitwiseAnd { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerBitwiseNot { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerWiden { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerExactCast { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerBitwiseOr { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerBitwiseXor { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftRight { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerShiftLeft { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerShiftRight { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerAdd { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerSubtract { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerMultiply { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerDivide { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerRemainder { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerDivide { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerRemainder { .. }
+        | semantic_vocabulary::ScalarTerm::SaturatingIntegerDivide { .. }
+        | semantic_vocabulary::ScalarTerm::SaturatingIntegerRemainder { .. }
+        | semantic_vocabulary::ScalarTerm::Integer { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerAdd { .. }
+        | semantic_vocabulary::ScalarTerm::SaturatingIntegerAdd { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerSubtract { .. }
+        | semantic_vocabulary::ScalarTerm::SaturatingIntegerSubtract { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerMultiply { .. }
+        | semantic_vocabulary::ScalarTerm::SaturatingIntegerMultiply { .. }
+        | semantic_vocabulary::ScalarTerm::ByteSequencePredicate { .. }
+        | semantic_vocabulary::ScalarTerm::WideInteger { .. }
+        | semantic_vocabulary::ScalarTerm::IeeeFloatBits { .. } => None,
     }
 }
 
@@ -1265,7 +1625,50 @@ fn map_direct_shift_bound(
             value,
             count,
         } => (value_type, count_type, value, count, false),
-        _ => return Err(IntegerAffineBoundConversionError::DirectShiftEvidenceMismatch),
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => {
+            return Err(IntegerAffineBoundConversionError::DirectShiftEvidenceMismatch);
+        }
     };
     let count: &ScalarTerm = count;
     let shifted_operand = direct_math_leaf(value, *value_type)
@@ -1274,7 +1677,34 @@ fn map_direct_shift_bound(
         .ok_or(IntegerAffineBoundConversionError::DirectShiftEvidenceMismatch)?;
     let parts = match evidence {
         Proposition::Conjunction(parts) => parts.as_slice(),
-        proposition => std::slice::from_ref(proposition),
+        proposition @ Proposition::Truth
+        | proposition @ Proposition::Falsehood
+        | proposition @ Proposition::Atom(_)
+        | proposition @ Proposition::CpuSupports(_)
+        | proposition @ Proposition::Equal(..)
+        | proposition @ Proposition::LessThan(..)
+        | proposition @ Proposition::LessOrEqual(..)
+        | proposition @ Proposition::IntegerMathEqual(..)
+        | proposition @ Proposition::IntegerMathLessThan(..)
+        | proposition @ Proposition::IntegerMathLessOrEqual(..)
+        | proposition @ Proposition::IeeeFloatComparison { .. }
+        | proposition @ Proposition::ScalarIeeeFloatComparison { .. }
+        | proposition @ Proposition::StructuralCaseMembership { .. }
+        | proposition @ Proposition::Disjunction(_)
+        | proposition @ Proposition::Implication { .. }
+        | proposition @ Proposition::ContentConservation(_)
+        | proposition @ Proposition::FloatIntegerConversion(_)
+        | proposition @ Proposition::IeeeFloatIntegerExact { .. }
+        | proposition @ Proposition::IntegerIeeeFloatExact { .. }
+        | proposition @ Proposition::DeclarationIdentity(_)
+        | proposition @ Proposition::IsMere(_)
+        | proposition @ Proposition::Squash(_)
+        | proposition @ Proposition::Boxed(_)
+        | proposition @ Proposition::Universal { .. }
+        | proposition @ Proposition::PortWritten { .. }
+        | proposition @ Proposition::ModelSpecificWritten { .. } => {
+            std::slice::from_ref(proposition)
+        }
     };
     let mut root_bound = None;
     let mut exact_count = None;
@@ -1321,7 +1751,33 @@ fn map_direct_shift_bound(
                     return Err(IntegerAffineBoundConversionError::AmbiguousDirectShiftEvidence);
                 }
             }
-            _ => {
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => {
                 return Err(IntegerAffineBoundConversionError::DirectShiftEvidenceMismatch);
             }
         }

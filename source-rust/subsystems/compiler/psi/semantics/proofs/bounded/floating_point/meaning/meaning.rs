@@ -99,9 +99,37 @@ fn normalize<'a>(
 fn equation(proposition: &Proposition) -> Result<&ClauseIdentity, FloatMeaningNormalizationError> {
     match proposition {
         Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => Ok(clause),
-        _ => Err(FloatMeaningNormalizationError::Malformed(
-            "float meaning normalization requires an actual meaning equation",
-        )),
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => {
+            Err(FloatMeaningNormalizationError::Malformed(
+                "float meaning normalization requires an actual meaning equation",
+            ))
+        }
     }
 }
 
@@ -223,7 +251,7 @@ fn canonical_key_in(parents: &mut [usize], value: &Value) -> Value {
                 })
                 .collect(),
         },
-        other => other.clone(),
+        other @ Value::Projection(..) | other @ Value::Literal(_) => other.clone(),
     }
 }
 
@@ -457,7 +485,7 @@ impl Normalization {
                 }
                 canonical
             }
-            _ => {
+            Value::Projection(..) | Value::Literal(_) => {
                 if let Some(found) = self.find_key(&value) {
                     return Ok(found);
                 }
@@ -476,7 +504,7 @@ impl Normalization {
         self.queued.push(false);
         self.literals.push(match &key {
             Value::Literal(value) => Some(*value),
-            _ => None,
+            Value::Projection(..) | Value::Application { .. } => None,
         });
         self.represented
             .push(matches!(&key, Value::Projection(..) | Value::Literal(_)));
@@ -516,7 +544,48 @@ impl Normalization {
                                 self.spend(match source {
                                     ScalarTerm::IntegerField { path, .. } => path.len() + 1,
                                     ScalarTerm::StructuralRead { path, .. } => path.len() + 1,
-                                    _ => 1,
+                                    ScalarTerm::DeclarationApplication { .. }
+                                    | ScalarTerm::Application { .. }
+                                    | ScalarTerm::IeeeFloatLiteral(_)
+                                    | ScalarTerm::Value { .. }
+                                    | ScalarTerm::BooleanField { .. }
+                                    | ScalarTerm::IeeeFloatField { .. }
+                                    | ScalarTerm::ViewExtent { .. }
+                                    | ScalarTerm::Boolean(_)
+                                    | ScalarTerm::BooleanNot { .. }
+                                    | ScalarTerm::BooleanEqual { .. }
+                                    | ScalarTerm::IntegerEqual { .. }
+                                    | ScalarTerm::IntegerLessThan { .. }
+                                    | ScalarTerm::IntegerLessOrEqual { .. }
+                                    | ScalarTerm::IntegerBitwiseAnd { .. }
+                                    | ScalarTerm::IntegerBitwiseNot { .. }
+                                    | ScalarTerm::IntegerWiden { .. }
+                                    | ScalarTerm::IntegerExactCast { .. }
+                                    | ScalarTerm::IntegerBitwiseOr { .. }
+                                    | ScalarTerm::IntegerBitwiseXor { .. }
+                                    | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                                    | ScalarTerm::WrappingIntegerShiftRight { .. }
+                                    | ScalarTerm::ExactIntegerShiftLeft { .. }
+                                    | ScalarTerm::ExactIntegerShiftRight { .. }
+                                    | ScalarTerm::ExactIntegerAdd { .. }
+                                    | ScalarTerm::ExactIntegerSubtract { .. }
+                                    | ScalarTerm::ExactIntegerMultiply { .. }
+                                    | ScalarTerm::ExactIntegerDivide { .. }
+                                    | ScalarTerm::ExactIntegerRemainder { .. }
+                                    | ScalarTerm::WrappingIntegerDivide { .. }
+                                    | ScalarTerm::WrappingIntegerRemainder { .. }
+                                    | ScalarTerm::SaturatingIntegerDivide { .. }
+                                    | ScalarTerm::SaturatingIntegerRemainder { .. }
+                                    | ScalarTerm::Integer { .. }
+                                    | ScalarTerm::WrappingIntegerAdd { .. }
+                                    | ScalarTerm::SaturatingIntegerAdd { .. }
+                                    | ScalarTerm::WrappingIntegerSubtract { .. }
+                                    | ScalarTerm::SaturatingIntegerSubtract { .. }
+                                    | ScalarTerm::WrappingIntegerMultiply { .. }
+                                    | ScalarTerm::SaturatingIntegerMultiply { .. }
+                                    | ScalarTerm::ByteSequencePredicate { .. }
+                                    | ScalarTerm::WideInteger { .. }
+                                    | ScalarTerm::IeeeFloatBits { .. } => 1,
                                 })?;
                                 pending.extend(source.operands());
                             }
@@ -526,7 +595,48 @@ impl Normalization {
                 FloatMeaningClauseValue::Projection { source, .. } => self.spend(match source {
                     ScalarTerm::IeeeFloatField { path, .. } => path.len(),
                     ScalarTerm::StructuralRead { path, .. } => path.len(),
-                    _ => 1,
+                    ScalarTerm::DeclarationApplication { .. }
+                    | ScalarTerm::Application { .. }
+                    | ScalarTerm::IeeeFloatLiteral(_)
+                    | ScalarTerm::Value { .. }
+                    | ScalarTerm::BooleanField { .. }
+                    | ScalarTerm::IntegerField { .. }
+                    | ScalarTerm::ViewExtent { .. }
+                    | ScalarTerm::Boolean(_)
+                    | ScalarTerm::BooleanNot { .. }
+                    | ScalarTerm::BooleanEqual { .. }
+                    | ScalarTerm::IntegerEqual { .. }
+                    | ScalarTerm::IntegerLessThan { .. }
+                    | ScalarTerm::IntegerLessOrEqual { .. }
+                    | ScalarTerm::IntegerBitwiseAnd { .. }
+                    | ScalarTerm::IntegerBitwiseNot { .. }
+                    | ScalarTerm::IntegerWiden { .. }
+                    | ScalarTerm::IntegerExactCast { .. }
+                    | ScalarTerm::IntegerBitwiseOr { .. }
+                    | ScalarTerm::IntegerBitwiseXor { .. }
+                    | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                    | ScalarTerm::WrappingIntegerShiftRight { .. }
+                    | ScalarTerm::ExactIntegerShiftLeft { .. }
+                    | ScalarTerm::ExactIntegerShiftRight { .. }
+                    | ScalarTerm::ExactIntegerAdd { .. }
+                    | ScalarTerm::ExactIntegerSubtract { .. }
+                    | ScalarTerm::ExactIntegerMultiply { .. }
+                    | ScalarTerm::ExactIntegerDivide { .. }
+                    | ScalarTerm::ExactIntegerRemainder { .. }
+                    | ScalarTerm::WrappingIntegerDivide { .. }
+                    | ScalarTerm::WrappingIntegerRemainder { .. }
+                    | ScalarTerm::SaturatingIntegerDivide { .. }
+                    | ScalarTerm::SaturatingIntegerRemainder { .. }
+                    | ScalarTerm::Integer { .. }
+                    | ScalarTerm::WrappingIntegerAdd { .. }
+                    | ScalarTerm::SaturatingIntegerAdd { .. }
+                    | ScalarTerm::WrappingIntegerSubtract { .. }
+                    | ScalarTerm::SaturatingIntegerSubtract { .. }
+                    | ScalarTerm::WrappingIntegerMultiply { .. }
+                    | ScalarTerm::SaturatingIntegerMultiply { .. }
+                    | ScalarTerm::ByteSequencePredicate { .. }
+                    | ScalarTerm::WideInteger { .. }
+                    | ScalarTerm::IeeeFloatBits { .. } => 1,
                 })?,
             }
         }
@@ -581,7 +691,7 @@ impl Normalization {
                         Operand::Format(_) | Operand::Integer(_) => false,
                     })
                 }
-                _ => continue,
+                Value::Projection(..) | Value::Literal(_) => continue,
             };
             if key_changed {
                 let key = canonical_key_in(&mut self.parents, &self.values[id]);
@@ -595,7 +705,7 @@ impl Normalization {
                 Value::Application {
                     contract, format, ..
                 } => (*contract, *format),
-                _ => continue,
+                Value::Projection(..) | Value::Literal(_) => continue,
             };
             if contract == self.catalog.multiply_then_add {
                 let Value::Application { operands, .. } = &self.active_keys[id] else {
@@ -670,7 +780,7 @@ impl Normalization {
                         Operand::Integer(source) => source.integer_value().is_some(),
                     })
                 }
-                _ => false,
+                Value::Projection(..) | Value::Literal(_) => false,
             };
             if closed {
                 arguments.clear();

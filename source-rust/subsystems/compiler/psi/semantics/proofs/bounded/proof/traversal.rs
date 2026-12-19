@@ -230,7 +230,39 @@ pub(super) fn check_node(
                     | ProofRule::DisjunctionElimination { .. } => {
                         node_uses_local = true;
                     }
-                    _ => {}
+                    ProofRule::IntegerFloatExact
+                    | ProofRule::StructuralCaseExhaustion
+                    | ProofRule::FloatIntegerConversion { .. }
+                    | ProofRule::ValueEqualityTransport { .. }
+                    | ProofRule::PredicateDenotation { .. }
+                    | ProofRule::Primitive(_)
+                    | ProofRule::SemanticAxiom { .. }
+                    | ProofRule::Assumption { .. }
+                    | ProofRule::ConjunctionIntroduction(_)
+                    | ProofRule::ConjunctionElimination { .. }
+                    | ProofRule::DisjunctionIntroduction { .. }
+                    | ProofRule::ImplicationElimination { .. }
+                    | ProofRule::EqualityTransitivity { .. }
+                    | ProofRule::EqualitySymmetry { .. }
+                    | ProofRule::IntegerOrderWeakening { .. }
+                    | ProofRule::IntegerOrderDiscreteness { .. }
+                    | ProofRule::IntegerMathOrderTranslation { .. }
+                    | ProofRule::IntegerMultiplyOrder { .. }
+                    | ProofRule::IntegerOrderAntisymmetry { .. }
+                    | ProofRule::IntegerSubtractOrder { .. }
+                    | ProofRule::IntegerAddOrder { .. }
+                    | ProofRule::IntegerSubtractAntitone { .. }
+                    | ProofRule::IntegerLessOrEqualTransitivity { .. }
+                    | ProofRule::IntegerStrictOrderTransitivity { .. }
+                    | ProofRule::IntegerOrderSubstitution { .. }
+                    | ProofRule::IntegerAffineBound { .. }
+                    | ProofRule::IntegerExactAddDefinitionBound { .. }
+                    | ProofRule::IntegerExactSubtractDefinitionBound { .. }
+                    | ProofRule::IntegerCastBound { .. }
+                    | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
+                    | ProofRule::IntegerPowerOfTwoOrder { .. }
+                    | ProofRule::IeeeFloatOrderChain(_)
+                    | ProofRule::FloatMeaningNormalization(_) => {}
                 }
                 *uses_local_stack.last_mut().expect("parent frame") |= node_uses_local;
                 let key_scope = if node_uses_local {
