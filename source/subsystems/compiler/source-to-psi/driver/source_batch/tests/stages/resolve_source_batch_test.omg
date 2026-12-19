@@ -40,6 +40,45 @@ machine file(
     }
 }
 
+public machine test_boolean_widths_bind_one_builtin_per_carrier()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let source: @[u8] = "machine keep(bool8: bool<8>, flag: bool1, byte: u8) -> bool8 { bool8 }";
+    check(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let byte_flag: u32 = workspace.resolved.type_syms[1];
+    check(byte_flag != 0 && byte_flag == workspace.resolved.type_syms[4]);
+    check(byte_flag != workspace.resolved.type_syms[2] && byte_flag != workspace.resolved.type_syms[3]);
+    check(byte_flag == |side|::lookup_lexical(
+        @workspace.resolved,
+        |side|::ROOT_SYMBOL,
+        |side|::lookup_name_id(@workspace.resolved.names, "bool8"),
+        |side|::NS_TYPE
+    ));
+    check(workspace.resolved.expr_syms[1] != 0 && workspace.resolved.expr_syms[1] != byte_flag);
+
+    let wide: @[u8] = "machine keep(flag: bool<18446744073709551615>) -> bool18446744073709551615 { flag }";
+    check(|envelope|::parse_and_resolve_text(wide, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    check(workspace.resolved.type_syms[1] != 0 && workspace.resolved.type_syms[1] == workspace.resolved.type_syms[2]);
+
+    refuse("machine take(flag: bool0) {}", @mutable workspace);
+    refuse("machine take(flag: bool01) {}", @mutable workspace);
+    refuse("machine take(flag: bool18446744073709551616) {}", @mutable workspace);
+    refuse("machine take(flag: bool8x) {}", @mutable workspace);
+    refuse("machine take(flag: bool<0>) {}", @mutable workspace);
+    refuse("machine take(flag: bool8<1>) {}", @mutable workspace);
+
+    machine refuse(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage02Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_and_resolve_text(source, workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
+    }
+}
+
 public machine test_build_entry_sees_later_declaration_without_aliasing_slots()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap
