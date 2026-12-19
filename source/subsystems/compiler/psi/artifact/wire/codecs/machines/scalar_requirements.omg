@@ -67,6 +67,9 @@ public data Operand [copy] {
     case Invalid;
     case Value(id: u64);
     case Constant(bits: u64);
+    case Widened(id: u64, width: u16);
+    // Width belongs to the stored integer, before any lossless extension.
+    case Field(place: u64, slot: u64, width: u16);
 }
 
 // A scalar SSA identity and a structural place are separate namespaces.
@@ -99,6 +102,16 @@ machine same_operand(
 ) -> bool {
     match a {
         Operand::Value { id } -> id != 0 && id == operand_id(b),
+        Operand::Widened { id, width } ->
+            match b {
+                Operand::Widened { id as other, width as w } -> id != 0 && id == other && width == w,
+                _ -> false
+            },
+        Operand::Field { place, slot, width } ->
+            match b {
+                Operand::Field { place as p, slot as s, width as w } -> place != 0 && place == p && slot == s && width == w,
+                _ -> false
+            },
         Operand::Constant { bits } ->
             match b {
                 Operand::Constant { bits as other } -> bits == other,
@@ -195,8 +208,8 @@ machine term(
                 }
             }
         },
-        !|scalar|::is_boolean(ty) && ((tag.value == 1 && (size.value == 3 || size.value == 5)) || (tag.value == 3 && size.value == 3)) ->
-            binary(bytes, @mutable reader, tag.value, ty, size.value == 5, source),
+        !|scalar|::is_boolean(ty) && size.value >= 3 && size.value <= 5 && (tag.value == 1 || tag.value == 3 || tag.value == 35) ->
+            binary(bytes, @mutable reader, locals, formals, tag.value, ty, source),
         size.value == 1 && tag.value == 1 -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             match id.status == |err|::CODEC_OK && id.value != 0 {
@@ -213,49 +226,75 @@ machine term(
             }
         },
         size.value == 1 && (tag.value == 34 || tag.value == 35 || tag.value == 36) -> {
-            let root: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-            let place: u64 = |homes|::local_id(locals, root.value);
-            mutable path: |homes|::FieldPath;
-            let status: u8 = |homes|::read_field_path(@mutable reader, bytes, false, @mutable path);
-            let depth: u64 = path.len;
-            transition {
-                root.status != |err|::CODEC_OK || place == 0 || place > formals || place > locals.slots.length -> Term::Invalid,
-                status != |err|::CODEC_OK || depth > path.segments.length -> Term::Invalid,
-                // The same length field selected by OP_BYTE_SEQUENCE_LENGTH.
-                tag.value == 36 -> {
-                    let view: |homes|::Place = locals.slots[place - 1];
-                    match depth == 0 && view.byte_view && view.count == 2 && |scalar|::same_type(ty, |scalar|::unsigned_type(64)) {
-                        true -> Term::Field { place: place, slot: 1 },
-                        false -> Term::Invalid
-                    }
-                },
-                depth == 0 -> {
-                    let home: |homes|::Place = locals.slots[place - 1];
-                    transition tag.value == 35 && home.primitive && home.count == 1 && home.first < locals.parameter_fields && home.first < locals.scalars.length
-                            && |scalar|::same_type(ty, |scalar|::admitted_type(locals.scalars[home.first])) {
-                        true -> Term::Field { place: place, slot: 0 },
-                        false -> Term::Invalid
-                    }
-                },
-                tag.value == 35 && path.segments[depth - 1].tag == |paths|::SEG_FIXED_INDEX -> array_field(locals, formals, place, @mutable path, ty, 0, 0),
-                path.segments[depth - 1].tag != |paths|::SEG_FIELD -> Term::Invalid,
-                _ -> {
-                    path.len = depth - 1;
-                    let selected: |homes|::Member = |homes|::parameter_member(locals, place, @path, path.segments[depth - 1].value);
-                    let home: |homes|::Place = locals.slots[place - 1];
-                    let slot: u64 = selected.first;
-                    let at: u64 = home.first +| slot;
-                    transition selected.id != 0 && selected.storage == 0 && slot < home.count && at < locals.scalars.length && |scalar|::same_type(
-                            ty,
-                            |scalar|::admitted_type(locals.scalars[at])
-                        ) {
-                        true -> Term::Field { place: place, slot: slot },
-                        false -> Term::Invalid
-                    }
-                }
+            mutable stored: |scalar|::ScalarType;
+            let field: Term = read_field(bytes, @mutable reader, locals, formals, tag.value, @mutable stored);
+            match |scalar|::same_type(ty, stored) {
+                true -> field,
+                false -> Term::Invalid
             }
         },
         _ -> closed(bytes, ty)
+    }
+}
+
+machine read_field(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    locals: @|homes|::Locals,
+    formals: u64,
+    tag: u8,
+    stored: @mutable |scalar|::ScalarType
+) -> Term {
+    let root: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let place: u64 = |homes|::local_id(locals, root.value);
+    mutable path: |homes|::FieldPath;
+    let status: u8 = |homes|::read_field_path(reader, bytes, false, @mutable path);
+    match tag == 34 {
+        true -> {
+            $stored = |scalar|::boolean_type();
+        },
+        false -> {
+            let input: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+            $stored = |scalar|::admitted_type(input.value);
+        }
+    };
+    let ty: |scalar|::ScalarType = $stored;
+    let depth: u64 = path.len;
+    transition {
+        root.status != |err|::CODEC_OK || place == 0 || place > formals || place > locals.slots.length -> Term::Invalid,
+        status != |err|::CODEC_OK || depth > path.segments.length -> Term::Invalid,
+        // The same length field selected by OP_BYTE_SEQUENCE_LENGTH.
+        tag == 36 -> {
+            let view: |homes|::Place = locals.slots[place - 1];
+            match depth == 0 && view.byte_view && view.count == 2 && |scalar|::same_type(ty, |scalar|::unsigned_type(64)) {
+                true -> Term::Field { place: place, slot: 1 },
+                false -> Term::Invalid
+            }
+        },
+        depth == 0 -> {
+            let home: |homes|::Place = locals.slots[place - 1];
+            transition tag == 35 && home.primitive && home.count == 1 && home.first < locals.parameter_fields && home.first < locals.scalars.length
+                    && |scalar|::same_type(ty, |scalar|::admitted_type(locals.scalars[home.first])) {
+                true -> Term::Field { place: place, slot: 0 },
+                false -> Term::Invalid
+            }
+        },
+        tag == 35 && path.segments[depth - 1].tag == |paths|::SEG_FIXED_INDEX -> array_field(locals, formals, place, @mutable path, ty, 0, 0),
+        path.segments[depth - 1].tag != |paths|::SEG_FIELD -> Term::Invalid,
+        _ -> {
+            path.len = depth - 1;
+            let selected: |homes|::Member = |homes|::parameter_member(locals, place, @path, path.segments[depth - 1].value);
+            let home: |homes|::Place = locals.slots[place - 1];
+            let slot: u64 = selected.first;
+            let at: u64 = home.first +| slot;
+            transition selected.id != 0 && selected.storage == 0 && slot < home.count && at < locals.scalars.length && |scalar|::same_type(
+                    ty,
+                    |scalar|::admitted_type(locals.scalars[at])
+                ) {
+                true -> Term::Field { place: place, slot: slot },
+                false -> Term::Invalid
+            }
+        }
     }
 }
 
@@ -347,30 +386,43 @@ machine widening(
         && |scalar|::same_type(source, |scalar|::admitted_type(from.value)) && |scalar|::same_type(target, |scalar|::admitted_type(to.value))
 }
 
+machine extension(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    stored: |scalar|::ScalarType,
+    ty: |scalar|::ScalarType
+) -> bool {
+    let op: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    op.status == |err|::CODEC_OK && widening(bytes, reader, op.value, stored, ty)
+}
+
 machine binary(
     bytes: @[u8],
     reader: @mutable |wire|::WireReader,
+    locals: @|homes|::Locals,
+    formals: u64,
     first: u8,
     ty: |scalar|::ScalarType,
-    widened: bool,
     source: @mutable |scalar|::ScalarType
 ) -> Term {
     mutable second: |scalar|::ScalarType;
-    let left: Operand = operand(bytes, reader, first, ty, widened, source);
+    let left: Operand = operand(bytes, reader, locals, formals, first, ty, source);
     let next: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    let right: Operand = operand(bytes, reader, next.value, ty, widened, @mutable second);
+    let right: Operand = operand(bytes, reader, locals, formals, next.value, ty, @mutable second);
     let op: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let result: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
     transition {
-        first == 3 && next.value != 1 -> {
+        first == 3 && next.value != 1 && next.value != 35 -> {
             $source = ty;
             closed(bytes, ty)
         },
+        // Exactly the two checked postfix handles must remain.
+        reader.offset > bytes.length || bytes.length - reader.offset != 8 -> Term::Invalid,
         !|scalar|::same_type($source, second) || left in Operand::Invalid || right in Operand::Invalid -> Term::Invalid,
         next.status != |err|::CODEC_OK || op.status != |err|::CODEC_OK || result.status != |err|::CODEC_OK -> Term::Invalid,
         !|scalar|::same_type(ty, |scalar|::admitted_type(result.value)) -> Term::Invalid,
         op.value == 25 || op.value == 26 -> Term::Additive { left: left, right: right, subtract: op.value == 26 },
-        op.value == 29 && !widened && !ty.signed && operand_id(left) != 0 ->
+        op.value == 29 && |scalar|::same_type($source, ty) && !ty.signed && operand_id(left) != 0 ->
             match right {
                 Operand::Constant { bits } ->
                     match bits != 0 {
@@ -385,18 +437,37 @@ machine binary(
     machine operand(
         bytes: @[u8],
         reader: @mutable |wire|::WireReader,
+        locals: @|homes|::Locals,
+        formals: u64,
         tag: u8,
         ty: |scalar|::ScalarType,
-        widened: bool,
         source: @mutable |scalar|::ScalarType
     ) -> Operand {
         transition {
-            tag == 3 && !widened -> {
+            tag == 3 -> {
                 let literal: |ranges|::ScalarInterval = |predicates|::literal(bytes, reader);
                 $source = literal.ty;
                 transition literal.valid && |scalar|::same_type(literal.ty, ty) {
                     true -> Operand::Constant { bits: |ranges|::word(literal.lo) },
                     false -> Operand::Invalid
+                }
+            },
+            tag == 35 -> {
+                mutable stored: |scalar|::ScalarType;
+                let field: Term = read_field(bytes, reader, locals, formals, tag, @mutable stored);
+                $source = ty;
+                transition {
+                    !|scalar|::fixed_integer(stored) -> Operand::Invalid,
+                    !|scalar|::same_type(stored, ty) && !extension(bytes, reader, stored, ty) -> Operand::Invalid,
+                    _ ->
+                        match field {
+                            Term::Field { place, slot } ->
+                                match |homes|::is_shared(locals, place) {
+                                    true -> Operand::Field { place: place, slot: slot, width: stored.width },
+                                    false -> Operand::Invalid
+                                },
+                            _ -> Operand::Invalid
+                        }
                 }
             },
             tag != 1 -> Operand::Invalid,
@@ -407,14 +478,7 @@ machine binary(
                 $source = original;
                 transition {
                     id.status != |err|::CODEC_OK || id.value == 0 || input.status != |err|::CODEC_OK -> Operand::Invalid,
-                    !widened && !|scalar|::same_type(ty, original) -> Operand::Invalid,
-                    widened -> {
-                        let extension: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                        transition extension.status == |err|::CODEC_OK && widening(bytes, reader, extension.value, original, ty) {
-                            true -> Operand::Value { id: id.value },
-                            false -> Operand::Invalid
-                        }
-                    },
+                    !|scalar|::same_type(ty, original) && !extension(bytes, reader, original, ty) -> Operand::Invalid,
                     _ -> Operand::Value { id: id.value }
                 }
             }

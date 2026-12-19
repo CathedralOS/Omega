@@ -6614,9 +6614,6 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
         right: |conditions|::Operand::Value { id: 2 },
         subtract: true
     };
-    let linked: |conditions|::Term = |body|::substitute(source, @params[..], @args[..]);
-    require_true(|conditions|::same(expected, linked));
-    require_true(|body|::substitute(source, @params[..], @args[..1]) in |conditions|::Term::Invalid);
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
     table.count = 1;
@@ -6643,6 +6640,9 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
         ..
     };
     mutable ops: [|body|::ScalarOperation; 1];
+    let linked: |conditions|::Term = |body|::substitute(source, @params[..], @args[..], @table, @row, @args[..], |inputs|::Span { .. }, @ops[..0]);
+    require_true(|conditions|::same(expected, linked));
+    require_true(|body|::substitute(source, @params[..], @args[..1], @table, @row, @args[..], |inputs|::Span { .. }, @ops[..0]) in |conditions|::Term::Invalid);
     ops[0] = |body|::ScalarOperation {
         kind: |structural|::OP_EXACT_INTEGER_SUBTRACT,
         left: 1,
@@ -6739,10 +6739,126 @@ public machine test_literal_operand_survives_call_substitution()
     let args: [u64; 1] = [17];
     let ty: |body|::ScalarType = |body|::unsigned_type(64);
     let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: ty }];
-    let actual: |conditions|::Term = |body|::substitute(equation.right, @params[..], @args[..]);
+    mutable table: |body|::ScalarBlocks;
+    mutable caller: |body|::ScalarBodyResult;
+    mutable ops: [|body|::ScalarOperation; 0];
+    let actual: |conditions|::Term = |body|::substitute(equation.right, @params[..], @args[..], @table, @caller, @args[..], |inputs|::Span { .. }, @ops[..]);
     let value: |conditions|::Operand = |conditions|::Operand::Value { id: 17 };
     let one: |conditions|::Operand = |conditions|::Operand::Constant { bits: 1 };
     require_true(|conditions|::same(actual, |conditions|::Term::Additive { left: one, right: value, subtract: false }));
     require_true(!|conditions|::same(actual, |conditions|::Term::Additive { left: value, right: value, subtract: false }));
     require_true(!|conditions|::same(actual, |conditions|::Term::Additive { left: value, right: one, subtract: true }));
+}
+
+public machine test_shared_field_sum_requires_the_declared_sources()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Rust dependency_type_qualified_call. Both fields have the same name
+    // and slot, but the shared parameter identities differ.
+    let data: [u8; 110] = "\x01\0\0\0\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x05\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x72\0\0\0\0\0\0\0\x02\x10\0\x16\x02\x10\0\x02\x40\0\0\0\0\0\x23\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\x72\0\0\0\0\0\0\0\x02\x10\0\x16\x02\x10\0\x02\x40\0\x02\0\0\0\x19\x02\x40\0\x01\0\0\0\x03\0\0\0";
+    let narrow: |body|::ScalarType = |body|::unsigned_type(16);
+    let wide: |body|::ScalarType = |body|::unsigned_type(64);
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.parameter_fields = 2;
+    locals.member_count = 2;
+    locals.first_member[1] = 1;
+    locals.slots[0] = |homes|::Place { count: 1, .. };
+    locals.slots[1] = |homes|::Place { first: 1, count: 1, .. };
+    locals.members[0] = |homes|::Member { id: 114, width: 1, next: 1, .. };
+    locals.members[1] = |homes|::Member { id: 114, width: 1, next: 2, .. };
+    locals.scalars[0] = |body|::scalar_type_to_wire(narrow);
+    locals.scalars[1] = |body|::scalar_type_to_wire(narrow);
+    locals.readable_parameters = |sets|::set(|sets|::single(1), 2, true);
+    mutable pos: |cursor|::Cursor;
+    let equation: |conditions|::Comparison = |conditions|::read(@data [..], @locals, 2, @mutable pos);
+    require_true(pos.offset == data.length && equation.relation == 4 && |body|::same_type(equation.ty, wide));
+    let expected: |conditions|::Term = |conditions|::Term::Additive {
+        left: |conditions|::Operand::Field { place: 1, slot: 0, width: 16 },
+        right: |conditions|::Operand::Field { place: 2, slot: 0, width: 16 },
+        subtract: false
+    };
+    require_true(|conditions|::same(expected, equation.right));
+    pos.offset = 0;
+    locals.writable_parameters = |sets|::single(2);
+    require_true(|conditions|::read(@data [..], @locals, 2, @mutable pos).relation == 0);
+    pos.offset = 0;
+    locals.writable_parameters = |sets|::PlaceSet { .. };
+    locals.scalars[1] = |body|::scalar_type_to_wire(wide);
+    require_true(|conditions|::read(@data [..], @locals, 2, @mutable pos).relation == 0);
+
+    // With a u64 second field only the first load needs an extension.
+    // Remove the second cast and adjust the row count and right handle.
+    mutable mixed: [u8; 99];
+    require_true(|bytes|::write_bytes(@mutable mixed[..], 0, @data [..87]).ok);
+    require_true(|bytes|::write_bytes(@mutable mixed[..], 87, @data [98..]).ok);
+    mixed[22] = 4;
+    mixed[85] = 64;
+    mixed[95] = 2;
+    pos.offset = 0;
+    let sum: |conditions|::Comparison = |conditions|::read(@mixed[..], @locals, 2, @mutable pos);
+    require_true(sum.relation == 4 && |conditions|::same(
+        sum.right,
+        |conditions|::Term::Additive {
+            left: |conditions|::Operand::Field { place: 1, slot: 0, width: 16 },
+            right: |conditions|::Operand::Field { place: 2, slot: 0, width: 64 },
+            subtract: false
+        }
+    ));
+
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 5,
+        exit: |body|::ScalarExit::Return { edge: 1, value: 6 },
+        ..
+    };
+    let full: |ranges|::ScalarInterval = |ranges|::full_range(wide);
+    let row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        entry_block: 1,
+        block_count: 1,
+        operation_count: 5,
+        result: |body|::ScalarValue { id: 1, scalar_type: wide },
+        result_bound: |body|::ResultBound { present: true, range: full, expression: expected, .. },
+        ..
+    };
+    mutable ops: [|body|::ScalarOperation; 5];
+    ops[0] = |body|::ScalarOperation {
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 1,
+        result: |body|::ScalarValue { id: 2, scalar_type: narrow },
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_WIDEN,
+        left: 2,
+        result: |body|::ScalarValue { id: 3, scalar_type: wide },
+        ..
+    };
+    ops[2] = ops[0];
+    ops[2].left = 2;
+    ops[2].result.id = 4;
+    ops[3] = ops[1];
+    ops[3].left = 4;
+    ops[3].result.id = 5;
+    ops[4] = |body|::ScalarOperation {
+        kind: |structural|::OP_EXACT_INTEGER_ADD,
+        left: 3,
+        right: 5,
+        result: |body|::ScalarValue { id: 6, scalar_type: wide },
+        result_interval: full,
+        ..
+    };
+    mutable input: [u8; 0];
+    mutable params: [|body|::ScalarValue; 0];
+    mutable args: [u64; 0];
+    require_true(|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    ops[2].left = 1;
+    require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    ops[2].left = 2;
+    ops[2].constant = 1;
+    require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
 }
