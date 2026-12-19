@@ -544,6 +544,7 @@ fn contract_inner(
                                         a_succ,
                                         None,
                                         &copy_spec,
+                                        &has_boundary_settlement,
                                         &block_access_owner,
                                         &block_param_offsets,
                                         &block_param_vregs,
@@ -576,9 +577,17 @@ fn contract_inner(
                                         // If `E` is completely empty and carries no live bindings, bypass `E`
                                         // directly to `B` even when `B` has multiple predecessors.
                                         let e_has_live_bindings = has_live_value_bindings(e_succ);
+                                        let e_has_settlement = has_boundary_settlement
+                                            .get(next.id.0 as usize)
+                                            .copied()
+                                            .unwrap_or(false);
                                         if next.instructions.is_empty()
                                             && !e_has_live_bindings
+                                            && !e_has_settlement
                                             && matches!(b.origin, SelectedBlockOrigin::Source(_))
+                                            && bypass_empty_edge_work_ok(
+                                                a_jump, a_succ, e_jump, e_succ,
+                                            )
                                         {
                                             action = Some(Action::BypassEmptyEdge {
                                                 a_pos,
@@ -600,6 +609,7 @@ fn contract_inner(
                                                 e_succ,
                                                 Some((next, a_jump, a_succ)),
                                                 &copy_spec,
+                                                &has_boundary_settlement,
                                                 &block_access_owner,
                                                 &block_param_offsets,
                                                 &block_param_vregs,
@@ -931,6 +941,7 @@ fn contract_inner(
                             combined.edges.extend(e_edge);
                             merge_work_settlements(&mut combined.work, a_work);
                             merge_work_settlements(&mut combined.work, e_work);
+                            let a_orig_len = function.blocks[a_pos].instructions.len() as u32;
                             let e_instructions =
                                 std::mem::take(&mut function.blocks[e_pos].instructions);
                             let copies = emit_binding_copies(
@@ -942,7 +953,7 @@ fn contract_inner(
                                 a_edge,
                                 combined,
                             )?;
-                            let a_prefix_len = (function.blocks[a_pos].instructions.len()
+                            let a_prefix_len = (a_orig_len as usize
                                 + e_instructions.len()
                                 + copies.instructions.len())
                                 as u32;
@@ -983,6 +994,13 @@ fn contract_inner(
                                     folded_source_block,
                                 );
                             }
+                            shift_settlements(
+                                function,
+                                e_id,
+                                a_id,
+                                a_orig_len,
+                                &mut has_boundary_settlement,
+                            );
                             shift_settlements(
                                 function,
                                 b_id,
@@ -1185,11 +1203,51 @@ fn tail_duplicate_empty_returns(
         }
     }
 
-    // Only scan virtual-register use counts when at least one `ReturnScalar`
-    // candidate exists; `ReturnUnit` tail duplication never reads `vreg_uses`.
-    let vreg_uses = if has_return_scalar_candidate {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum FixedViewState {
+        None,
+        Single(register_model::RegisterViewId),
+        Conflict,
+    }
+    let record_fixed_view = |states: &mut [FixedViewState],
+                             reg: VirtualRegisterId,
+                             view: register_model::RegisterViewId| {
+        let Some(slot) = states.get_mut(reg.0 as usize) else {
+            return;
+        };
+        *slot = match *slot {
+            FixedViewState::None => FixedViewState::Single(view),
+            FixedViewState::Single(existing) if existing == view => FixedViewState::Single(view),
+            FixedViewState::Single(_) | FixedViewState::Conflict => FixedViewState::Conflict,
+        };
+    };
+
+    // Only scan virtual-register use/def/fixed-view counts when at least one
+    // `ReturnScalar` candidate exists; `ReturnUnit` tail duplication never reads them.
+    let (vreg_uses, vreg_defs, vreg_fixed_view) = if has_return_scalar_candidate {
         let vreg_count = function.virtual_registers.len();
         let mut uses = vec![0u32; vreg_count];
+        let mut defs = vec![0u32; vreg_count];
+        let mut fixed_views = vec![FixedViewState::None; vreg_count];
+        for vreg in &function.virtual_registers {
+            let idx = vreg.id.0 as usize;
+            if let Some(view) = vreg.entry_fixed_view {
+                record_fixed_view(&mut fixed_views, vreg.id, view);
+            }
+            if (vreg.origin.is_entry_defined() || vreg.entry_fixed_view.is_some())
+                && idx < vreg_count
+            {
+                defs[idx] = defs[idx].saturating_add(1);
+            }
+            if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
+                if let Some(slot) = uses.get_mut(register.0 as usize) {
+                    *slot = slot.saturating_add(2);
+                }
+                if let Some(slot) = uses.get_mut(idx) {
+                    *slot = slot.saturating_add(2);
+                }
+            }
+        }
         for (pos, block) in function.blocks.iter().enumerate() {
             if removed[pos] {
                 continue;
@@ -1200,6 +1258,16 @@ fn tail_duplicate_empty_returns(
                 .chain(std::iter::once(terminator_instruction(&block.terminator)))
             {
                 for op in &inst.operands {
+                    if let Some(view) = op.fixed_view {
+                        record_fixed_view(&mut fixed_views, op.virtual_register, view);
+                    }
+                    if matches!(
+                        op.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    ) && let Some(slot) = defs.get_mut(op.virtual_register.0 as usize)
+                    {
+                        *slot = slot.saturating_add(1);
+                    }
                     if matches!(
                         op.access,
                         RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
@@ -1211,17 +1279,118 @@ fn tail_duplicate_empty_returns(
             }
             for succ in terminator_successors(&block.terminator) {
                 for binding in &succ.bindings {
-                    if let SelectedValueTransport::Registers { argument, .. } = binding.transport
-                        && let Some(slot) = uses.get_mut(argument.0 as usize)
+                    if let SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } = binding.transport
                     {
-                        *slot = slot.saturating_add(1);
+                        if let Some(slot) = uses.get_mut(argument.0 as usize) {
+                            *slot = slot.saturating_add(1);
+                        }
+                        if let Some(slot) = defs.get_mut(parameter.0 as usize) {
+                            *slot = slot.saturating_add(1);
+                        }
+                    }
+                }
+                for binding in &succ.structural_bindings {
+                    match binding.transport {
+                        selected_instructions::SelectedStructuralTransport::Address {
+                            base: selected_instructions::SelectedAddressBase::Register(reg),
+                            ..
+                        }
+                        | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                            base: selected_instructions::SelectedAddressBase::Register(reg),
+                            ..
+                        }
+                        | selected_instructions::SelectedStructuralTransport::WholeValue {
+                            argument: reg,
+                            ..
+                        } => {
+                            if let Some(slot) = uses.get_mut(reg.0 as usize) {
+                                *slot = slot.saturating_add(2);
+                            }
+                        }
+                        selected_instructions::SelectedStructuralTransport::Address {
+                            base: selected_instructions::SelectedAddressBase::Local(_),
+                            ..
+                        }
+                        | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                            base: selected_instructions::SelectedAddressBase::Local(_),
+                            ..
+                        }
+                        | selected_instructions::SelectedStructuralTransport::Unused => {}
+                    }
+                }
+                if let Some(case) = &succ.structural_case {
+                    if let selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                        pointer,
+                        ..
+                    } = case.source
+                        && let Some(slot) = uses.get_mut(pointer.0 as usize)
+                    {
+                        *slot = slot.saturating_add(2);
+                    }
+                    for payload in &case.payloads {
+                        match payload.transport {
+                            selected_instructions::SelectedCasePayloadTransport::Registers {
+                                argument,
+                                parameter,
+                            } => {
+                                if let Some(slot) = uses.get_mut(argument.0 as usize) {
+                                    *slot = slot.saturating_add(2);
+                                }
+                                if let Some(slot) = defs.get_mut(parameter.0 as usize) {
+                                    *slot = slot.saturating_add(1);
+                                }
+                            }
+                            selected_instructions::SelectedCasePayloadTransport::Unmaterialized {
+                                parameter,
+                            } => {
+                                if let Some(slot) = defs.get_mut(parameter.0 as usize) {
+                                    *slot = slot.saturating_add(1);
+                                }
+                            }
+                            selected_instructions::SelectedCasePayloadTransport::Unused => {}
+                        }
                     }
                 }
             }
         }
-        uses
+        (uses, defs, fixed_views)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new(), Vec::new())
+    };
+
+    let return_operand_compatible = |function: &SelectedFunction,
+                                     reg: VirtualRegisterId,
+                                     ret_view: Option<register_model::RegisterViewId>|
+     -> bool {
+        let Some(ret_view) = ret_view else {
+            return true;
+        };
+        let idx = reg.0 as usize;
+        let Some(meta) = function.virtual_registers.get(idx) else {
+            return false;
+        };
+        if matches!(
+            meta.origin,
+            VirtualRegisterOrigin::InstructionScratch { .. }
+                | VirtualRegisterOrigin::ActivationOwner
+        ) {
+            return false;
+        }
+        if meta.entry_fixed_view.is_some_and(|view| view != ret_view) {
+            return false;
+        }
+        match vreg_fixed_view
+            .get(idx)
+            .copied()
+            .unwrap_or(FixedViewState::None)
+        {
+            FixedViewState::None => true,
+            FixedViewState::Single(view) => view == ret_view,
+            FixedViewState::Conflict => false,
+        }
     };
 
     let origin_index = if has_return_scalar_candidate {
@@ -1289,6 +1458,12 @@ fn tail_duplicate_empty_returns(
                     && copy.operands.len() == 2
                     && copy.operands[0].access == RegisterOperandAccess::Use
                     && copy.operands[1].access == RegisterOperandAccess::Def
+                    && copy.operands[0].fixed_view.is_none()
+                    && copy.operands[1].fixed_view.is_none()
+                    && copy.operands[0].tied_to.is_none()
+                    && copy.operands[1].tied_to.is_none()
+                    && !copy.operands[0].early_clobber
+                    && !copy.operands[1].early_clobber
                     && copy.operands[1].virtual_register
                         == instruction.operands[0].virtual_register
                     && copy.clobbers.is_empty()
@@ -1298,7 +1473,13 @@ fn tail_duplicate_empty_returns(
                         .get(copy.id.0 as usize)
                         .copied()
                         .unwrap_or(false)
+                    && !origin_index.has_other(copy.id, copy.operands[1].virtual_register)
                     && vreg_uses
+                        .get(copy.operands[1].virtual_register.0 as usize)
+                        .copied()
+                        .unwrap_or(0)
+                        == 1
+                    && vreg_defs
                         .get(copy.operands[1].virtual_register.0 as usize)
                         .copied()
                         .unwrap_or(0)
@@ -1310,6 +1491,7 @@ fn tail_duplicate_empty_returns(
                         .virtual_registers
                         .get(copy.operands[1].virtual_register.0 as usize)
                     && src_meta.class == dst_meta.class
+                    && src_meta.scalar_type == dst_meta.scalar_type
                     && dst_meta.entry_fixed_view.is_none() =>
             {
                 candidates.push(ReturnCandidate {
@@ -1391,12 +1573,26 @@ fn tail_duplicate_empty_returns(
                     let Some(arg_meta) = function.virtual_registers.get(argument.0 as usize) else {
                         continue;
                     };
-                    if arg_meta.class != ret_reg_meta.class {
+                    if arg_meta.class != ret_reg_meta.class
+                        || arg_meta.scalar_type != ret_reg_meta.scalar_type
+                        || !return_operand_compatible(
+                            function,
+                            argument,
+                            candidate.ret_inst.operands[0].fixed_view,
+                        )
+                    {
                         continue;
                     }
                     Some(argument)
                 } else {
-                    if has_live_value_bindings(a_succ) {
+                    if has_live_value_bindings(a_succ)
+                        || (candidate.copy_prov.is_some()
+                            && !return_operand_compatible(
+                                function,
+                                ret_vreg,
+                                candidate.ret_inst.operands[0].fixed_view,
+                            ))
+                    {
                         continue;
                     }
                     Some(ret_vreg)
@@ -1431,7 +1627,16 @@ fn tail_duplicate_empty_returns(
                     SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64
                 )
                 && last.operands.len() == 2
+                && last.operands[0].access == RegisterOperandAccess::Use
+                && last.operands[1].access == RegisterOperandAccess::Def
+                && last.operands[0].fixed_view.is_none()
+                && last.operands[1].fixed_view.is_none()
+                && last.operands[0].tied_to.is_none()
+                && last.operands[1].tied_to.is_none()
+                && !last.operands[0].early_clobber
+                && !last.operands[1].early_clobber
                 && last.operands[1].virtual_register == arg_vreg
+                && last.operands[0].virtual_register != arg_vreg
                 && last.clobbers.is_empty()
                 && last.implicit_uses.is_empty()
                 && last.implicit_defs.is_empty()
@@ -1441,6 +1646,7 @@ fn tail_duplicate_empty_returns(
                     .unwrap_or(false)
                 && !origin_index.has_other(last.id, arg_vreg)
                 && vreg_uses.get(arg_vreg.0 as usize).copied().unwrap_or(0) == 1
+                && vreg_defs.get(arg_vreg.0 as usize).copied().unwrap_or(0) == 1
                 && let Some(dst_meta) = function.virtual_registers.get(arg_vreg.0 as usize)
                 && dst_meta.entry_fixed_view.is_none()
                 && !matches!(
@@ -1454,6 +1660,8 @@ fn tail_duplicate_empty_returns(
                 && let src_vreg = last.operands[0].virtual_register
                 && let Some(src_meta) = function.virtual_registers.get(src_vreg.0 as usize)
                 && src_meta.class == dst_meta.class
+                && src_meta.scalar_type == dst_meta.scalar_type
+                && return_operand_compatible(function, src_vreg, ret_clone.operands[0].fixed_view)
             {
                 let mut next_prov = ret_clone.provenance.clone();
                 merge_provenance(&mut next_prov, &last.provenance);
@@ -1844,6 +2052,49 @@ fn rebuild_block_param_table(
     }
 }
 
+fn bypass_empty_edge_work_ok(
+    a_jump: &SelectedInstruction,
+    a_succ: &selected_instructions::SelectedSuccessor,
+    e_jump: &SelectedInstruction,
+    e_succ: &selected_instructions::SelectedSuccessor,
+) -> bool {
+    if a_jump.provenance.work.is_empty()
+        && a_succ.work.is_empty()
+        && e_jump.provenance.work.is_empty()
+        && e_succ.work.is_empty()
+    {
+        return true;
+    }
+    let mut merged = a_jump.provenance.clone();
+    let mut extra = e_jump.provenance.clone();
+    extra.edges.extend(a_succ.psi_edge);
+    extra.edges.extend(e_succ.psi_edge);
+    merge_work_settlements(&mut extra.work, a_succ.work.iter().copied());
+    merge_work_settlements(&mut extra.work, e_succ.work.iter().copied());
+    merge_provenance(&mut merged, &extra);
+    merged.work_settles_only_claimed_sites()
+}
+
+fn block_has_terminator_settlement(
+    function: &SelectedFunction,
+    block: &selected_instructions::SelectedBlock,
+    has_boundary_settlement: &[bool],
+) -> bool {
+    if !has_boundary_settlement
+        .get(block.id.0 as usize)
+        .copied()
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    let inst_len = block.instructions.len();
+    function
+        .boundary_settlements
+        .iter()
+        .any(|s| s.block == block.id && (s.instruction_index as usize) >= inst_len)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn can_fold_target(
     function: &SelectedFunction,
     a: &selected_instructions::SelectedBlock,
@@ -1856,6 +2107,7 @@ fn can_fold_target(
         &selected_instructions::SelectedSuccessor,
     )>,
     copy_spec: &CopySpec,
+    has_boundary_settlement: &[bool],
     block_access_owner: &[Option<BlockId>],
     block_param_offsets: &[u32],
     block_param_vregs: &[VirtualRegisterId],
@@ -1866,6 +2118,13 @@ fn can_fold_target(
         SelectedTerminator::OperationTrap { .. }
             | SelectedTerminator::OperationInvokeNoNormal { .. }
     ) {
+        return false;
+    }
+    if block_has_terminator_settlement(function, a, has_boundary_settlement)
+        || via_edge.is_some_and(|(e, _, _)| {
+            block_has_terminator_settlement(function, e, has_boundary_settlement)
+        })
+    {
         return false;
     }
     if matches!(b.terminator, SelectedTerminator::TailCall { .. })
@@ -1919,15 +2178,31 @@ fn can_fold_target(
     }
 
     let mut has_live_binding = false;
+    let mut first_binding_param_value = None;
     bound_params.clear();
     for binding in &edge_to_b.bindings {
         match binding.transport {
-            SelectedValueTransport::Registers { parameter, .. } => {
-                let Some(reg) = function.virtual_registers.get(parameter.0 as usize) else {
+            SelectedValueTransport::Registers {
+                argument,
+                parameter,
+            } => {
+                let Some(arg_reg) = function.virtual_registers.get(argument.0 as usize) else {
                     return false;
                 };
-                if !copy_spec.supports(reg.class) {
+                let Some(param_reg) = function.virtual_registers.get(parameter.0 as usize) else {
                     return false;
+                };
+                if arg_reg.class != param_reg.class
+                    || param_reg.entry_fixed_view.is_some()
+                    || !copy_spec.supports(param_reg.class)
+                {
+                    return false;
+                }
+                if bound_params.contains(&parameter) || bound_params.contains(&argument) {
+                    return false;
+                }
+                if first_binding_param_value.is_none() {
+                    first_binding_param_value = Some(binding.semantic.parameter);
                 }
                 has_live_binding = true;
                 bound_params.push(parameter);
@@ -1964,21 +2239,81 @@ fn can_fold_target(
         }
     }
 
-    let has_merged_provenance = !edge_to_b.work.is_empty()
+    let has_merged_provenance = edge_to_b.psi_edge.is_some()
+        || !edge_to_b.work.is_empty()
         || !jump_to_b.provenance.work.is_empty()
         || !jump_to_b.provenance.edges.is_empty()
         || !jump_to_b.provenance.operations.is_empty()
         || !jump_to_b.provenance.values.is_empty()
         || jump_to_b.provenance.has_any_obligations()
         || via_edge.is_some_and(|(_, a_jump, a_succ)| {
-            !a_succ.work.is_empty()
+            a_succ.psi_edge.is_some()
+                || !a_succ.work.is_empty()
                 || !a_jump.provenance.work.is_empty()
                 || !a_jump.provenance.edges.is_empty()
                 || !a_jump.provenance.operations.is_empty()
                 || !a_jump.provenance.values.is_empty()
                 || a_jump.provenance.has_any_obligations()
         });
-    !(has_merged_provenance && !has_live_binding && !terminator_accepts_merged_edges(&b.terminator))
+    if has_merged_provenance && !has_live_binding && !terminator_accepts_merged_edges(&b.terminator)
+    {
+        return false;
+    }
+    let has_any_work = !edge_to_b.work.is_empty()
+        || !jump_to_b.provenance.work.is_empty()
+        || via_edge.is_some_and(|(_, a_jump, a_succ)| {
+            !a_succ.work.is_empty() || !a_jump.provenance.work.is_empty()
+        });
+    if has_any_work {
+        let mut combined = match via_edge {
+            Some((_, a_jump, a_succ)) => {
+                let mut prov = a_jump.provenance.clone();
+                merge_provenance(&mut prov, &jump_to_b.provenance);
+                prov.edges.extend(a_succ.psi_edge);
+                prov.edges.extend(edge_to_b.psi_edge);
+                merge_work_settlements(&mut prov.work, a_succ.work.iter().copied());
+                merge_work_settlements(&mut prov.work, edge_to_b.work.iter().copied());
+                prov
+            }
+            None => {
+                let mut prov = jump_to_b.provenance.clone();
+                prov.edges.extend(edge_to_b.psi_edge);
+                merge_work_settlements(&mut prov.work, edge_to_b.work.iter().copied());
+                prov
+            }
+        };
+        if has_live_binding {
+            if let Some(param_val) = first_binding_param_value {
+                combined.values.push(param_val);
+            }
+            if !combined.work_settles_only_claimed_sites() {
+                return false;
+            }
+        } else {
+            let host_prov = b
+                .instructions
+                .first()
+                .filter(|inst| {
+                    matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CopyI64
+                            | SelectedInstructionKind::CopyFloat64
+                            | SelectedInstructionKind::Float64ToVector128
+                            | SelectedInstructionKind::Vector128ToFloat64
+                    )
+                })
+                .map_or_else(
+                    || &terminator_instruction(&b.terminator).provenance,
+                    |inst| &inst.provenance,
+                );
+            let mut merged = host_prov.clone();
+            merge_provenance(&mut merged, &combined);
+            if !merged.work_settles_only_claimed_sites() {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 struct EmittedCopies {

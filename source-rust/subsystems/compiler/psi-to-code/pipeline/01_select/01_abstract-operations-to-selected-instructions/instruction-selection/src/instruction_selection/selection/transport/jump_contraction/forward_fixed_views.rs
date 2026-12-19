@@ -345,6 +345,7 @@ fn forward_fixed_views_inner(
                 }
                 if op.access == RegisterOperandAccess::Use
                     && op.tied_to.is_none()
+                    && !op.early_clobber
                     && let Some(view) = op.fixed_view
                 {
                     if single_fixed_use[idx].is_some() {
@@ -506,6 +507,8 @@ fn forward_fixed_views_inner(
                 && inst.operands[1].fixed_view.is_none()
                 && inst.operands[0].tied_to.is_none()
                 && inst.operands[1].tied_to.is_none()
+                && !inst.operands[0].early_clobber
+                && !inst.operands[1].early_clobber
                 && inst.clobbers.is_empty()
                 && inst.implicit_defs.is_empty()
                 && inst.implicit_uses.is_empty();
@@ -764,6 +767,22 @@ fn forward_fixed_views_inner(
     }
     candidate_dead_copies.dedup();
 
+    let protected_foreign_ops: Vec<semantic_vocabulary::OperationId> = if function
+        .normalized_foreign_calls
+        .is_empty()
+    {
+        Vec::new()
+    } else {
+        let mut ops = crate::instruction_selection::selection::view_descriptor_loads::collect_foreign_call_operations(function);
+        if ops.len() > 1 {
+            if !ops.is_sorted() {
+                ops.sort_unstable();
+            }
+            ops.dedup();
+        }
+        ops
+    };
+
     let has_settlements = !function.boundary_settlements.is_empty();
     let origin_index =
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
@@ -797,6 +816,12 @@ fn forward_fixed_views_inner(
                 Some(def_op) => origin_index.has_other(inst.id, def_op.virtual_register),
                 None => origin_index.has_any(inst.id),
             };
+            let foreign_op_protected = !protected_foreign_ops.is_empty()
+                && inst
+                    .provenance
+                    .operations
+                    .iter()
+                    .any(|op| protected_foreign_ops.binary_search(op).is_ok());
             if inst.provenance.work.is_empty()
                 && !inst.provenance.has_any_obligations()
                 && inst.provenance.edges.is_empty()
@@ -805,6 +830,7 @@ fn forward_fixed_views_inner(
                 && inst.clobbers.is_empty()
                 && !anchored_by_settlement
                 && !origin_blocked
+                && !foreign_op_protected
                 && mem_inst_ids.binary_search(&inst.id).is_err()
             {
                 remove_indices[copy_idx] = true;
