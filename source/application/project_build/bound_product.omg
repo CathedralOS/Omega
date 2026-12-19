@@ -9,7 +9,6 @@ use {build_entry}/product/local_product.omg as product;
 use {build_entry}/product/product_imports.omg as deferred;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {build_inputs_build_execution_inputs}/successor_sources.omg as successor;
-use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -46,6 +45,18 @@ public data Workspace {
 
 // A failed read is also a result for the rest of the target batch.
 // Reset the capture only when a new source command begins.
+// Only the captured prefix has file identities. An invalid slot yields
+// an empty file, rejected by the caller's path and source checks.
+public machine captured_file(
+    workspace: @Workspace,
+    slot: u64
+) -> |custody|::SourceFile {
+    transition {
+        slot >= workspace.file_count || slot >= workspace.files.files.length -> |custody|::SourceFile { .. },
+        _ -> workspace.files.files[slot]
+    }
+}
+
 public machine begin(
     workspace: @mutable Workspace
 ) {
@@ -357,7 +368,7 @@ public machine select_entry(
 {
     mutable parameters: [|product|::Parameters; |product|::ENTRY_CAPACITY];
     mutable rows: [|imported|::Page; |product|::ENTRY_CAPACITY];
-    let member: |custody|::SourceFile = workspace.files.files[workspace.primary];
+    let member: |custody|::SourceFile = captured_file(workspace, workspace.primary);
     mutable author: |custody|::SourceFile = inputs.files[0];
     author.has_package_identity = pages.files[0].has_package_identity;
     author.package_identity = pages.files[0].package_identity;

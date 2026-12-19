@@ -3087,8 +3087,9 @@ machine report_member_check(
 ) -> bool
     reaches |process|::StandardError
 {
-    let file: |custody|::TextSpan = product.files.files[product.primary].source;
-    let name: |custody|::TextSpan = product.files.files[product.primary].path;
+    let captured: |custody|::SourceFile = |bound|::captured_file(product, product.primary);
+    let file: |custody|::TextSpan = captured.source;
+    let name: |custody|::TextSpan = captured.path;
     let used: u64 = product.files.used;
     let owner: |planner|::ManifestTextSpan = product.planning.manifest.product_name;
     let size: u64 = product.planning.manifest.text_len;
@@ -3135,8 +3136,9 @@ machine report_entry_shape(
     let problem: |local|::ArityMismatch = product.mismatch;
     let first: u64 = problem.name.start;
     let end: u64 = problem.name.end;
-    let source: |custody|::TextSpan = product.files.files[product.diagnostic].source;
-    let path: |custody|::TextSpan = product.files.files[product.diagnostic].path;
+    let captured: |custody|::SourceFile = |bound|::captured_file(product, product.diagnostic);
+    let source: |custody|::TextSpan = captured.source;
+    let path: |custody|::TextSpan = captured.path;
     let used: u64 = product.files.used;
     let package_name: |planner|::ManifestTextSpan = product.planning.manifest.product_name;
     let length: u64 = product.planning.manifest.text_len;
@@ -3639,8 +3641,9 @@ machine prepare_bound_member<'stage, 'library>(
     transition blocks? |bound|::capture_entry(frozen, inputs, roots, inventory, prefix, product) {
         |bound|::Member::Failed { reason } -> reason,
         |bound|::Member::Captured -> {
-            let path: |custody|::TextSpan = product.files.files[product.primary].path;
-            let body: |custody|::TextSpan = product.files.files[product.primary].source;
+            let captured: |custody|::SourceFile = |bound|::captured_file(product, product.primary);
+            let path: |custody|::TextSpan = captured.path;
+            let body: |custody|::TextSpan = captured.source;
             let used: u64 = product.files.used;
             transition {
                 used > product.pool.length || body.start >= used || body.len > used - body.start -> |bound|::Preparation::InvalidSource,

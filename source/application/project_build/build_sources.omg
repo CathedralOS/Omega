@@ -177,9 +177,15 @@ machine reserve_files(
             let path: |custody|::TextSpan = files[index].path;
             let slot: u64 = requests.local_count;
             transition {
-                path.len <= 4 || path.start > bytes.length || path.len > bytes.length - path.start -> false,
-                slot >= requests.local_paths.length || |authored|::enqueue_local(@bytes[path.start..path.start + path.len - 4], requests) != slot -> false,
-                _ -> reserve_files(files, bytes, primary, requests, index + 1)
+                path.start > bytes.length || path.len > bytes.length - path.start -> false,
+                slot >= requests.local_paths.length -> false,
+                _ -> {
+                    let name: @[u8] = @bytes[path.start..path.start + path.len];
+                    transition {
+                        name.length <= 4 || |authored|::enqueue_local(@name[..name.length - 4], requests) != slot -> false,
+                        _ -> reserve_files(files, bytes, primary, requests, index + 1)
+                    }
+                }
             }
         }
     }
