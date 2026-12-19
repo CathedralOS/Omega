@@ -16,6 +16,7 @@
 // per-ISA crates under `targets/`.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompilerIntrinsicExecutionIdentity {
@@ -272,7 +273,31 @@ pub fn compiler_intrinsic_execution_identity_bytes(
         Execution::AccessorScalarAccess { .. } => 76,
         Execution::PrimitiveIntegerComparison { .. } => 18,
         Execution::NamedFloatConversion { .. } => 28,
-        _ => 8,
+        Execution::FixedActivation(_)
+        | Execution::StaticInterrupt(_)
+        | Execution::HostedExitProcessI32
+        | Execution::TaskRegisterActivate
+        | Execution::TaskRegisterRead
+        | Execution::SegmentReload(_)
+        | Execution::SegmentRead(_)
+        | Execution::HostedWriteByteI32
+        | Execution::ProgramImageRetainedSuffixStart
+        | Execution::WasmMemoryGrow
+        | Execution::WasmAtomicWait32
+        | Execution::WasmAtomicWait64
+        | Execution::WasmAtomicNotify
+        | Execution::AlphaConsoleReadByte
+        | Execution::AlphaConsoleWriteByte
+        | Execution::ProgramStorageEntry
+        | Execution::AccessLifecycle(_)
+        | Execution::EmptyRunRelease
+        | Execution::RunPartition(_)
+        | Execution::RunSlice(_)
+        | Execution::ByteRun(_)
+        | Execution::ZeroedRun
+        | Execution::BuiltinFunction(_)
+        | Execution::PrimitiveFloatBinary { .. }
+        | Execution::NamedFloatNegation(_) => 8,
     };
     let mut bytes = Vec::with_capacity(capacity);
     bytes.resize(8, 0);

@@ -21,7 +21,9 @@ pub fn needs_windows_internet_companion<'a>(
             target::ForeignLocatorCandidate::PeByOrdinal { library, ordinal } => {
                 (library, matches!(ordinal, 1 | 2))
             }
-            _ => continue,
+            target::ForeignLocatorCandidate::ElfVersioned { .. }
+            | target::ForeignLocatorCandidate::MachODylibSymbol { .. }
+            | target::ForeignLocatorCandidate::WasmImport { .. } => continue,
         };
         if !library.eq_ignore_ascii_case(WINDOWS_INTERNET_PROVIDER_LIBRARY) {
             continue;

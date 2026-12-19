@@ -94,17 +94,16 @@ impl RegisterUnitList {
     }
 
     pub fn push(&mut self, unit: RegisterUnitId) {
-        match self {
-            Self::Inline { len, units } if usize::from(*len) < 6 => {
-                units[usize::from(*len)] = unit;
-                *len += 1;
-            }
-            _ => {
-                let mut vec = self.as_slice().to_vec();
-                vec.push(unit);
-                *self = Self::from_slice(&vec);
-            }
+        if let Self::Inline { len, units } = self
+            && usize::from(*len) < 6
+        {
+            units[usize::from(*len)] = unit;
+            *len += 1;
+            return;
         }
+        let mut vec = self.as_slice().to_vec();
+        vec.push(unit);
+        *self = Self::from_slice(&vec);
     }
 
     pub fn clear(&mut self) {

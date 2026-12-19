@@ -776,7 +776,7 @@ impl TargetProfile {
                 Some(ProgramEntryCallingConvention::WasmCore),
                 Some(ProgramEntryCallingConvention::WasmCore),
             ),
-            _ => (
+            Self::CrossPlatformCli | Self::LocalUnchecked => (
                 ProgramEntrySchema::HostedApplication,
                 NO_ARGUMENTS,
                 None,
@@ -850,7 +850,19 @@ impl TargetProfile {
                 semantic_calling_convention: Some(ProgramEntryCallingConvention::MicrosoftX64),
                 visible_parameters: UEFI_PHYSICAL_ARGUMENTS,
             }),
-            _ => None,
+            Self::MacosArm64
+            | Self::MacosX64
+            | Self::WindowsX64
+            | Self::WindowsArm64
+            | Self::CrossPlatformCli
+            | Self::LocalUnchecked
+            | Self::AlphaBootstrap
+            | Self::Wasm32Wasi
+            | Self::Wasm32Freestanding
+            | Self::Wasm32WasiP2
+            | Self::Wasm64Wasi
+            | Self::Wasm64Freestanding
+            | Self::LinuxRiscv64 => None,
         }
     }
 
@@ -1537,7 +1549,19 @@ mod tests {
             let alternate = match profile {
                 TargetProfile::UefiX64 => Some("PhysicalEntry"),
                 TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => Some("CliEntry"),
-                _ => None,
+                TargetProfile::MacosArm64
+                | TargetProfile::MacosX64
+                | TargetProfile::WindowsX64
+                | TargetProfile::WindowsArm64
+                | TargetProfile::CrossPlatformCli
+                | TargetProfile::LocalUnchecked
+                | TargetProfile::AlphaBootstrap
+                | TargetProfile::Wasm32Wasi
+                | TargetProfile::Wasm32Freestanding
+                | TargetProfile::Wasm32WasiP2
+                | TargetProfile::Wasm64Wasi
+                | TargetProfile::Wasm64Freestanding
+                | TargetProfile::LinuxRiscv64 => None,
             };
             if let Some(name) = alternate {
                 let entry = profile.alternate_entry_slot().unwrap();

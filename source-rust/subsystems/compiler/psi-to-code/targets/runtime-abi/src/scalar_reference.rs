@@ -60,23 +60,21 @@ impl ScalarStorageCodec {
         match scalar {
             ClosedScalarType::Callable(contract) => Some(Self::Callable { contract }),
             ClosedScalarType::Boolean => Some(Self::Boolean),
-            ClosedScalarType::Integer(integer)
-                if integer.is_address() && matches!(integer.bits(), 32 | 64) =>
-            {
-                Some(Self::Address {
-                    byte_size: (integer.bits() / 8) as u8,
-                })
-            }
-            ClosedScalarType::Integer(integer)
-                if integer.carrier() == IntegerCarrier::Fixed && integer.bits() <= 64 =>
-            {
-                Some(Self::Integer {
-                    byte_size: u8::try_from(integer.bits().div_ceil(8)).ok()?,
-                    sign: integer.sign(),
-                })
+            ClosedScalarType::Integer(integer) => {
+                if integer.is_address() && matches!(integer.bits(), 32 | 64) {
+                    Some(Self::Address {
+                        byte_size: (integer.bits() / 8) as u8,
+                    })
+                } else if integer.carrier() == IntegerCarrier::Fixed && integer.bits() <= 64 {
+                    Some(Self::Integer {
+                        byte_size: u8::try_from(integer.bits().div_ceil(8)).ok()?,
+                        sign: integer.sign(),
+                    })
+                } else {
+                    None
+                }
             }
             ClosedScalarType::IeeeFloat(format) => Some(Self::IeeeFloat(format)),
-            _ => None,
         }
     }
 
@@ -103,6 +101,7 @@ impl ScalarStorageCodec {
                 byte_size: 1..=8,
                 sign: IntegerSign::Signed,
             } => Some(self.byte_size() as u64 | 256),
+            Self::Integer { .. } => None,
             Self::Boolean => Some(1025),
             Self::Address { byte_size: 8 } => Some(2056),
             Self::Address { byte_size: 4 } => Some(2052),
@@ -113,7 +112,6 @@ impl ScalarStorageCodec {
                 Some(identity) => Some(identity | 3080),
                 None => None,
             },
-            _ => None,
         }
     }
 

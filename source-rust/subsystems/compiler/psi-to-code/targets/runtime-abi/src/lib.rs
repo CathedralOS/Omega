@@ -39,6 +39,8 @@
 // - `static_interrupts.rs`: x86-64 static-interrupt token offsets and arrival
 //   frame geometry.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 mod activation_owners;
 pub use activation_owners::ExecutionOwnerHome;
 #[path = "borrowed_storage/borrowed_storage.rs"]

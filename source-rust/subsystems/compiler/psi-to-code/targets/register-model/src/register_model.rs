@@ -25,6 +25,7 @@
 // and `identities` computes canonical digests across all validated tables.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 macro_rules! invalid_display {
     ($type:ty, $message:literal) => {
@@ -354,27 +355,33 @@ pub fn validate_physical_register_model(
             ));
         }
         match view.write_semantics {
-            RegisterWriteSemantics::ExactView if view.units != view.write_units => {
-                return Err(RegisterModelValidationError::WriteFootprintMismatch(
-                    view.id,
-                ));
+            RegisterWriteSemantics::ExactView => {
+                if view.units != view.write_units {
+                    return Err(RegisterModelValidationError::WriteFootprintMismatch(
+                        view.id,
+                    ));
+                }
             }
-            RegisterWriteSemantics::ZeroExtendsParent if view.units == view.write_units => {
-                return Err(RegisterModelValidationError::WriteFootprintMismatch(
-                    view.id,
-                ));
+            RegisterWriteSemantics::ZeroExtendsParent => {
+                if view.units == view.write_units {
+                    return Err(RegisterModelValidationError::WriteFootprintMismatch(
+                        view.id,
+                    ));
+                }
             }
-            RegisterWriteSemantics::Discards
+            RegisterWriteSemantics::Discards => {
                 if view.units.iter().any(|unit| {
                     model.unit(*unit).expect("view unit validated above").kind
                         != RegisterUnitKind::Zero
-                }) =>
-            {
-                return Err(RegisterModelValidationError::WriteFootprintMismatch(
-                    view.id,
-                ));
+                }) {
+                    return Err(RegisterModelValidationError::WriteFootprintMismatch(
+                        view.id,
+                    ));
+                }
             }
-            _ => {}
+            RegisterWriteSemantics::PreservesUnwritten
+            | RegisterWriteSemantics::ZeroExtendsWithinUnit
+            | RegisterWriteSemantics::InstructionDefined => {}
         }
         for unit in view.units.iter().chain(&view.write_units) {
             covered[usize::from(unit.0)] = true;

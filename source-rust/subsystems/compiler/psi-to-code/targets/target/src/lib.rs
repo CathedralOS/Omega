@@ -21,6 +21,8 @@
 // catalog of target identities and physical boundary requirements without
 // inferring policy from the build host or re-parsing raw locator strings.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 pub(crate) use ::wire::codec_bytes;
 pub(crate) use ::wire::digest_encoder;
 
@@ -114,7 +116,21 @@ impl TargetProfile {
     pub fn standalone_application_metadata(self) -> NativeApplicationMetadata {
         let (intent, subsystem) = match self {
             Self::UefiX64 => (None, 10), // IMAGE_SUBSYSTEM_EFI_APPLICATION
-            _ => (Some(HostedApplicationIntent::Console), 3),
+            Self::LinuxArm64
+            | Self::LinuxX64
+            | Self::MacosArm64
+            | Self::MacosX64
+            | Self::WindowsX64
+            | Self::WindowsArm64
+            | Self::CrossPlatformCli
+            | Self::LocalUnchecked
+            | Self::AlphaBootstrap
+            | Self::Wasm32Wasi
+            | Self::Wasm32Freestanding
+            | Self::Wasm32WasiP2
+            | Self::Wasm64Wasi
+            | Self::Wasm64Freestanding
+            | Self::LinuxRiscv64 => (Some(HostedApplicationIntent::Console), 3),
         };
         NativeApplicationMetadata {
             intent,
