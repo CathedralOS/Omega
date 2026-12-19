@@ -194,7 +194,12 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         }
     }
     machine peel_weighted_pair(add_row: OmegaBinaryExpressionSyntax, acc_offset: i32, lit_kind: i32) {
-        transition true { true -> weighted_side(add_row.left, add_row.right, acc_offset, lit_kind, 1) }
+        let left_term: i32 = self.strip_wide_u128_rank_term(source, add_row.left, 0);
+        let right_term: i32 = self.strip_wide_u128_rank_term(source, add_row.right, 0);
+        transition (left_term != add_row.left) || (right_term != add_row.right) {
+            true -> weighted_side(left_term, right_term, acc_offset, 0, 1)
+            _ -> weighted_side(add_row.left, add_row.right, acc_offset, lit_kind, 1)
+        }
     }
     machine weighted_side(mul_expr: i32, b_expr: i32, acc_offset: i32, lit_kind: i32, retry: i32) {
         let mex: OmegaExpressionSyntax = self.parser.expressions[mul_expr];
@@ -5165,6 +5170,84 @@ machine OmegaScalarCompiler::const_sub_component_change(
         transition self.rank_at_least_entry(source, caller, before, next_actual, caller_slot, guard, truth, 0, 0) {
             1 -> OmegaRankChange::Equal
             _ -> OmegaRankChange::Unknown
+        }
+    }
+}
+
+
+// Peel `0u128 + X`, `X + 0u128`, and `(X as u128)` inside a `terminates by`
+// measure. Widening an unsigned carrier to u128 is strictly order-preserving
+// and adding 0u128 is the identity.
+machine OmegaScalarCompiler::strip_wide_u128_rank_term(
+    @mutable self, source: @[u8], expr: i32, depth: i32
+) -> i32 {
+    transition (expr >= 0) && (depth < 8) {
+        true -> inspect(self.parser.expressions[expr])
+        _ -> expr
+    }
+    machine inspect(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
+            OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
+            _ -> expr
+        }
+    }
+    machine cast(crow: OmegaCastExpressionSyntax) {
+        transition crow.kind {
+            OmegaCastKind::Carrier -> cast_target(crow)
+            _ -> expr
+        }
+    }
+    machine cast_target(crow: OmegaCastExpressionSyntax) {
+        transition self.primitive_type(source, crow.target_type) == 128 {
+            true -> self.strip_wide_u128_rank_term(source, crow.value, depth + 1)
+            _ -> expr
+        }
+    }
+    machine binary(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Add -> check_zero_left(brow)
+            _ -> expr
+        }
+    }
+    machine check_zero_left(brow: OmegaBinaryExpressionSyntax) {
+        transition self.is_zero_u128_literal(source, brow.left) {
+            1 -> self.strip_wide_u128_rank_term(source, brow.right, depth + 1)
+            _ -> check_zero_right(brow)
+        }
+    }
+    machine check_zero_right(brow: OmegaBinaryExpressionSyntax) {
+        transition self.is_zero_u128_literal(source, brow.right) {
+            1 -> self.strip_wide_u128_rank_term(source, brow.left, depth + 1)
+            _ -> expr
+        }
+    }
+}
+
+machine OmegaScalarCompiler::is_zero_u128_literal(@mutable self, source: @[u8], expr: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expr];
+    transition row.kind {
+        OmegaExpressionKind::Integer -> check_int(row)
+        _ -> 0
+    }
+    machine check_int(row: OmegaExpressionSyntax) {
+        let carrier: i32 = self.literal_carrier(source, row);
+        transition (carrier == 0) || (carrier == 128) {
+            true -> check_digits(row)
+            _ -> 0
+        }
+    }
+    machine check_digits(row: OmegaExpressionSyntax) {
+        let end: i32 = row.payload1;
+        transition row.payload2 > 0 {
+            true -> scan(row.payload0, row.payload2)
+            _ -> scan(row.payload0, end)
+        }
+    }
+    machine scan(start: i32, end: i32) {
+        transition omega_natural_magnitude_128(source, start, end) {
+            OmegaWideMagnitude::Value{w0, w1, w2, w3} -> (w0 == 0) && (w1 == 0) && (w2 == 0) && (w3 == 0)
+            _ -> 0
         }
     }
 }

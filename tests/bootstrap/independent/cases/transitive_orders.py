@@ -32814,6 +32814,234 @@ public machine main() -> u8 {
     ]
     return positives, negatives
 
+def u128_i128_and_fixed_array_alias_cases():
+    """PR #151: u128/i128 carriers/consts/arrays/arith/casts/ranking and fixed-array data aliases."""
+    pos_u128_ops = b"""public const OPT_ALL_MASK: u128 = 151115727451828646838270u128;
+const OPT_BITS: [u128; 4] = [
+    0u128,
+    2u128,
+    18446744073709551616u128,
+    75557863725914323419136u128
+];
+
+machine checked_add_u64(a: u64, b: u64) -> u64 {
+    let wide: u128 = (a as u128) + (b as u128);
+    match wide <= 18446744073709551615u128 {
+        true -> wide as u64,
+        _ -> 0u64
+    }
+}
+
+machine checked_mul_u64(a: u64, b: u64) -> u64 {
+    let wide: u128 = (a as u128) * (b as u128);
+    match wide <= 18446744073709551615u128 {
+        true -> wide as u64,
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let bit76: u128 = 1u128 << 76u128;
+    let hi_ok: bool = (OPT_BITS[3u64] == bit76) && ((OPT_ALL_MASK & bit76) == bit76) && ((bit76 >> 76u128) == 1u128);
+    let bit_ok: bool = ((OPT_BITS[1u64] | OPT_BITS[2u64]) ^ OPT_BITS[1u64]) == OPT_BITS[2u64];
+    let add_ok: bool = (checked_add_u64(20u64, 22u64) == 42u64) && (checked_add_u64(18446744073709551615u64, 1u64) == 0u64);
+    let mul_ok: bool = (checked_mul_u64(6u64, 7u64) == 42u64) && (checked_mul_u64(4294967296u64, 4294967296u64) == 0u64);
+    match hi_ok && bit_ok && add_ok && mul_ok {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    pos_i128_ops = b"""const I64_MIN_128: i128 = -9223372036854775808i128;
+const I64_MAX_128: i128 = 9223372036854775807i128;
+
+public data Interval [copy] {
+    known: bool;
+    minimum: i128;
+    maximum: i128;
+}
+
+public data CheckedI64 [copy] {
+    ok: bool;
+    value: i64;
+}
+
+machine checked_add_i64(a: i64, b: i64) -> CheckedI64 {
+    let sum: i128 = (a as i128) + (b as i128);
+    transition sum >= I64_MIN_128 && sum <= I64_MAX_128 {
+        true -> CheckedI64 { ok: true, value: sum as i64 },
+        false -> CheckedI64 { ok: false, value: 0i64 }
+    }
+}
+
+machine checked_sub_i64(a: i64, b: i64) -> CheckedI64 {
+    let diff: i128 = (a as i128) - (b as i128);
+    transition diff >= I64_MIN_128 && diff <= I64_MAX_128 {
+        true -> CheckedI64 { ok: true, value: diff as i64 },
+        false -> CheckedI64 { ok: false, value: 0i64 }
+    }
+}
+
+machine checked_mul_i64(a: i64, b: i64) -> CheckedI64 {
+    let prod: i128 = (a as i128) * (b as i128);
+    transition prod >= I64_MIN_128 && prod <= I64_MAX_128 {
+        true -> CheckedI64 { ok: true, value: prod as i64 },
+        false -> CheckedI64 { ok: false, value: 0i64 }
+    }
+}
+
+machine make_interval(lo: u64, hi: u64) -> Interval {
+    Interval {
+        known: lo <= hi,
+        minimum: lo as i128,
+        maximum: hi as i128
+    }
+}
+
+public machine main() -> u8 {
+    let iv: Interval = make_interval(10u64, 42u64);
+    let r1: CheckedI64 = checked_add_i64(20i64, 22i64);
+    let r2: CheckedI64 = checked_add_i64(9223372036854775807i64, 1i64);
+    let r3: CheckedI64 = checked_sub_i64(100i64, 58i64);
+    let r4: CheckedI64 = checked_mul_i64(-6i64, -7i64);
+    let r5: CheckedI64 = checked_mul_i64(4294967296i64, 4294967296i64);
+    let sign_bit: i128 = (1u64 << 63u8) as i128;
+    let wrap_min: i128 = 0i128 -% sign_bit;
+    match iv.known && (iv.minimum == 10i128) && (iv.maximum == 42i128) &&
+        r1.ok && (r1.value == 42i64) && !r2.ok &&
+        r3.ok && (r3.value == 42i64) &&
+        r4.ok && (r4.value == 42i64) && !r5.ok &&
+        (wrap_min == I64_MIN_128) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    pos_u128_ranking = b"""machine count_down(prior: u64, remaining: u64, acc: u64) -> u64
+    requires prior <= 100u64, remaining <= 100u64, acc <= 100u64
+    terminates by 0u128 + (prior as u128) + (remaining as u128)
+{
+    transition {
+        prior > 0u64 -> count_down(prior - 1u64, remaining, match acc < 100u64 { true -> acc + 1u64, _ -> acc }),
+        remaining > 0u64 -> count_down(prior, remaining - 1u64, match acc < 100u64 { true -> acc + 1u64, _ -> acc }),
+        _ -> acc
+    }
+}
+
+public machine main() -> u8 {
+    match count_down(20u64, 15u64, 7u64) == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    pos_fixed_array_alias = b"""public data TerminalArtifactIdentity = [u8; 32];
+data DigestForward = TerminalArtifactIdentity;
+
+public data ReceivedArtifactHandle [copy] {
+    identity: TerminalArtifactIdentity;
+    prep_status: u8;
+}
+
+public machine artifact_identity_eq(
+    left: @TerminalArtifactIdentity,
+    right: @TerminalArtifactIdentity
+) -> bool {
+    scan(left, right, 0u64)
+    machine scan(left: @[u8; 32], right: @[u8; 32], idx: u64) -> bool
+        requires idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            true -> {
+                match left[idx] == right[idx] {
+                    true -> scan(left, right, idx + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine set_first(id: @mutable DigestForward, value: u8) {
+    id[0u64] = value;
+}
+
+public machine main() -> u8 {
+    mutable h1: ReceivedArtifactHandle;
+    mutable h2: ReceivedArtifactHandle;
+    set_first(@mutable h1.identity, 42u8);
+    set_first(@mutable h2.identity, 42u8);
+    match artifact_identity_eq(@h1.identity, @h2.identity) && (h1.identity[0u64] == 42u8) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_u128_narrow_unguarded = b"""machine bad_narrow(a: u64, b: u64) -> u64 {
+    let wide: u128 = (a as u128) + (b as u128);
+    wide as u64
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_i128_narrow_missing_lower = b"""const I64_MAX_128: i128 = 9223372036854775807i128;
+machine bad_narrow(a: i64, b: i64) -> i64 {
+    let sum: i128 = (a as i128) + (b as i128);
+    match sum <= I64_MAX_128 {
+        true -> sum as i64,
+        _ -> 0i64
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_i128_add_overflow = b"""machine bad_add(a: i128, b: i128) -> i128 {
+    a + b
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_u128_shift_oob = b"""machine bad_shift() -> u128 {
+    1u128 << 128u128
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_i128_lit_overflow = b"""const BAD: i128 = 170141183460469231731687303715884105728i128;
+public machine main() -> u8 { 42u8 }
+"""
+    neg_public_array_alias_private_elem = b"""data Secret [copy] { x: u8; }
+public data Leaked = [Secret; 4];
+public machine main() -> u8 {
+    mutable v: Leaked;
+    v[0u64].x
+}
+"""
+    p1 = encode([("app", 0)], [], [(0, pos_u128_ops)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_i128_ops)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_u128_ranking)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_fixed_array_alias)], 0, b"main", paths=["main.omg"])[0]
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_u128_narrow_unguarded)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_i128_narrow_missing_lower)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_i128_add_overflow)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_u128_shift_oob)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_i128_lit_overflow)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_public_array_alias_private_elem)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("u128-consts-arrays-bitwise-shifts-casts-pr151", p1, 42),
+            ("i128-consts-structs-arith-wrapping-casts-pr151", p2, 42),
+            ("u128-terminates-by-ranking-pr151", p3, 42),
+            ("fixed-array-data-alias-pr151", p4, 42),
+        ],
+        [
+            ("u128-narrow-cast-unguarded-refused-pr151", n1, (2, n1r[0][1] + neg_u128_narrow_unguarded.index(b"wide as u64"))),
+            ("i128-narrow-cast-missing-lower-refused-pr151", n2, (2, n2r[0][1] + neg_i128_narrow_missing_lower.index(b"sum as i64"))),
+            ("i128-add-overflow-refused-pr151", n3, (2, n3r[0][1] + neg_i128_add_overflow.index(b"+"))),
+            ("u128-shift-oob-refused-pr151", n4, (2, n4r[0][1] + neg_u128_shift_oob.index(b"<<"))),
+            ("i128-lit-overflow-refused-pr151", n5, (1, n5r[0][1] + neg_i128_lit_overflow.index(b"170141183460469231731687303715884105728i128"))),
+            ("public-array-alias-private-elem-refused-pr151", n6, (1, n6r[0][1] + neg_public_array_alias_private_elem.index(b"public data Leaked"))),
+        ],
+    )
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -33300,6 +33528,9 @@ if __name__ == "__main__":
     lt_pr159_pos, lt_pr159_neg = lex_tuple_and_multi_diff_rank_cases()
     programs.extend(lt_pr159_pos)
     refusals.extend(lt_pr159_neg)
+    uw_pr151_pos, uw_pr151_neg = u128_i128_and_fixed_array_alias_cases()
+    programs.extend(uw_pr151_pos)
+    refusals.extend(uw_pr151_neg)
     run_cases(__doc__, programs, refusals)
 
 

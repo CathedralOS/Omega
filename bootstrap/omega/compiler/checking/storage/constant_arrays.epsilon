@@ -294,10 +294,33 @@ machine OmegaScalarCompiler::write_constant_row(@mutable self, source: @[u8], el
     }
     machine store(scalar: i32, literal: OmegaExpressionSyntax, at: i32, end: i32, item: i32, stride: i32) {
         self.constant_image.bytes[at] = self.const_eval_low & 255;
-        transition stride == 8 {
-            true -> word(scalar, literal, at, end, item)
+        transition stride {
+            16 -> wide_word(scalar, literal, at, end, item)
+            8 -> word(scalar, literal, at, end, item)
             _ -> elements(scalar, literal, at + 1, end, item + 1)
         }
+    }
+    machine wide_word(scalar: i32, literal: OmegaExpressionSyntax, at: i32, end: i32, item: i32) {
+        let low: i32 = self.const_eval_low;
+        let high: i32 = self.const_eval_high;
+        let w2: i32 = self.const_eval_w2;
+        let w3: i32 = self.const_eval_w3;
+        self.constant_image.bytes[at + 1] = (low >> 8) & 255;
+        self.constant_image.bytes[at + 2] = (low >> 16) & 255;
+        self.constant_image.bytes[at + 3] = (low >> 24) & 255;
+        self.constant_image.bytes[at + 4] = high & 255;
+        self.constant_image.bytes[at + 5] = (high >> 8) & 255;
+        self.constant_image.bytes[at + 6] = (high >> 16) & 255;
+        self.constant_image.bytes[at + 7] = (high >> 24) & 255;
+        self.constant_image.bytes[at + 8] = w2 & 255;
+        self.constant_image.bytes[at + 9] = (w2 >> 8) & 255;
+        self.constant_image.bytes[at + 10] = (w2 >> 16) & 255;
+        self.constant_image.bytes[at + 11] = (w2 >> 24) & 255;
+        self.constant_image.bytes[at + 12] = w3 & 255;
+        self.constant_image.bytes[at + 13] = (w3 >> 8) & 255;
+        self.constant_image.bytes[at + 14] = (w3 >> 16) & 255;
+        self.constant_image.bytes[at + 15] = (w3 >> 24) & 255;
+        transition true { true -> elements(scalar, literal, at + 16, end, item + 1) }
     }
     machine word(scalar: i32, literal: OmegaExpressionSyntax, at: i32, end: i32, item: i32) {
         let low: i32 = self.const_eval_low;
@@ -750,6 +773,13 @@ machine OmegaScalarCompiler::write_constant_field_value(
     }
     machine scalar_write() {
         self.constant_image.write_word(at, self.const_eval_low, self.const_eval_high);
+        transition omega_is_wide_int(self.field_types[slot]) {
+            1 -> scalar_write_hi()
+            _ -> 1
+        }
+    }
+    machine scalar_write_hi() {
+        self.constant_image.write_word(at + 8, self.const_eval_w2, self.const_eval_w3);
         return 1;
     }
     machine compound(kind: i32) {

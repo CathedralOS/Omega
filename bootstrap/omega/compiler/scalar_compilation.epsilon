@@ -37,6 +37,11 @@ data OmegaCheckedValueKind {
     case CaseLiteral;
     case ProjectedRead;
     case WideLiteral;
+    case Wide128Literal;
+    case Wide128Cast;
+    case Wide128Binary;
+    case Wide128Unary;
+    case Wide128Comparison;
     case NegativeI32Literal;
     case SignedComparison;
     case ProcessTerminal;
@@ -527,6 +532,18 @@ data OmegaScalarCompiler {
     dynamic_frames: i32;
     emit_current_state: i32;
     word_helper_labels: [i32; 7];
+    wide128_helper_labels: [i32; 8];
+    literal_w2: i32;
+    literal_w3: i32;
+    const_eval_w2: i32;
+    const_eval_w3: i32;
+    const_w2: [i32; 4096];
+    const_w3: [i32; 4096];
+    wide128_w0: [i32; 4096];
+    wide128_w1: [i32; 4096];
+    wide128_w2: [i32; 4096];
+    wide128_w3: [i32; 4096];
+    wide128_count: i32;
     // Checked top-level constants survive per-file syntax resets.
     // const_states: 0 unvisited, 1 evaluating scalar/array, 2 executable,
     // 3 erased address extent, 4 deferred named-data const awaiting layout,
@@ -1557,10 +1574,38 @@ machine OmegaScalarCompiler::scan_scalar_literal(
     @mutable self, source: @[u8], start: i32, end: i32, expected: i32
 ) {
     self.literal_high = 0;
-    transition omega_natural_magnitude(source, start, end) {
+    self.literal_w2 = 0;
+    self.literal_w3 = 0;
+    transition omega_is_wide_int(expected) {
+        1 -> scan_wide128()
+        _ -> scan_word()
+    }
+    machine scan_wide128() {
+        transition omega_natural_magnitude_128(source, start, end) {
+            OmegaWideMagnitude::Value{w0, w1, w2, w3} -> wide128_fit(w0, w1, w2, w3)
+            OmegaWideMagnitude::Invalid{offset} -> invalid_digit(offset)
+            OmegaWideMagnitude::OutOfRange -> out_of_range()
+        }
+    }
+    machine wide128_fit(w0: i32, w1: i32, w2: i32, w3: i32) {
+        transition (expected == 128) || (w3 >= 0) {
+            true -> wide128_ok(w0, w1, w2, w3)
+            _ -> out_of_range()
+        }
+    }
+    machine wide128_ok(w0: i32, w1: i32, w2: i32, w3: i32) {
+        self.literal_value = w0;
+        self.literal_high = w1;
+        self.literal_w2 = w2;
+        self.literal_w3 = w3;
+        self.literal_status = 6;
+    }
+    machine scan_word() {
+        transition omega_natural_magnitude(source, start, end) {
         OmegaNaturalMagnitude::Value{low, high} -> words(low, high)
         OmegaNaturalMagnitude::Invalid{offset} -> invalid_digit(offset)
         OmegaNaturalMagnitude::OutOfRange -> out_of_range()
+        }
     }
     machine invalid_digit(cursor: i32) { self.literal_offset = cursor; self.literal_status = 2; }
     machine words(low: i32, high: i32) {
@@ -2648,6 +2693,13 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine retain_const_value(const_idx: i32) {
+        transition omega_is_wide_int(self.const_types[const_idx]) {
+            1 -> wide128_literal(self.const_lows[const_idx], self.const_highs[const_idx],
+                self.const_w2[const_idx], self.const_w3[const_idx])
+            _ -> retain_word_const(const_idx)
+        }
+    }
+    machine retain_word_const(const_idx: i32) {
         transition ((self.const_types[const_idx] == 64) || (self.const_types[const_idx] == 65) ||
             (self.const_types[const_idx] == omega_address_carrier())) && (self.const_highs[const_idx] != 0) {
             true -> retain_wide_const(const_idx)
@@ -2797,6 +2849,7 @@ machine OmegaScalarCompiler::check_value(
         transition self.literal_status {
             1 -> retain(OmegaCheckedValueKind::Literal, self.literal_value)
             5 -> wide_literal()
+            6 -> wide128_literal(self.literal_value, self.literal_high, self.literal_w2, self.literal_w3)
             2 -> unsupported(row.payload0)
             4 -> rejected(row.payload0)
             _ -> literal_range(row.payload0)
@@ -2805,6 +2858,13 @@ machine OmegaScalarCompiler::check_value(
     machine wide_literal() {
         self.wide_literal_highs[expression] = self.literal_high;
         transition true { true -> retain(OmegaCheckedValueKind::WideLiteral, self.literal_value) }
+    }
+    machine wide128_literal(w0: i32, w1: i32, w2: i32, w3: i32) {
+        let slot: i32 = self.intern_wide128(w0, w1, w2, w3);
+        transition slot >= 0 {
+            true -> retain(OmegaCheckedValueKind::Wide128Literal, slot)
+            _ -> unsupported(self.diagnostic_offset)
+        }
     }
     machine literal_range(coordinate: i32) {
         self.record_reject(12, 4, coordinate);
@@ -3012,8 +3072,14 @@ machine OmegaScalarCompiler::check_value(
         transition ((omega_unsigned_width(expected) > 0) || (omega_signed_width(expected) > 0)) &&
             (self.check_value(source, owner, state_index, before, row.left, expected) == 1) &&
             (self.check_value(source, owner, state_index, before, row.right, expected) == 1) {
-            true -> retain(OmegaCheckedValueKind::WordOperation, expression)
+            true -> bitwise_retain()
             _ -> constant()
+        }
+    }
+    machine bitwise_retain() {
+        transition expected == 128 {
+            true -> retain(OmegaCheckedValueKind::Wide128Binary, expression)
+            _ -> retain(OmegaCheckedValueKind::WordOperation, expression)
         }
     }
     machine unsigned_div_mod(row: OmegaBinaryExpressionSyntax) {
@@ -3124,8 +3190,20 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine checked_shift(row: OmegaBinaryExpressionSyntax, bits: i32) {
+        transition expected == 128 {
+            true -> checked_shift_128(row, bits)
+            _ -> checked_shift_word(row, bits)
+        }
+    }
+    machine checked_shift_word(row: OmegaBinaryExpressionSyntax, bits: i32) {
         transition bits >= 0 {
             true -> retain(OmegaCheckedValueKind::WordOperation, bits)
+            _ -> unsupported(row.operator_start)
+        }
+    }
+    machine checked_shift_128(row: OmegaBinaryExpressionSyntax, bits: i32) {
+        transition (bits >= 0) || (self.wide128_shift_ok(row.right) == 1) {
+            true -> retain(OmegaCheckedValueKind::Wide128Binary, expression)
             _ -> unsupported(row.operator_start)
         }
     }
@@ -3174,6 +3252,26 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine plain_operator(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
+        transition omega_is_wide_int(expected) {
+            1 -> wide128_arith(row, left, right)
+            _ -> plain_narrow_operator(row, left, right)
+        }
+    }
+    machine wide128_arith(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
+        transition ((left == 0) || (left == expected)) && ((right == 0) || (right == expected)) &&
+            (self.check_value(source, owner, state_index, before, row.left, expected) == 1) &&
+            (self.check_value(source, owner, state_index, before, row.right, expected) == 1) {
+            true -> wide128_arith_proof(row)
+            _ -> 0
+        }
+    }
+    machine wide128_arith_proof(row: OmegaBinaryExpressionSyntax) {
+        transition self.prove_wide128_arith(source, state_index, before, row, expected) {
+            1 -> retain(OmegaCheckedValueKind::Wide128Binary, expression)
+            _ -> unsupported(row.operator_start)
+        }
+    }
+    machine plain_narrow_operator(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
         transition row.operator {
             OmegaBinaryOperatorKind::Subtract -> subtraction(row, left, right)
             _ -> plain_sum_or_product(row, left, right)
@@ -3757,6 +3855,18 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine comparison_kind(left: i32, right: i32) {
+        transition (omega_is_wide_int(left) == 1) || (omega_is_wide_int(right) == 1) {
+            true -> wide128_comparison_kind(left, right)
+            _ -> narrow_comparison_kind(left, right)
+        }
+    }
+    machine wide128_comparison_kind(left: i32, right: i32) {
+        transition left == right {
+            true -> retain(OmegaCheckedValueKind::Wide128Comparison, self.parser.expressions[expression].payload0)
+            _ -> unsupported(self.diagnostic_offset)
+        }
+    }
+    machine narrow_comparison_kind(left: i32, right: i32) {
         transition (omega_signed_width(left) > 0) || (omega_signed_width(right) > 0) {
             true -> retain(OmegaCheckedValueKind::SignedComparison, self.parser.expressions[expression].payload0)
             _ -> retain(OmegaCheckedValueKind::BooleanBinary, self.parser.expressions[expression].payload0)
@@ -3785,8 +3895,14 @@ machine OmegaScalarCompiler::check_value(
     }
     machine complement_operand(row: OmegaUnaryExpressionSyntax) {
         transition self.check_value(source, owner, state_index, before, row.operand, expected) {
-            1 -> retain(OmegaCheckedValueKind::UnsignedComplement, row.operand)
+            1 -> complement_retain(row)
             _ -> 0
+        }
+    }
+    machine complement_retain(row: OmegaUnaryExpressionSyntax) {
+        transition expected == 128 {
+            true -> retain(OmegaCheckedValueKind::Wide128Unary, row.operand)
+            _ -> retain(OmegaCheckedValueKind::UnsignedComplement, row.operand)
         }
     }
     machine negate(row: OmegaUnaryExpressionSyntax) {
@@ -3814,9 +3930,16 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine signed_negate_const(row: OmegaUnaryExpressionSyntax) {
-        transition expected == 65 {
-            true -> signed_negate_i64_const(row)
+        transition expected {
+            129 -> signed_negate_i128(row)
+            65 -> signed_negate_i64_const(row)
             _ -> signed_negate_safe(row)
+        }
+    }
+    machine signed_negate_i128(row: OmegaUnaryExpressionSyntax) {
+        transition self.wide128_s_bits(source, state_index, before, row.operand, 0) <= 127 {
+            true -> retain(OmegaCheckedValueKind::Wide128Unary, row.operand)
+            _ -> unsupported(row.operator_start)
         }
     }
     machine signed_negate_i64_const(row: OmegaUnaryExpressionSyntax) {
@@ -3849,7 +3972,11 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine negated_value(low: i32, high: i32) {
-        transition expected == 65 { true -> signed_word(low, high) _ -> narrow_negation(low, high) }
+        transition expected {
+            129 -> wide128_literal(low, high, self.const_eval_w2, self.const_eval_w3)
+            65 -> signed_word(low, high)
+            _ -> narrow_negation(low, high)
+        }
     }
     machine signed_word(low: i32, high: i32) {
         self.wide_literal_highs[expression] = high;
@@ -3915,6 +4042,24 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine address_cast(row: OmegaCastExpressionSyntax, target: i32, kind: i32) {
+        transition (omega_is_wide_int(kind) == 1) || (omega_is_wide_int(target) == 1) {
+            true -> wide128_cast(row, target, kind)
+            _ -> narrow_address_cast(row, target, kind)
+        }
+    }
+    machine wide128_cast(row: OmegaCastExpressionSyntax, target: i32, kind: i32) {
+        transition self.check_value(source, owner, state_index, before, row.value, kind) {
+            1 -> wide128_cast_fit(row, target, kind)
+            _ -> 0
+        }
+    }
+    machine wide128_cast_fit(row: OmegaCastExpressionSyntax, target: i32, kind: i32) {
+        transition self.prove_wide128_cast(source, state_index, before, row.value, kind, target) {
+            1 -> retain(OmegaCheckedValueKind::Wide128Cast, row.value)
+            _ -> unsupported(row.start)
+        }
+    }
+    machine narrow_address_cast(row: OmegaCastExpressionSyntax, target: i32, kind: i32) {
         transition (kind == omega_address_carrier()) || (target == omega_address_carrier()) {
             true -> address_fit(row, target, kind)
             _ -> carrier_widen(row, target, kind)
@@ -4586,7 +4731,7 @@ machine omega_storage_capacity() -> i32 { return 1073741824; }
 // During emission a record, fixed array or slice is represented by an
 // address. A scalar or thin reference travels in the register itself.
 machine omega_value_is_indirect(kind: i32) -> i32 {
-    return ((kind >= 100000) && (kind < 400000)) || (omega_slice_element(kind) > 0);
+    return ((kind >= 100000) && (kind < 400000)) || (omega_slice_element(kind) > 0) || (omega_is_wide_int(kind) == 1);
 }
 
 // Checked cells occupy [omega_storage_base(), base + capacity).
@@ -4624,6 +4769,11 @@ machine OmegaScalarCompiler::emit_value_store(@mutable self, cell: i32) -> i32 {
 machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Literal -> self.tape.emit_imm(0, self.value_payloads[expression], 0)
+        OmegaCheckedValueKind::Wide128Literal -> self.emit_wide128_literal(expression)
+        OmegaCheckedValueKind::Wide128Cast -> self.emit_wide128_cast(expression)
+        OmegaCheckedValueKind::Wide128Binary -> self.emit_wide128_binary(expression)
+        OmegaCheckedValueKind::Wide128Unary -> self.emit_wide128_unary(expression)
+        OmegaCheckedValueKind::Wide128Comparison -> self.emit_wide128_comparison(expression)
         OmegaCheckedValueKind::WideLiteral -> self.tape.emit_imm(0,
             self.value_payloads[expression], self.wide_literal_highs[expression])
         OmegaCheckedValueKind::NegativeI32Literal -> self.tape.emit_imm(0, self.value_payloads[expression], -1)
@@ -5548,6 +5698,15 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.word_helper_labels[4] = -1;
     self.word_helper_labels[5] = -1;
     self.word_helper_labels[6] = -1;
+    self.wide128_helper_labels[0] = -1;
+    self.wide128_helper_labels[1] = -1;
+    self.wide128_helper_labels[2] = -1;
+    self.wide128_helper_labels[3] = -1;
+    self.wide128_helper_labels[4] = -1;
+    self.wide128_helper_labels[5] = -1;
+    self.wide128_helper_labels[6] = -1;
+    self.wide128_helper_labels[7] = -1;
+    self.wide128_count = 0;
     self.state_invocation_count = 0;
     self.reach_member_count = 0;
     self.loan_count = 0;
@@ -7716,7 +7875,7 @@ machine OmegaScalarCompiler::resolve_data(
         }
     }
     machine alias(carrier: i32) {
-        transition carrier >= 100000 { true -> carrier - 100000 _ -> -1 }
+        transition (carrier >= 100000) && (carrier < 200000) { true -> carrier - 100000 _ -> -1 }
     }
 }
 
@@ -7869,7 +8028,9 @@ machine OmegaScalarCompiler::fixed_array_row(@mutable self, kind: i32) -> i32 {
         transition ((row < 16384) && (row < self.parser.type_reference_count)) ||
             ((self.parser.build_type_pool_active == 1) && (row >= 16384) &&
             (row - 16384 < self.parser.build_array_count)) || ((self.construction.active == 1) &&
-            (row >= 16384) && (row < 73728 + self.construction.result_shape_count)) || ((row >= 65536) && (row < 73728)) ||
+            (row >= 16384) && (row < 73728 + self.construction.result_shape_count)) ||
+            ((row >= 49152) && (row - 49152 < self.construction.parameter_shape_count)) ||
+            ((row >= 65536) && (row < 73728)) ||
             ((row >= 90112) && (row - 90112 < self.construction.element_shape_count)) {
             true -> row
             _ -> -1
@@ -7895,7 +8056,7 @@ machine OmegaScalarCompiler::array_syntax(@mutable self, handle: i32) -> i32 {
 }
 
 machine OmegaScalarCompiler::uses_stored_array_shape(@mutable self, row: i32) -> i32 {
-    return (row >= 16384) && ((self.parser.build_type_pool_active == 0) || (row >= 65536));
+    return (row >= 16384) && ((self.parser.build_type_pool_active == 0) || (row >= 49152));
 }
 
 machine OmegaScalarCompiler::array_element_kind(@mutable self, source: @[u8], array: i32) -> i32 {
@@ -8318,6 +8479,18 @@ machine OmegaScalarCompiler::scalar_type(
         let index: i32 = self.resolve_data(source, row.payload0, row.payload1);
         transition index >= 0 {
             true -> 100000 + index
+            _ -> array_alias(row)
+        }
+    }
+    machine array_alias(row: OmegaTypeReferenceSyntax) {
+        transition self.aliases_ready == 1 {
+            true -> array_alias_carrier(self.named_alias_carrier(source, row.payload0, row.payload1))
+            _ -> 0
+        }
+    }
+    machine array_alias_carrier(carrier: i32) {
+        transition (carrier >= 200000) && (carrier < 400000) {
+            true -> carrier
             _ -> 0
         }
     }
@@ -8400,7 +8573,25 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
     machine alias_or_record(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax, scalar: i32) {
         transition omega_family_scalar(scalar) {
             1 -> self.family_reference(scalar, row.payload1)
-            _ -> record_name(row, self.resolve_data(source, target.payload0, target.payload1))
+            _ -> array_or_record(row, target, self.resolve_data(source, target.payload0, target.payload1))
+        }
+    }
+    machine array_or_record(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax, index: i32) {
+        transition index >= 0 {
+            true -> record_name(row, index)
+            _ -> array_alias(row, target)
+        }
+    }
+    machine array_alias(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax) {
+        transition self.aliases_ready == 1 {
+            true -> array_alias_carrier(row, self.named_alias_carrier(source, target.payload0, target.payload1))
+            _ -> 0
+        }
+    }
+    machine array_alias_carrier(row: OmegaTypeReferenceSyntax, carrier: i32) {
+        transition (carrier >= 200000) && (carrier < 300000) {
+            true -> array_reference(row, carrier - 200000)
+            _ -> 0
         }
     }
     machine record_name(row: OmegaTypeReferenceSyntax, index: i32) {
@@ -8427,7 +8618,12 @@ machine OmegaScalarCompiler::array_element_stride(@mutable self, source: @[u8], 
 }
 
 machine omega_scalar_stride(element: i32) -> i32 {
-    transition element == 8 { true -> 1 _ -> 8 }
+    transition element {
+        8 -> 1
+        128 -> 16
+        129 -> 16
+        _ -> 8
+    }
 }
 
 machine omega_scalar_load_opcode(element: i32) -> i32 {
@@ -8475,9 +8671,15 @@ machine OmegaScalarCompiler::field_type_size(@mutable self, source: @[u8], kind:
 }
 
 machine OmegaScalarCompiler::type_size_inner(@mutable self, source: @[u8], kind: i32) -> i32 {
-    transition (kind == 2) || (omega_plain_zero_scalar(kind) == 1) || (self.is_policy_word(kind) == 1) || (omega_family_scalar(kind) == 1) {
-        true -> 8
-        _ -> compound()
+    transition omega_is_wide_int(kind) {
+        1 -> 16
+        _ -> ordinary_size()
+    }
+    machine ordinary_size() {
+        transition (kind == 2) || (omega_plain_zero_scalar(kind) == 1) || (self.is_policy_word(kind) == 1) || (omega_family_scalar(kind) == 1) {
+            true -> 8
+            _ -> compound()
+        }
     }
     machine compound() {
         transition (kind >= 100000) && (kind < 104096) {
@@ -10476,7 +10678,7 @@ machine OmegaScalarCompiler::emit_place_value(@mutable self, expression: i32) ->
 }
 
 machine OmegaScalarCompiler::emit_address_value(@mutable self, kind: i32, size: i32) -> i32 {
-    transition (kind >= 100000) && (kind < 400000) {
+    transition ((kind >= 100000) && (kind < 400000)) || (omega_is_wide_int(kind) == 1) {
         true -> 1
         _ -> scalar()
     }
@@ -13317,6 +13519,7 @@ machine OmegaScalarCompiler::guard_place(@mutable self, expression: i32, root: i
         let read: i32 = self.guard_read(expression, root);
         return (read >= 0) && (self.place_offsets[read] == offset) &&
             ((self.place_extent[read] == 8) ||
+             (omega_is_wide_int(self.place_types[read]) == 1) ||
              (self.place_types[read] == 1) ||
              ((self.place_fields[read] >= 0) &&
               ((omega_unsigned_width(self.place_types[read]) > 0) ||
@@ -14315,6 +14518,8 @@ machine OmegaScalarCompiler::eval_const_definition(
         self.const_types[index] = kind;
         self.const_lows[index] = self.const_eval_low;
         self.const_highs[index] = self.const_eval_high;
+        self.const_w2[index] = self.const_eval_w2;
+        self.const_w3[index] = self.const_eval_w3;
         self.const_states[index] = 2;
         transition (self.construction.active == 1) && (prev_unit >= 0) && (self.parser.unit_index != prev_unit) {
             true -> restore(prev_unit)
@@ -14394,6 +14599,7 @@ machine OmegaScalarCompiler::eval_const_input(
         transition self.literal_status {
             1 -> done(self.literal_value, 0)
             5 -> done(self.literal_value, self.literal_high)
+            6 -> done_wide(self.literal_value, self.literal_high, self.literal_w2, self.literal_w3)
             3 -> rejected(12, row.payload0)
             4 -> rejected(-1, row.payload0)
             _ -> unsupported(row.payload0)
@@ -14420,6 +14626,7 @@ machine OmegaScalarCompiler::eval_const_input(
     }
     machine negate(u: OmegaUnaryExpressionSyntax) {
         transition expected {
+            129 -> signed128_magnitude(u, self.parser.expressions[u.operand])
             65 -> signed_magnitude(u, self.parser.expressions[u.operand])
             33 -> negate_operand(u, self.parser.expressions[u.operand])
             17 -> negate_narrow(u, self.parser.expressions[u.operand], 32768)
@@ -14462,6 +14669,34 @@ machine OmegaScalarCompiler::eval_const_input(
     machine negate_narrow_range(start: i32, magnitude: i32, limit: i32) {
         transition (magnitude > 0) && (magnitude <= limit) {
             true -> done(0 - magnitude, -1)
+            _ -> rejected(12, start)
+        }
+    }
+    machine signed128_magnitude(u: OmegaUnaryExpressionSyntax, operand: OmegaExpressionSyntax) {
+        transition operand.kind {
+            OmegaExpressionKind::Integer -> signed128_spelling(u.operator_start, operand, self.literal_carrier(source, operand))
+            _ -> unsupported(u.operator_start)
+        }
+    }
+    machine signed128_spelling(start: i32, operand: OmegaExpressionSyntax, carrier: i32) {
+        transition carrier {
+            0 -> signed128_digits(start, operand.payload0, operand.payload1)
+            129 -> signed128_digits(start, operand.payload0, operand.payload2)
+            _ -> negate_bad_carrier(operand)
+        }
+    }
+    machine signed128_digits(start: i32, first: i32, end: i32) {
+        self.scan_scalar_literal(source, first, end, 128);
+        transition self.literal_status {
+            6 -> signed128_limbs(start, self.literal_value, self.literal_high, self.literal_w2, self.literal_w3)
+            2 -> unsupported(start)
+            _ -> rejected(12, start)
+        }
+    }
+    machine signed128_limbs(start: i32, w0: i32, w1: i32, w2: i32, w3: i32) {
+        transition (w3 >= 0) || ((w3 == -2147483648) && (w2 == 0) && (w1 == 0) && (w0 == 0)) {
+            true -> done_wide(omega_128_neg_w0(w0), omega_128_neg_w1(w0, w1),
+                omega_128_neg_w2(w0, w1, w2), omega_128_neg_w3(w0, w1, w2, w3))
             _ -> rejected(12, start)
         }
     }
@@ -14698,7 +14933,7 @@ machine OmegaScalarCompiler::eval_const_input(
     }
     machine path_type(name: OmegaRelativeSpan, target: i32) {
         transition self.const_types[target] == expected {
-            true -> done(self.const_lows[target], self.const_highs[target])
+            true -> done_wide(self.const_lows[target], self.const_highs[target], self.const_w2[target], self.const_w3[target])
             _ -> rejected(-1, name.start)
         }
     }
@@ -14931,6 +15166,15 @@ machine OmegaScalarCompiler::eval_const_input(
     machine done(lo: i32, hi: i32) {
         self.const_eval_low = lo;
         self.const_eval_high = hi;
+        self.const_eval_w2 = 0;
+        self.const_eval_w3 = 0;
+        return 1;
+    }
+    machine done_wide(w0: i32, w1: i32, w2: i32, w3: i32) {
+        self.const_eval_low = w0;
+        self.const_eval_high = w1;
+        self.const_eval_w2 = w2;
+        self.const_eval_w3 = w3;
         return 1;
     }
     machine rejected(code: i32, offset: i32) { self.record_reject(code, 4, offset); return 0; }
@@ -15093,3 +15337,435 @@ machine OmegaScalarCompiler::emit_zero_value(@mutable self, expression: i32) -> 
     }
 }
 
+
+
+
+machine omega_max_i32(a: i32, b: i32) -> i32 {
+    transition a >= b { true -> a _ -> b }
+}
+
+machine omega_min_i32(a: i32, b: i32) -> i32 {
+    transition a <= b { true -> a _ -> b }
+}
+
+machine omega_wide128_cmp(
+    kind: i32, a0: i32, a1: i32, a2: i32, a3: i32, c0: i32, c1: i32, c2: i32, c3: i32
+) -> i32 {
+    transition kind == 129 {
+        true -> omega_i128_cmp(a0, a1, a2, a3, c0, c1, c2, c3)
+        _ -> omega_u128_cmp(a0, a1, a2, a3, c0, c1, c2, c3)
+    }
+}
+
+machine OmegaScalarCompiler::intern_wide128(@mutable self, w0: i32, w1: i32, w2: i32, w3: i32) -> i32 {
+    transition self.wide128_count < 4096 {
+        true -> store(self.wide128_count)
+        _ -> -1
+    }
+    machine store(slot: i32) {
+        self.wide128_w0[slot] = w0;
+        self.wide128_w1[slot] = w1;
+        self.wide128_w2[slot] = w2;
+        self.wide128_w3[slot] = w3;
+        self.wide128_count = slot + 1;
+        return slot;
+    }
+}
+
+machine OmegaScalarCompiler::wide128_shift_ok(@mutable self, rhs: i32) -> i32 {
+    let origin: i32 = self.immutable_value_source(rhs);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Wide128Literal -> check_lit(self.value_payloads[origin])
+        _ -> 0
+    }
+    machine check_lit(slot: i32) {
+        return (self.wide128_w3[slot] == 0) && (self.wide128_w2[slot] == 0) &&
+            (self.wide128_w1[slot] == 0) && (self.wide128_w0[slot] >= 0) && (self.wide128_w0[slot] < 128);
+    }
+}
+
+machine OmegaScalarCompiler::wide128_u_bits(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expr: i32, depth: i32
+) -> i32 {
+    transition depth < 8 {
+        true -> inspect(self.immutable_value_source(expr))
+        _ -> 128
+    }
+    machine inspect(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Wide128Literal -> lit_bits(self.value_payloads[origin])
+            OmegaCheckedValueKind::Wide128Cast -> cast_bits(self.value_payloads[origin])
+            OmegaCheckedValueKind::Wide128Binary -> bin_bits(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> 128
+        }
+    }
+    machine lit_bits(slot: i32) {
+        return omega_u128_bits(self.wide128_w0[slot], self.wide128_w1[slot], self.wide128_w2[slot], self.wide128_w3[slot]);
+    }
+    machine cast_bits(src: i32) {
+        let skind: i32 = self.cell_types[98304 + src];
+        let uw: i32 = omega_unsigned_width(skind);
+        transition (uw > 0) && (uw <= 64) {
+            true -> uw
+            _ -> bool_or_wide(skind)
+        }
+    }
+    machine bool_or_wide(skind: i32) {
+        transition skind == 1 { true -> 1 _ -> 128 }
+    }
+    machine bin_bits(row: OmegaBinaryExpressionSyntax) {
+        let lb: i32 = self.wide128_u_bits(source, state_index, before, row.left, depth + 1);
+        let rb: i32 = self.wide128_u_bits(source, state_index, before, row.right, depth + 1);
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> add_bits(lb, rb)
+            OmegaBinaryOperatorKind::BitwiseAnd -> omega_min_i32(lb, rb)
+            OmegaBinaryOperatorKind::BitwiseOr -> omega_max_i32(lb, rb)
+            OmegaBinaryOperatorKind::BitwiseXor -> omega_max_i32(lb, rb)
+            _ -> 128
+        }
+    }
+    machine add_bits(lb: i32, rb: i32) {
+        let mx: i32 = omega_max_i32(lb, rb);
+        transition mx < 128 { true -> mx + 1 _ -> 128 }
+    }
+}
+
+machine OmegaScalarCompiler::wide128_s_bits(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expr: i32, depth: i32
+) -> i32 {
+    transition depth < 8 {
+        true -> inspect(self.immutable_value_source(expr))
+        _ -> 128
+    }
+    machine inspect(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Wide128Literal -> lit_sbits(self.value_payloads[origin])
+            OmegaCheckedValueKind::Wide128Cast -> cast_sbits(self.value_payloads[origin])
+            OmegaCheckedValueKind::Wide128Binary -> bin_sbits(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> 128
+        }
+    }
+    machine lit_sbits(slot: i32) {
+        return omega_i128_sbits(self.wide128_w0[slot], self.wide128_w1[slot], self.wide128_w2[slot], self.wide128_w3[slot]);
+    }
+    machine cast_sbits(src: i32) {
+        let skind: i32 = self.cell_types[98304 + src];
+        let sw: i32 = omega_signed_width(skind);
+        transition (sw > 0) && (sw <= 64) {
+            true -> sw
+            _ -> cast_unsigned_sbits(skind)
+        }
+    }
+    machine cast_unsigned_sbits(skind: i32) {
+        let uw: i32 = omega_unsigned_width(skind);
+        transition (uw > 0) && (uw <= 64) {
+            true -> uw + 1
+            _ -> bool_sbits(skind)
+        }
+    }
+    machine bool_sbits(skind: i32) {
+        transition skind == 1 { true -> 2 _ -> 128 }
+    }
+    machine bin_sbits(row: OmegaBinaryExpressionSyntax) {
+        let lb: i32 = self.wide128_s_bits(source, state_index, before, row.left, depth + 1);
+        let rb: i32 = self.wide128_s_bits(source, state_index, before, row.right, depth + 1);
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> addsub_sbits(lb, rb)
+            OmegaBinaryOperatorKind::Subtract -> addsub_sbits(lb, rb)
+            _ -> 128
+        }
+    }
+    machine addsub_sbits(lb: i32, rb: i32) {
+        let mx: i32 = omega_max_i32(lb, rb);
+        transition mx < 128 { true -> mx + 1 _ -> 128 }
+    }
+}
+
+machine OmegaScalarCompiler::prove_wide128_arith(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    row: OmegaBinaryExpressionSyntax, expected: i32
+) -> i32 {
+    transition expected {
+        128 -> check_u128()
+        129 -> check_i128()
+        _ -> 0
+    }
+    machine check_u128() {
+        let lb: i32 = self.wide128_u_bits(source, state_index, before, row.left, 0);
+        let rb: i32 = self.wide128_u_bits(source, state_index, before, row.right, 0);
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> (lb <= 127) && (rb <= 127)
+            OmegaBinaryOperatorKind::Multiply -> (lb + rb) <= 128
+            OmegaBinaryOperatorKind::Subtract -> check_u128_sub()
+            _ -> 0
+        }
+    }
+    machine check_u128_sub() {
+        let lo: i32 = self.immutable_value_source(row.left);
+        let ro: i32 = self.immutable_value_source(row.right);
+        transition self.value_kinds[lo] {
+            OmegaCheckedValueKind::Wide128Literal -> check_u128_sub_rhs(self.value_payloads[lo], ro)
+            _ -> 0
+        }
+    }
+    machine check_u128_sub_rhs(ls: i32, ro: i32) {
+        transition self.value_kinds[ro] {
+            OmegaCheckedValueKind::Wide128Literal -> check_u128_sub_lit(ls, self.value_payloads[ro])
+            _ -> 0
+        }
+    }
+    machine check_u128_sub_lit(ls: i32, rs: i32) {
+        return omega_u128_cmp(
+            self.wide128_w0[ls], self.wide128_w1[ls], self.wide128_w2[ls], self.wide128_w3[ls],
+            self.wide128_w0[rs], self.wide128_w1[rs], self.wide128_w2[rs], self.wide128_w3[rs]) >= 0;
+    }
+    machine check_i128() {
+        let lb: i32 = self.wide128_s_bits(source, state_index, before, row.left, 0);
+        let rb: i32 = self.wide128_s_bits(source, state_index, before, row.right, 0);
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> (lb <= 126) && (rb <= 126)
+            OmegaBinaryOperatorKind::Subtract -> (lb <= 126) && (rb <= 126)
+            OmegaBinaryOperatorKind::Multiply -> (lb + rb) <= 128
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::prove_wide128_cast(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    expr: i32, kind: i32, target: i32
+) -> i32 {
+    transition omega_is_wide_int(target) {
+        1 -> to_wide()
+        _ -> from_wide()
+    }
+    machine to_wide() {
+        transition kind == target {
+            true -> 1
+            _ -> to_wide_diff()
+        }
+    }
+    machine to_wide_diff() {
+        transition (kind == 1) || ((omega_unsigned_width(kind) > 0) && (omega_unsigned_width(kind) <= 64)) ||
+            ((target == 129) && (omega_signed_width(kind) > 0) && (omega_signed_width(kind) <= 64)) {
+            true -> 1
+            _ -> to_wide_checked()
+        }
+    }
+    machine to_wide_checked() {
+        transition (target == 128) && (omega_signed_width(kind) > 0) && (omega_signed_width(kind) <= 64) {
+            true -> self.prove_signed_range(source, state_index, before, expr, 1, 0, 0, 0,
+                self.value_guard.condition, self.value_guard.truth)
+            _ -> wide_to_wide()
+        }
+    }
+    machine wide_to_wide() {
+        transition (kind == 128) && (target == 129) {
+            true -> (self.wide128_u_bits(source, state_index, before, expr, 0) <= 127) ||
+                (self.prove_wide128_bound(source, state_index, before, expr, 128, 1, -1, -1, -1, 2147483647) == 1)
+            _ -> i128_to_u128()
+        }
+    }
+    machine i128_to_u128() {
+        transition (kind == 129) && (target == 128) {
+            true -> self.prove_wide128_bound(source, state_index, before, expr, 129, 0, 0, 0, 0, 0)
+            _ -> 0
+        }
+    }
+    machine from_wide() {
+        let uw: i32 = omega_unsigned_width(target);
+        let sw: i32 = omega_signed_width(target);
+        transition uw > 0 {
+            true -> narrow_to_unsigned(uw)
+            _ -> narrow_to_signed(sw)
+        }
+    }
+    machine narrow_to_unsigned(uw: i32) {
+        transition kind == 128 {
+            true -> (self.wide128_u_bits(source, state_index, before, expr, 0) <= uw) ||
+                (self.prove_wide128_upper_u(source, state_index, before, expr, 128, uw) == 1)
+            _ -> (self.prove_wide128_bound(source, state_index, before, expr, 129, 0, 0, 0, 0, 0) == 1) &&
+                (self.prove_wide128_upper_u(source, state_index, before, expr, 129, uw) == 1)
+        }
+    }
+    machine narrow_to_signed(sw: i32) {
+        transition sw > 0 {
+            true -> narrow_to_signed_from(sw)
+            _ -> 0
+        }
+    }
+    machine narrow_to_signed_from(sw: i32) {
+        transition kind == 129 {
+            true -> (self.wide128_s_bits(source, state_index, before, expr, 0) <= sw) ||
+                ((self.prove_wide128_lower_s(source, state_index, before, expr, sw) == 1) &&
+                 (self.prove_wide128_upper_s(source, state_index, before, expr, 129, sw) == 1))
+            _ -> (self.wide128_u_bits(source, state_index, before, expr, 0) <= sw - 1) ||
+                (self.prove_wide128_upper_s(source, state_index, before, expr, 128, sw) == 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::prove_wide128_upper_u(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expr: i32, kind: i32, bits: i32
+) -> i32 {
+    transition bits {
+        64 -> self.prove_wide128_bound(source, state_index, before, expr, kind, 1, -1, -1, 0, 0)
+        32 -> self.prove_wide128_bound(source, state_index, before, expr, kind, 1, -1, 0, 0, 0)
+        _ -> self.prove_wide128_bound(source, state_index, before, expr, kind, 1, omega_subword_ceiling(bits), 0, 0, 0)
+    }
+}
+
+machine OmegaScalarCompiler::prove_wide128_upper_s(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expr: i32, kind: i32, bits: i32
+) -> i32 {
+    transition bits {
+        64 -> self.prove_wide128_bound(source, state_index, before, expr, kind, 1, -1, 2147483647, 0, 0)
+        32 -> self.prove_wide128_bound(source, state_index, before, expr, kind, 1, 2147483647, 0, 0, 0)
+        16 -> self.prove_wide128_bound(source, state_index, before, expr, kind, 1, 32767, 0, 0, 0)
+        8 -> self.prove_wide128_bound(source, state_index, before, expr, kind, 1, 127, 0, 0, 0)
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::prove_wide128_lower_s(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expr: i32, bits: i32
+) -> i32 {
+    transition bits {
+        64 -> self.prove_wide128_bound(source, state_index, before, expr, 129, 0, 0, -2147483648, -1, -1)
+        32 -> self.prove_wide128_bound(source, state_index, before, expr, 129, 0, -2147483648, -1, -1, -1)
+        16 -> self.prove_wide128_bound(source, state_index, before, expr, 129, 0, -32768, -1, -1, -1)
+        8 -> self.prove_wide128_bound(source, state_index, before, expr, 129, 0, -128, -1, -1, -1)
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::check_wide128_cond(
+    @mutable self, expr: i32, kind: i32, is_upper: i32,
+    b0: i32, b1: i32, b2: i32, b3: i32, cond: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (cond >= 0) && (depth < 16) {
+        true -> cond_kind(self.value_kinds[cond])
+        _ -> 0
+    }
+    machine cond_kind(vk: OmegaCheckedValueKind) {
+        transition vk {
+            OmegaCheckedValueKind::LogicalNot -> self.check_wide128_cond(
+                expr, kind, is_upper, b0, b1, b2, b3, self.value_payloads[cond], 1 - truth, depth + 1)
+            OmegaCheckedValueKind::BooleanBinary -> cond_logic(self.parser.binary_expressions[self.value_payloads[cond]])
+            OmegaCheckedValueKind::Wide128Comparison -> cond_cmp(self.parser.binary_expressions[self.value_payloads[cond]])
+            _ -> 0
+        }
+    }
+    machine cond_logic(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::And -> cond_logic_truth(brow, 1)
+            OmegaBinaryOperatorKind::Or -> cond_logic_truth(brow, 0)
+            _ -> 0
+        }
+    }
+    machine cond_logic_truth(brow: OmegaBinaryExpressionSyntax, wanted: i32) {
+        transition truth == wanted {
+            true -> (self.check_wide128_cond(expr, kind, is_upper, b0, b1, b2, b3, brow.left, truth, depth + 1) == 1) ||
+                (self.check_wide128_cond(expr, kind, is_upper, b0, b1, b2, b3, brow.right, truth, depth + 1) == 1)
+            _ -> 0
+        }
+    }
+    machine cond_cmp(brow: OmegaBinaryExpressionSyntax) {
+        transition self.same_scalar_place(expr, brow.left) {
+            1 -> cmp_against(brow.operator, brow.right, 0)
+            _ -> check_flipped(brow)
+        }
+    }
+    machine check_flipped(brow: OmegaBinaryExpressionSyntax) {
+        transition self.same_scalar_place(expr, brow.right) {
+            1 -> cmp_against(brow.operator, brow.left, 1)
+            _ -> 0
+        }
+    }
+    machine cmp_against(op: OmegaBinaryOperatorKind, other: i32, flipped: i32) {
+        let orig: i32 = self.immutable_value_source(other);
+        transition self.value_kinds[orig] {
+            OmegaCheckedValueKind::Wide128Literal -> cmp_lit(op, self.value_payloads[orig], flipped)
+            _ -> 0
+        }
+    }
+    machine cmp_lit(op: OmegaBinaryOperatorKind, slot: i32, flipped: i32) {
+        let c: i32 = omega_wide128_cmp(kind,
+            self.wide128_w0[slot], self.wide128_w1[slot], self.wide128_w2[slot], self.wide128_w3[slot],
+            b0, b1, b2, b3);
+        transition op {
+            OmegaBinaryOperatorKind::Equal -> (truth == 1) && (((is_upper == 1) && (c <= 0)) || ((is_upper == 0) && (c >= 0)))
+            OmegaBinaryOperatorKind::LessEqual -> check_le(c, flipped)
+            OmegaBinaryOperatorKind::Less -> check_lt(c, flipped)
+            OmegaBinaryOperatorKind::GreaterEqual -> check_le(c, 1 - flipped)
+            OmegaBinaryOperatorKind::Greater -> check_lt(c, 1 - flipped)
+            _ -> 0
+        }
+    }
+    machine check_le(c: i32, flipped: i32) {
+        transition is_upper {
+            1 -> ((truth == 1) && (flipped == 0) && (c <= 0)) || ((truth == 0) && (flipped == 1) && (c <= 0))
+            _ -> ((truth == 1) && (flipped == 1) && (c >= 0)) || ((truth == 0) && (flipped == 0) && (c >= 0))
+        }
+    }
+    machine check_lt(c: i32, flipped: i32) {
+        transition is_upper {
+            1 -> ((truth == 1) && (flipped == 0) && (c <= 0)) || ((truth == 0) && (flipped == 1) && (c <= 0))
+            _ -> ((truth == 1) && (flipped == 1) && (c >= 0)) || ((truth == 0) && (flipped == 0) && (c >= 0))
+        }
+    }
+}
+
+machine OmegaScalarCompiler::prove_wide128_bound(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    expr: i32, kind: i32, is_upper: i32, b0: i32, b1: i32, b2: i32, b3: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(expr);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Wide128Literal -> check_lit(self.value_payloads[origin])
+        _ -> check_value_guard()
+    }
+    machine check_lit(slot: i32) {
+        let c: i32 = omega_wide128_cmp(kind,
+            self.wide128_w0[slot], self.wide128_w1[slot], self.wide128_w2[slot], self.wide128_w3[slot],
+            b0, b1, b2, b3);
+        transition is_upper {
+            1 -> c <= 0
+            _ -> c >= 0
+        }
+    }
+    machine check_value_guard() {
+        transition (self.value_guard.condition >= 0) &&
+            (self.check_wide128_cond(expr, kind, is_upper, b0, b1, b2, b3,
+                self.value_guard.condition, self.value_guard.truth, 0) == 1) {
+            true -> 1
+            _ -> check_enclosing()
+        }
+    }
+    machine check_enclosing() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> walk_edge(self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine walk_edge(edge: i32) {
+        transition edge > 0 {
+            true -> inspect_edge(edge - 1, 1)
+            _ -> walk_neg_edge(edge)
+        }
+    }
+    machine walk_neg_edge(edge: i32) {
+        transition edge < 0 {
+            true -> inspect_edge(-1 - edge, 0)
+            _ -> 0
+        }
+    }
+    machine inspect_edge(test: i32, truth: i32) {
+        transition self.check_wide128_cond(expr, kind, is_upper, b0, b1, b2, b3,
+            self.parser.statements[test].item_index, truth, 0) {
+            1 -> 1
+            _ -> walk_edge(self.enclosing_match_edges[test])
+        }
+    }
+}

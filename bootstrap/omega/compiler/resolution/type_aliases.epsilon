@@ -52,10 +52,57 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
         transition ref.kind {
             OmegaTypeReferenceKind::Named -> named(index, row, ref, 0)
             OmegaTypeReferenceKind::Applied -> application(index, row, self.record_application(source, ref, row.is_public))
+            OmegaTypeReferenceKind::FixedArray -> fixed_array(index, row, ref)
             OmegaTypeReferenceKind::Constrained -> constrained(index, row, ref)
             OmegaTypeReferenceKind::Callable -> signature(index, row, self.parser.callable_signatures[ref.payload0])
             _ -> unsupported(row.start)
         }
+    }
+    machine fixed_array(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax) {
+        transition row.is_public {
+            1 -> fixed_array_visibility(index, row, ref, self.public_type(source, ref.payload0))
+            _ -> fixed_array_shape(index, row, self.scalar_type(source, ref.payload0),
+                self.array_count(source, self.array_handle(row.target)))
+        }
+    }
+    machine fixed_array_visibility(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax, visibility: OmegaTypeVisibility) {
+        transition visibility {
+            OmegaTypeVisibility::Public -> fixed_array_shape(index, row, self.scalar_type(source, ref.payload0),
+                self.array_count(source, self.array_handle(row.target)))
+            OmegaTypeVisibility::Private -> rejected(row.start)
+            _ -> unsupported(row.start)
+        }
+    }
+    machine fixed_array_shape(index: i32, row: OmegaTypeAliasSyntax, element: i32, count: i32) {
+        transition (element > 0) && (element != 2) && (element < 104096) && (count >= 0) {
+            true -> fixed_array_find(index, row, element, count, 0)
+            _ -> unsupported(row.start)
+        }
+    }
+    machine fixed_array_find(index: i32, row: OmegaTypeAliasSyntax, element: i32, count: i32, slot: i32) {
+        transition slot < self.construction.parameter_shape_count {
+            true -> fixed_array_compare(index, row, element, count, slot, self.construction.arrays[32768 + slot])
+            _ -> fixed_array_reserve(index, row, element, count, slot)
+        }
+    }
+    machine fixed_array_compare(index: i32, row: OmegaTypeAliasSyntax, element: i32, count: i32, slot: i32,
+        existing: OmegaConstructionArray) {
+        transition (existing.element == element) && (existing.count == count) {
+            true -> bound(index, omega_fixed_array_type(49152 + slot, 0))
+            _ -> fixed_array_find(index, row, element, count, slot + 1)
+        }
+    }
+    machine fixed_array_reserve(index: i32, row: OmegaTypeAliasSyntax, element: i32, count: i32, slot: i32) {
+        transition slot < 16384 {
+            true -> fixed_array_store(index, element, count, slot)
+            _ -> unsupported(row.start)
+        }
+    }
+    machine fixed_array_store(index: i32, element: i32, count: i32, slot: i32) {
+        self.construction.arrays[32768 + slot].element = element;
+        self.construction.arrays[32768 + slot].count = count;
+        self.construction.parameter_shape_count = slot + 1;
+        transition true { true -> bound(index, omega_fixed_array_type(49152 + slot, 0)) }
     }
     machine application(index: i32, row: OmegaTypeAliasSyntax, carrier: i32) {
         transition carrier < 0 { true -> rejected(row.start) _ -> bound(index, carrier) }
