@@ -10266,7 +10266,7 @@ public machine test_zeroed_record_array_and_indexed_field_write()
 
         let item_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, item_sym, 0u32, 0u32);
         let arr_ty: u32 = |typed_table|::intern_array(@mutable typed.pool, item_ty, |typed_table|::FixedArrayLength::Literal { value: 2u64 });
-        let fn_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, typed.pool.args_count, 0u32, |typed_table|::TYPE_I32);
+        let fn_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, typed.pool.args_count, 0u32, |typed_table|::TYPE_U32);
         require_ok(item_ty != |typed_table|::TYPE_NONE && arr_ty != |typed_table|::TYPE_NONE && fn_ty != |typed_table|::TYPE_NONE);
         typed.sym_types[(field_sym - 1u32) as u64] = |typed_table|::TYPE_U32;
         typed.sym_types[(fn_sym - 1u32) as u64] = fn_ty;
@@ -10285,13 +10285,15 @@ public machine test_zeroed_record_array_and_indexed_field_write()
 
         let init_zero: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, arr_ty, 0u32, 0u32, 0u64);
         _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_STORE_LOCAL, arr_ty, arr_local, init_zero, 0u64);
-        let load_local: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_LOAD_LOCAL, arr_ty, arr_local, 0u32, 0u64);
+        let load_local_w: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_LOAD_LOCAL, arr_ty, arr_local, 0u32, 0u64);
         let idx_one: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 1u64);
-        let elem_proj: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_INDEX_READ, item_ty, load_local, idx_one, 0u64);
+        let elem_proj_w: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_INDEX_READ, item_ty, load_local_w, idx_one, 0u64);
         let val_42: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U32, 0u32, 0u32, 42u64);
-        _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_FIELD_WRITE, |typed_table|::TYPE_U32, elem_proj, val_42, 0u64);
-        let ret_zero: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_INT, |typed_table|::TYPE_I32, 0u32, 0u32, 0u64);
-        |lowered_ir|::set_block_terminator(@mutable program, b0, |lowered_ir|::TERM_RETURN, ret_zero, 0u32, 0u32, 0u32);
+        _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_FIELD_WRITE, |typed_table|::TYPE_U32, elem_proj_w, val_42, 0u64);
+        let load_local_r: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_LOAD_LOCAL, arr_ty, arr_local, 0u32, 0u64);
+        let elem_proj_r: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_INDEX_READ, item_ty, load_local_r, idx_one, 0u64);
+        let key_read: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_FIELD_READ, |typed_table|::TYPE_U32, elem_proj_r, 0u32, 0u64);
+        |lowered_ir|::set_block_terminator(@mutable program, b0, |lowered_ir|::TERM_RETURN, key_read, 0u32, 0u32, 0u32);
         _ = |lowered_ir|::append_machine(
             @mutable program,
             |lowered_ir|::LoweredMachine {
@@ -10299,7 +10301,7 @@ public machine test_zeroed_record_array_and_indexed_field_write()
                 spec_id: 1u32,
                 param_start: 0u32,
                 param_count: 0u32,
-                return_type: |typed_table|::TYPE_I32,
+                return_type: |typed_table|::TYPE_U32,
                 entry_block: b0,
                 block_start: 0u32,
                 block_count: 1u32,
@@ -10312,11 +10314,9 @@ public machine test_zeroed_record_array_and_indexed_field_write()
         |checked_verdict|::init_checked_verdict(@mutable verdict);
         verdict.admitted = true;
         verdict.checked_machine_count = program.machine_count;
-        require_ok(idx_one > 0u32 && (idx_one as u64) <= verdict.ranges.length && val_42 > 0u32 && (val_42 as u64) <= verdict.ranges.length && ret_zero > 0u32
-            && (ret_zero as u64) <= verdict.ranges.length);
+        require_ok(idx_one > 0u32 && (idx_one as u64) <= verdict.ranges.length && val_42 > 0u32 && (val_42 as u64) <= verdict.ranges.length);
         verdict.ranges[(idx_one - 1u32) as u64] = |checked_verdict|::Interval { known: true, minimum: 1i128, maximum: 1i128 };
         verdict.ranges[(val_42 - 1u32) as u64] = |checked_verdict|::Interval { known: true, minimum: 42i128, maximum: 42i128 };
-        verdict.ranges[(ret_zero - 1u32) as u64] = |checked_verdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 };
 
         let result: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
             @resolved,
@@ -10332,6 +10332,7 @@ public machine test_zeroed_record_array_and_indexed_field_write()
                 require_ok(result.written > 0u64);
                 require_ok(count_tag(@bufs.workspace.input, |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL, 0u64, 0u64) == 1u64);
                 require_ok(count_tag(@bufs.workspace.input, |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED, 0u64, 0u64) == 1u64);
+                require_ok(count_tag(@bufs.workspace.input, |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED, 0u64, 0u64) == 1u64);
             },
             false -> {}
         };

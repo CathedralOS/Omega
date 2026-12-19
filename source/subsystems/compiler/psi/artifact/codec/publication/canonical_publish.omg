@@ -5571,7 +5571,17 @@ public machine push_indexed_scalar_read(
     first: u64,
     result: |scalar|::ScalarValue
 ) -> bool {
-    push_projected_read(input, producer, source, first, result, false)
+    push_projected_read(input, producer, source, first, result, false, false)
+}
+
+public machine push_indexed_field_read(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    source: u64,
+    first: u64,
+    result: |scalar|::ScalarValue
+) -> bool {
+    push_projected_read(input, producer, source, first, result, false, true)
 }
 
 public machine push_referent_read(
@@ -5586,7 +5596,7 @@ public machine push_referent_read(
         _ -> {
             input.path_segs[slot] = PublishedPathSeg { tag: |places|::SEG_REFERENT, .. };
             input.path_seg_count = slot + 1;
-            push_projected_read(input, producer, source, slot, result, true)
+            push_projected_read(input, producer, source, slot, result, true, false)
         }
     }
 }
@@ -5597,7 +5607,8 @@ machine push_projected_read(
     source: u64,
     first: u64,
     result: |scalar|::ScalarValue,
-    referent: bool
+    referent: bool,
+    indexed_field: bool
 ) -> bool {
     let end: u64 = input.path_seg_count;
     let item: u64 = input.struct_op_count;
@@ -5605,7 +5616,9 @@ machine push_projected_read(
     transition {
         first >= end || end > input.path_segs.length || end - first > 16 -> false,
         referent && (end - first != 1 || input.path_segs[first].tag != |places|::SEG_REFERENT) -> false,
-        !referent && !valid_index(input.path_segs[end - 1]) -> false,
+        indexed_field && (end - first < 2 || input.path_segs[end - 1].tag != |places|::SEG_FIELD || !has_fixed_index(@input.path_segs[..], first, end - 1)) ->
+            false,
+        !referent && !indexed_field && !valid_index(input.path_segs[end - 1]) -> false,
         source == 0 || item >= input.struct_ops.length || op >= input.ops.length -> false,
         _ -> {
             input.struct_ops[item] = PublishedStructOp {
@@ -5633,6 +5646,21 @@ machine push_projected_read(
         selector: PublishedPathSeg
     ) -> bool {
         selector.tag == |places|::SEG_FIXED_INDEX || (selector.tag == |places|::SEG_RUNTIME_INDEX && selector.u64_a != 0 && selector.u64_b != 0)
+    }
+
+    machine has_fixed_index(
+        segments: @[PublishedPathSeg],
+        cursor: u64,
+        limit: u64
+    ) -> bool
+        requires cursor <= limit, limit <= segments.length
+        terminates by limit - cursor
+    {
+        transition {
+            cursor == limit -> false,
+            segments[cursor].tag == |places|::SEG_FIXED_INDEX -> true,
+            _ -> has_fixed_index(segments, cursor + 1u64, limit)
+        }
     }
 }
 

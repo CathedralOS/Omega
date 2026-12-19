@@ -1929,6 +1929,20 @@ machine emit_projection(
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || (|typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE && |typed_table|::type_data_b(@typed.pool, source) != |projection|::REF_ACCESS_WRITE_ONLY)) && !writable_record_root(program, program.insts[root], place, workspace) ->
                     invalid,
                 aggregate || (write && !bytes && path_has_fixed_index(@path, 0u64)) -> emit_replacement(typed, program, slot, place, @path, state, workspace),
+                !write && !membership && !bytes && path_has_fixed_index(@path, 0u64) -> {
+                    let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: scalar };
+                    transition {
+                        path.count > 16 || !|projection|::append_path(@path, @mutable workspace.input, path.count, false) ->
+                            block_state_error(CANONICAL_PUB_CAPACITY),
+                        !|canonical_publish|::push_indexed_field_read(@mutable workspace.input, state.next_op_id, place, first, result) ->
+                            block_state_error(CANONICAL_PUB_CAPACITY),
+                        _ -> {
+                            workspace.val_remap[slot] = result.id;
+                            workspace.val_types[slot] = scalar;
+                            block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), increment_u64_clamped(state.next_value_id))
+                        }
+                    }
+                },
                 write && bytes && (stored == 0 || stored == place) -> invalid,
                 write && !bytes && ((inst.arg_b as u64) > slot || stored == 0 || !|scalar_body|::same_type(scalar, lookup_remapped_type(@workspace.val_types[..], inst.arg_b))) ->
                     invalid,
