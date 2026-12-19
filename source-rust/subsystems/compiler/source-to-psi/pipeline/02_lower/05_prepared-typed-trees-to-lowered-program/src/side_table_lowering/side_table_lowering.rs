@@ -2055,6 +2055,34 @@ pub fn lower_from_side_tables_with_publication(
 }
 
 /// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// canonical Terminal Psi ([`Elaboration`]) with explicit provider selections and an
+/// explicit [`terminal_codec::TerminalPublication`] mode (e.g. Build invocations with
+/// interpreted provider overrides or defaults).
+pub fn lower_from_side_tables_with_providers_and_publication(
+    input: SideTableLoweringInput<'_>,
+    sources: &source_symbol_table::source_inputs::SourceMap,
+    provider_conformance_symbols: &[(u32, bool)],
+    calling_policy_specs: &[SideTableCallingPolicySpec],
+    prepared_provider_selections: &[PreparedProviderSelection],
+    publication: terminal_codec::TerminalPublication,
+) -> Checked<Elaboration> {
+    let scope = input.entry_scope();
+    let (elaboration, ..) = lower_from_side_tables_internal(
+        input,
+        Some(sources),
+        SideTableTarget::default(),
+        &[],
+        provider_conformance_symbols,
+        calling_policy_specs,
+        prepared_provider_selections,
+        publication,
+        None,
+        scope,
+    )?;
+    Ok(elaboration)
+}
+
+/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) alongside extracted source call-site metadata
 /// `(machine, path, span)` for downstream Stage 07 dependency reach publication.
 pub fn lower_from_side_tables_with_calls(

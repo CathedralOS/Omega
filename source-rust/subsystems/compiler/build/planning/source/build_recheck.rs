@@ -142,23 +142,19 @@ impl BuildRecheck {
             // checking and is currently unused on the side-table recheck path.
             let _ = authority;
             let stage = self.stage?.prepare(timings)?;
-            if !self.interpreter_providers.is_empty() {
-                return Err(vec![
-                    diagnostics::Diagnostic::error(
-                        "Build recheck with interpreted providers is not supported on the side-table path",
-                    )
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
-                ]
-                .into());
-            }
             if self.subject_validation != BuildSubjectValidation::EntryOnly {
                 stage
                     .clone()
                     .prepare_side_table(timings)?
                     .check_whole_subject_with_timings(timings)?;
             }
-            let judgment =
-                rejoin_build_stage_via_side_tables(stage, subject, declaration, timings)?;
+            let judgment = rejoin_build_stage_with_providers_via_side_tables(
+                stage,
+                subject,
+                declaration,
+                &self.interpreter_providers,
+                timings,
+            )?;
             if judgment
                 .invocation
                 .evaluated_constants
@@ -397,17 +393,35 @@ impl OwedBuildRecheck {
 /// Rejoin and judge an eligible standalone Build stage directly over frozen
 /// `SyntaxTrees` and Stage 02–07 additive side-tables without constructing
 /// legacy `TypedTrees`.
+#[cfg(test)]
 pub fn rejoin_build_stage_via_side_tables(
     stage: source_compiler::BuildStageSource,
     subject: Option<semantic_vocabulary::PackageKeyIdentity>,
     declaration: &source_admission::RetainedDeclaration,
     timings: &mut CompileTimings,
 ) -> Result<source_compiler::SideTableBuildJudgment, CompileFailure> {
+    rejoin_build_stage_with_providers_via_side_tables(
+        stage,
+        subject,
+        declaration,
+        &source_compiler::InterpretedProviderSelections::default(),
+        timings,
+    )
+}
+
+pub fn rejoin_build_stage_with_providers_via_side_tables(
+    stage: source_compiler::BuildStageSource,
+    subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+    declaration: &source_admission::RetainedDeclaration,
+    providers: &source_compiler::InterpretedProviderSelections,
+    timings: &mut CompileTimings,
+) -> Result<source_compiler::SideTableBuildJudgment, CompileFailure> {
     let (interval, entry_item) =
         stage.rejoin_build_entry_side_table(subject, declaration, timings)?;
     interval
-        .judge_and_publish_with_timings(
+        .judge_and_publish_with_providers_and_timings(
             entry_item,
+            providers,
             terminal_codec::TerminalPublication::Invocation,
             timings,
         )

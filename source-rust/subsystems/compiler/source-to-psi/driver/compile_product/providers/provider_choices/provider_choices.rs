@@ -53,7 +53,7 @@ pub fn prepare_provider_choices_from_side_tables(
     for selection in explicit.iter().filter(|choice| matches_target(choice)) {
         let mut already_covered = false;
         for existing in &selections {
-            if existing.subject.symbol == selection.subject.symbol
+            if existing.subject.same_slot(&selection.subject)
                 && targets_overlap(existing.target, selection.target)
             {
                 if existing.provider.symbol != selection.provider.symbol {
@@ -91,7 +91,7 @@ pub fn prepare_provider_choices_from_side_tables(
     }
     for default_selection in defaults.iter().filter(|choice| matches_target(choice)) {
         if selections.iter().any(|existing| {
-            existing.subject.symbol == default_selection.subject.symbol
+            existing.subject.same_slot(&default_selection.subject)
                 && (existing.target.is_none() || existing.target == default_selection.target)
         }) {
             continue;
@@ -129,7 +129,7 @@ pub fn prepare_export_from_side_tables(
         }
         if let Some(existing) = selections
             .iter()
-            .find(|existing| existing.subject.symbol == export.subject.symbol)
+            .find(|existing| existing.subject.same_slot(&export.subject))
         {
             if existing.provider.symbol != export.provider.symbol {
                 return Err(diagnostic(
@@ -210,7 +210,7 @@ pub fn prepare_with_source_defaults_from_side_tables(
             }
             if let Some(existing) = target_overrides
                 .iter()
-                .find(|existing| existing.subject.symbol == selection.subject.symbol)
+                .find(|existing| existing.subject.same_slot(&selection.subject))
             {
                 if existing.provider.symbol != selection.provider.symbol {
                     return Err(diagnostic(
@@ -234,13 +234,13 @@ pub fn prepare_with_source_defaults_from_side_tables(
                 }
                 if target_overrides
                     .iter()
-                    .any(|override_row| override_row.subject.symbol == selection.subject.symbol)
+                    .any(|override_row| override_row.subject.same_slot(&selection.subject))
                 {
                     continue;
                 }
                 if let Some(existing) = target_defaults
                     .iter()
-                    .find(|existing| existing.subject.symbol == selection.subject.symbol)
+                    .find(|existing| existing.subject.same_slot(&selection.subject))
                 {
                     if existing.provider.symbol != selection.provider.symbol {
                         return Err(diagnostic(
@@ -262,13 +262,13 @@ pub fn prepare_with_source_defaults_from_side_tables(
             }
             if target_overrides
                 .iter()
-                .any(|override_row| override_row.subject.symbol == selection.subject.symbol)
+                .any(|override_row| override_row.subject.same_slot(&selection.subject))
             {
                 continue;
             }
             if let Some(existing) = target_defaults
                 .iter()
-                .find(|existing| existing.subject.symbol == selection.subject.symbol)
+                .find(|existing| existing.subject.same_slot(&selection.subject))
             {
                 if existing.provider.symbol != selection.provider.symbol {
                     return Err(diagnostic(

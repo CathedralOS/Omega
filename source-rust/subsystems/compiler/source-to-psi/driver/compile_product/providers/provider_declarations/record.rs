@@ -11,6 +11,15 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 pub struct SideTableProviderSelectionIdentity {
     pub symbol: SymbolId, // Stage 02 symbol of the resolved subject or provider declaration.
     pub path: String,     // Authored Build operand path preserved for diagnostics.
+    pub application: Option<String>, // Canonical generic application identity when parameterized.
+}
+
+impl SideTableProviderSelectionIdentity {
+    /// Returns true when both identities name the same provider slot, including
+    /// any canonical generic type/const arguments.
+    pub fn same_slot(&self, other: &Self) -> bool {
+        self.symbol == other.symbol && self.application == other.application
+    }
 }
 
 /// Side-table counterpart of `ProviderSelection` keyed by Stage 02 [`SymbolId`]s,
@@ -49,6 +58,32 @@ pub(crate) fn resolve_provider_operand_in_syntax(
         source,
     )?;
     found.path.clone_from(&operand.path);
+    if let Some(graph) = &operand.application
+        && let Some((handle, _)) = item_in_scope(
+            syntax,
+            dense_index,
+            resolved,
+            names.sources,
+            source_provenance::DependencyScope::Product,
+            found.symbol,
+        )
+    {
+        let application =
+            crate::compile_product::package_selections::canonicalize_applied_provider_operand(
+                syntax,
+                dense_index,
+                resolved,
+                names.sources,
+                source_provenance::DependencyScope::Product,
+                handle,
+                name,
+                &operand.path,
+                operand.source_span.source_id,
+                graph,
+            )
+            .ok()?;
+        found.application = Some(application);
+    }
     Some(found)
 }
 
@@ -136,6 +171,7 @@ fn resolve_provider(
             Some(SideTableProviderSelectionIdentity {
                 symbol,
                 path: path.to_owned(),
+                application: None,
             })
         });
     match (matches.next(), matches.next()) {

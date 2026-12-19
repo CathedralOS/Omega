@@ -34,7 +34,7 @@ pub fn rejoin_provider_defaults_from_side_tables(
 /// `ResolvedSideTable` + `SourceMap`. When `defaults` is `true`, entries whose
 /// subject source file is not loaded in `scope` are skipped; otherwise every
 /// retained entry must resolve cleanly and re-anchor any retained applications.
-fn rejoin_in_scope_from_side_tables(
+pub(crate) fn rejoin_in_scope_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
@@ -88,65 +88,72 @@ fn rejoin_in_scope_from_side_tables(
             )
             .map_err(|diagnostic| vec![diagnostic])?;
         }
-        let rejoin = |declaration: &RetainedDeclaration, path: &str| {
-            let source =
-                retained_application::receiving_file(sources, declaration.source(), scope)?
-                    .source_id;
-            let mut matches = syntax
-                .root_item_handles()
-                .iter()
-                .copied()
-                .filter_map(|handle| {
-                    let symbol = resolved.item_symbol(dense_index, handle)?;
-                    let span = match syntax.root_item(handle) {
-                        syntax_trees::item::Item::Trait(definition)
-                            if definition.is_boundary
-                                && declaration.kind() == symbols::SymbolKind::Trait =>
-                        {
-                            definition.name.source_span()
-                        }
-                        syntax_trees::item::Item::Machine(machine)
-                            if declaration.kind() == symbols::SymbolKind::Machine =>
-                        {
-                            machine.name.source_span()
-                        }
-                        syntax_trees::item::Item::Conformance(record)
-                            if declaration.kind() == symbols::SymbolKind::Conformance =>
-                        {
-                            record.alias.as_ref()?.source_span()
-                        }
-                        syntax_trees::item::Item::Const(constant)
-                            if declaration.kind() == symbols::SymbolKind::Const =>
-                        {
-                            constant.declaration.name.source_span()
-                        }
-                        syntax_trees::item::Item::Data(data)
-                            if declaration.kind() == symbols::SymbolKind::Data =>
-                        {
-                            data.name.source_span()
-                        }
-                        _ => return None,
-                    };
-                    (span.source_id == source
-                        && span.span == declaration.span()
-                        && sources.source_is_selected(source)
-                        && sources.get(source)?.dependency_scope == scope)
-                        .then_some(symbol)
-                });
-            // Require a unique match in this scope; ambiguous spans fail closed.
-            let symbol = matches.next()?;
-            matches
-                .next()
-                .is_none()
-                .then(|| super::record::SideTableProviderSelectionIdentity {
-                    symbol,
-                    path: path.to_owned(),
+        let rejoin =
+            |declaration: &RetainedDeclaration, path: &str, application: Option<String>| {
+                let source =
+                    retained_application::receiving_file(sources, declaration.source(), scope)?
+                        .source_id;
+                let mut matches = syntax
+                    .root_item_handles()
+                    .iter()
+                    .copied()
+                    .filter_map(|handle| {
+                        let symbol = resolved.item_symbol(dense_index, handle)?;
+                        let span = match syntax.root_item(handle) {
+                            syntax_trees::item::Item::Trait(definition)
+                                if definition.is_boundary
+                                    && declaration.kind() == symbols::SymbolKind::Trait =>
+                            {
+                                definition.name.source_span()
+                            }
+                            syntax_trees::item::Item::Machine(machine)
+                                if declaration.kind() == symbols::SymbolKind::Machine =>
+                            {
+                                machine.name.source_span()
+                            }
+                            syntax_trees::item::Item::Conformance(record)
+                                if declaration.kind() == symbols::SymbolKind::Conformance =>
+                            {
+                                record.alias.as_ref()?.source_span()
+                            }
+                            syntax_trees::item::Item::Const(constant)
+                                if declaration.kind() == symbols::SymbolKind::Const =>
+                            {
+                                constant.declaration.name.source_span()
+                            }
+                            syntax_trees::item::Item::Data(data)
+                                if declaration.kind() == symbols::SymbolKind::Data =>
+                            {
+                                data.name.source_span()
+                            }
+                            _ => return None,
+                        };
+                        (span.source_id == source
+                            && span.span == declaration.span()
+                            && sources.source_is_selected(source)
+                            && sources.get(source)?.dependency_scope == scope)
+                            .then_some(symbol)
+                    });
+                // Require a unique match in this scope; ambiguous spans fail closed.
+                let symbol = matches.next()?;
+                matches.next().is_none().then(|| {
+                    super::record::SideTableProviderSelectionIdentity {
+                        symbol,
+                        path: path.to_owned(),
+                        application: application.clone(),
+                    }
                 })
-        };
+            };
         let Some(subject) = (match &entry.subject {
-            RetainedProviderSubject::Declaration { declaration, .. } => {
-                rejoin(declaration, subject_path)
-            }
+            RetainedProviderSubject::Declaration {
+                declaration,
+                application,
+                ..
+            } => rejoin(
+                declaration,
+                subject_path,
+                application.as_ref().map(|app| app.identity.clone()),
+            ),
             RetainedProviderSubject::OperatorFamily(_) => {
                 super::record::resolve_provider_operand_in_scope(
                     syntax,
@@ -167,7 +174,14 @@ fn rejoin_in_scope_from_side_tables(
                 .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing),
             ]);
         };
-        let Some(provider) = rejoin(&entry.provider, &entry.provider_identity) else {
+        let Some(provider) = rejoin(
+            &entry.provider,
+            &entry.provider_identity,
+            entry
+                .provider_application
+                .as_ref()
+                .map(|app| app.identity.clone()),
+        ) else {
             return Err(vec![
                 Diagnostic::error(format!(
                     "retained default provider `{}` is absent from {:?} sources",

@@ -53,18 +53,56 @@ impl DeferredBuildImports {
             .map(|&(_, index)| index)
     }
 
-    /// Keep unrelated resolution failures, and report each missing host file at its
-    /// import only when the refused name begins at an ordinary use of that alias.
-    #[cold]
-    #[inline(never)]
-    pub(super) fn resolution_diagnostics(
+    pub(super) fn is_empty(&self) -> bool {
+        self.imports.is_empty()
+    }
+
+    pub(super) fn has_declaration_in_range(
         &self,
-        program: &symbol_resolved_trees::side_table::ResolvedSyntaxProgram,
-    ) -> Vec<Diagnostic> {
-        use symbol_resolved_trees::side_table::ResolveRefusalKind;
+        source: source_text::SourceId,
+        start: usize,
+        end: usize,
+    ) -> bool {
+        self.by_declaration
+            .iter()
+            .any(|&((src, decl_start, decl_end), _)| {
+                src == source.0 && decl_start >= start && decl_end <= end
+            })
+    }
+
+    pub(super) fn require_in_ranges(
+        &self,
+        ranges: &[(source_text::SourceId, usize, usize)],
+    ) -> Result<(), Vec<Diagnostic>> {
+        if self.imports.is_empty() || self.by_declaration.is_empty() {
+            return Ok(());
+        }
+        let mut missing = Vec::new();
+        for &(source, start, end) in ranges {
+            for &((src, decl_start, decl_end), index) in &self.by_declaration {
+                if src == source.0 && decl_start >= start && decl_end <= end {
+                    missing.push(index);
+                }
+            }
+        }
+        if missing.is_empty() {
+            Ok(())
+        } else {
+            missing.sort_unstable();
+            missing.dedup();
+            Err(missing
+                .into_iter()
+                .map(|index| self.imports[index].refusal())
+                .collect())
+        }
+    }
+
+    fn collect_missing_sites(
+        &self,
+        syntax: &syntax_trees::SyntaxTrees,
+    ) -> Vec<((usize, usize), usize)> {
         use syntax_trees::item::{FileQualifierRole, Item};
 
-        let syntax = &program.ast;
         let mut missing_sites = Vec::new();
         if !self.imports.is_empty() {
             for &handle in syntax.root_item_handles() {
@@ -88,6 +126,41 @@ impl DeferredBuildImports {
             }
             missing_sites.sort_unstable();
         }
+        missing_sites
+    }
+
+    pub(super) fn all_refusals_are_deferred(
+        &self,
+        program: &symbol_resolved_trees::side_table::ResolvedSyntaxProgram,
+    ) -> bool {
+        use symbol_resolved_trees::side_table::ResolveRefusalKind;
+
+        if self.imports.is_empty() {
+            return false;
+        }
+        let missing_sites = self.collect_missing_sites(&program.ast);
+        program.side_table.refusals().iter().all(|refusal| {
+            let site = (refusal.span.source_id.0, refusal.span.span.start);
+            matches!(
+                refusal.kind,
+                ResolveRefusalKind::UndeclaredIdentifier | ResolveRefusalKind::UndeclaredType
+            ) && missing_sites
+                .binary_search_by_key(&site, |&(key, _)| key)
+                .is_ok()
+        })
+    }
+
+    /// Keep unrelated resolution failures, and report each missing host file at its
+    /// import only when the refused name begins at an ordinary use of that alias.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn resolution_diagnostics(
+        &self,
+        program: &symbol_resolved_trees::side_table::ResolvedSyntaxProgram,
+    ) -> Vec<Diagnostic> {
+        use symbol_resolved_trees::side_table::ResolveRefusalKind;
+
+        let missing_sites = self.collect_missing_sites(&program.ast);
 
         // Only rewrite undeclared-identifier/type refusals whose start offset
         // matches a code-position qualifier for a pending import, and report

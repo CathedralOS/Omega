@@ -123,20 +123,13 @@ impl PlanningSource {
                 }
             }
         }
-        // @Incomplete: provider selection resolution on the side-table path is
-        // not yet wired here; we currently validate/remap spans and return empty
-        // `InterpretedProviderSelections` alongside `completed`.
-        {
-            let _ = (
-                assembled,
-                scope,
-                entry_files,
-                events,
-                activation_owner,
-                build,
-                subject,
-            );
-            Ok((Default::default(), completed))
-        }
+        let choices = InterpretedProviderSelections::capture_for_successor(
+            assembled.parsed(),
+            build.selected_build_declaration(),
+            &events,
+            &mut self.timings,
+        )?;
+        let _ = (scope, entry_files, activation_owner, subject);
+        Ok((choices, completed))
     }
 }

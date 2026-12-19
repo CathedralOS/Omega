@@ -206,8 +206,13 @@ pub fn compile_with_timings(
     if let Some(activation) = source.product.policy.activation {
         let expected = activation.source();
         let rejoined = source.parsed.files.files().any(|file| {
-            file.continues_capture_of(expected)
-                && file.package_identity == expected.package_identity
+            (file.continues_capture_of(expected)
+                && file.package_identity == expected.package_identity)
+                || (source.product.subject.is_none()
+                    && file.origin == source_admission::SourceOrigin::User
+                    && (file.continues_capture_of(expected) || expected.continues_capture_of(file)))
+                || (file.package_identity == source.product.subject
+                    && file.continues_capture_of(expected))
         });
         if !rejoined {
             return Err(vec![Diagnostic::error(
