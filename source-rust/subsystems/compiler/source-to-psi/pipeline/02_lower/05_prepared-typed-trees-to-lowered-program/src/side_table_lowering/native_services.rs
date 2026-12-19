@@ -424,6 +424,17 @@ fn service_surface_for_declaration(
             }
         })
         .flatten();
+    // A native service belongs to the declaring module, even when two
+    // modules in one package expose identically spelled requirements.
+    // Use the same source-relative path for Build capture and Product use.
+    let module_path = if let Some(file) = source_file.filter(|file| !file.origin.is_toolchain()) {
+        let filename = file
+            .logical_filename()
+            .map_err(|_| "native service has no logical filename")?;
+        Some(format!("{filename}::{owner}"))
+    } else {
+        None
+    };
     let canonical_trait_name = canonical_owner_atom.as_ref().map(|(_, owner_atom)| {
         use application_identity::type_identity::{
             encoding::{CoordinateTag as Tag, atom, compound},
@@ -431,7 +442,10 @@ fn service_surface_for_declaration(
         };
         let owner_nominal = compound(
             NameForm::Nominal,
-            [owner_atom.clone(), atom(Label::Path, owner)],
+            [
+                owner_atom.clone(),
+                atom(Label::Path, module_path.as_deref().unwrap_or(owner)),
+            ],
         );
         compound(
             Tag::TraitApplication,
@@ -446,7 +460,16 @@ fn service_surface_for_declaration(
     if let Some((package, _)) = canonical_owner_atom {
         surface.trait_package_identity = package;
     }
-    let surface_owner_text = canonical_trait_name.as_deref().unwrap_or(owner);
+    let service_name = canonical_trait_name.or_else(|| {
+        let path = module_path?;
+        Some(match source_file?.package_identity {
+            Some(package) => {
+                application_identity::type_identity::package_declaration_identity(package, &path)
+            }
+            None => path,
+        })
+    });
+    let surface_owner_text = service_name.as_deref().unwrap_or(owner);
     let trait_name = surface.identities.intern(surface_owner_text);
     surface.trait_name = trait_name;
     let mut content_projected_domains: Option<Vec<SymbolId>> = None;

@@ -1,0 +1,6 @@
+use {omega}/language/core/memory/unsafe.omg;
+public boundary trait Identifier {
+    machine value(
+    ) -> u32
+        reaches |unsafe|::ForeignCodeExecution;
+}
