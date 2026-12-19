@@ -39377,6 +39377,308 @@ public machine main() -> u8 {
     return programs, refusals
 
 
+def callsites_const_bridge_slice_monotone_mut_guard_recent_write_and_subrange_pr180_cases():
+    # 1. Local immutable slice constant-bridge length order (core_store.omg:828, 848).
+    pos_local_slice_const_bridge = b"""
+const HDR: u64 = 10u64;
+machine copy_bytes(dst: @mutable [u8], src: @[u8], idx: u64)
+    requires src.length <= dst.length && idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        false -> {},
+        true -> { dst[idx] = src[idx]; copy_bytes(dst, src, idx + 1u64) }
+    }
+}
+public machine write_hdr(out: @mutable [u8]) -> u64 {
+    let domain: @[u8] = "abcdef";
+    match out.length >= HDR && domain.length == 6u64 {
+        false -> 0u64,
+        true -> { copy_bytes(out, domain, 0u64); HDR }
+    }
+}
+public machine main() -> u8 {
+    mutable buf: [u8; 10];
+    let n: u64 = write_hdr(@mutable buf[..]);
+    match n == 10u64 && buf[0] == 97u8 && buf[5] == 102u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_local_slice_const_bridge_short = b"""
+const HDR: u64 = 5u64;
+machine copy_bytes(dst: @mutable [u8], src: @[u8], idx: u64)
+    requires src.length <= dst.length && idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        false -> {},
+        true -> { dst[idx] = src[idx]; copy_bytes(dst, src, idx + 1u64) }
+    }
+}
+public machine write_hdr(out: @mutable [u8]) -> u64 {
+    let domain: @[u8] = "abcdef";
+    match out.length >= HDR {
+        false -> 0u64,
+        true -> { copy_bytes(out, domain, 0u64); HDR }
+    }
+}
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 2. SliceLength monotone sum at call site (identities.omg:67).
+    pos_slice_len_monotone_sum = b"""
+machine cmp_loop(pool: @[u8], start: u64, text: @[u8], idx: u64) -> bool
+    requires start <= pool.length && text.length <= pool.length - start && idx <= text.length
+    terminates by text.length - idx
+{
+    transition idx < text.length {
+        true -> match pool[start + idx] == text[idx] {
+            true -> cmp_loop(pool, start, text, idx + 1u64),
+            _ -> false
+        },
+        _ -> true
+    }
+}
+machine check_eq(pool: @[u8], start: u64, len: u64, text: @[u8]) -> bool
+    requires start <= pool.length && len <= pool.length - start
+{
+    match text.length == len {
+        true -> cmp_loop(pool, start, text, 0u64),
+        _ -> false
+    }
+}
+public machine main() -> u8 {
+    let pool: @[u8] = "hello_world";
+    let text: @[u8] = "world";
+    match check_eq(pool, 6u64, 5u64, text) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_slice_len_monotone_sum_unguarded = b"""
+machine cmp_loop(pool: @[u8], start: u64, text: @[u8], idx: u64) -> bool
+    requires start <= pool.length && text.length <= pool.length - start && idx <= text.length
+    terminates by text.length - idx
+{
+    transition idx < text.length {
+        true -> cmp_loop(pool, start, text, idx + 1u64),
+        _ -> true
+    }
+}
+machine check_eq(pool: @[u8], start: u64, len: u64, text: @[u8]) -> bool
+    requires start <= pool.length && len <= pool.length - start
+{
+    cmp_loop(pool, start, text, 0u64)
+}
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 3. Mutable record field active guard, unchanged enclosing match edge, and direct field slice order.
+    pos_mut_record_field_slice_guard_and_enclosing = b"""
+public data State [copy] { count: u64; }
+machine sum_entries(state: @State, entries: @[u64], count: u64) -> u64
+    requires state.count <= entries.length && count <= entries.length
+{
+    match count > 0u64 {
+        true -> entries[count - 1u64],
+        false -> 0u64
+    }
+}
+machine run_check(state: @mutable State, entries: @mutable [u64], flag: bool) -> u64 {
+    mutable local_n: u64 = state.count;
+    transition state.count > entries.length || local_n > entries.length {
+        true -> 0u64,
+        _ -> {
+            transition flag {
+                true -> sum_entries(state, @entries[..], local_n),
+                _ -> 1u64
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable s: State = State { count: 2u64 };
+    mutable arr: [u64; 3] = [10u64, 42u64, 99u64];
+    match run_check(@mutable s, @mutable arr[..], true) == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_mut_record_field_mutated_before_call = b"""
+public data State [copy] { count: u64; }
+machine sum_entries(state: @State, entries: @[u64]) -> u64
+    requires state.count <= entries.length
+{
+    0u64
+}
+machine run_bad(state: @mutable State, entries: @mutable [u64], flag: bool) -> u64 {
+    transition state.count > entries.length {
+        true -> 0u64,
+        _ -> {
+            state.count = 99u64;
+            transition flag {
+                true -> sum_entries(state, @entries[..]),
+                _ -> 1u64
+            }
+        }
+    }
+}
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 4. Recent exact @mutable record field write reaching-def (crash_routes.omg:249).
+    pos_recent_mut_record_field_write = b"""
+const MAX_G: u64 = 4u64;
+public data Out [copy] { len: u64; }
+machine step(out: @mutable Out, rem: u64) -> u64
+    requires out.len <= MAX_G
+    terminates by rem
+{
+    transition rem > 0u64 {
+        true -> {
+            let slot: u64 = out.len;
+            transition slot < MAX_G {
+                true -> {
+                    out.len = slot + 1u64;
+                    step(out, rem - 1u64)
+                },
+                _ -> out.len
+            }
+        },
+        _ -> out.len
+    }
+}
+public machine main() -> u8 {
+    mutable o: Out = Out { len: 0u64 };
+    match step(@mutable o, 3u64) == 3u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_recent_mut_record_field_write_exceeds = b"""
+const MAX_G: u64 = 4u64;
+public data Out [copy] { len: u64; }
+machine step(out: @mutable Out, rem: u64) -> u64
+    requires out.len <= MAX_G
+    terminates by rem
+{
+    transition rem > 0u64 {
+        true -> {
+            let slot: u64 = out.len;
+            transition slot < MAX_G {
+                true -> {
+                    out.len = slot + 2u64;
+                    step(out, rem - 1u64)
+                },
+                _ -> out.len
+            }
+        },
+        _ -> out.len
+    }
+}
+public machine main() -> u8 { 0u8 }
+"""
+    neg_recent_mut_record_field_write_closed_match = b"""
+const MAX_G: u64 = 4u64;
+public data Out [copy] { len: u64; }
+machine step(out: @mutable Out, flag: bool, rem: u64) -> u64
+    requires out.len <= MAX_G
+    terminates by rem
+{
+    transition rem > 0u64 {
+        true -> {
+            let slot: u64 = out.len;
+            transition slot < MAX_G {
+                true -> {
+                    out.len = slot + 1u64;
+                    match flag {
+                        true -> { out.len = 99u64; },
+                        false -> {}
+                    };
+                    step(out, flag, rem - 1u64)
+                },
+                _ -> out.len
+            }
+        },
+        _ -> out.len
+    }
+}
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 5. Non-zero-start exact subrange length at call site (tags.omg:166).
+    pos_subrange_exact_len_call = b"""
+machine take_4(src: @[u8]) -> u8
+    requires src.length == 4u64
+{
+    src[3]
+}
+machine read_at(bytes: @[u8], off: u64) -> u8 {
+    match off <= bytes.length && 4u64 <= bytes.length - off {
+        false -> 0u8,
+        true -> {
+            let end: u64 = off + 4u64;
+            take_4(@bytes[off..end])
+        }
+    }
+}
+public machine main() -> u8 {
+    let data: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 42u8, 9u8];
+    read_at(@data[..], 1u64)
+}
+"""
+    neg_subrange_exact_len_call_wrong = b"""
+machine take_4(src: @[u8]) -> u8
+    requires src.length == 4u64
+{
+    src[3]
+}
+machine read_at(bytes: @[u8], off: u64) -> u8 {
+    match off <= bytes.length && 3u64 <= bytes.length - off {
+        false -> 0u8,
+        true -> {
+            let end: u64 = off + 3u64;
+            take_4(@bytes[off..end])
+        }
+    }
+}
+public machine main() -> u8 { 0u8 }
+"""
+
+    p1, _, _, _ = encode([("app", 0)], [], [(0, pos_local_slice_const_bridge)], 0, b"main", paths=["main.omg"])
+    p2, _, _, _ = encode([("app", 0)], [], [(0, pos_slice_len_monotone_sum)], 0, b"main", paths=["main.omg"])
+    p3, _, _, _ = encode([("app", 0)], [], [(0, pos_mut_record_field_slice_guard_and_enclosing)], 0, b"main", paths=["main.omg"])
+    p4, _, _, _ = encode([("app", 0)], [], [(0, pos_recent_mut_record_field_write)], 0, b"main", paths=["main.omg"])
+    p5, _, _, _ = encode([("app", 0)], [], [(0, pos_subrange_exact_len_call)], 0, b"main", paths=["main.omg"])
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_local_slice_const_bridge_short)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_slice_len_monotone_sum_unguarded)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_mut_record_field_mutated_before_call)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_recent_mut_record_field_write_exceeds)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_recent_mut_record_field_write_closed_match)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_subrange_exact_len_call_wrong)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("local-slice-const-bridge-pr180", p1, 42),
+            ("slice-len-monotone-sum-pr180", p2, 42),
+            ("mut-record-field-slice-guard-enclosing-pr180", p3, 42),
+            ("recent-mut-record-field-write-pr180", p4, 42),
+            ("subrange-exact-len-call-pr180", p5, 42),
+        ],
+        [
+            ("local-slice-const-bridge-short-refused-pr180", n1, (2, n1r[0][1] + neg_local_slice_const_bridge_short.index(b"copy_bytes(out, domain, 0u64)"))),
+            ("slice-len-monotone-sum-unguarded-refused-pr180", n2, (2, n2r[0][1] + neg_slice_len_monotone_sum_unguarded.index(b"cmp_loop(pool, start, text, 0u64)"))),
+            ("mut-record-field-mutated-before-call-refused-pr180", n3, (2, n3r[0][1] + neg_mut_record_field_mutated_before_call.index(b"sum_entries(state, @entries[..])"))),
+            ("recent-mut-record-field-write-exceeds-refused-pr180", n4, (2, n4r[0][1] + neg_recent_mut_record_field_write_exceeds.index(b"step(out, rem - 1u64)"))),
+            ("recent-mut-record-field-write-closed-match-refused-pr180", n5, (2, n5r[0][1] + neg_recent_mut_record_field_write_closed_match.index(b"step(out, flag, rem - 1u64)"))),
+            ("subrange-exact-len-call-wrong-refused-pr180", n6, (2, n6r[0][1] + neg_subrange_exact_len_call_wrong.index(b"take_4(@bytes[off..end])"))),
+        ],
+    )
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -39923,6 +40225,9 @@ if __name__ == "__main__":
     w6_pr181_pos, w6_pr181_neg = wide_linear_rank_ne_sub1_and_diff_guard_slice_index_pr181_cases()
     programs.extend(w6_pr181_pos)
     refusals.extend(w6_pr181_neg)
+    cs_pr180_pos, cs_pr180_neg = callsites_const_bridge_slice_monotone_mut_guard_recent_write_and_subrange_pr180_cases()
+    programs.extend(cs_pr180_pos)
+    refusals.extend(cs_pr180_neg)
     run_cases(__doc__, programs, refusals)
 
 

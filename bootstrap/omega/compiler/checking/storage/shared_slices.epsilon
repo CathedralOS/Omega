@@ -700,7 +700,8 @@ machine OmegaScalarCompiler::parameter_order(
         transition ((guard >= 0) &&
             (self.guard_implies(OmegaGuardGoal::OrderedCells(left, left_offset, right, offset, strict), guard, truth) == 1)) ||
             (self.statement_arm_stable_goal(state_index, before,
-                OmegaGuardGoal::OrderedCells(left, left_offset, right, offset, strict)) == 1) {
+                OmegaGuardGoal::OrderedCells(left, left_offset, right, offset, strict)) == 1) ||
+            (self.enclosing_ordered_cells_unchanged(state_index, before, left, left_offset, right, offset, strict) == 1) {
             true -> 1
             _ -> entry_operands()
         }
@@ -3712,10 +3713,22 @@ machine OmegaScalarCompiler::prove_actual_slice_length_order(
     machine left_forwarded(left_slot: i32) {
         transition self.value_kinds[right] {
             OmegaCheckedValueKind::ForwardedReference ->
-                self.parameter_order(source, state_index, before,
-                    left_slot, 8, self.value_payloads[right], 8, guard, truth, strict)
+                left_forwarded_right_forwarded(left_slot, self.value_payloads[right])
             OmegaCheckedValueKind::SliceSubrange -> left_forwarded_right_sub(left_slot, self.slice_subranges[right])
             _ -> left_forwarded_right_known(left_slot, self.known_slice_length(source, right))
+        }
+    }
+    machine left_forwarded_right_forwarded(left_slot: i32, right_slot: i32) {
+        transition self.parameter_order(source, state_index, before,
+            left_slot, 8, right_slot, 8, guard, truth, strict) {
+            1 -> 1
+            _ -> left_forwarded_right_const_bridge(self.known_slice_length(source, self.unwrap_local_slice_expr(left)), right_slot)
+        }
+    }
+    machine left_forwarded_right_const_bridge(left_len: i32, right_slot: i32) {
+        transition left_len >= 0 {
+            true -> right_forwarded(left_len, right_slot)
+            _ -> 0
         }
     }
     machine left_forwarded_right_sub(left_slot: i32, rsub: OmegaSliceSubrange) {
@@ -3733,8 +3746,7 @@ machine OmegaScalarCompiler::prove_actual_slice_length_order(
     }
     machine left_forwarded_right_backing(left_slot: i32, backing: OmegaSliceBacking) {
         transition backing {
-            OmegaSliceBacking::Descriptor{slot} ->
-                self.parameter_order(source, state_index, before, left_slot, 8, slot, 8, guard, truth, strict)
+            OmegaSliceBacking::Descriptor{slot} -> left_forwarded_right_forwarded(left_slot, slot)
             _ -> left_forwarded_right_known(left_slot, self.known_slice_length(source, right))
         }
     }
@@ -3989,7 +4001,8 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
                  (omega_unsigned_width(self.place_types[origin]) > 0))) &&
             ((self.place_indirect[origin] == 0) ||
              ((self.place_indirect[origin] == 1) && (self.place_fields[origin] >= 0))) &&
-            (self.immutable_integer_place(state_index, origin) == 1) &&
+            ((self.immutable_integer_place(state_index, origin) == 1) ||
+             ((origin == index) && (self.place_fields[origin] >= 0))) &&
             (self.parameter_order(source, state_index, before, self.place_roots[origin], self.place_offsets[origin],
                 slot, 8, guard, truth, strict) == 1) {
             true -> 1
@@ -5983,3 +5996,52 @@ machine OmegaScalarCompiler::prove_slice_sub_offset_order(
     }
 }
 
+
+// Walk enclosing statement match edges to discharge `OrderedCells(left, left_offset, right, offset, strict)`
+// for mutable locals or mutable record fields when neither cell is modified between the guard and `before`.
+machine OmegaScalarCompiler::enclosing_ordered_cells_unchanged(
+    @mutable self, state: i32, before: i32,
+    left: i32, left_offset: i32, right: i32, right_offset: i32, strict: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    transition (before >= 0) && (before < body.statement_count) {
+        true -> next(body.first_statement, self.enclosing_match_edges[body.first_statement + before])
+        _ -> 0
+    }
+    machine next(base: i32, edge: i32) {
+        transition edge > 0 { true -> inspect(base, edge - 1, 1) _ -> neg(base, edge) }
+    }
+    machine neg(base: i32, edge: i32) {
+        transition edge < 0 { true -> inspect(base, -1 - edge, 0) _ -> 0 }
+    }
+    machine inspect(base: i32, test: i32, edge_truth: i32) {
+        let guard_before: i32 = test - base;
+        transition (guard_before >= 0) && (guard_before < before) &&
+            (self.cell_unchanged_since(state, guard_before + 1, before, left, left_offset) == 1) &&
+            (self.cell_unchanged_since(state, guard_before + 1, before, right, right_offset) == 1) {
+            true -> check_cond(base, test, edge_truth, self.parser.statements[test].item_index)
+            _ -> 0
+        }
+    }
+    machine check_cond(base: i32, test: i32, edge_truth: i32, condition: i32) {
+        transition (condition >= 0) &&
+            (self.predicate_implies_in_scope(
+                OmegaGuardGoal::OrderedCells(left, left_offset, right, right_offset, strict),
+                condition, edge_truth, condition, edge_truth, 2, 0, 0) == 1) {
+            true -> 1
+            _ -> next(base, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::cell_unchanged_since(
+    @mutable self, state: i32, from_before: i32, to_before: i32, root: i32, offset: i32
+) -> i32 {
+    let first: i32 = self.state_first_parameter(state);
+    let count: i32 = self.state_parameter_count(state);
+    transition (offset == 8) && (root >= first) && (root < first + count) &&
+        (omega_slice_element(self.parameter_types[root]) > 0) {
+        true -> 1
+        _ -> self.place_unchanged_between(state, from_before, to_before, root, offset, 8)
+    }
+}

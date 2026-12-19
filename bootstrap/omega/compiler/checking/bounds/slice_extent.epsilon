@@ -449,22 +449,23 @@ machine OmegaScalarCompiler::slice_term_monotone_sum(
     }
     machine node(root: OmegaEquationTerm) {
         transition root {
-            OmegaEquationTerm::Addition{a, b} -> terms(self.term_slot(a), self.term_slot(b))
+            OmegaEquationTerm::Addition{a, b} -> terms(a, b, self.term_order_slot(a), self.term_order_slot(b))
             _ -> 0
         }
     }
-    machine terms(a_slot: i32, b_slot: i32) {
+    machine terms(a_term: i32, b_term: i32, a_slot: i32, b_slot: i32) {
         transition (a_slot >= 0) && (b_slot >= 0) {
-            true -> args(self.equation_argument(a_slot, first, count, target),
+            true -> args(a_term, b_term,
+                self.equation_argument(a_slot, first, count, target),
                 self.equation_argument(b_slot, first, count, target))
             _ -> 0
         }
     }
-    machine args(a_expr: i32, b_expr: i32) {
+    machine args(a_term: i32, b_term: i32, a_expr: i32, b_expr: i32) {
         transition (a_expr >= 0) && (b_expr >= 0) {
             true -> self.slice_sum_order(source, state, before, slot,
-                self.sum_order_slot(state, a_expr), self.sum_order_offset(state, a_expr),
-                self.sum_order_slot(state, b_expr), self.sum_order_offset(state, b_expr),
+                self.monotone_term_arg_slot(state, a_term, a_expr), self.monotone_term_arg_offset(state, a_term, a_expr),
+                self.monotone_term_arg_slot(state, b_term, b_expr), self.monotone_term_arg_offset(state, b_term, b_expr),
                 width, strict)
             _ -> 0
         }
@@ -2078,6 +2079,42 @@ machine OmegaScalarCompiler::equation_term_unsigned_min(@mutable self, term: i32
             true -> 1073741823
             _ -> lo_a + lo_b
         }
+    }
+}
+
+
+machine OmegaScalarCompiler::monotone_term_arg_slot(@mutable self, state: i32, term: i32, expr: i32) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::SliceLength{slot} -> slice_slot()
+        OmegaEquationTerm::Parameter{slot} -> self.sum_order_slot(state, expr)
+        _ -> -1
+    }
+    machine slice_slot() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::ForwardedReference -> self.value_payloads[expr]
+            OmegaCheckedValueKind::SliceSubrange -> subrange(self.slice_subranges[expr])
+            _ -> -1
+        }
+    }
+    machine subrange(sub: OmegaSliceSubrange) {
+        transition (sub.start < 0) && (sub.end < 0) {
+            true -> backing(sub.backing)
+            _ -> -1
+        }
+    }
+    machine backing(b: OmegaSliceBacking) {
+        transition b {
+            OmegaSliceBacking::Descriptor{slot} -> slot
+            _ -> -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::monotone_term_arg_offset(@mutable self, state: i32, term: i32, expr: i32) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::SliceLength{slot} -> 8
+        OmegaEquationTerm::Parameter{slot} -> self.sum_order_offset(state, expr)
+        _ -> 0
     }
 }
 
