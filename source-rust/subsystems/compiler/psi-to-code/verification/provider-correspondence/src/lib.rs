@@ -8,6 +8,7 @@
 // This crate only checks correspondence over accepted Terminal records; it
 // does not select providers, construct plans, or lower native code.
 
+#![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 #[path = "bodies/bodies.rs"]
 mod bodies;

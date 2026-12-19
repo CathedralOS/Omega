@@ -18,6 +18,7 @@
 // in `compile_timings/counters.rs`, and source/Psi stage labels in
 // `compile_timings/source.rs`.
 
+#![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 #[path = "compile_timings/compile_timings.rs"]

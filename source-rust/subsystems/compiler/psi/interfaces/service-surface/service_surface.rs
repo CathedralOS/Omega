@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 // We define operational service surfaces (`ServiceSurface`), receiver applications,

@@ -1,6 +1,7 @@
 //! Exact library bytes used to recognize declarations after source admission
 //! establishes toolchain ownership.
 
+#![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 // We embed the exact bytes of every bundled `source/library/` file at compile

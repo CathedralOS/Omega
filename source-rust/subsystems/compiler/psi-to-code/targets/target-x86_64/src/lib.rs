@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 // Target description and verification facts for x86-64 code generation.

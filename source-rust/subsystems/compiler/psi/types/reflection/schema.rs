@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 // SemanticSchemaGraph stores a reflected type's complete schema as a flat node table

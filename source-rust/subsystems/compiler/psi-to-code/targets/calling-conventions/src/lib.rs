@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 // We normalize target calling conventions, boundary value classification,

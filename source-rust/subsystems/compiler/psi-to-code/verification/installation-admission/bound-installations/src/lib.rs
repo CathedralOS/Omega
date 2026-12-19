@@ -16,6 +16,7 @@
 // no proof-checking logic of its own; all authorization and stack-geometry
 // validation belongs to `installation-admission`.
 
+#![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 use calling_conventions::{BoundaryEntryPlan, NativePlace, PrivateCallbackPlacements};
 use function_identity::MachineFunctionIdentity;
