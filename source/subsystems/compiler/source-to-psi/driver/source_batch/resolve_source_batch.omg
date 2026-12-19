@@ -635,7 +635,7 @@ machine resolve_roots(
 // arena index on two pages must keep two different bindings.
 public data ResolvedPage {
     // An independent root with no authored import selects declarations.
-    private_root: bool;
+    declarations_only: bool;
     // A description may read this page. Execution requires the full pass.
     headers_only: bool;
     // Zero denotes a complete set of signatures.
@@ -1054,7 +1054,8 @@ machine visit_page(
             binding.generation = generation;
             let deferred: bool = match resolved.deferred_bodies {
                 |selected|::DeferredBodies::None -> false,
-                |selected|::DeferredBodies::Installed -> binding.module_scope != |rside|::ROOT_SYMBOL && (binding.private_root || !(origin in PageOrigin::User)),
+                |selected|::DeferredBodies::Installed ->
+                    binding.module_scope != |rside|::ROOT_SYMBOL && (binding.declarations_only || !(origin in PageOrigin::User)),
                 // The installed Build vocabulary shares the entry scope.
                 |selected|::DeferredBodies::Imported -> binding.module_scope != |rside|::ROOT_SYMBOL || origin in PageOrigin::BuildPrelude
             };
@@ -1208,7 +1209,7 @@ machine resolve_imports(
             resolved.has_file_selection = true;
             entry_binding.module_scope = |rside|::ROOT_SYMBOL;
             resolved.module_in_build_scope[0] = entry_file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
-            allocate_scopes(bytes, additional, selection.shared_count, selection.shared_count + selection.private_count, imports, bindings, resolved, 0);
+            allocate_scopes(bytes, additional, @selection, imports, bindings, resolved, 0);
             let named: ModuleResult = bind_namespaces(bytes, additional, @selection, bindings, resolved, 0);
             transition named in ModuleResult::Complete {
                 false -> named,
@@ -1397,8 +1398,7 @@ machine resolve_imports(
     machine allocate_scopes(
         bytes: @[u8],
         pages: @[|batch|::ParsedSource],
-        roots: u64,
-        private_limit: u64,
+        selection: @|selected|::SourceRoots,
         imports: @[|selected|::SourceImportBinding],
         bindings: @mutable [ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
@@ -1411,7 +1411,10 @@ machine resolve_imports(
             false -> {},
             true -> {
                 let id: u64 = pages[index].file.source_id.index;
-                let referenced: bool = index >= roots && imported(imports, id, 0);
+                let roots: u64 = selection.shared_count;
+                let private_limit: u64 = roots +| selection.private_count;
+                let implementation: bool = index < selection.implementations.length && selection.implementations[index];
+                let referenced: bool = index >= roots && (implementation || imported(imports, id, 0));
                 let owner: u32 = match {
                     index < roots -> |rside|::ROOT_SYMBOL,
                     index < private_limit || referenced -> |rside|::insert_symbol_raw(resolved, |rside|::KIND_MODULE, |rside|::SYMBOL_NONE, 0, false, 0, 0, 0),
@@ -1419,7 +1422,7 @@ machine resolve_imports(
                 };
                 bindings[index] = ResolvedPage {
                     module_scope: owner,
-                    private_root: index >= roots && index < private_limit && !referenced,
+                    declarations_only: index >= roots && index < private_limit && !referenced,
                     ..
                 };
                 match owner > |rside|::ROOT_SYMBOL && (owner as u64) <= |rside|::MAX_SYMBOLS {
@@ -1433,7 +1436,7 @@ machine resolve_imports(
                     },
                     false -> {}
                 };
-                allocate_scopes(bytes, pages, roots, private_limit, imports, bindings, resolved, index + 1)
+                allocate_scopes(bytes, pages, selection, imports, bindings, resolved, index + 1)
             }
         }
     }

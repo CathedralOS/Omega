@@ -25,7 +25,7 @@ public machine root_bindings_imported_member_candidates(
     requires 2 <= rows.length
     requires i <= |symbols|::MAX_SYMBOLS
 {
-    |imem|::candidates(product, source_id, length, name, rows, i);
+    |imem|::candidates(product, |symbols|::ROOT_SYMBOL, source_id, length, name, rows, i);
 }
 
 public machine root_bindings_resolve_authored_root_binding(

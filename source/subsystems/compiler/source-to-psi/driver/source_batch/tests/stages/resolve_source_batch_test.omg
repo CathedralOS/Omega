@@ -662,6 +662,25 @@ public machine test_private_roots_select_declarations_without_import_aliases()
     check(|side|::body_deferred(@symbols, bindings[0].root_syms[1]));
     check(service != |side|::SYMBOL_NONE && service == bindings[0].root_syms[0]);
     check(|side|::find_child_by_name_and_kind(@symbols, |side|::ROOT_SYMBOL, name, |side|::KIND_TRAIT) == |side|::SYMBOL_NONE);
+    // A machine selected without a use still owns a private module.
+    // Its signature and body are needed for binding.
+    mutable implementation: |sources|::SourceRoots = |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Installed, .. };
+    implementation.implementations[0] = true;
+    check(|resolve_batch|::resolve_imported_with_entry(
+        @bytes[..18],
+        files[0],
+        @pages[0].parsed.roots,
+        bytes,
+        @pages[1..],
+        implementation,
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    check(bindings[0].module_scope > |side|::ROOT_SYMBOL && bindings[0].root_syms[1] > |side|::ROOT_SYMBOL);
+    check(!|side|::body_deferred(@symbols, bindings[0].root_syms[1]));
+    check(|side|::find_child_by_name_and_kind(@symbols, |side|::ROOT_SYMBOL, name, |side|::KIND_TRAIT) == |side|::SYMBOL_NONE);
     check(|resolve_batch|::resolve_imported_with_entry(
         @bytes[..18],
         files[0],

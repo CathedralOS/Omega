@@ -170,6 +170,11 @@ public machine test_equal_names_bind_to_their_own_entry_modules(
     mutable result: |bindings|::AdmittedRootBindingTable;
     check(|imported|::collect_local(@roots, @author, "app alt", @bound[..2], product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_OK);
     check(result.count == 2 && result.rows[0].implementation_symbol_id == (primary as u64) && result.rows[1].implementation_symbol_id == (secondary as u64));
+    _ = declare(product, "other", 0, |symbols|::ROOT_SYMBOL);
+    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|alt|::other");
+    check(|imported|::collect_local(@roots, @author, "app alt", @bound[..2], product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
+    check(missing.index == 1 && result.count == 0);
+    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|alt|::start");
     bound[1].scope = |symbols|::ROOT_SYMBOL;
     check(|imported|::collect_local(@roots, @author, "app alt", @bound[..2], product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
     check(result.count == 0);

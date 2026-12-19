@@ -23,7 +23,9 @@ public machine candidates(
     transition {
         i >= (product.symbol_count as u64) || i == |symbols|::MAX_SYMBOLS || rows[1].in_scope -> {},
         _ -> {
-            match product.symbol_name[i] == name && product.symbol_kind[i] == |symbols|::KIND_MACHINE {
+            // An unrelated module with the same spelling is not a hidden
+            // member of this file. Preserve same-file visibility failures.
+            match product.symbol_name[i] == name && product.symbol_kind[i] == |symbols|::KIND_MACHINE && (product.symbol_parent[i] == scope || product.machine_name_spans[i].source_id == source_id) {
                 true -> {
                     let selected: bool = product.machine_name_spans[i].source_id == source_id && product.machine_name_spans[i].span.start < product.machine_name_spans[i].span.end
                         && product.machine_name_spans[i].span.end <= length;

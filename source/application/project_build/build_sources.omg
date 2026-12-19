@@ -148,13 +148,14 @@ public machine with_entries<'stage, 'library>(
 
 machine reserve_entries<'stage, 'library>(
     origin: Origin<'stage, 'library>,
-    requests: @mutable |authored|::EntryImports
+    requests: @mutable |authored|::EntryImports,
+    implementations: @mutable [bool]
 ) -> bool {
     match origin {
         Origin::Bound { entries,.. } ->
             match entries {
                 Entries::Empty -> true,
-                Entries::Captured { files, bytes, primary } -> primary < files.length && reserve_files(files, bytes, primary, requests, 0)
+                Entries::Captured { files, bytes, primary } -> primary < files.length && reserve_files(files, bytes, primary, requests, implementations, 0)
             },
         _ -> true
     }
@@ -165,6 +166,7 @@ machine reserve_files(
     bytes: @[u8],
     primary: u64,
     requests: @mutable |authored|::EntryImports,
+    implementations: @mutable [bool],
     index: u64
 ) -> bool
     requires index <= files.length
@@ -172,18 +174,21 @@ machine reserve_files(
 {
     transition {
         index == files.length -> true,
-        index == primary -> reserve_files(files, bytes, primary, requests, index + 1),
+        index == primary -> reserve_files(files, bytes, primary, requests, implementations, index + 1),
         _ -> {
             let path: |custody|::TextSpan = files[index].path;
             let slot: u64 = requests.local_count;
             transition {
                 path.start > bytes.length || path.len > bytes.length - path.start -> false,
-                slot >= requests.local_paths.length -> false,
+                slot >= requests.local_paths.length || slot >= implementations.length -> false,
                 _ -> {
                     let name: @[u8] = @bytes[path.start..path.start + path.len];
                     transition {
                         name.length <= 4 || |authored|::enqueue_local(@name[..name.length - 4], requests) != slot -> false,
-                        _ -> reserve_files(files, bytes, primary, requests, index + 1)
+                        _ -> {
+                            implementations[slot] = true;
+                            reserve_files(files, bytes, primary, requests, implementations, index + 1)
+                        }
                     }
                 }
             }
@@ -247,7 +252,7 @@ public machine retain<'stage, 'library>(
         source.length == 0 || source.length > workspace.pool.length -> |batch|::BatchResult::InvalidSource,
         product && !|local_sources|::begin(logical_path, @mutable workspace.requests) -> |batch|::BatchResult::InvalidSource,
         !product && !scan_literals(source, parsed, 1, @mutable workspace.successors.reservations, 0) -> |batch|::BatchResult::PageCapacity,
-        !reserve_entries(origin, @mutable workspace.requests) -> |batch|::BatchResult::InvalidSource,
+        !reserve_entries(origin, @mutable workspace.requests, @mutable workspace.prepared.roots.implementations[..]) -> |batch|::BatchResult::InvalidSource,
         has_packages(origin) && !|service_declarations|::reserve(@mutable workspace.packages, @mutable workspace.requests) ->
             |batch|::BatchResult::InvalidSource,
         _ -> {
@@ -1388,6 +1393,9 @@ machine prepare_product<'stage, 'library>(
                 !assembled || private_count >= count || prepared.roots.shared_count != 0 -> false,
                 !(parse_range(workspace, count, prepared.file_count, prepared.byte_count) in |batch|::BatchResult::Complete) -> false,
                 _ -> {
+                    // Authored entry modules require signatures even without
+                    // an import from the selected machine's file.
+                    prepared.roots.implementations = workspace.prepared.roots.implementations;
                     workspace.prepared = prepared;
                     true
                 }
