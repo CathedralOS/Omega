@@ -2421,9 +2421,12 @@ impl<'input> SideTableTyper<'input> {
                 .state_parameters(self.ast.items.state(entry).parameters)
         {
             let domains = [left, right].map(|parameter| {
-                self.binding_domain(self.ast.items.state_parameter(parameter).type_reference)
+                let reference = self.ast.items.state_parameter(parameter).type_reference;
+                self.binding_domains(reference)
+                    .unwrap_or_else(|| self.binding_domain(reference).into_iter().collect())
             });
             self.operator_machines.push(OperatorMachine {
+                private_declaration: (!machine.is_public).then(|| machine.name.source_span()),
                 spelling,
                 machine_type,
                 domains,

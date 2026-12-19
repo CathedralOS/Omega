@@ -584,7 +584,8 @@ struct DataVariantEntry<'input> {
 struct OperatorMachine {
     spelling: language_core::OperatorSpelling,
     machine_type: TypeId,
-    domains: [Option<SymbolId>; 2],
+    private_declaration: Option<SourceSpan>,
+    domains: [Vec<SymbolId>; 2],
 }
 
 #[derive(Debug, Clone)]

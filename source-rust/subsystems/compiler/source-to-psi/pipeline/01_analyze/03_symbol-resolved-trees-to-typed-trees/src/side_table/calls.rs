@@ -3047,14 +3047,28 @@ impl<'input> SideTableTyper<'input> {
             BinaryOperator::And | BinaryOperator::Or => return None,
         };
         let pool = &self.typed.type_pool;
-        let actual = operands.map(|value| self.known_supplied_domain(value));
+        let source = self.ast.expressions.source_span(operands[0]).source_id;
+        let actual = operands.map(|value| {
+            self.known_supplied_domains(value).or_else(|| {
+                self.known_supplied_domain(value)
+                    .map(|domain| domain.into_iter().collect())
+            })
+        });
         for candidate in &self.operator_machines {
             let machine_type = candidate.machine_type;
             if candidate.spelling != expected_spelling
+                || candidate
+                    .private_declaration
+                    .is_some_and(|span| span.source_id != source)
                 || actual
                     .iter()
-                    .zip(candidate.domains)
-                    .any(|(known, expected)| known.is_some_and(|domain| domain != expected))
+                    .zip(&candidate.domains)
+                    .any(|(known, expected)| {
+                        known.as_ref().is_some_and(|domains| {
+                            domains.len() != expected.len()
+                                || !expected.iter().all(|domain| domains.contains(domain))
+                        })
+                    })
             {
                 continue;
             }
