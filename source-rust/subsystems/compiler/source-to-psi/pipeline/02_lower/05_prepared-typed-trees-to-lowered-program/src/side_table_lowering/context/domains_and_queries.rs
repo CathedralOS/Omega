@@ -843,11 +843,23 @@ impl<'a> SideTableContext<'a> {
         scalar: ScalarType,
         qualification: Qualification,
     ) -> String {
+        use application_identity::type_identity::encoding::{atom, compound};
+        use application_identity::type_identity::vocabulary::{Label, TypeForm};
+
         if qualification.policy.is_some() {
-            self.scalar_identity(scalar, qualification)
-        } else {
-            terminal_semantics::calls::owned_activation::scalar_identity(scalar)
-                .unwrap_or_else(|| format!("{scalar:?}"))
+            return self.scalar_identity(scalar, qualification);
+        }
+        // Match named scalar witnesses in the source record table. Callable
+        // signatures and native addresses retain their distinct storage keys.
+        match scalar {
+            ScalarType::Callable(_) => self.scalar_identity(scalar, Qualification::NONE),
+            ScalarType::Integer(i) if i.is_address() => {
+                self.scalar_identity(scalar, Qualification::NONE)
+            }
+            _ => {
+                let name = super::super::contracts::format_scalar_carrier_name(scalar);
+                compound(TypeForm::Named, [atom(Label::Name, &name)])
+            }
         }
     }
 
