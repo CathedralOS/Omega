@@ -2,7 +2,7 @@ use {stage06_proof_arithmetic}/ranges.omg as s06_ranges;
 use {source_to_psi_driver}/source_to_psi_driver.omg as s2p_drv;
 use {stage01_assembly_and_signatures}/assembly_contracts.omg as s01_asm;
 use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as s01_dld;
-use {source_parser_patterns}/patterns_entrypoints.omg as s01_pat;
+use {source_parser_patterns}/patterns.omg as s01_pat;
 use {stage01_signature_clauses_and_facts}/signature_clauses_and_facts.omg as s01_sig;
 use {stage04_const_value_substitution}/const_value_substitution.omg as s04_cvs;
 use {stage05_typing_types}/type_truth.omg as s05_tt;

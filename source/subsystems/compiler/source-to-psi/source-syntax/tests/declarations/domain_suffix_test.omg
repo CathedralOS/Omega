@@ -1,6 +1,7 @@
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/domains.omg;
 use {source_parser_token_input}/token_input.omg as input;
+use {stage01_types_and_cast_entries}/references.omg as refs;
 use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -290,10 +291,29 @@ public machine test_domain_target_label_commits_only_when_the_member_fits()
     let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
     let base: u64 = |ids|::IDENT_TEXT_CAP - expected.length;
     file.roots.tables.type_references.generated_names.owned_len = base + 1;
-    check(|domains|::parse_domain_definition(source, @file.tokens, start, 1u32, false, @mutable file.roots.clauses, @mutable file.roots.tables) in |domains|::Result::Incomplete);
+    mutable reference_stack: |refs|::Stack;
+    check(|domains|::parse_domain_definition(
+        source,
+        @file.tokens,
+        start,
+        1u32,
+        false,
+        @mutable file.roots.clauses,
+        @mutable file.roots.tables,
+        @mutable reference_stack
+    ) in |domains|::Result::Incomplete);
     check(file.roots.tables.type_references.generated_names.owned_len == base + 1);
     file.roots.tables.type_references.generated_names.owned_len = base;
-    check(|domains|::parse_domain_definition(source, @file.tokens, start, 1u32, false, @mutable file.roots.clauses, @mutable file.roots.tables) in |domains|::Result::Parsed);
+    check(|domains|::parse_domain_definition(
+        source,
+        @file.tokens,
+        start,
+        1u32,
+        false,
+        @mutable file.roots.clauses,
+        @mutable file.roots.tables,
+        @mutable reference_stack
+    ) in |domains|::Result::Parsed);
     check(file.roots.tables.type_references.generated_names.owned_len == |ids|::IDENT_TEXT_CAP);
     check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[base..], expected));
 }
