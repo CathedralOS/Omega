@@ -799,15 +799,19 @@ machine plan_registers(
     }
 }
 
-// Each scalar ABI returns in register zero. Rename two interchangeable
-// volatile slots together so every live range and copy keeps its relation.
-// Entry parameters pin their slots. Calls and distinct return values can
-// impose competing preferences, so leave those assignments alone.
+// Hosted scalar ABIs keep their return register (code 0) in pool slot 0.
+// Rename two interchangeable volatile slots together so every live range and
+// copy keeps its relation. ABIs whose register 0 sits outside the allocatable
+// pool (such as Alpha, whose pool starts at R16) must not touch slot 0 or
+// inject non-allocatable register 0 into the pool. Entry parameters pin their
+// slots. Calls and distinct return values can impose competing preferences, so
+// leave those assignments alone.
 machine prefer_return_register(
     state: @mutable VregAllocationState
 ) {
     let result: u64 = state.return_vreg;
-    match state.planned && !state.has_calls && result > 0u64 && result < MAX_TRACKED_VREGS && state.pool_in_use_by_vreg[0] == 0u64 {
+    match state.planned && !state.has_calls && result > 0u64 && result < MAX_TRACKED_VREGS && state.pool_len > 0u64 && state.pool_reg_codes[0] == 0u8
+            && state.pool_in_use_by_vreg[0] == 0u64 {
         false -> {},
         true -> {
             let domain: u64 = state.domain_of[result];
