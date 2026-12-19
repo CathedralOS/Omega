@@ -69,6 +69,7 @@ public data Term [copy] {
     case Constant(bits: u64);
     case Value(id: u64);
     case Remainder(id: u64, divisor: u64);
+    case Additive(left: u64, right: u64, subtract: bool);
     case Widened(id: u64, width: u16);
     // A range established by a linked call is not a value identity.
     case Returned(index: u64);
@@ -91,6 +92,7 @@ public machine formal_id(
     term: Term
 ) -> u64 {
     match term {
+        Term::Additive { left,.. } -> left,
         Term::Indexed { id,.. } -> id,
         Term::Remainder { id,.. } -> id,
         Term::Widened { id,.. } -> id,
@@ -148,7 +150,7 @@ machine term(
                 }
             }
         },
-        size.value == 3 && tag.value == 1 && !ty.signed && !|scalar|::is_boolean(ty) -> remainder(bytes, @mutable reader, ty),
+        size.value == 3 && tag.value == 1 && !|scalar|::is_boolean(ty) -> binary(bytes, @mutable reader, ty),
         size.value == 1 && tag.value == 1 -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             match id.status == |err|::CODEC_OK && id.value != 0 {
@@ -259,7 +261,7 @@ machine array_field(
 
 // The proposition reader has already checked the postfix row handles.
 // Each operand must have the same carrier as the final operation.
-machine remainder(
+machine binary(
     bytes: @[u8],
     reader: @mutable |wire|::WireReader,
     ty: |scalar|::ScalarType
@@ -268,15 +270,36 @@ machine remainder(
     let input: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
     transition {
         id.status != |err|::CODEC_OK || id.value == 0 || input.status != |err|::CODEC_OK -> Term::Invalid,
-        !|scalar|::same_type(ty, |scalar|::admitted_type(input.value)) || |wire|::read_u8(reader, bytes).value != 3 -> Term::Invalid,
-        _ -> {
-            let modulus: |ranges|::ScalarInterval = |predicates|::literal(bytes, reader);
-            transition {
-                !modulus.valid || modulus.lo <= 0 || !|scalar|::same_type(ty, modulus.ty) -> Term::Invalid,
-                |wire|::read_u8(reader, bytes).value != 29 -> Term::Invalid,
-                _ -> Term::Remainder { id: id.value, divisor: |ranges|::word(modulus.lo) }
+        !|scalar|::same_type(ty, |scalar|::admitted_type(input.value)) -> Term::Invalid,
+        _ ->
+            match |wire|::read_u8(reader, bytes).value {
+                1 -> {
+                    let rhs: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                    let second: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+                    let operation: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                    let result: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+                    transition {
+                        rhs.status != |err|::CODEC_OK || rhs.value == 0 || second.status != |err|::CODEC_OK -> Term::Invalid,
+                        (operation.value != 25 && operation.value != 26) || result.status != |err|::CODEC_OK -> Term::Invalid,
+                        !|scalar|::same_type(ty, |scalar|::admitted_type(second.value)) || !|scalar|::same_type(ty, |scalar|::admitted_type(result.value)) ->
+                            Term::Invalid,
+                        _ -> Term::Additive {
+                                left: id.value,
+                                right: rhs.value,
+                                subtract: operation.value == 26
+                            }
+                    }
+                },
+                3 -> {
+                    let modulus: |ranges|::ScalarInterval = |predicates|::literal(bytes, reader);
+                    transition {
+                        ty.signed || !modulus.valid || modulus.lo <= 0 || !|scalar|::same_type(ty, modulus.ty) -> Term::Invalid,
+                        |wire|::read_u8(reader, bytes).value != 29 -> Term::Invalid,
+                        _ -> Term::Remainder { id: id.value, divisor: |ranges|::word(modulus.lo) }
+                    }
+                },
+                _ -> Term::Invalid
             }
-        }
     }
 }
 
@@ -449,6 +472,12 @@ public machine same(
         Term::Constant { bits } ->
             match b {
                 Term::Constant { bits as other } -> bits == other,
+                _ -> false
+            },
+        Term::Additive { left, right, subtract } ->
+            match b {
+                Term::Additive { left as l, right as r, subtract as minus } ->
+                    subtract == minus && ((left == l && right == r) || (!subtract && left == r && right == l)),
                 _ -> false
             },
         Term::Indexed { place, first, count, id, width } ->

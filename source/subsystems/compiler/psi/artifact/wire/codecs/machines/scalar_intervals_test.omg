@@ -130,3 +130,25 @@ public machine test_boolean_intervals_preserve_truth_and_carrier()
         }
     }
 }
+
+public machine test_additive_ranges_apply_the_carrier_policy_after_arithmetic()
+    satisfies ScalarIntervalTests::run
+    crashes? Trap
+{
+    let ty: |scalar|::ScalarType = |scalar|::signed_type(8);
+    check(|scalar|::WRAPPING_INTEGER_ADD, ty, 120, 125, 4, 6, -128, 127);
+    check(|scalar|::SATURATING_INTEGER_ADD, ty, 120, 125, 4, 6, 124, 127);
+    check(|scalar|::WRAPPING_INTEGER_SUBTRACT, ty, -125, -120, 4, 6, -128, 127);
+    check(|scalar|::SATURATING_INTEGER_SUBTRACT, ty, -125, -120, 4, 6, -128, -124);
+    let a: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: -125, hi: -120, ty: ty, .. };
+    let b: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: 4, hi: 6, ty: ty, .. };
+    let sum: |ranges|::ScalarInterval = |ranges|::exact_additive(a, b, ty, false);
+    let difference: |ranges|::ScalarInterval = |ranges|::exact_additive(a, b, ty, true);
+    let original: |ranges|::ScalarInterval = |ranges|::operand_bound(|ranges|::full_range(ty), sum, b, false, false);
+    transition !difference.valid && sum.valid && sum.lo == -121 && sum.hi == -114 && original.valid && original.lo == -127 && original.hi == -118 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

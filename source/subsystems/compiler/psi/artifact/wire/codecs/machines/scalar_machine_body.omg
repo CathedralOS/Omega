@@ -3875,6 +3875,23 @@ machine requirements(
     body.requirements.count = count;
     size.ok && count <= body.requirements.rows.length && clauses(bytes, pos, params, n, locals, formals, @mutable body.requirements.rows[..], 0, count, start)
 
+    machine typed(
+        params: @[ScalarValue],
+        n: u64,
+        term: |conditions|::Term,
+        ty: ScalarType
+    ) -> bool {
+        let id: u64 = |conditions|::formal_id(term);
+        transition {
+            id != 0 && !same_type(parameter_type(params, n, id), |conditions|::input_type(term, ty)) -> false,
+            _ ->
+                match term {
+                    |conditions|::Term::Additive { right,.. } -> same_type(parameter_type(params, n, right), ty),
+                    _ -> true
+                }
+        }
+    }
+
     machine clauses(
         bytes: @[u8],
         pos: @mutable |cursor|::Cursor,
@@ -3896,12 +3913,9 @@ machine requirements(
                 let start: u64 = pos.offset;
                 let c: |conditions|::Comparison = |conditions|::read(bytes, locals, formals, pos);
                 let ty: ScalarType = c.ty;
-                let left: u64 = |conditions|::formal_id(c.left);
-                let right: u64 = |conditions|::formal_id(c.right);
                 transition {
                     c.relation == 0 || (previous != start && !|conditions|::before(bytes, previous, start, pos.offset)) -> false,
-                    left != 0 && !same_type(parameter_type(params, n, left), |conditions|::input_type(c.left, ty)) -> false,
-                    right != 0 && !same_type(parameter_type(params, n, right), |conditions|::input_type(c.right, ty)) -> false,
+                    !typed(params, n, c.left, ty) || !typed(params, n, c.right, ty) -> false,
                     _ -> {
                         rows[index] = c;
                         clauses(bytes, pos, params, n, locals, formals, rows, index + 1, remaining - 1, start)
@@ -6750,7 +6764,53 @@ public machine direct_range(
         source < prior.length -> prior[source].result_interval,
         _ -> {
             let ty: ScalarType = parameter_type(params, params.length, id);
-            narrow(caller, |conditions|::Term::Value { id: id }, |ranges|::full_range(ty), caller.count)
+            let known: |ranges|::ScalarInterval = narrow(caller, |conditions|::Term::Value { id: id }, |ranges|::full_range(ty), caller.count);
+            coupled(caller, id, known, caller.count)
+        }
+    }
+}
+
+// Use the complete set of direct facts for the other operand. This
+// keeps narrowing independent of clause order and avoids following
+// a cycle through mutually constrained parameters.
+machine coupled(
+    facts: @|conditions|::Conditions,
+    id: u64,
+    current: |ranges|::ScalarInterval,
+    remaining: u64
+) -> |ranges|::ScalarInterval
+    terminates by remaining
+{
+    transition {
+        !current.valid || remaining == 0 || remaining > facts.rows.length -> current,
+        _ -> {
+            let fact: |conditions|::Comparison = facts.rows[remaining - 1];
+            let expression: |conditions|::Term = match fact.left in |conditions|::Term::Additive {
+                true -> fact.left,
+                false -> fact.right
+            };
+            let partner: u64 = match expression {
+                |conditions|::Term::Additive { left, right,.. } ->
+                    match {
+                        left == id -> right,
+                        right == id -> left,
+                        _ -> 0
+                    },
+                _ -> 0
+            };
+            let next: |ranges|::ScalarInterval = match partner != 0 && same_type(current.ty, fact.ty) {
+                false -> current,
+                true -> {
+                    let full: |ranges|::ScalarInterval = |ranges|::full_range(current.ty);
+                    let total: |ranges|::ScalarInterval = narrow(facts, expression, full, facts.count);
+                    let other: |ranges|::ScalarInterval = narrow(facts, |conditions|::Term::Value { id: partner }, full, facts.count);
+                    match expression {
+                        |conditions|::Term::Additive { right, subtract,.. } -> |ranges|::operand_bound(current, total, other, subtract, right == id),
+                        _ -> current
+                    }
+                }
+            };
+            coupled(facts, id, next, remaining - 1)
         }
     }
 }
@@ -6965,6 +7025,13 @@ public machine term_range(
             },
         |conditions|::Term::Constant { bits } -> literal_range(bits, ty),
         |conditions|::Term::Value { id } -> |operand_ranges|::of_value(caller, table, arguments, params, prior, id),
+        |conditions|::Term::Additive { left, right, subtract } ->
+            |ranges|::exact_additive(
+                |operand_ranges|::of_value(caller, table, arguments, params, prior, left),
+                |operand_ranges|::of_value(caller, table, arguments, params, prior, right),
+                ty,
+                subtract
+            ),
         |conditions|::Term::Indexed { .. } -> narrow(@caller.requirements, term, |ranges|::full_range(ty), caller.requirements.count),
         |conditions|::Term::Field { place, slot } -> {
             let actual: ScalarType = local_field_type(@caller.layout, place, slot);
@@ -7027,7 +7094,17 @@ machine proves_call(
             let span: |inputs|::Span = ops[at].record_arguments;
             goal.left = actual(goal.left, table, caller, block, arguments, span, params, args, prior);
             goal.right = actual(goal.right, table, caller, block, arguments, span, params, args, prior);
-            transition |conditions|::proved(@caller.requirements, goal) || satisfies_range(table, caller, block, arguments, caller_params, prior, goal) {
+            // A syntactically identical expression can still overflow.
+            let arithmetic: bool = goal.left in |conditions|::Term::Additive || goal.right in |conditions|::Term::Additive;
+            transition (!arithmetic && |conditions|::proved(@caller.requirements, goal)) || satisfies_range(
+                    table,
+                    caller,
+                    block,
+                    arguments,
+                    caller_params,
+                    prior,
+                    goal
+                ) {
                 false -> false,
                 true -> proves_call(table, caller, block, arguments, caller_params, callee, count - 1, params, args, ops, at)
             }
@@ -7076,6 +7153,13 @@ machine proves_call(
                         let value: u64 = args[index];
                         let source: u64 = producer(prior, prior.length, value);
                         transition term {
+                            |conditions|::Term::Additive { right, subtract,.. } -> {
+                                let second: u64 = parameter_position(params, params.length, right);
+                                transition second < params.length && second < args.length && args[second] != 0 {
+                                    true -> |conditions|::Term::Additive { left: value, right: args[second], subtract: subtract },
+                                    false -> |conditions|::Term::Invalid
+                                }
+                            },
                             |conditions|::Term::Indexed { place, first, count, width,.. } -> {
                                 let input: |inputs|::Input = record_input(@table.records, inputs, place, first, count);
                                 let start: u64 = first +| (input.projection.position -| 1);
