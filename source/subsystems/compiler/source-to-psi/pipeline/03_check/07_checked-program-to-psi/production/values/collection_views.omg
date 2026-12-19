@@ -73,7 +73,7 @@ public machine declare_scalar_slice(
     }
 }
 
-// The shared parameter stores a bare slice. Its reference descriptor is
+// The borrowed parameter stores a bare slice. Its reference descriptor is
 // only materialized when a window is passed to another machine.
 public machine declared_element(
     pool: @|types|::TypePool,
@@ -83,13 +83,19 @@ public machine declared_element(
     input: @|codec|::CanonicalPublishInput
 ) -> u64 {
     let slice: u32 = |types|::type_data_a(pool, ty);
+    let access_kind: u32 = |types|::type_data_b(pool, ty);
+    let expected_access: u8 = match {
+        access_kind == |types|::REF_ACCESS_SHARED -> |tags|::ACCESS_SHARED_BORROW,
+        access_kind == |types|::REF_ACCESS_MUTABLE -> |tags|::ACCESS_MUTABLE_BORROW,
+        _ -> 0u8
+    };
     let element: u32 = |types|::type_data_a(pool, slice);
     let storage: u64 = source.storage;
     transition {
         |types|::type_kind(pool, ty) != |types|::TY_KIND_REFERENCE -> 0,
-        |types|::type_data_b(pool, ty) != |types|::REF_ACCESS_SHARED || |types|::type_data_c(pool, ty) != 0 -> 0,
+        expected_access == 0u8 || |types|::type_data_c(pool, ty) != 0 -> 0,
         |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE || (!|projection|::nominal(pool, element) && !scalar_slice(pool, ty)) -> 0,
-        |projection|::whole(source) == 0 || source.access != |tags|::ACCESS_SHARED_BORROW -> 0,
+        |projection|::whole(source) == 0 || source.access != expected_access -> 0,
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
         slice == 0 || (slice as u64) > map.ids.length || element == 0 || (element as u64) > map.ids.length -> 0,
         map.ids[(slice as u64) - 1] != storage -> 0,
@@ -177,6 +183,15 @@ public machine shared_descriptor(
     sequence(@mutable map.ids[..], ty, input, element, |codec|::NominalSequence::SharedView)
 }
 
+public machine mutable_descriptor(
+    ty: u32,
+    element: u64,
+    map: @mutable |storage|::TypeMap,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> u64 {
+    sequence(@mutable map.ids[..], ty, input, element, |codec|::NominalSequence::MutableView)
+}
+
 public machine establish(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
@@ -192,35 +207,44 @@ public machine establish(
     let base: u64 = inst.arg_a as u64;
     let at: u64 = base -| 1;
     let slice: u32 = |types|::type_data_a(@typed.pool, inst.type_id);
+    let access_kind: u32 = |types|::type_data_b(@typed.pool, inst.type_id);
+    let mutable_view: bool = access_kind == |types|::REF_ACCESS_MUTABLE;
     transition {
         base == 0 || base > slot -> false,
         at >= program.insts.length || at >= places.length -> false,
         inst.arg_b != 0 || inst.imm_u64 != 0 -> false,
         |types|::type_kind(@typed.pool, inst.type_id) != |types|::TY_KIND_REFERENCE -> false,
-        |types|::type_data_b(@typed.pool, inst.type_id) != |types|::REF_ACCESS_SHARED || |types|::type_data_c(@typed.pool, inst.type_id) != 0 -> false,
+        (access_kind != |types|::REF_ACCESS_SHARED && !mutable_view) || |types|::type_data_c(@typed.pool, inst.type_id) != 0 -> false,
         |types|::type_kind(@typed.pool, slice) != |types|::TY_KIND_SLICE -> false,
         _ -> {
-            let array: u32 = program.insts[at].type_id;
+            let array_ty: u32 = |types|::reference_carrier(@typed.pool, program.insts[at].type_id);
             let source: |projection|::Place = places[at];
             let element: u32 = |types|::type_data_a(@typed.pool, slice);
             let index: u64 = (element as u64) -| 1;
+            let shared_byte_seq: bool = !mutable_view && element == |types|::TYPE_U8;
+            let source_ok: bool = match mutable_view {
+                true -> source.access == |tags|::ACCESS_OWNED || source.access == |tags|::ACCESS_MUTABLE_BORROW,
+                false ->
+                    source.access == |tags|::ACCESS_OWNED || source.access == |tags|::ACCESS_SHARED_BORROW || source.access == |tags|::ACCESS_MUTABLE_BORROW
+            };
             transition {
-                |projection|::whole(source) == 0 || source.access != |tags|::ACCESS_OWNED -> false,
-                |types|::type_kind(@typed.pool, array) != |types|::TY_KIND_ARRAY || |types|::type_data_a(@typed.pool, array) != element -> false,
+                |projection|::whole(source) == 0 || !source_ok -> false,
+                |types|::type_kind(@typed.pool, array_ty) != |types|::TY_KIND_ARRAY || |types|::type_data_a(@typed.pool, array_ty) != element -> false,
                 element == 0 || index >= map.ids.length -> false,
                 scalar_slice(@typed.pool, inst.type_id) && declare_scalar_slice(typed, inst.type_id, map, input) == 0 -> false,
-                map.ids[index] == 0 && element != |types|::TYPE_U8 -> false,
+                map.ids[index] == 0 && !shared_byte_seq -> false,
                 _ -> {
                     let id: u64 = map.ids[index];
                     // A shared byte sequence is its own parameter storage.
-                    // Other views borrow a separately declared bare slice.
-                    let formal: u64 = match element == |types|::TYPE_U8 {
+                    // Other views (including @mutable [u8]) borrow a bare slice.
+                    let formal: u64 = match shared_byte_seq {
                         true -> |views|::declare(@typed.pool, inst.type_id, @mutable map.ids[..], input),
                         false -> sequence(@mutable map.ids[..], slice, input, id, |codec|::NominalSequence::Slice)
                     };
-                    let descriptor: u64 = match element == |types|::TYPE_U8 {
-                        true -> formal,
-                        false -> shared_descriptor(inst.type_id, id, map, input)
+                    let descriptor: u64 = match {
+                        shared_byte_seq -> formal,
+                        mutable_view -> mutable_descriptor(inst.type_id, id, map, input),
+                        _ -> shared_descriptor(inst.type_id, id, map, input)
                     };
                     let place: u64 = |codec|::push_collection_view(input, producer, source.id, source.storage, descriptor);
                     transition place != 0 && formal != 0 && slot < places.length {
@@ -229,7 +253,10 @@ public machine establish(
                             places[slot] = |projection|::Place {
                                 id: place,
                                 storage: formal,
-                                access: |tags|::ACCESS_SHARED_BORROW,
+                                access: match mutable_view {
+                                    true -> |tags|::ACCESS_MUTABLE_BORROW,
+                                    false -> |tags|::ACCESS_SHARED_BORROW
+                                },
                                 ..
                             };
                             true
