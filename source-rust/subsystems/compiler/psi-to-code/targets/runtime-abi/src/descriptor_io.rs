@@ -167,7 +167,16 @@ pub fn descriptor_import_by_digest(
             DescriptorAbi::LinuxLibc,
             cached_descriptor_digests().linux_arm64,
         ),
-        _ => return None,
+        TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => return None,
     };
     if locator == read {
         Some((abi, DescriptorOperation::Read))
@@ -189,7 +198,20 @@ pub fn descriptor_mode_import_by_digest(
     match target {
         TargetProfile::WindowsX64 => locator == cached_descriptor_digests().windows_x64_setmode,
         TargetProfile::WindowsArm64 => locator == cached_descriptor_digests().windows_arm64_setmode,
-        _ => false,
+        TargetProfile::LinuxArm64
+        | TargetProfile::LinuxX64
+        | TargetProfile::MacosArm64
+        | TargetProfile::MacosX64
+        | TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => false,
     }
 }
 
