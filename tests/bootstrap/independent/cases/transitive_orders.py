@@ -31738,6 +31738,271 @@ public machine main() -> u8 {
         ],
     )
 
+def source_complexity_mut_record_operand_facts_modus_tollens_and_field_order_cases():
+    """PR #156: mutable owned record-place entry_bounds, zero-alloc all-preserved
+    expire_volatile_facts_at + operand_facts[512], modus tollens in
+    entry_guarded_strict_pred, and immutable record-field parameter_order in
+    prove_actual_scalar_order."""
+
+    mut_rec_header = b"""data WalkFrame [copy] {
+    other: u64;
+    length_count: u64;
+}
+
+machine consume_frame(f: WalkFrame) -> u64
+    requires f.length_count <= 8u64
+{
+    f.length_count + 34u64
+}
+"""
+    pos_mut_rec = mut_rec_header + b"""
+machine step_ok(frame_in: WalkFrame) -> u64
+    requires frame_in.length_count <= 8u64
+{
+    mutable frame: WalkFrame = frame_in;
+    frame.other = 99u64;
+    consume_frame(frame)
+}
+
+public machine main() -> u8 {
+    let f: WalkFrame = WalkFrame { other: 1u64, length_count: 8u64 };
+    match step_ok(f) == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_mut_rec_clobbered_field = mut_rec_header + b"""
+machine step_bad_field(frame_in: WalkFrame, unknown: u64) -> u64
+    requires frame_in.length_count <= 8u64
+{
+    mutable frame: WalkFrame = frame_in;
+    frame.length_count = unknown;
+    consume_frame(frame)
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    neg_mut_rec_clobbered_whole = mut_rec_header + b"""
+machine step_bad_whole(frame_in: WalkFrame, other_frame: WalkFrame) -> u64
+    requires frame_in.length_count <= 8u64
+{
+    mutable frame: WalkFrame = frame_in;
+    frame = other_frame;
+    consume_frame(frame)
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_deep_operand_facts = b"""data Frame [copy] {
+    cursor: u64;
+    flag: bool;
+}
+
+data Block [copy] {
+    start: u64;
+    count: u64;
+}
+
+machine use_slice(s: @[u64], start: u64, count: u64) -> u64
+    requires start <= s.length
+    requires count <= s.length - start
+{
+    start + count
+}
+
+machine deep_walk(s: @[u64], b: Block, frame_in: Frame, k: u64) -> u64 {
+    mutable frame: Frame = frame_in;
+    transition frame.cursor < s.length {
+        false -> 0u64,
+        true -> {
+            transition b.start <= s.length {
+                false -> 0u64,
+                true -> {
+                    transition b.count <= s.length - b.start {
+                        false -> 0u64,
+                        true -> {
+                            transition k <= s.length {
+                                false -> 0u64,
+                                true -> {
+                                    transition k != 99u64 {
+                                        false -> 0u64,
+                                        true -> {
+                                            transition k != 98u64 {
+                                                false -> 0u64,
+                                                true -> {
+                                                    transition k != 97u64 {
+                                                        false -> 0u64,
+                                                        true -> {
+                                                            transition k != 96u64 {
+                                                                false -> 0u64,
+                                                                true -> {
+                                                                    transition k != 95u64 {
+                                                                        false -> 0u64,
+                                                                        true -> {
+                                                                            let a0: bool = frame.flag && k == 0u64;
+                                                                            let a1: bool = a0 && frame.cursor == 0u64;
+                                                                            let a2: bool = a1 && k != 1u64;
+                                                                            let a3: bool = a2 && k != 2u64;
+                                                                            let a4: bool = a3 && k != 3u64;
+                                                                            let a5: bool = a4 && k != 4u64;
+                                                                            let a6: bool = a5 && k != 5u64;
+                                                                            let a7: bool = a6 && k != 6u64;
+                                                                            let a8: bool = a7 && k != 7u64;
+                                                                            let a9: bool = a8 && k != 8u64;
+                                                                            let a10: bool = a9 && k != 9u64;
+                                                                            let a11: bool = a10 && k != 10u64;
+                                                                            let a12: bool = a11 && k != 11u64;
+                                                                            let a13: bool = a12 && k != 12u64;
+                                                                            let a14: bool = a13 && k != 13u64;
+                                                                            let a15: bool = a14 && k != 14u64;
+                                                                            transition a15 {
+                                                                                true -> use_slice(s, b.start, b.count),
+                                                                                false -> use_slice(s, b.start, b.count)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable arr: [u64; 3] = [10u64, 20u64, 30u64];
+    let b: Block = Block { start: 1u64, count: 2u64 };
+    let f: Frame = Frame { cursor: 0u64, flag: true };
+    match deep_walk(@arr[0..3], b, f, 0u64) == 3u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_volatile_clobbered = b"""data Frame [copy] {
+    cursor: u64;
+}
+
+machine bad_volatile(s: @[u64], frame_in: Frame, unknown: u64) -> u64 {
+    mutable frame: Frame = frame_in;
+    transition frame.cursor < s.length {
+        false -> 0u64,
+        true -> {
+            frame.cursor = unknown;
+            s[frame.cursor]
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_modus_tollens_slice = b"""machine read_slot(s: @[u64], limit: u64, root_slot: u64, dfs_top: u64) -> u64
+    requires limit <= s.length
+    requires root_slot <= limit
+{
+    transition dfs_top == 0u64 && root_slot == limit {
+        true -> 0u64,
+        false -> {
+            transition dfs_top == 0u64 {
+                true -> s[root_slot],
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable arr: [u64; 2] = [42u64, 99u64];
+    match read_slot(@arr[0..2], 2u64, 0u64, 0u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_modus_tollens_wrong_branch = b"""machine read_slot_bad(s: @[u64], limit: u64, root_slot: u64, dfs_top: u64) -> u64
+    requires limit <= s.length
+    requires root_slot <= limit
+{
+    transition dfs_top == 0u64 && root_slot == limit {
+        true -> 0u64,
+        false -> {
+            transition dfs_top == 0u64 {
+                true -> 0u64,
+                false -> s[root_slot]
+            }
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    field_order_header = b"""data PopOutcome [copy] {
+    new_top: u64;
+}
+
+machine accept_top(top: u64, limit: u64) -> u64
+    requires top <= limit
+{
+    top
+}
+"""
+    pos_field_param_order = field_order_header + b"""
+machine step_order(tarjan_top: u64, limit: u64, raw: u64) -> u64
+    requires tarjan_top <= limit
+{
+    let pop_res: PopOutcome = PopOutcome { new_top: raw };
+    transition pop_res.new_top <= tarjan_top {
+        false -> 0u64,
+        true -> accept_top(pop_res.new_top, limit)
+    }
+}
+
+public machine main() -> u8 {
+    match step_order(5u64, 10u64, 2u64) == 2u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_field_param_order_mut = field_order_header + b"""
+machine step_order_bad(tarjan_top: u64, limit: u64, raw: u64, unknown: u64) -> u64
+    requires tarjan_top <= limit
+{
+    mutable pop_res: PopOutcome = PopOutcome { new_top: raw };
+    transition pop_res.new_top <= tarjan_top {
+        false -> 0u64,
+        true -> {
+            pop_res.new_top = unknown;
+            accept_top(pop_res.new_top, limit)
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    positives = [
+        ("pr156_mut_owned_record_disjoint_field", pos_mut_rec, 42),
+        ("pr156_deep_operand_facts_preserved", pos_deep_operand_facts, 42),
+        ("pr156_modus_tollens_entry_strict_slice", pos_modus_tollens_slice, 42),
+        ("pr156_imm_record_field_param_order_chain", pos_field_param_order, 42),
+    ]
+    negatives = [
+        ("pr156_neg_mut_owned_record_clobbered_field", neg_mut_rec_clobbered_field,
+         neg_mut_rec_clobbered_field.index(b"consume_frame(frame)")),
+        ("pr156_neg_mut_owned_record_clobbered_whole", neg_mut_rec_clobbered_whole,
+         neg_mut_rec_clobbered_whole.index(b"consume_frame(frame)")),
+        ("pr156_neg_volatile_guard_clobbered", neg_volatile_clobbered,
+         neg_volatile_clobbered.index(b"s[frame.cursor]")),
+        ("pr156_neg_modus_tollens_wrong_branch", neg_modus_tollens_wrong_branch,
+         neg_modus_tollens_wrong_branch.index(b"s[root_slot]")),
+        ("pr156_neg_field_param_order_mut_clobber", neg_field_param_order_mut,
+         neg_field_param_order_mut.index(b"accept_top(pop_res.new_top, limit)")),
+    ]
+    return positives, negatives
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -32212,6 +32477,9 @@ if __name__ == "__main__":
     sd_pr150_pos, sd_pr150_neg = source_to_psi_driver_closure_cases()
     programs.extend(sd_pr150_pos)
     refusals.extend(sd_pr150_neg)
+    sc_pr156_pos, sc_pr156_neg = source_complexity_mut_record_operand_facts_modus_tollens_and_field_order_cases()
+    programs.extend(sc_pr156_pos)
+    refusals.extend(sc_pr156_neg)
     run_cases(__doc__, programs, refusals)
 
 
