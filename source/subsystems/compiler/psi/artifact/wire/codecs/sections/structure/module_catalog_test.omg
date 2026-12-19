@@ -9,6 +9,9 @@
 //    plus capacity overflow in `decode_machines_catalog`
 
 use codecs/sections/structure/module_catalog.omg as catalog;
+use codecs/sections/structure/machine_body_catalog.omg as body;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use verification/operation_evidence.omg as evidence;
 use codecs/values/semantic_prefix.omg as prefix;
 use codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
 use {wire}/codec_bytes.omg;
@@ -167,9 +170,7 @@ machine put_minimal_machine_contract(
     put_zero_u32_list(writer, target, 11u64); // 25..35. claims, crash_routes, formals, requires, ensures
 }
 
-// Writes the exact Rust-exported `tick` machine body (fields 1-12) with a
-// configurable `machine_id` (first 8 bytes of the 196-byte body).
-machine put_rust_tick_machine_body(
+machine put_two_operation_header(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
     machine_id: u64
@@ -183,10 +184,31 @@ machine put_rust_tick_machine_body(
         target,
         "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0"
     );
+}
+
+// Writes the exact Rust-exported `tick` machine body (fields 1-12) with a
+// configurable `machine_id` (first 8 bytes of the 196-byte body).
+machine put_rust_tick_machine_body(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    machine_id: u64
+)
+    crashes? Trap
+{
+    put_two_operation_header(writer, target, machine_id);
     // IntegerConstant operation (50 bytes)
     put_bytes(writer, target, "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
     // WrappingIntegerAdd operation (49 bytes)
     put_bytes(writer, target, "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0");
+    put_return_four(writer, target);
+}
+
+machine put_return_four(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8]
+)
+    crashes? Trap
+{
     // Return terminator + absent AssemblyExit (22 bytes)
     put_bytes(writer, target, "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0");
 }
@@ -867,4 +889,107 @@ public machine test_module_catalog_end_to_end()
     verify_trailing_bytes_rejected_at_eof(buffers);
     verify_non_canonical_machine_id_order_rejected(buffers);
     verify_truncation_rollback_and_machine_capacity_limit(buffers);
+}
+
+public machine test_machine_operations_resolve_only_live_callables()
+    satisfies ModuleCatalogTests::run
+    crashes? Trap
+{
+    mutable rows: [|callable_contract|::MachineDescriptorRow; 1];
+    rows[0].descriptor_id = 1;
+    rows[0].contract_id = 2;
+    mutable buffer: [u8; 1024];
+    let live: |body|::CallableScope = |body|::CallableScope::Module { contracts: 2, descriptors: 1 };
+    let length: u64 = encode(@mutable buffer[..], 2);
+    match length <= 1024 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let empty: |body|::CallableScope = |body|::CallableScope::Module { contracts: 2, descriptors: 0 };
+            let limited: |body|::CallableScope = |body|::CallableScope::Module { contracts: 1, descriptors: 1 };
+            check(@buffer[..length], live, @rows[..], true);
+            check(@buffer[..length], empty, @rows[..], false);
+            check(@buffer[..length], limited, @rows[..], false);
+            check(@buffer[..length], live, @rows[..0], false);
+            rows[0].descriptor_id = 2;
+            check(@buffer[..length], live, @rows[..], false);
+            rows[0].descriptor_id = 1;
+            rows[0].contract_id = 1;
+            check(@buffer[..length], live, @rows[..], false);
+            rows[0].contract_id = 2;
+        }
+    };
+    let stale: u64 = encode(@mutable buffer[..], 3);
+    match stale <= 1024 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            check(@buffer[..stale], live, @rows[..], false);
+            check(@buffer[..stale], |body|::CallableScope::Detached, @rows[..0], true);
+        }
+    };
+    machine encode(
+        bytes: @mutable [u8],
+        contract: u64
+    ) -> u64
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::writer_new();
+        put_u32(@mutable writer, bytes, 1);
+        put_two_operation_header(@mutable writer, bytes, 1);
+        mutable args: [u64; 1];
+        let select: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
+            id: 1,
+            kind: |scalar|::SELECT_MACHINE,
+            callee: 1,
+            result: |scalar|::ScalarValue { id: 3, scalar_type: |scalar|::callable_type(2) },
+            ..
+        };
+        let call: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
+            id: 2,
+            kind: |scalar|::CALL_MACHINE,
+            callee: contract,
+            left: 3,
+            result: |scalar|::ScalarValue { id: 4, scalar_type: |scalar|::signed_type(32) },
+            ..
+        };
+        let first: |codec_bytes|::WriteResult = |scalar|::write_operation(@args[..0], bytes, writer.offset, select);
+        require_true(first.ok);
+        let second: |codec_bytes|::WriteResult = |scalar|::write_operation(@args[..0], bytes, first.next_pos, call);
+        require_true(second.ok);
+        writer.offset = second.next_pos;
+        put_return_four(@mutable writer, bytes);
+        put_minimal_machine_contract(@mutable writer, bytes, 1);
+        writer.offset
+    }
+
+    machine check(
+        bytes: @[u8],
+        scope: |body|::CallableScope,
+        rows: @[|callable_contract|::MachineDescriptorRow],
+        valid: bool
+    )
+        crashes? Trap
+    {
+        mutable machines: [|catalog|::MachineEntryRow; 1];
+        mutable sites: |evidence|::SiteMatches;
+        mutable keys: [|prefix|::IdentitySlot; 1];
+        mutable goals: [|evidence|::GoalLink; 1];
+        let result: |catalog|::MachinesCatalogResult = |catalog|::decode_machines_catalog_with_sites(
+            bytes,
+            0,
+            @mutable machines[..],
+            scope,
+            rows,
+            @keys[..0],
+            @mutable sites,
+            @mutable goals[..0]
+        );
+        match valid {
+            true -> require_true(result.status == |codec|::CODEC_OK && result.machine_count == 1 && result.next == bytes.length),
+            false -> require_true(result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && result.machine_count == 0 && result.next == 0)
+        }
+    }
 }

@@ -1,3 +1,4 @@
+use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use codecs/sections/structure/machine_body_catalog.omg as catalog;
 use verification/operation_evidence.omg as evidence;
 use codecs/structural/structural_operation_encode.omg as enc;
@@ -785,7 +786,18 @@ machine check_candidates(
     mutable row: |catalog|::MachineBodyRow;
     mutable goals: [|evidence|::GoalLink; 1];
     mutable values: [|evidence|::ValueSlot; 32];
-    require_ok(|catalog|::decode_body_with_sites(@mutable reader, body, @mutable row, @keys[..], @mutable sites, @mutable goals[..], @mutable values[..]));
+    mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
+    require_ok(|catalog|::decode_body_with_sites(
+        @mutable reader,
+        body,
+        @mutable row,
+        |catalog|::CallableScope::Detached,
+        @descriptors[..0],
+        @keys[..],
+        @mutable sites,
+        @mutable goals[..],
+        @mutable values[..]
+    ));
     require_true(sites.exhausted && sites.matched == 0);
 
     // Equal obligation IDs in different machines belong to distinct seals.
@@ -832,7 +844,18 @@ machine check_candidate_match(
     mutable row: |catalog|::MachineBodyRow;
     mutable goals: [|evidence|::GoalLink; 1];
     mutable values: [|evidence|::ValueSlot; 32];
-    require_ok(|catalog|::decode_body_with_sites(@mutable reader, body, @mutable row, @keys[..], @mutable sites, @mutable goals[..], @mutable values[..]));
+    mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
+    require_ok(|catalog|::decode_body_with_sites(
+        @mutable reader,
+        body,
+        @mutable row,
+        |catalog|::CallableScope::Detached,
+        @descriptors[..0],
+        @keys[..],
+        @mutable sites,
+        @mutable goals[..],
+        @mutable values[..]
+    ));
     require_true(reader.offset == body.length && !sites.exhausted && sites.ambiguous == ambiguous && sites.matched == expected);
     match owner == 7 && obligation == 101 && !ambiguous {
         true -> {

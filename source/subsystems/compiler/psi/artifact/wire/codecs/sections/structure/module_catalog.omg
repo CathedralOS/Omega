@@ -400,6 +400,8 @@ machine decode_machines_loop(
     machine_count: u64,
     has_previous: bool,
     previous_machine_id: u64,
+    scope: |machine_body|::CallableScope,
+    descriptors: @[|callable_contract|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     goals: @mutable [|evidence|::GoalLink],
@@ -413,7 +415,17 @@ machine decode_machines_loop(
         false -> {
             let start_offset: u64 = reader.offset;
             out_machines[machine_index] = zero_machine_entry_row();
-            let body_status: u8 = |machine_body|::decode_body_with_sites(reader, bytes, @mutable out_machines[machine_index].body, keys, sites, goals, values);
+            let body_status: u8 = |machine_body|::decode_body_with_sites(
+                reader,
+                bytes,
+                @mutable out_machines[machine_index].body,
+                scope,
+                descriptors,
+                keys,
+                sites,
+                goals,
+                values
+            );
             match body_status != |codec|::CODEC_OK {
                 true -> {
                     out_machines[machine_index] = zero_machine_entry_row();
@@ -461,6 +473,8 @@ machine decode_machines_loop(
                                 machine_count,
                                 true,
                                 current_machine_id,
+                                scope,
+                                descriptors,
                                 keys,
                                 sites,
                                 goals,
@@ -486,13 +500,25 @@ public machine decode_machines_catalog(
     mutable sites: |evidence|::SiteMatches;
     mutable empty: [|prefix|::IdentitySlot; 1];
     mutable goals: [|evidence|::GoalLink; 1];
-    decode_machines_catalog_with_sites(bytes, offset, out_machines, @empty[..0], @mutable sites, @mutable goals[..0])
+    mutable descriptors: [|callable_contract|::MachineDescriptorRow; 1];
+    decode_machines_catalog_with_sites(
+        bytes,
+        offset,
+        out_machines,
+        |machine_body|::CallableScope::Detached,
+        @descriptors[..0],
+        @empty[..0],
+        @mutable sites,
+        @mutable goals[..0]
+    )
 }
 
 public machine decode_machines_catalog_with_sites(
     bytes: @[u8],
     offset: u64,
     out_machines: @mutable [MachineEntryRow],
+    scope: |machine_body|::CallableScope,
+    descriptors: @[|callable_contract|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     goals: @mutable [|evidence|::GoalLink]
@@ -520,6 +546,8 @@ public machine decode_machines_catalog_with_sites(
                 count_result.value,
                 false,
                 0u64,
+                scope,
+                descriptors,
                 keys,
                 sites,
                 goals,
@@ -567,6 +595,11 @@ machine decode_module_tail_stages(
                 bytes,
                 machines_offset,
                 @mutable tables.machines[..],
+                |machine_body|::CallableScope::Module {
+                    contracts: counts.callable_contract_count,
+                    descriptors: counts.callable_descriptor_count
+                },
+                @tables.callable_descriptors[..],
                 keys,
                 sites,
                 goals
