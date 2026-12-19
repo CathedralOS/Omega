@@ -59,7 +59,7 @@ pub(crate) const USAGE_ERROR_EXIT: u8 = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RewriteSourceArguments {
-    pub rules: Vec<omega_source::RewriteRule>,
+    pub query: compiler::SourceRewriteQuery,
     pub root_path: std::path::PathBuf,
     pub target_name: Option<String>,
     pub check: bool,
@@ -1095,8 +1095,11 @@ mod tests {
         match parse_slice(&["source", "rewrite", "redundant-call-markers", "main.omg"]).unwrap() {
             Invocation::RewriteSource(args) => {
                 assert_eq!(
-                    args.rules,
-                    vec![omega_source::RewriteRule::RedundantCallMarkers]
+                    args.query,
+                    compiler::SourceRewriteQuery {
+                        redundant_call_markers: true,
+                        ..Default::default()
+                    }
                 );
                 assert_eq!(args.root_path, std::path::PathBuf::from("main.omg"));
                 assert_eq!(args.target_name, None);
@@ -1118,11 +1121,12 @@ mod tests {
         {
             Invocation::RewriteSource(args) => {
                 assert_eq!(
-                    args.rules,
-                    vec![
-                        omega_source::RewriteRule::RedundantTerminates,
-                        omega_source::RewriteRule::RedundantEffectClauses,
-                    ]
+                    args.query,
+                    compiler::SourceRewriteQuery {
+                        redundant_terminates: true,
+                        redundant_effect_clauses: true,
+                        ..Default::default()
+                    }
                 );
                 assert_eq!(args.root_path, std::path::PathBuf::from("build.omg"));
                 assert_eq!(args.target_name.as_deref(), Some("linux_x86_64"));
@@ -1142,6 +1146,72 @@ mod tests {
             .err()
             .unwrap();
         assert!(error.contains("unknown source command"), "{error}");
+    }
+
+    #[test]
+    fn source_rewrite_keeps_the_last_positional_and_skips_global_flags() {
+        let Invocation::RewriteSource(request) = parse_slice(&[
+            "source",
+            "rewrite",
+            "--verbose",
+            "redundant-invokes",
+            "--check",
+            "redundant-call-markers",
+            "redundant-terminates",
+            "redundant-effect-clauses",
+            "--verbose",
+            "redundant-invokes",
+        ])
+        .unwrap() else {
+            panic!("expected a rewrite request")
+        };
+        assert_eq!(request.root_path, std::path::Path::new("redundant-invokes"));
+        assert_eq!(
+            request.query,
+            compiler::SourceRewriteQuery {
+                redundant_call_markers: true,
+                redundant_terminates: true,
+                redundant_effect_clauses: true,
+                redundant_invokes: true,
+            }
+        );
+        assert!(request.check);
+
+        let Invocation::RewriteSource(literal) =
+            parse_slice(&["source", "rewrite", "redundant-invokes", "--", "--verbose"]).unwrap()
+        else {
+            panic!("expected a literal source path")
+        };
+        assert_eq!(literal.root_path, std::path::Path::new("--verbose"));
+    }
+
+    #[test]
+    fn source_rewrite_reports_the_first_bad_rule_after_options() {
+        let duplicate = parse_slice(&[
+            "source",
+            "rewrite",
+            "redundant-invokes",
+            "redundant-invokes",
+            "all",
+            "main.omg",
+        ])
+        .err()
+        .unwrap();
+        assert!(
+            duplicate.starts_with("duplicate rewrite rule `redundant-invokes`"),
+            "{duplicate}"
+        );
+        let unknown = parse_slice(&["source", "rewrite", "all", "main.omg"])
+            .err()
+            .unwrap();
+        assert!(
+            unknown.starts_with("unknown rewrite rule `all`"),
+            "{unknown}"
+        );
+        assert!(matches!(
+            parse_slice(&["source", "rewrite", "all", "main.omg", "--help"]),
+            Ok(Invocation::Help(_))
+        ));
     }
 
     #[test]

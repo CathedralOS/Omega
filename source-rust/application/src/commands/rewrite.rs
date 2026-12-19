@@ -4,8 +4,7 @@ use crate::arguments::RewriteSourceArguments;
 use crate::diagnostic_output::DiagnosticOutput;
 use artifacts::compile_timings::CompileTimings;
 use compiler::{
-    CompilerRequestOutcome, RewriteSourceId, SourceRewriteFindingKind, SourceRewriteQuery,
-    StagedSourceOverride,
+    CompilerRequestOutcome, RewriteSourceId, SourceRewriteFindingKind, StagedSourceOverride,
 };
 use diagnostics::Diagnostic;
 use omega_source::{
@@ -84,15 +83,15 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
         Err(diagnostics) => return report_compiler_failure(&diagnostics, output),
     };
 
-    let query = build_query(&arguments.rules);
     let mut timings = CompileTimings::default();
-    let analysis = match stage.analyze_source_rewrites(query, &writable_root, &mut timings) {
-        Ok(analysis) => analysis,
-        Err(mut diagnostics) => {
-            planned.attribute_diagnostics(&mut diagnostics);
-            return report_compiler_failure(&diagnostics, output);
-        }
-    };
+    let analysis =
+        match stage.analyze_source_rewrites(arguments.query, &writable_root, &mut timings) {
+            Ok(analysis) => analysis,
+            Err(mut diagnostics) => {
+                planned.attribute_diagnostics(&mut diagnostics);
+                return report_compiler_failure(&diagnostics, output);
+            }
+        };
 
     if analysis.findings.is_empty() {
         return 0;
@@ -232,19 +231,6 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
         }
     }
     0
-}
-
-fn build_query(rules: &[RewriteRule]) -> SourceRewriteQuery {
-    let mut query = SourceRewriteQuery::default();
-    for &rule in rules {
-        match rule {
-            RewriteRule::RedundantCallMarkers => query.redundant_call_markers = true,
-            RewriteRule::RedundantTerminates => query.redundant_terminates = true,
-            RewriteRule::RedundantEffectClauses => query.redundant_effect_clauses = true,
-            RewriteRule::RedundantInvokes => query.redundant_invokes = true,
-        }
-    }
-    query
 }
 
 fn convert_finding(kind: SourceRewriteFindingKind) -> (RewriteRule, RewriteTarget) {

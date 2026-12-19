@@ -1,3 +1,6 @@
+// Parse omega source rewrite. Options belong here. The cli_options package
+// selects rules and the final root, then the command receives a RewriteRequest.
+use {cli_options}/rewrite.omg;
 use arguments/cursor.omg;
 use arguments/invocation.omg as request;
 use {system}/arguments.omg as argv;
@@ -9,81 +12,25 @@ data RewriteParseState {
     has_target: bool;
     target_arg_index: u64;
     literal: bool;
-    positional_indices: [u64; 16];
-    positional_count: u64;
+    positionals: |rewrite|::Positionals;
 }
 
-machine rewrite_rule_mask_bit(
-    rule: |tokens|::RewriteRuleName
-) -> u8 {
-    match rule {
-        |tokens|::RewriteRuleName::RedundantCallMarkers -> 1u8,
-        |tokens|::RewriteRuleName::RedundantTerminates -> 2u8,
-        |tokens|::RewriteRuleName::RedundantEffectClauses -> 4u8,
-        |tokens|::RewriteRuleName::RedundantInvokes -> 8u8,
-        |tokens|::RewriteRuleName::Unknown -> 0u8
-    }
-}
-
-machine validate_rewrite_rules_loop(
-    state: @RewriteParseState,
-    verbose: bool,
-    cursor: u64,
-    rule_count: u64,
-    rule_mask: u8,
-    parsed_rules: @mutable [|tokens|::RewriteRuleName],
+// Only a rejected rule needs to be read again for the diagnostic.
+machine rule_error(
+    argument_index: u64,
+    duplicate: bool,
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    requires rule_count < 16u64
-    requires rule_count <= parsed_rules.length
-    requires cursor <= rule_count
-    terminates by rule_count - cursor
 {
-    transition cursor == rule_count {
-        true ->
-            match |tokens|::validate_rewrite_rule_list(@parsed_rules[0u64..rule_count]) {
-                |tokens|::SourceRewriteStatus::Valid ->
-                    |request|::Invocation::RewriteSource {
-                        request: |request|::RewriteRequest {
-                            rule_mask: rule_mask,
-                            check: state.check,
-                            root_arg_index: state.positional_indices[rule_count],
-                            has_target: state.has_target,
-                            target_arg_index: state.target_arg_index,
-                            verbose: verbose
-                        }
-                    },
-                _ -> |request|::Invocation::RewriteUsage
+    match |argv|::ProcessArgumentReader::read_argument(argument_index, output) {
+        |argv|::ArgumentRead::Ok { length } ->
+            match {
+                length > output.length -> |request|::Invocation::ReadError,
+                duplicate -> |request|::Invocation::RewriteDuplicateRule { length: length },
+                _ -> |request|::Invocation::RewriteUnknownRule { length: length }
             },
-        false -> {
-            let arg_index: u64 = state.positional_indices[cursor];
-            let read_res: |argv|::ArgumentRead = |argv|::ProcessArgumentReader::read_argument(arg_index, output);
-            transition read_res {
-                |argv|::ArgumentRead::Ok { length } -> {
-                    transition length <= output.length {
-                        false -> |request|::Invocation::ReadError,
-                        true -> {
-                            let parsed_rule: |tokens|::RewriteRuleName = |tokens|::parse_rewrite_rule_name(@output[0u64..length]);
-                            let bit: u8 = rewrite_rule_mask_bit(parsed_rule);
-                            transition bit == 0u8 {
-                                true -> |request|::Invocation::RewriteUnknownRule { length: length },
-                                false -> {
-                                    transition (rule_mask & bit) != 0u8 {
-                                        true -> |request|::Invocation::RewriteDuplicateRule { length: length },
-                                        false -> {
-                                            parsed_rules[cursor] = parsed_rule;
-                                            validate_rewrite_rules_loop(state, verbose, cursor + 1u64, rule_count, rule_mask | bit, parsed_rules, output)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                _ -> |request|::Invocation::ReadError
-            }
-        }
+        _ -> |request|::Invocation::ReadError
     }
 }
 
@@ -94,17 +41,25 @@ machine finalize_rewrite(
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
 {
-    let count: u64 = state.positional_count;
-    let positionals_ok: bool = match |tokens|::validate_rewrite_positionals(count) {
-        |tokens|::SourceRewriteStatus::Valid -> true,
-        _ -> false
-    };
-    transition !positionals_ok || count < 2u64 || count > 16u64 {
-        true -> |request|::Invocation::RewriteUsage,
-        false -> {
-            mutable parsed_rules: [|tokens|::RewriteRuleName; 16];
-            validate_rewrite_rules_loop(state, verbose, 0u64, count - 1u64, 0u8, @mutable parsed_rules[..], output)
-        }
+    match state.positionals {
+        |rewrite|::Positionals::Empty -> |request|::Invocation::RewriteUsage,
+        |rewrite|::Positionals::UnknownRule { argument_index } -> rule_error(argument_index, false, output),
+        |rewrite|::Positionals::DuplicateRule { argument_index } -> rule_error(argument_index, true, output),
+        |rewrite|::Positionals::Root { argument_index, possible_rule, rule_mask } ->
+            match rule_mask == 0u8 {
+                true -> |request|::Invocation::RewriteUsage,
+                false ->
+                    |request|::Invocation::RewriteSource {
+                        request: |request|::RewriteRequest {
+                            rule_mask: rule_mask,
+                            check: state.check,
+                            root_arg_index: argument_index,
+                            has_target: state.has_target,
+                            target_arg_index: state.target_arg_index,
+                            verbose: verbose
+                        }
+                    }
+            }
     }
 }
 
@@ -116,16 +71,11 @@ machine parse_rewrite_loop(
     reaches |process|::ProcessArguments
     terminates?
 {
-    let current_index: u64 = args.index;
-    let next: |argv|::ArgumentRead = match
-    state.literal {
-        true -> |cursor|::next_value(args, output), false -> |cursor|::next_argument(args, output, false)
-    }
-    ;
+    let next: |argv|::ArgumentRead = |cursor|::next_argument(args, output, state.literal);
     transition next {
         |argv|::ArgumentRead::End -> finalize_rewrite(state, args.verbose, output),
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output.length {
+            transition length <= output.length && args.index > 0u64 {
                 false -> |request|::Invocation::ReadError,
                 true -> {
                     let token: @[u8] = @output[0u64..length];
@@ -150,11 +100,11 @@ machine parse_rewrite_loop(
                                 false -> {
                                     let value_index: u64 = args.index;
                                     match |cursor|::next_value(args, output) {
-                                        |argv|::ArgumentRead::Ok { length as target_len } -> {
-                                            transition target_len <= output.length {
+                                        |argv|::ArgumentRead::Ok { length as target_length } -> {
+                                            transition target_length <= output.length {
                                                 false -> |request|::Invocation::ReadError,
                                                 true ->
-                                                    match |tokens|::validate_rewrite_target_name(@output[0u64..target_len]) {
+                                                    match |rewrite|::valid_target_name(@output[0u64..target_length]) {
                                                         false -> |request|::Invocation::RewriteUsage,
                                                         true -> {
                                                             state.has_target = true;
@@ -172,15 +122,8 @@ machine parse_rewrite_loop(
                         },
                         !state.literal && length > 0u64 && token[0u64] == 45u8 -> |request|::Invocation::RewriteUsage,
                         _ -> {
-                            let pos_count: u64 = state.positional_count;
-                            transition pos_count < 16u64 {
-                                false -> |request|::Invocation::RewriteUsage,
-                                true -> {
-                                    state.positional_indices[pos_count] = current_index;
-                                    state.positional_count = pos_count + 1u64;
-                                    parse_rewrite_loop(args, output, state)
-                                }
-                            }
+                            state.positionals = |rewrite|::push_positional(state.positionals, args.index, token);
+                            parse_rewrite_loop(args, output, state)
                         }
                     }
                 }
@@ -202,6 +145,6 @@ public machine parse_rewrite(
     state.has_target = false;
     state.target_arg_index = 0u64;
     state.literal = false;
-    state.positional_count = 0u64;
+    state.positionals = |rewrite|::Positionals::Empty;
     parse_rewrite_loop(args, output, @mutable state)
 }

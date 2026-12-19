@@ -1,4 +1,5 @@
 use subcommands.omg as args;
+use rewrite.omg;
 use validation.omg as policies;
 
 public trait CliSubcommandArgumentsTests {
@@ -233,59 +234,8 @@ public machine test_source_and_token_policies()
         }
     };
 
-    let r_invokes: [u8; 17] = [
-        114u8,
-        101u8,
-        100u8,
-        117u8,
-        110u8,
-        100u8,
-        97u8,
-        110u8,
-        116u8,
-        45u8,
-        105u8,
-        110u8,
-        118u8,
-        111u8,
-        107u8,
-        101u8,
-        115u8
-    ];
-    match |args|::parse_rewrite_rule_name(@r_invokes[..]) {
-        |args|::RewriteRuleName::RedundantInvokes -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    let ok_rules: [|args|::RewriteRuleName; 2] = [
-        |args|::RewriteRuleName::RedundantCallMarkers,
-        |args|::RewriteRuleName::RedundantInvokes
-    ];
-    let dup_rules: [|args|::RewriteRuleName; 2] = [
-        |args|::RewriteRuleName::RedundantTerminates,
-        |args|::RewriteRuleName::RedundantTerminates
-    ];
-    match |args|::validate_rewrite_rule_list(@ok_rules[..]) {
-        |args|::SourceRewriteStatus::Valid -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |args|::validate_rewrite_rule_list(@dup_rules[..]) {
-        |args|::SourceRewriteStatus::DuplicateRule -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |args|::validate_rewrite_positionals(1u64) {
-        |args|::SourceRewriteStatus::Usage -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    assert_true(!|args|::validate_rewrite_target_name(@help_tok[..]));
-    assert_true(|args|::validate_rewrite_target_name(@parse_tok[..]));
+    assert_true(!|rewrite|::valid_target_name(@help_tok[..]));
+    assert_true(|rewrite|::valid_target_name(@parse_tok[..]));
 
     let offline_tok: [u8; 9] = [45u8, 45u8, 111u8, 102u8, 102u8, 108u8, 105u8, 110u8, 101u8];
     match |args|::validate_run_target_name(@offline_tok[..]) {
@@ -376,26 +326,74 @@ public machine test_source_and_token_policies()
     };
 }
 
-public machine test_run_target_and_rewrite_positionals_twins()
+public machine test_rewrite_keeps_the_last_positional_and_skips_global_flags()
     satisfies CliSubcommandArgumentsTests::run
     crashes? Trap
 {
-    // Positive twins: valid target name, valid rewrite positional count (>= 2), positive decimal timeout.
+    // The cursor advances over --verbose and --check between positionals.
+    let first: |rewrite|::Positionals = |rewrite|::push_positional(|rewrite|::Positionals::Empty, 4, "redundant-invokes");
+    match first {
+        |rewrite|::Positionals::Root { argument_index, possible_rule, rule_mask } ->
+            assert_true(argument_index == 3 && possible_rule == 8u8 && rule_mask == 0u8),
+        _ -> {
+            crash Trap;
+        }
+    };
+    let markers: |rewrite|::Positionals = |rewrite|::push_positional(first, 6, "redundant-call-markers");
+    let termination: |rewrite|::Positionals = |rewrite|::push_positional(markers, 7, "redundant-terminates");
+    let effects: |rewrite|::Positionals = |rewrite|::push_positional(termination, 8, "redundant-effect-clauses");
+    match |rewrite|::push_positional(effects, 10, "redundant-invokes") {
+        |rewrite|::Positionals::Root { argument_index, possible_rule, rule_mask } ->
+            assert_true(argument_index == 9 && possible_rule == 8u8 && rule_mask == 15u8),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |rewrite|::push_positional(first, 6, "--verbose") {
+        |rewrite|::Positionals::Root { argument_index, possible_rule, rule_mask } ->
+            assert_true(argument_index == 5 && possible_rule == 0u8 && rule_mask == 8u8),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_rewrite_reports_the_first_bad_rule_after_options()
+    satisfies CliSubcommandArgumentsTests::run
+    crashes? Trap
+{
+    let first: |rewrite|::Positionals = |rewrite|::push_positional(|rewrite|::Positionals::Empty, 3, "redundant-invokes");
+    let repeated: |rewrite|::Positionals = |rewrite|::push_positional(first, 4, "redundant-invokes");
+    let invalid: |rewrite|::Positionals = |rewrite|::push_positional(repeated, 5, "all");
+    match |rewrite|::push_positional(invalid, 6, "main.omg") {
+        |rewrite|::Positionals::DuplicateRule { argument_index } -> assert_true(argument_index == 3),
+        _ -> {
+            crash Trap;
+        }
+    };
+    let unknown: |rewrite|::Positionals = |rewrite|::push_positional(|rewrite|::Positionals::Empty, 3, "all");
+    match |rewrite|::push_positional(unknown, 4, "main.omg") {
+        |rewrite|::Positionals::UnknownRule { argument_index } -> assert_true(argument_index == 2),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_run_target_and_timeout_twins()
+    satisfies CliSubcommandArgumentsTests::run
+    crashes? Trap
+{
+    // Positive twins: valid target name, positive decimal timeout.
     match |args|::validate_run_target_name("linux_x86_64") {
         |args|::RunTargetStatus::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |args|::validate_rewrite_positionals(2u64) {
-        |args|::SourceRewriteStatus::Valid -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
     assert_true(|policies|::parse_positive_u64("5000").found);
 
-    // Negative twins: --offline target rejected as OfflineUnsupported, empty/flag target rejected as EmptyOrFlag, <2 rewrite positionals rejected, zero timeout rejected.
+    // Negative twins: --offline target rejected as OfflineUnsupported, empty/flag target rejected as EmptyOrFlag, zero timeout rejected.
     match |args|::validate_run_target_name("--offline") {
         |args|::RunTargetStatus::OfflineUnsupported -> {},
         _ -> {
@@ -404,12 +402,6 @@ public machine test_run_target_and_rewrite_positionals_twins()
     };
     match |args|::validate_run_target_name("") {
         |args|::RunTargetStatus::EmptyOrFlag -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |args|::validate_rewrite_positionals(0u64) {
-        |args|::SourceRewriteStatus::Usage -> {},
         _ -> {
             crash Trap;
         }
