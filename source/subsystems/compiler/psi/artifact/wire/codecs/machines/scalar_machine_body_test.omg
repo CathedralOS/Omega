@@ -2464,7 +2464,23 @@ public machine test_rust_identity_result_bound()
     require_true(|bytes|::write_bytes(@mutable identity[..], 393, @encoded[376..393]).ok);
     let forwarded: |body|::ScalarBodyResult = decode_row(2, @identity[..]);
     require_true(forwarded.ok && forwarded.next_offset == identity.length && |conditions|::value_id(forwarded.result_bound.expression) == 1);
+    // x <= result is witnessed by returning x. It promises no equality
+    // to callers. Strengthening it to x < result must fail on this exit.
+    identity[375] = 6;
+    let ordered: |body|::ScalarBodyResult = decode_row(2, @identity[..]);
+    require_true(ordered.ok && ordered.result_bound.expression in |conditions|::Term::Invalid);
+    require_true(ordered.result_bound.exit_conditions.count == 1);
+    identity[375] = 5;
+    require_true(!decode_row(2, @identity[..]).ok);
+    identity[375] = 6;
     identity[381] = 2;
+    identity[398] = 1;
+    require_true(decode_row(2, @identity[..]).ok);
+    // The second operand must be an entry formal, never a private SSA ID.
+    identity[398] = 3;
+    require_true(!decode_row(2, @identity[..]).ok);
+    identity[398] = 2;
+    identity[375] = 4;
     require_true(!decode_row(2, @identity[..]).ok);
     identity[375] = 2;
     identity[376] = 0;
@@ -5670,8 +5686,8 @@ public machine test_current_parameter_value_uses_the_last_store_on_each_exit()
         },
         ..
     };
-    row.result_bound.writes.count = 1;
-    row.result_bound.writes.rows[0] = clause;
+    row.result_bound.exit_conditions.count = 1;
+    row.result_bound.exit_conditions.rows[0] = clause;
     mutable ops: [|body|::ScalarOperation; 6];
     ops[0] = |body|::ScalarOperation {
         id: 1,
@@ -5743,9 +5759,9 @@ public machine test_current_parameter_value_uses_the_last_store_on_each_exit()
     };
     require_true(proves(@row, @table, @ops[..]));
     // A callee-local SSA ID cannot stand in for an entry formal.
-    row.result_bound.writes.rows[0].left = |conditions|::Term::Value { id: 3 };
+    row.result_bound.exit_conditions.rows[0].left = |conditions|::Term::Value { id: 3 };
     require_true(!proves(@row, @table, @ops[..]));
-    row.result_bound.writes.rows[0] = clause;
+    row.result_bound.exit_conditions.rows[0] = clause;
     ops[5].right = 2;
     require_true(!proves(@row, @table, @ops[..]));
     ops[5].right = 3;
@@ -5839,15 +5855,15 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
     ops[0].result.scalar_type = |body|::unit_result_type();
     require_true(|inputs|::append(@mutable table.records, @mutable ops[0].record_arguments, actual));
     require_true(!accepts(@bound[..], @table, caller, callee, @ops[..]));
-    callee.result_bound.writes.count = 1;
-    callee.result_bound.writes.rows[0] = |conditions|::Comparison {
+    callee.result_bound.exit_conditions.count = 1;
+    callee.result_bound.exit_conditions.rows[0] = |conditions|::Comparison {
         ty: word,
         relation: 6,
         left: |conditions|::Term::Field { place: 1, slot: 0 },
         right: |conditions|::Term::Constant { bits: 61 }
     };
     require_true(!accepts(@bound[..], @table, caller, callee, @ops[..]));
-    callee.result_bound.writes.rows[0].right = |conditions|::Term::Constant { bits: 60 };
+    callee.result_bound.exit_conditions.rows[0].right = |conditions|::Term::Constant { bits: 60 };
     require_true(accepts(@bound[..], @table, caller, callee, @ops[..]));
     caller.frame.fields = 1;
     require_true(!accepts(@bound[..], @table, caller, callee, @ops[..]));
