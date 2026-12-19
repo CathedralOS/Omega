@@ -291,7 +291,9 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         }
     }
     machine record_param_field_dispatch(row: OmegaBinaryExpressionSyntax, left_expr: i32, right_expr: i32, strict: i32) {
-        transition (self.is_member_or_projection_expr(left_expr) == 1) &&
+        transition (self.is_result_headed_expr(source, left_expr, 8) == 0) &&
+            (self.is_result_headed_expr(source, right_expr, 8) == 0) &&
+            (self.is_member_or_projection_expr(left_expr) == 1) &&
             (self.is_member_or_projection_expr(right_expr) == 1) {
             true -> record_param_field_pair(left_expr, right_expr, strict)
             _ -> record_param_field_const_start(row)
@@ -306,8 +308,9 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         }
     }
     machine record_param_field_const_start(row: OmegaBinaryExpressionSyntax) {
-        transition self.is_member_or_projection_expr(row.left) {
-            1 -> record_param_field_const_place(row)
+        transition (self.is_result_headed_expr(source, row.left, 8) == 0) &&
+            (self.is_member_or_projection_expr(row.left) == 1) {
+            true -> record_param_field_const_place(row)
             _ -> {}
         }
     }
@@ -2928,7 +2931,57 @@ machine OmegaScalarCompiler::prove_result_predicate(
     }
     machine place_path(row: OmegaBinaryExpressionSyntax, left: OmegaExpressionSyntax) {
         transition left.kind {
-            OmegaExpressionKind::Path -> check_exit_place(row)
+            OmegaExpressionKind::Path -> place_path_guard_result(row, left)
+            _ -> unsupported()
+        }
+    }
+    machine place_path_guard_result(row: OmegaBinaryExpressionSyntax, left: OmegaExpressionSyntax) {
+        transition left.path_kind {
+            OmegaPathExpressionKind::Member -> place_path_guard_result_head(row, left)
+            _ -> check_exit_place(row)
+        }
+    }
+    machine place_path_guard_result_head(row: OmegaBinaryExpressionSyntax, left: OmegaExpressionSyntax) {
+        transition (left.payload1 >= 1) && (left.payload2 == 0) && (left.payload3 == 1) &&
+            (self.span_equals(source, self.parser.members[left.payload0].start,
+                self.parser.members[left.payload0].end, "result") == 1) {
+            true -> result_signed_field_op(row, left)
+            _ -> check_exit_place(row)
+        }
+    }
+    machine result_signed_field_op(row: OmegaBinaryExpressionSyntax, left: OmegaExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal -> result_signed_field_eq(row, left)
+            _ -> unsupported()
+        }
+    }
+    machine result_signed_field_eq(row: OmegaBinaryExpressionSyntax, left: OmegaExpressionSyntax) {
+        let kind: i32 = self.state_types[state_index];
+        transition (left.payload1 == 2) &&
+            (result_expression >= 0) && (kind >= 100000) && (kind < 104096) &&
+            (self.parser.data_items[kind - 100000].case_count == 0) &&
+            (self.type_size(source, kind) > 0) {
+            true -> result_signed_field_lookup(row, self.resolve_field(source, kind - 100000,
+                self.parser.members[left.payload0 + 1].start,
+                self.parser.members[left.payload0 + 1].end))
+            _ -> unsupported()
+        }
+    }
+    machine result_signed_field_lookup(row: OmegaBinaryExpressionSyntax, field: i32) {
+        transition (field >= 0) && (omega_signed_width(self.field_types[field]) > 0) {
+            true -> result_signed_field_lit(field, self.scan_signed_bound_literal(source, row.right, self.field_types[field]))
+            _ -> unsupported()
+        }
+    }
+    machine result_signed_field_lit(field: i32, lit: OmegaSignedBoundLit) {
+        transition lit {
+            OmegaSignedBoundLit::Value{value} -> result_signed_field_nonneg(field, value)
+            _ -> unsupported()
+        }
+    }
+    machine result_signed_field_nonneg(field: i32, value: i32) {
+        transition value >= 0 {
+            true -> field_result_exact_prove(field, value, 0)
             _ -> unsupported()
         }
     }
@@ -7850,6 +7903,73 @@ machine OmegaScalarCompiler::prove_result_field_exact_const(
             true -> self.prove_place_bound(source, state_index, before,
                 self.place_roots[value], self.place_offsets[value] + self.field_offsets[field],
                 field, self.field_types[field], low, low, guard, truth)
+            _ -> local_mut_field_scan()
+        }
+    }
+    machine local_mut_field_scan() {
+        let root: i32 = self.place_roots[value];
+        let foff: i32 = self.place_offsets[value] + self.field_offsets[field];
+        let fext: i32 = self.type_size(source, self.field_types[field]);
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (root >= 65536) && (root < 81920) && (fext > 0) &&
+            (before >= 0) && (before < body.statement_count) {
+            true -> local_mut_step(body.first_statement, root, foff, fext, before,
+                self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine local_mut_step(first_stmt: i32, root: i32, foff: i32, fext: i32, cursor: i32, active_edge: i32) {
+        transition cursor >= 0 {
+            true -> local_mut_stmt(first_stmt, root, foff, fext, cursor, active_edge,
+                self.parser.statements[first_stmt + cursor])
+            _ -> 0
+        }
+    }
+    machine local_mut_stmt(first_stmt: i32, root: i32, foff: i32, fext: i32, cursor: i32, active_edge: i32,
+        row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::Assignment -> local_mut_assign(first_stmt, root, foff, fext, cursor, active_edge,
+                self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::LocalData -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            OmegaStatementKind::UnitExpression -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            OmegaStatementKind::Discard -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            OmegaStatementKind::Expression -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            OmegaStatementKind::MatchTest -> local_mut_mtest(first_stmt, root, foff, fext, cursor, active_edge)
+            OmegaStatementKind::MatchOtherwise -> local_mut_mother(first_stmt, root, foff, fext, cursor, active_edge, row.item_index)
+            OmegaStatementKind::MatchEnd -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            OmegaStatementKind::ArmResult -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            OmegaStatementKind::JoinedResult -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            OmegaStatementKind::ArmJoin -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+    machine local_mut_mtest(first_stmt: i32, root: i32, foff: i32, fext: i32, cursor: i32, active_edge: i32) {
+        transition active_edge == first_stmt + cursor + 1 {
+            true -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, self.enclosing_match_edges[first_stmt + cursor])
+            _ -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+        }
+    }
+    machine local_mut_mother(first_stmt: i32, root: i32, foff: i32, fext: i32, cursor: i32, active_edge: i32, mtest: i32) {
+        transition (active_edge == -1 - mtest) && (mtest >= first_stmt) {
+            true -> local_mut_step(first_stmt, root, foff, fext, (mtest - first_stmt) - 1, self.enclosing_match_edges[mtest])
+            _ -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+        }
+    }
+    machine local_mut_assign(first_stmt: i32, root: i32, foff: i32, fext: i32, cursor: i32, active_edge: i32,
+        arow: OmegaAssignmentStatementSyntax) {
+        let tgt: i32 = arow.target;
+        transition (self.place_roots[tgt] != root) ||
+            (self.place_offsets[tgt] + self.place_extent[tgt] <= foff) ||
+            (foff + fext <= self.place_offsets[tgt]) {
+            true -> local_mut_step(first_stmt, root, foff, fext, cursor - 1, active_edge)
+            _ -> local_mut_match(root, foff, fext, cursor, tgt, arow.value)
+        }
+    }
+    machine local_mut_match(root: i32, foff: i32, fext: i32, cursor: i32, tgt: i32, rhs: i32) {
+        transition (self.place_roots[tgt] == root) && (self.place_offsets[tgt] == foff) &&
+            (self.place_extent[tgt] == fext) && (self.place_types[tgt] == self.field_types[field]) &&
+            (self.call_effects.preserves_since(state_index, cursor + 1, before - 1, root, foff) == 1) {
+            true -> self.prove_expr_exact_const(source, state_index, cursor, rhs, low, high, depth - 1)
             _ -> 0
         }
     }
@@ -10974,5 +11094,32 @@ machine OmegaScalarCompiler::ne_matches_value(@mutable self, e: i32, expr: i32) 
         return ((e_orig >= 0) && ((e_orig == expr) || (self.ne_same_add_one(e_orig, expr) == 1))) ||
             ((v_orig >= 0) && ((e == v_orig) || (self.ne_same_add_one(e, v_orig) == 1))) ||
             ((e_orig >= 0) && (v_orig >= 0) && ((e_orig == v_orig) || (self.ne_same_add_one(e_orig, v_orig) == 1)));
+    }
+}
+
+// Return 1 if `expr` is a Path or Projection chain rooted at the `result`
+// postcondition binder, so exit-bound pre-scans never pass `result.*` to
+// `check_place` and never emit a bogus unresolved-name FAIL(1).
+machine OmegaScalarCompiler::is_result_headed_expr(
+    @mutable self, source: @[u8], expr: i32, depth: i32
+) -> i32 {
+    transition (expr >= 0) && (depth > 0) {
+        true -> check_kind(self.parser.expressions[expr])
+        _ -> 0
+    }
+    machine check_kind(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Path -> check_path(row)
+            OmegaExpressionKind::Projection -> self.is_result_headed_expr(source, row.payload0, depth - 1)
+            _ -> 0
+        }
+    }
+    machine check_path(row: OmegaExpressionSyntax) {
+        transition row.path_kind {
+            OmegaPathExpressionKind::Member -> (row.payload1 >= 1) && (row.payload2 == 0) && (row.payload3 == 1) &&
+                (self.span_equals(source, self.parser.members[row.payload0].start,
+                    self.parser.members[row.payload0].end, "result") == 1)
+            _ -> 0
+        }
     }
 }

@@ -170,6 +170,7 @@ machine OmegaScalarCompiler::prove_word_ceiling(
                 self.value_payloads[expression], OmegaMatchBound::Word(maximum, cap_high))
             OmegaCheckedValueKind::IndexedRead -> indexed_ceiling()
             OmegaCheckedValueKind::SliceRead -> indexed_ceiling()
+            OmegaCheckedValueKind::ProjectedRead -> projected_ceiling()
             OmegaCheckedValueKind::Place -> place()
             OmegaCheckedValueKind::RepresentationCast -> cast(self.value_payloads[expression])
             OmegaCheckedValueKind::Literal -> self.literal_below_ceiling(expression, maximum, cap_high, 0)
@@ -477,6 +478,12 @@ machine OmegaScalarCompiler::prove_word_ceiling(
             _ -> small_bound()
         }
     }
+    machine projected_ceiling() {
+        transition self.prove_projected_word_ceiling(state_index, before, expression, maximum, cap_high, guard, truth) {
+            1 -> 1
+            _ -> small()
+        }
+    }
     machine indexed_ceiling() {
         transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
             (((guard >= 0) &&
@@ -632,11 +639,11 @@ machine OmegaScalarCompiler::prove_word_place(
     machine ne_tighten() {
         transition (maximum != -1) || (cap_high != -1) {
             true -> ne_tighten_check(omega_next_limb(maximum), omega_next_high(maximum, cap_high))
-            _ -> 0
+            _ -> bool_match_ceiling()
         }
     }
     machine ne_tighten_check(nlow: i32, nhigh: i32) {
-        return (((guard >= 0) &&
+        transition ((((guard >= 0) &&
                 (self.guard_implies(OmegaGuardGoal::PlaceNotEqualWord(root, offset, nlow, nhigh), guard, truth) == 1)) ||
             (self.statement_arm_goal(state_index, before, root, offset, field, kind,
                 OmegaGuardGoal::PlaceNotEqualWord(root, offset, nlow, nhigh)) == 1)) &&
@@ -645,7 +652,13 @@ machine OmegaScalarCompiler::prove_word_place(
                 (self.guard_implies(OmegaGuardGoal::WordCeiling(root, offset, nlow, nhigh), guard, truth) == 1)) ||
              (self.statement_arm_goal(state_index, before, root, offset, field, kind,
                 OmegaGuardGoal::WordCeiling(root, offset, nlow, nhigh)) == 1) ||
-             (self.entry_word_ceiling(state_index, before, root, offset, nlow, nhigh) == 1));
+             (self.entry_word_ceiling(state_index, before, root, offset, nlow, nhigh) == 1))) {
+            true -> 1
+            _ -> bool_match_ceiling()
+        }
+    }
+    machine bool_match_ceiling() {
+        return self.prove_bool_match_word_ceiling(state_index, before, root, offset, maximum, cap_high, guard, truth);
     }
     machine bound(index: i32, row: OmegaEntryBound) {
         transition row.kind {
@@ -2755,5 +2768,391 @@ machine OmegaScalarCompiler::place_not_i64_min(
             (self.statement_arm_goal(state_index, origin_before, root, off,
                 self.place_fields[origin], self.place_types[origin],
                 OmegaGuardGoal::PlaceNotSignedMin(root, off)) == 1);
+    }
+}
+
+// Prove `expr <= (maximum, cap_high)` for a `ProjectedRead` (`slice[idx].field`)
+// from active `(guard, truth)` or an unchanged enclosing match guard.
+machine OmegaScalarCompiler::prove_projected_word_ceiling(
+    @mutable self, state_index: i32, before: i32, expression: i32,
+    maximum: i32, cap_high: i32, guard: i32, truth: i32
+) -> i32 {
+    transition (expression >= 0) && (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) {
+        true -> check_proj(self.parser.expressions[expression])
+        _ -> 0
+    }
+    machine check_proj(syn: OmegaExpressionSyntax) {
+        transition syn.kind {
+            OmegaExpressionKind::Projection -> check_base(syn.payload0, self.parser.expressions[syn.payload0])
+            _ -> 0
+        }
+    }
+    machine check_base(base_expr: i32, bsyn: OmegaExpressionSyntax) {
+        transition bsyn.kind {
+            OmegaExpressionKind::Indexed -> try_active(base_expr, self.parser.indexed_expressions[bsyn.payload0])
+            _ -> 0
+        }
+    }
+    machine try_active(base_expr: i32, irow: OmegaIndexedExpressionSyntax) {
+        transition (guard >= 0) && (self.projected_guard_ceiling_expr(expression, base_expr, irow, maximum, cap_high, guard, truth, 8) == 1) {
+            true -> 1
+            _ -> try_enclosing(base_expr, irow)
+        }
+    }
+    machine try_enclosing(base_expr: i32, irow: OmegaIndexedExpressionSyntax) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        let root: i32 = self.place_roots[expression];
+        transition (root >= 0) && (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(base_expr, irow, body.first_statement, root, self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine enc_next(base_expr: i32, irow: OmegaIndexedExpressionSyntax, base_stmt: i32, root: i32, edge: i32) {
+        transition edge > 0 { true -> enc_check(base_expr, irow, base_stmt, root, edge - 1, 1) _ -> enc_neg(base_expr, irow, base_stmt, root, edge) }
+    }
+    machine enc_neg(base_expr: i32, irow: OmegaIndexedExpressionSyntax, base_stmt: i32, root: i32, edge: i32) {
+        transition edge < 0 { true -> enc_check(base_expr, irow, base_stmt, root, -1 - edge, 0) _ -> 0 }
+    }
+    machine enc_check(base_expr: i32, irow: OmegaIndexedExpressionSyntax, base_stmt: i32, root: i32, test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.place_unchanged_between(state_index, test - base_stmt, before, root, 0, 16) == 1) &&
+            (self.expr_unchanged_between(state_index, test - base_stmt, before, irow.index) == 1) &&
+            (self.projected_guard_ceiling_expr(expression, base_expr, irow, maximum, cap_high, cond, ctruth, 8) == 1) {
+            true -> 1
+            _ -> enc_next(base_expr, irow, base_stmt, root, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::projected_guard_ceiling_expr(
+    @mutable self, target: i32, base_expr: i32, irow: OmegaIndexedExpressionSyntax,
+    maximum: i32, cap_high: i32, g: i32, t: i32, depth: i32
+) -> i32 {
+    transition (g >= 0) && (depth > 0) {
+        true -> gkind()
+        _ -> 0
+    }
+    machine gkind() {
+        transition self.value_kinds[g] {
+            OmegaCheckedValueKind::LogicalNot -> self.projected_guard_ceiling_expr(target, base_expr, irow,
+                maximum, cap_high, self.parser.unary_expressions[self.parser.expressions[g].payload0].operand, 1 - t, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> gbin(self.parser.binary_expressions[self.parser.expressions[g].payload0])
+            _ -> 0
+        }
+    }
+    machine gbin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> (t == 1) &&
+                ((self.projected_guard_ceiling_expr(target, base_expr, irow, maximum, cap_high, row.left, t, depth - 1) == 1) ||
+                 (self.projected_guard_ceiling_expr(target, base_expr, irow, maximum, cap_high, row.right, t, depth - 1) == 1))
+            OmegaBinaryOperatorKind::Or -> (t == 0) &&
+                ((self.projected_guard_ceiling_expr(target, base_expr, irow, maximum, cap_high, row.left, t, depth - 1) == 1) ||
+                 (self.projected_guard_ceiling_expr(target, base_expr, irow, maximum, cap_high, row.right, t, depth - 1) == 1))
+            OmegaBinaryOperatorKind::LessEqual -> gcmp(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::Less -> gcmp(row.left, row.right, 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> gcmp(row.right, row.left, 0)
+            OmegaBinaryOperatorKind::Greater -> gcmp(row.right, row.left, 1)
+            OmegaBinaryOperatorKind::Equal -> geq(row)
+            _ -> 0
+        }
+    }
+    machine geq(row: OmegaBinaryExpressionSyntax) {
+        transition (t == 1) &&
+            (((self.same_projected_indexed_read(target, base_expr, irow, row.left) == 1) &&
+              (self.literal_below_ceiling(row.right, maximum, cap_high, 0) == 1)) ||
+             ((self.same_projected_indexed_read(target, base_expr, irow, row.right) == 1) &&
+              (self.literal_below_ceiling(row.left, maximum, cap_high, 0) == 1))) {
+            true -> 1
+            _ -> 0
+        }
+    }
+    machine gcmp(lo: i32, hi: i32, cmp_strict: i32) {
+        transition t {
+            1 -> gmatch(lo, hi, cmp_strict)
+            _ -> gmatch(hi, lo, 1 - cmp_strict)
+        }
+    }
+    machine gmatch(cand: i32, rhs: i32, strict: i32) {
+        transition (self.same_projected_indexed_read(target, base_expr, irow, cand) == 1) &&
+            (self.literal_below_ceiling(rhs, maximum, cap_high, strict) == 1) {
+            true -> 1
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::same_projected_indexed_read(
+    @mutable self, target: i32, base_expr: i32, irow: OmegaIndexedExpressionSyntax, cand: i32
+) -> i32 {
+    transition cand >= 0 {
+        true -> check_kind()
+        _ -> 0
+    }
+    machine check_kind() {
+        transition self.value_kinds[cand] {
+            OmegaCheckedValueKind::ProjectedRead -> check_meta()
+            _ -> 0
+        }
+    }
+    machine check_meta() {
+        transition (self.value_payloads[cand] == self.value_payloads[target]) &&
+            (self.place_roots[cand] == self.place_roots[target]) &&
+            (self.place_fields[cand] == self.place_fields[target]) {
+            true -> check_syn(self.parser.expressions[cand])
+            _ -> 0
+        }
+    }
+    machine check_syn(csyn: OmegaExpressionSyntax) {
+        transition csyn.kind {
+            OmegaExpressionKind::Projection -> check_base(self.parser.expressions[csyn.payload0])
+            _ -> 0
+        }
+    }
+    machine check_base(cbsyn: OmegaExpressionSyntax) {
+        transition cbsyn.kind {
+            OmegaExpressionKind::Indexed -> check_idx(self.parser.indexed_expressions[cbsyn.payload0])
+            _ -> 0
+        }
+    }
+    machine check_idx(cirow: OmegaIndexedExpressionSyntax) {
+        return self.same_unsigned_value(irow.index, cirow.index);
+    }
+}
+
+// Prove `place(root, offset) <= (maximum, cap_high)` via contrapositive on a
+// preserved boolean local `flag = match ...` asserted `true` by active or
+// enclosing guard: every arm of `flag` whose body is not literal `false` must
+// establish `place(root, offset) <= (maximum, cap_high)`.
+machine OmegaScalarCompiler::prove_bool_match_word_ceiling(
+    @mutable self, state_index: i32, before: i32, root: i32, offset: i32,
+    maximum: i32, cap_high: i32, guard: i32, truth: i32
+) -> i32 {
+    transition (guard >= 0) &&
+        (self.bool_match_guard_walk(state_index, before, root, offset, maximum, cap_high, guard, truth, 8) == 1) {
+        true -> 1
+        _ -> facts_scan(self.first_operand_fact, self.first_operand_fact + self.operand_fact_count)
+    }
+    machine facts_scan(idx: i32, end: i32) {
+        transition idx < end {
+            true -> facts_check(idx, end, self.operand_facts[idx])
+            _ -> enclosing()
+        }
+    }
+    machine facts_check(idx: i32, end: i32, fact: OmegaBranchFact) {
+        transition (fact.condition >= 0) &&
+            (self.bool_match_guard_walk(state_index, before, root, offset, maximum, cap_high, fact.condition, fact.truth, 8) == 1) {
+            true -> 1
+            _ -> facts_scan(idx + 1, end)
+        }
+    }
+    machine enclosing() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(body.first_statement, self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine enc_next(base_stmt: i32, edge: i32) {
+        transition edge > 0 { true -> enc_check(base_stmt, edge - 1, 1) _ -> enc_neg(base_stmt, edge) }
+    }
+    machine enc_neg(base_stmt: i32, edge: i32) {
+        transition edge < 0 { true -> enc_check(base_stmt, -1 - edge, 0) _ -> 0 }
+    }
+    machine enc_check(base_stmt: i32, test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.bool_match_guard_walk(state_index, before, root, offset, maximum, cap_high, cond, ctruth, 8) == 1) {
+            true -> 1
+            _ -> enc_next(base_stmt, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::bool_match_guard_walk(
+    @mutable self, state_index: i32, before: i32, root: i32, offset: i32,
+    maximum: i32, cap_high: i32, g: i32, t: i32, depth: i32
+) -> i32 {
+    transition (g >= 0) && (depth > 0) {
+        true -> gkind()
+        _ -> 0
+    }
+    machine gkind() {
+        transition self.value_kinds[g] {
+            OmegaCheckedValueKind::LogicalNot -> self.bool_match_guard_walk(state_index, before, root, offset,
+                maximum, cap_high, self.parser.unary_expressions[self.parser.expressions[g].payload0].operand, 1 - t, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> gbin(self.parser.binary_expressions[self.parser.expressions[g].payload0])
+            OmegaCheckedValueKind::Place -> (t == 1) && (self.bool_match_local_proves_ceiling(state_index, before,
+                self.place_roots[g], self.place_offsets[g], self.place_fields[g], root, offset, maximum, cap_high) == 1)
+            _ -> 0
+        }
+    }
+    machine gbin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> (t == 1) &&
+                ((self.bool_match_guard_walk(state_index, before, root, offset, maximum, cap_high, row.left, t, depth - 1) == 1) ||
+                 (self.bool_match_guard_walk(state_index, before, root, offset, maximum, cap_high, row.right, t, depth - 1) == 1))
+            OmegaBinaryOperatorKind::Or -> (t == 0) &&
+                ((self.bool_match_guard_walk(state_index, before, root, offset, maximum, cap_high, row.left, t, depth - 1) == 1) ||
+                 (self.bool_match_guard_walk(state_index, before, root, offset, maximum, cap_high, row.right, t, depth - 1) == 1))
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::bool_match_local_proves_ceiling(
+    @mutable self, state_index: i32, before: i32, froot: i32, foff: i32, ffield: i32,
+    root: i32, offset: i32, maximum: i32, cap_high: i32
+) -> i32 {
+    transition (froot >= 65536) && (froot < 81920) && (foff == 0) && (ffield < 0) {
+        true -> check_local(froot - 65536, self.parser.local_data_statements[froot - 65536])
+        _ -> 0
+    }
+    machine check_local(lidx: i32, lrow: OmegaLocalDataStatementSyntax) {
+        let lbefore: i32 = self.local_befores[lidx];
+        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) &&
+            (self.cell_types[98304 + lrow.initial_value] == 1) &&
+            (lbefore >= 0) && (lbefore <= before) &&
+            (self.place_unchanged_between(state_index, lbefore, before, root, offset, 8) == 1) {
+            true -> self.bool_match_expr_proves_ceiling(lrow.initial_value, root, offset, maximum, cap_high, 16)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::bool_match_expr_proves_ceiling(
+    @mutable self, expr: i32, root: i32, offset: i32, maximum: i32, cap_high: i32, depth: i32
+) -> i32 {
+    transition (expr >= 0) && (depth > 0) {
+        true -> check_kind()
+        _ -> 0
+    }
+    machine check_kind() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::MatchExpr -> check_subject(self.parser.expressions[expr])
+            _ -> 0
+        }
+    }
+    machine check_subject(row: OmegaExpressionSyntax) {
+        transition row.payload2 >= 0 {
+            true -> dispatch(row)
+            _ -> 0
+        }
+    }
+    machine dispatch(row: OmegaExpressionSyntax) {
+        transition self.guard_place(row.payload2, root, offset) {
+            1 -> int_subject(row)
+            _ -> bool_subject(row)
+        }
+    }
+    machine int_subject(row: OmegaExpressionSyntax) {
+        transition (row.payload1 >= 0) && (self.is_false_bool_literal(row.payload1) == 1) {
+            true -> int_arm(row.payload0, 0)
+            _ -> 0
+        }
+    }
+    machine int_arm(idx: i32, seen: i32) {
+        transition idx >= 0 {
+            true -> int_arm_check(self.parser.match_arms[idx])
+            _ -> seen
+        }
+    }
+    machine int_arm_check(choice: OmegaValueMatchArm) {
+        transition (self.is_false_bool_literal(choice.value) == 1) ||
+            (self.literal_below_ceiling(choice.condition, maximum, cap_high, 0) == 1) {
+            true -> int_arm(choice.next_arm, 1)
+            _ -> 0
+        }
+    }
+    machine bool_subject(row: OmegaExpressionSyntax) {
+        transition self.cell_types[98304 + row.payload2] == 1 {
+            true -> bool_arm(row, row.payload0, 0, 0)
+            _ -> 0
+        }
+    }
+    machine bool_arm(row: OmegaExpressionSyntax, idx: i32, seen_true: i32, seen_false: i32) {
+        transition idx >= 0 {
+            true -> bool_arm_cond(row, self.parser.match_arms[idx], seen_true, seen_false)
+            _ -> bool_fallback(row, seen_true, seen_false)
+        }
+    }
+    machine bool_arm_cond(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, seen_true: i32, seen_false: i32) {
+        transition choice.condition >= 0 {
+            true -> bool_arm_pat(row, choice, self.parser.expressions[choice.condition], seen_true, seen_false)
+            _ -> 0
+        }
+    }
+    machine bool_arm_pat(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, pat: OmegaExpressionSyntax, seen_true: i32, seen_false: i32) {
+        transition pat.kind {
+            OmegaExpressionKind::Boolean -> bool_arm_dir(row, choice, pat.payload0, seen_true, seen_false)
+            _ -> 0
+        }
+    }
+    machine bool_arm_dir(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, want: i32, seen_true: i32, seen_false: i32) {
+        transition want {
+            1 -> bool_arm_true(row, choice, seen_false)
+            _ -> bool_arm_false(row, choice, seen_true)
+        }
+    }
+    machine bool_arm_true(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, seen_false: i32) {
+        transition (self.is_false_bool_literal(choice.value) == 1) ||
+            (self.guard_implies(OmegaGuardGoal::WordCeiling(root, offset, maximum, cap_high), row.payload2, 1) == 1) ||
+            (self.bool_subject_eq_below_ceiling(row.payload2, root, offset, maximum, cap_high) == 1) {
+            true -> bool_arm(row, choice.next_arm, 1, seen_false)
+            _ -> 0
+        }
+    }
+    machine bool_arm_false(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, seen_true: i32) {
+        transition (self.is_false_bool_literal(choice.value) == 1) ||
+            (self.bool_match_expr_proves_ceiling(choice.value, root, offset, maximum, cap_high, depth - 1) == 1) {
+            true -> bool_arm(row, choice.next_arm, seen_true, 1)
+            _ -> 0
+        }
+    }
+    machine bool_fallback(row: OmegaExpressionSyntax, seen_true: i32, seen_false: i32) {
+        transition row.payload1 < 0 {
+            true -> (seen_true == 1) && (seen_false == 1)
+            _ -> (seen_true == 1) &&
+                ((self.is_false_bool_literal(row.payload1) == 1) ||
+                 (self.bool_match_expr_proves_ceiling(row.payload1, root, offset, maximum, cap_high, depth - 1) == 1))
+        }
+    }
+}
+
+machine OmegaScalarCompiler::is_false_bool_literal(@mutable self, expr: i32) -> i32 {
+    transition expr >= 0 {
+        true -> check(self.parser.expressions[expr])
+        _ -> 0
+    }
+    machine check(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Boolean -> row.payload0 == 0
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::bool_subject_eq_below_ceiling(
+    @mutable self, cond: i32, root: i32, offset: i32, maximum: i32, cap_high: i32
+) -> i32 {
+    transition cond >= 0 {
+        true -> check_kind()
+        _ -> 0
+    }
+    machine check_kind() {
+        transition self.value_kinds[cond] {
+            OmegaCheckedValueKind::BooleanBinary -> check_bin(self.parser.binary_expressions[self.parser.expressions[cond].payload0])
+            _ -> 0
+        }
+    }
+    machine check_bin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal ->
+                ((self.guard_place(row.left, root, offset) == 1) &&
+                 (self.literal_below_ceiling(row.right, maximum, cap_high, 0) == 1)) ||
+                ((self.guard_place(row.right, root, offset) == 1) &&
+                 (self.literal_below_ceiling(row.left, maximum, cap_high, 0) == 1))
+            _ -> 0
+        }
     }
 }
