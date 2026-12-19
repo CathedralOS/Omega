@@ -1,69 +1,98 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 126 116" width="126" height="116" role="img" aria-label="Benchmarks">
-<defs>
-<linearGradient id="sg-stone" x2="0" y2="1"><stop stop-color="#fdf4de"/><stop offset="1" stop-color="#dac39c"/></linearGradient>
-<linearGradient id="sg-plaque" x2="0" y2="1"><stop stop-color="#faf0d7"/><stop offset="1" stop-color="#e0c89f"/></linearGradient>
-<linearGradient id="sg-ruby" x1="0" y1="0" x2="0.6" y2="1"><stop stop-color="#dc3658"/><stop offset="1" stop-color="#751232"/></linearGradient>
-<radialGradient id="sg-ivory" cx="45%" cy="35%" r="65%"><stop offset="0" stop-color="#ffffff"/><stop offset="0.55" stop-color="#fff4d4"/><stop offset="1" stop-color="#e3be82"/></radialGradient>
-<radialGradient id="sg-gold" cx="40%" cy="30%" r="70%"><stop offset="0" stop-color="#fff9c4"/><stop offset="0.45" stop-color="#ffd252"/><stop offset="1" stop-color="#d47d1c"/></radialGradient>
-<radialGradient id="sg-amber" cx="45%" cy="35%" r="65%"><stop offset="0" stop-color="#ffe78a"/><stop offset="0.55" stop-color="#f29d2e"/><stop offset="1" stop-color="#a84818"/></radialGradient>
-<radialGradient id="sg-emerald" cx="42%" cy="32%" r="68%"><stop offset="0" stop-color="#a8f5a6"/><stop offset="0.45" stop-color="#2ec28b"/><stop offset="1" stop-color="#0f665a"/></radialGradient>
-<radialGradient id="sg-crimson" cx="40%" cy="32%" r="68%"><stop offset="0" stop-color="#ff8588"/><stop offset="0.45" stop-color="#e83553"/><stop offset="1" stop-color="#851133"/></radialGradient>
-<radialGradient id="sg-sun" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#fff5c0" stop-opacity="0.22"/><stop offset="1" stop-color="#fff5c0" stop-opacity="0"/></radialGradient>
-<clipPath id="lancet"><path d="M12 85V62Q12 30 63 10Q114 30 114 62V85Z"/></clipPath>
-</defs>
-<g stroke-linejoin="round" stroke-linecap="round">
-<!-- Stone Gothic arch frame -->
-<path d="M3 112V62Q3 20 63 2Q123 20 123 62V112Z" fill="url(#sg-stone)" stroke="#735b3f" stroke-width="1.25"/>
-<!-- Ruby outer glass border -->
-<path d="M8 94V62Q8 25 63 6Q118 25 118 62V94Z" fill="url(#sg-ruby)" stroke="#0b121c" stroke-width="1.7"/>
-<!-- Leaded stained-glass mosaic interior -->
-<g clip-path="url(#lancet)">
-  <!-- Base deep glass -->
-  <path d="M12 85V62Q12 30 63 10Q114 30 114 62V85Z" fill="#0a394a"/>
-  <!-- Radial mosaic quarries (large, calm, symmetrical, authentic leaded glass) -->
-  <path d="M63 10 L35 28 L63 52 L91 28 Z" fill="#238b96"/>
-  <path d="M35 28 L12 46 L28 58 L63 52 Z" fill="#146878"/>
-  <path d="M91 28 L114 46 L98 58 L63 52 Z" fill="#146878"/>
-  <path d="M12 46 L28 58 L12 76 Z" fill="#13476b"/>
-  <path d="M114 46 L98 58 L114 76 Z" fill="#13476b"/>
-  <path d="M28 58 L63 52 L42 85 H12 L12 76 Z" fill="#0e4d5e"/>
-  <path d="M98 58 L63 52 L84 85 H114 L114 76 Z" fill="#0e4d5e"/>
-  <path d="M63 52 L42 85 H84 Z" fill="#0a394a"/>
-  <!-- Subtle top ruby/gold crown panes -->
-  <path d="M63 10 L51 22 L63 29 L75 22 Z" fill="url(#sg-ruby)"/>
-  <!-- Lead came grid -->
-  <g fill="none" stroke="#0b121c" stroke-width="2.1">
-    <path d="M63 10 L35 28 L63 52 L91 28 Z"/>
-    <path d="M35 28 L12 46 M91 28 L114 46"/>
-    <path d="M12 46 L28 58 L63 52 L98 58 L114 46"/>
-    <path d="M28 58 L12 76 M98 58 L114 76"/>
-    <path d="M28 58 L42 85 M98 58 L84 85"/>
-    <path d="M63 52 L42 85 M63 52 L84 85"/>
-    <path d="M63 10 L51 22 L63 29 L75 22 Z"/>
-    <path d="M63 29 V52"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="126" height="124" viewBox="0 0 126 124" role="img" aria-label="Benchmarks">
+  <title>Benchmarks</title>
+  <defs>
+    <radialGradient id="gold" cx=".41" cy=".31" r=".83"><stop offset="0%" stop-color="#fffad3"/><stop offset="33%" stop-color="#ffda65"/><stop offset="67%" stop-color="#f09522"/><stop offset="100%" stop-color="#9f4218"/></radialGradient>
+    <linearGradient id="stone" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fff7d9"/><stop offset="33%" stop-color="#e9dabc"/><stop offset="67%" stop-color="#c4b497"/><stop offset="100%" stop-color="#a79577"/></linearGradient>
+    <linearGradient id="rib" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#5a4836"/><stop offset="50%" stop-color="#3e3228"/><stop offset="100%" stop-color="#96866c"/></linearGradient>
+    <linearGradient id="garnet" x1="0" y1="0" x2=".68" y2="1"><stop offset="0%" stop-color="#f44e67"/><stop offset="33%" stop-color="#b3183f"/><stop offset="67%" stop-color="#811438"/><stop offset="100%" stop-color="#3d1434"/></linearGradient>
+    <linearGradient id="depth" x1="0" y1="0" x2=".68" y2="1"><stop offset="0%" stop-color="#5aabb2"/><stop offset="33%" stop-color="#267b8b"/><stop offset="67%" stop-color="#155571"/><stop offset="100%" stop-color="#133352"/></linearGradient>
+    <radialGradient id="sapphire" cx=".41" cy=".31" r=".83"><stop offset="0%" stop-color="#5bb5ff"/><stop offset="33%" stop-color="#1a67ca"/><stop offset="67%" stop-color="#1f3896"/><stop offset="100%" stop-color="#162356"/></radialGradient>
+    <radialGradient id="ruby" cx=".41" cy=".31" r=".83"><stop offset="0%" stop-color="#ff9877"/><stop offset="33%" stop-color="#ef424b"/><stop offset="67%" stop-color="#bd1740"/><stop offset="100%" stop-color="#611436"/></radialGradient>
+    <linearGradient id="label" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fff7df"/><stop offset="50%" stop-color="#f3e5cb"/><stop offset="100%" stop-color="#e4d4b6"/></linearGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2=".68" y2="1"><stop offset="0%" stop-color="#5dbdb4"/><stop offset="33%" stop-color="#369e9f"/><stop offset="67%" stop-color="#217883"/><stop offset="100%" stop-color="#14496a"/></linearGradient>
+    <radialGradient id="light-glass" cx=".41" cy=".31" r=".83"><stop offset="0%" stop-color="#e1fbde"/><stop offset="33%" stop-color="#9fe9d6"/><stop offset="67%" stop-color="#61b8ac"/><stop offset="100%" stop-color="#2c8594"/></radialGradient>
+    <radialGradient id="glass" cx=".41" cy=".31" r=".83"><stop offset="0%" stop-color="#a6e3ce"/><stop offset="33%" stop-color="#54b9a8"/><stop offset="67%" stop-color="#318e90"/><stop offset="100%" stop-color="#126b76"/></radialGradient>
+    <linearGradient id="twilight" x1="0" y1="0" x2=".68" y2="1"><stop offset="0%" stop-color="#4ca2a7"/><stop offset="33%" stop-color="#277d88"/><stop offset="67%" stop-color="#195c72"/><stop offset="100%" stop-color="#16355a"/></linearGradient>
+    <radialGradient id="ink" cx=".41" cy=".31" r=".83"><stop offset="0%" stop-color="#4c6eaa"/><stop offset="33%" stop-color="#2a4184"/><stop offset="67%" stop-color="#162657"/><stop offset="100%" stop-color="#08132e"/></radialGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2=".68" y2="1"><stop offset="0%" stop-color="#ffd670"/><stop offset="33%" stop-color="#ef9a31"/><stop offset="67%" stop-color="#b85921"/><stop offset="100%" stop-color="#591e24"/></linearGradient>
+    <clipPath id="arch"><path d="M-48 102V66Q-48 34 0 16.3Q48 34 48 66V102Z"/></clipPath>
+    <linearGradient id="scale-0" x1="0" y1="0" x2=".28" y2="1"><stop stop-color="#ec4d5b"/><stop offset="1" stop-color="#9e133a"/></linearGradient>
+    <linearGradient id="scale-1" x1="0" y1="0" x2=".28" y2="1"><stop stop-color="#ff9255"/><stop offset="1" stop-color="#d82f30"/></linearGradient>
+    <linearGradient id="scale-2" x1="0" y1="0" x2=".28" y2="1"><stop stop-color="#ffc368"/><stop offset="1" stop-color="#ed7129"/></linearGradient>
+    <linearGradient id="scale-3" x1="0" y1="0" x2=".28" y2="1"><stop stop-color="#ffe79a"/><stop offset="1" stop-color="#efb23c"/></linearGradient>
+    <linearGradient id="scale-4" x1="0" y1="0" x2=".28" y2="1"><stop stop-color="#fff0a6"/><stop offset="1" stop-color="#daba40"/></linearGradient>
+    <linearGradient id="scale-5" x1="0" y1="0" x2=".28" y2="1"><stop stop-color="#cde789"/><stop offset="1" stop-color="#88b62e"/></linearGradient>
+    <linearGradient id="scale-6" x1="0" y1="0" x2=".28" y2="1"><stop stop-color="#83df94"/><stop offset="1" stop-color="#28a466"/></linearGradient>
+    <linearGradient id="scale-7" x1="0" y1="0" x2=".28" y2="1"><stop stop-color="#49db9b"/><stop offset="1" stop-color="#00734c"/></linearGradient>
+  </defs>
+  <g transform="translate(63 0)" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M-60 102V66Q-60 26 0 1.8Q60 26 60 66V102Z" fill="url(#stone)" stroke="#a89876" stroke-width="1"/>
+    <path d="M-59 96V66Q-59 27 0 3Q59 27 59 66V96" fill="none" stroke="#fff2d5" stroke-width="0.58"/>
+    <path d="M-56.6 102V66Q-56.6 30 0 5.1Q56.6 30 56.6 66V102Z" fill="url(#rib)" stroke="#524633" stroke-width="1"/>
+    <path d="M-53.5 102V66Q-53.5 30 0 8.6Q53.5 30 53.5 66V102Z" fill="url(#garnet)" stroke="#1e1b28" stroke-width="1.25"/>
+    <path d="M-52.8 102V66Q-52.8 30 0 9.5Q52.8 30 52.8 66V102Z" fill="none" stroke="#f1be62" stroke-width="0.72"/>
+    <path d="M-49.3 102V66Q-49.3 34 0 14.5Q49.3 34 49.3 66V102Z" fill="url(#depth)" stroke="#1e1b28" stroke-width="1.4"/>
+    <path d="M-48.8 102V66Q-48.8 34 0 15.2Q48.8 34 48.8 66V102Z" fill="none" stroke="#f7c570" stroke-width="0.82"/>
+    <!-- Bench window -->
+    <g clip-path="url(#arch)">
+      <path d="M-54 11H54V106H-54Z" fill="url(#depth)" stroke="none"/>
+      <path d="M0 7L-25 16L-17 42L0 26Z" fill="url(#shade)" stroke="#1e1b28" stroke-width="1.04"/>
+      <path d="M0 26L-17 42L0 38Z" fill="url(#light-glass)" stroke="#1e1b28" stroke-width="1.04"/>
+      <path d="M-25 16L-49 38L-31 54L-17 42Z" fill="url(#glass)" stroke="#1e1b28" stroke-width="1.04"/>
+      <path d="M-49 38L-31 54L-37 69L-54 64Z" fill="url(#twilight)" stroke="#1e1b28" stroke-width="1.04"/>
+      <path d="M-54 64L-37 69L-36 77L-54 94Z" fill="url(#shade)" stroke="#1e1b28" stroke-width="1.04"/>
+      <path d="M-54 94L-36 77L-13 94Z" fill="url(#glass)" stroke="#1e1b28" stroke-width="1.04"/>
+      <path d="M-13 94L-36 77L0 73V94Z" fill="url(#depth)" stroke="#1e1b28" stroke-width="1.04"/>
+      <path d="M-40 74L-36 56L-25 44L-13 38L0 35V41L-15 45L-29 57L-33 73Z" fill="url(#gold)" stroke="#1e1b28" stroke-width="1.2"/>
+      <path d="M-33 74L-30 58L-18 47L0 41V76Z" fill="url(#depth)" stroke="#1e1b28" stroke-width="0.9"/>
+      <path d="M-25 72L-18 54L0 48V74Z" fill="url(#shade)" stroke="#1e1b28" stroke-width="1"/>
+      <path d="M-25 72L0 48L0 73Z" fill="url(#ink)" stroke="#1e1b28" stroke-width="1"/>
+      <path d="M-40 73L0 73V79H-34Z" fill="url(#amber)" stroke="#1e1b28" stroke-width="1.2"/>
+      <path d="M-40 73L-32 70L0 71V75H-38Z" fill="url(#gold)" stroke="#1e1b28" stroke-width="1.1"/>
+      <g transform="scale(-1 1)"><path d="M0 7L-25 16L-17 42L0 26Z" fill="url(#shade)" stroke="#1e1b28" stroke-width="1.04"/>
+        <path d="M0 26L-17 42L0 38Z" fill="url(#light-glass)" stroke="#1e1b28" stroke-width="1.04"/>
+        <path d="M-25 16L-49 38L-31 54L-17 42Z" fill="url(#glass)" stroke="#1e1b28" stroke-width="1.04"/>
+        <path d="M-49 38L-31 54L-37 69L-54 64Z" fill="url(#twilight)" stroke="#1e1b28" stroke-width="1.04"/>
+        <path d="M-54 64L-37 69L-36 77L-54 94Z" fill="url(#shade)" stroke="#1e1b28" stroke-width="1.04"/>
+        <path d="M-54 94L-36 77L-13 94Z" fill="url(#glass)" stroke="#1e1b28" stroke-width="1.04"/>
+        <path d="M-13 94L-36 77L0 73V94Z" fill="url(#depth)" stroke="#1e1b28" stroke-width="1.04"/>
+        <path d="M-40 74L-36 56L-25 44L-13 38L0 35V41L-15 45L-29 57L-33 73Z" fill="url(#gold)" stroke="#1e1b28" stroke-width="1.2"/>
+        <path d="M-33 74L-30 58L-18 47L0 41V76Z" fill="url(#depth)" stroke="#1e1b28" stroke-width="0.9"/>
+        <path d="M-25 72L-18 54L0 48V74Z" fill="url(#shade)" stroke="#1e1b28" stroke-width="1"/>
+        <path d="M-25 72L0 48L0 73Z" fill="url(#ink)" stroke="#1e1b28" stroke-width="1"/>
+        <path d="M-40 73L0 73V79H-34Z" fill="url(#amber)" stroke="#1e1b28" stroke-width="1.2"/>
+        <path d="M-40 73L-32 70L0 71V75H-38Z" fill="url(#gold)" stroke="#1e1b28" stroke-width="1.1"/></g>
+      <path d="M-35 70L-32 57L-23 61L-25 70Z" fill="url(#scale-0)" stroke="#1e1b28" stroke-width="1.04"/>
+      <path d="M-32 57L-23 46L-16 54L-23 61Z" fill="url(#scale-1)" stroke="#1e1b28" stroke-width="1.04"/>
+      <path d="M-23 46L-11 41L-8 50L-16 54Z" fill="url(#scale-2)" stroke="#1e1b28" stroke-width="1.04"/>
+      <path d="M-11 41L0 39L0 49L-8 50Z" fill="url(#scale-3)" stroke="#1e1b28" stroke-width="1.04"/>
+      <path d="M0 39L11 41L8 50L0 49Z" fill="url(#scale-4)" stroke="#1e1b28" stroke-width="1.04"/>
+      <path d="M11 41L23 46L16 54L8 50Z" fill="url(#scale-5)" stroke="#1e1b28" stroke-width="1.04"/>
+      <path d="M23 46L32 57L23 61L16 54Z" fill="url(#scale-6)" stroke="#1e1b28" stroke-width="1.04"/>
+      <path d="M32 57L35 70L25 70L23 61Z" fill="url(#scale-7)" stroke="#1e1b28" stroke-width="1.04"/>
+      <path d="M-5 68L31 49L6 75Z" fill="url(#gold)" stroke="#1e1b28" stroke-width="1.5"/>
+      <path d="M-2 68L27 52L2 69Z" fill="#fff8cc" stroke="none"/>
+      <g transform="translate(0 71)"><path d="M0 -8L8 0 0 8 -8 0Z" fill="url(#gold)" stroke="#1e1b28" stroke-width="0.85"/><path d="M0 -7L-.6 .4 -7.1 0Z" fill="#fffbd6" stroke="none" opacity="0.67"/><path d="M0 7.3V0L7.6 0Z" fill="#57122e" stroke="none" opacity="0.42"/></g>
+      <g transform="translate(0 71)"><path d="M0 -4.4L4 0 0 4.4 -4 0Z" fill="url(#ruby)" stroke="#1e1b28" stroke-width="0.85"/><path d="M0 -3.4000000000000004L-.6 .4 -3.1 0Z" fill="#fffbd6" stroke="none" opacity="0.67"/><path d="M0 3.7V0L3.6 0Z" fill="#57122e" stroke="none" opacity="0.42"/></g>
+      <g transform="translate(0 26)"><path d="M0 -9L2.1 -2.2L8 0L2.1 2.2L0 10L-2.1 2.2L-8 0L-2.1 -2.2Z" fill="url(#gold)" stroke="#1e1b28" stroke-width="0.88"/><path d="M0 -7V0L-1.6 -1.6ZM6 0H0L1.7 -1.5ZM0 8V0L1.45 1.5ZM-6 0H0L-1.4 1.3Z" fill="#fffad1" stroke="none"/></g>
+    </g>
+    <path d="M-48 102V66Q-48 34 0 16.3Q48 34 48 66V102Z" fill="none" stroke="#1e1b28" stroke-width="1.35"/>
+    <!-- Border and sill -->
+    <g id="jewels">
+      <g transform="translate(51 68)"><path d="M0 -4.6L2.6 0 0 4.6 -2.6 0Z" fill="url(#gold)" stroke="#1e1b28" stroke-width="0.85"/><path d="M0 -3.5999999999999996L-.6 .4 -1.7000000000000002 0Z" fill="#fffbd6" stroke="none" opacity="0.67"/><path d="M0 3.8999999999999995V0L2.2 0Z" fill="#57122e" stroke="none" opacity="0.42"/></g>
+      <g transform="translate(51 81)"><path d="M0 -4.6L2.6 0 0 4.6 -2.6 0Z" fill="url(#sapphire)" stroke="#1e1b28" stroke-width="0.85"/><path d="M0 -3.5999999999999996L-.6 .4 -1.7000000000000002 0Z" fill="#fffbd6" stroke="none" opacity="0.67"/><path d="M0 3.8999999999999995V0L2.2 0Z" fill="#57122e" stroke="none" opacity="0.42"/></g>
+      <g transform="translate(51 55)"><path d="M0 -4.4L2.45 0 0 4.4 -2.45 0Z" fill="url(#sapphire)" stroke="#1e1b28" stroke-width="0.85"/><path d="M0 -3.4000000000000004L-.6 .4 -1.5500000000000003 0Z" fill="#fffbd6" stroke="none" opacity="0.67"/><path d="M0 3.7V0L2.0500000000000003 0Z" fill="#57122e" stroke="none" opacity="0.42"/></g>
+      <g transform="translate(43 36)"><g transform="rotate(-37)"><g transform="translate(0 0)"><path d="M0 -4.4L2.45 0 0 4.4 -2.45 0Z" fill="url(#gold)" stroke="#1e1b28" stroke-width="0.85"/><path d="M0 -3.4000000000000004L-.6 .4 -1.5500000000000003 0Z" fill="#fffbd6" stroke="none" opacity="0.67"/><path d="M0 3.7V0L2.0500000000000003 0Z" fill="#57122e" stroke="none" opacity="0.42"/></g></g></g>
+      <g transform="translate(25.4 20)"><g transform="rotate(-56)"><g transform="translate(0 0)"><path d="M0 -4.3L2.35 0 0 4.3 -2.35 0Z" fill="url(#sapphire)" stroke="#1e1b28" stroke-width="0.85"/><path d="M0 -3.3L-.6 .4 -1.4500000000000002 0Z" fill="#fffbd6" stroke="none" opacity="0.67"/><path d="M0 3.5999999999999996V0L1.9500000000000002 0Z" fill="#57122e" stroke="none" opacity="0.42"/></g></g></g>
+    </g>
+    <use href="#jewels" transform="scale(-1 1)"/>
+    <g transform="translate(0 10.7)"><path d="M0 -4.7L4.3 0 0 4.7 -4.3 0Z" fill="url(#ruby)" stroke="#1e1b28" stroke-width="0.85"/><path d="M0 -3.7L-.6 .4 -3.4 0Z" fill="#fffbd6" stroke="none" opacity="0.67"/><path d="M0 4V0L3.9 0Z" fill="#57122e" stroke="none" opacity="0.42"/></g>
+    <path d="M-61 91H61V96L59 98V119L56 122H-56L-59 119V98L-61 96Z" fill="url(#stone)" stroke="#a89876" stroke-width="1"/>
+    <path d="M-58 96H58V118L56 120H-56L-58 118Z" fill="url(#label)" stroke="#524633" stroke-width="0.9"/>
+    <path d="M-57 97H57M-56 119H56" fill="none" stroke="#a26a23" stroke-width="0.72" opacity="0.9"/>
+    <path d="M-60 92.5H60" fill="none" stroke="#ffffee" stroke-width="0.8"/>
+    <g id="finial" transform="translate(51 108)"><path d="M0 -3.5L2.15 0 0 3.5 -2.15 0Z" fill="url(#gold)" stroke="#1e1b28" stroke-width="0.85"/><path d="M0 -2.5L-.6 .4 -1.25 0Z" fill="#fffbd6" stroke="none" opacity="0.67"/><path d="M0 2.8V0L1.75 0Z" fill="#57122e" stroke="none" opacity="0.42"/></g>
+    <use href="#finial" transform="scale(-1 1)"/>
+    <text x=".8" y="112.7" text-anchor="middle" font-family="Cambria, Georgia, serif" font-weight="normal" font-size="14" letter-spacing="1.85" fill="#392e2a">BENCH</text>
   </g>
-  <!-- Subtle backlit warmth behind the central leaded emblem -->
-  <circle cx="63" cy="54" r="30" fill="url(#sg-sun)"/>
-</g>
-<!-- Subject constructed of backlit leaded glass -->
-<g transform="translate(63 58)">
-  <!-- Outer gold arch rim -->
-  <path d="M-31 12 A31 31 0 1 1 31 12 L25 18 H-25 Z" fill="url(#sg-gold)" stroke="#0b121c" stroke-width="2.6"/>
-  <!-- Deep dial interior -->
-  <path d="M-25 10 A25 25 0 1 1 25 10 H-25 Z" fill="#0a394a" stroke="#0b121c" stroke-width="2.2"/>
-  <!-- Three glowing stained-glass speed segments -->
-  <path d="M-24 9 A24 24 0 0 1 -10 -15 L-5 -7 A14 14 0 0 0 -14 9 Z" fill="url(#sg-emerald)" stroke="#0b121c" stroke-width="2.1"/>
-  <path d="M-10 -15 A24 24 0 0 1 10 -15 L5 -7 A14 14 0 0 0 -5 -7 Z" fill="url(#sg-gold)" stroke="#0b121c" stroke-width="2.1"/>
-  <path d="M10 -15 A24 24 0 0 1 24 9 H14 A14 14 0 0 0 5 -7 Z" fill="url(#sg-crimson)" stroke="#0b121c" stroke-width="2.1"/>
-  <!-- Luminous ivory needle + gold jewel hub -->
-  <path d="M-4 6 L17 -12 L4 11 Z" fill="url(#sg-ivory)" stroke="#0b121c" stroke-width="2.2"/>
-  <path d="M0 3 L6 9 L0 15 L-6 9 Z" fill="url(#sg-gold)" stroke="#0b121c" stroke-width="2.1"/>
-</g>
-<!-- Gold inner tracery rim -->
-<path d="M12 85V62Q12 30 63 10Q114 30 114 62V85Z" fill="none" stroke="#b57c2e" stroke-width="1.35"/>
-<!-- Bottom stone sill plaque -->
-<path d="M3 84H123V110L119 114H7L3 110Z" fill="url(#sg-plaque)" stroke="#735b3f" stroke-width="1.15"/>
-<path d="M7 86H119M7 111.5H119" fill="none" stroke="#b57c2e" stroke-width="0.9" opacity="0.85"/>
-<text x="63" y="102.5" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif" font-size="11.6" font-weight="700" letter-spacing="1.6" fill="#291e2f">BENCH</text>
-</g>
 </svg>
