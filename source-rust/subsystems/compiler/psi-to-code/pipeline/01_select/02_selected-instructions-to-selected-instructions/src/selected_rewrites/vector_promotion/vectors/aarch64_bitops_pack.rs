@@ -2,7 +2,7 @@
 // single-use XOR/AND blend trees into `PackedBitSelectI16x8Reg` (`bsl`) and
 // inverted-mask ANDs into `PackedBitAndNotI16x8Reg` (`bic`).
 
-use super::cleanup::make_operands;
+use super::cleanup::{make_operands, merge_provenance_into};
 use super::*;
 use selected_instructions::scratch::StampMap;
 
@@ -23,6 +23,75 @@ impl Binary {
     }
 }
 
+fn inst_is_unconstrained(inst: &SelectedInstruction) -> bool {
+    inst.implicit_uses.is_empty()
+        && inst.implicit_defs.is_empty()
+        && inst
+            .operands
+            .iter()
+            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+}
+
+fn row_is_clean_packed(row: &RegisterInstructionConstraint, expected_operands: usize) -> bool {
+    row.operands.len() == expected_operands
+        && row.implicit_uses.is_empty()
+        && row.implicit_defs.is_empty()
+        && row
+            .operands
+            .iter()
+            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+        && row
+            .operands
+            .first()
+            .is_some_and(|first| row.operands.iter().all(|o| o.class == first.class))
+}
+
+fn can_transfer_producers(
+    instructions: &[SelectedInstruction],
+    producers: &[usize],
+    consumer_idx: usize,
+) -> bool {
+    if !instructions[consumer_idx]
+        .provenance
+        .work_settles_only_claimed_sites()
+    {
+        return false;
+    }
+    for &prod_idx in producers {
+        if prod_idx >= consumer_idx {
+            return false;
+        }
+        let prod = &instructions[prod_idx];
+        if prod.provenance.has_any_obligations()
+            || !prod.provenance.edges.is_empty()
+            || !prod.provenance.work_settles_only_claimed_sites()
+        {
+            return false;
+        }
+        if !prod.provenance.work.is_empty()
+            && instructions[prod_idx + 1..consumer_idx].iter().any(|mid| {
+                mid.kind.effect().may_trap
+                    || mid.kind.call_target().is_some()
+                    || mid.provenance.has_any_obligations()
+            })
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn transfer_producers(
+    instructions: &mut [SelectedInstruction],
+    producers: &[usize],
+    consumer_idx: usize,
+) {
+    for &prod_idx in producers {
+        let prod_prov = std::mem::take(&mut instructions[prod_idx].provenance);
+        merge_provenance_into(&mut instructions[consumer_idx].provenance, prod_prov);
+    }
+}
+
 // Packed lane boundaries do not affect XOR, AND, BIC or BSL.
 pub(super) fn fold_block(
     block: &mut SelectedBlock,
@@ -30,20 +99,24 @@ pub(super) fn fold_block(
     keys: &PackedRegKeys,
     uses: &StampMap<usize>,
     multi_def: &impl Fn(VirtualRegisterId) -> bool,
-    mut transfer: impl FnMut(usize, usize),
-) {
+    clobbers_safe_at: &impl Fn(&SelectedBlock, usize, &[register_model::RegisterUnitId]) -> bool,
+) -> bool {
     use SelectedInstructionKind as K;
     if block.instructions.len() < 2 {
-        return;
+        return false;
     }
-    let bsl_target = keys
-        .bit_select_i16x8_reg
-        .and_then(|key| environment.constraint(key).map(|row| (key, row)));
+    let bsl_target = keys.bit_select_i16x8_reg.and_then(|key| {
+        environment
+            .constraint(key)
+            .filter(|row| row_is_clean_packed(row, 4))
+            .map(|row| (key, row))
+    });
     let bic_target = environment
         .constraint(keys.bit_andnot_i16x8_reg)
+        .filter(|row| row_is_clean_packed(row, 3))
         .map(|row| (keys.bit_andnot_i16x8_reg, row));
     if bsl_target.is_none() && bic_target.is_none() {
-        return;
+        return false;
     }
     let mut has_xor = false;
     let mut has_and = false;
@@ -70,7 +143,7 @@ pub(super) fn fold_block(
         }
     }
     if !has_and || (!has_xor && !(has_or && has_andnot)) {
-        return;
+        return false;
     }
     let mut xors = StampMap::<Binary>::new();
     let mut ands = StampMap::<Binary>::new();
@@ -80,24 +153,39 @@ pub(super) fn fold_block(
     let mut has_tracked_and = false;
     let mut has_tracked_andnot = false;
     let mut has_tracked_ones = false;
-    for (index, inst) in block.instructions.iter_mut().enumerate() {
-        let [lhs, rhs, result] = inst.operands.as_slice() else {
-            continue;
+    let mut changed = false;
+
+    for index in 0..block.instructions.len() {
+        let (kind, left, right, dst, op_class, track) = {
+            let inst = &block.instructions[index];
+            if !inst_is_unconstrained(inst) {
+                continue;
+            }
+            let [lhs, rhs, result] = inst.operands.as_slice() else {
+                continue;
+            };
+            if lhs.class != rhs.class || lhs.class != result.class {
+                continue;
+            }
+            let (left, right, dst) = (
+                lhs.virtual_register,
+                rhs.virtual_register,
+                result.virtual_register,
+            );
+            if multi_def(left) || multi_def(right) || multi_def(dst) {
+                continue;
+            }
+            let track = uses.get(dst.0) == Some(&1)
+                && inst.provenance.edges.is_empty()
+                && !inst.provenance.has_any_obligations()
+                && inst.provenance.work_settles_only_claimed_sites();
+            (inst.kind, left, right, dst, lhs.class, track)
         };
-        let (left, right, dst) = (
-            lhs.virtual_register,
-            rhs.virtual_register,
-            result.virtual_register,
-        );
-        if multi_def(left) || multi_def(right) || multi_def(dst) {
-            continue;
-        }
         let producer = Binary { index, left, right };
-        let track = uses.get(dst.0) == Some(&1) && inst.provenance.edges.is_empty();
         let orders = [(left, right), (right, left)];
         #[allow(clippy::wildcard_enum_match_arm)]
         // Other operations cannot establish these bitwise identities.
-        match inst.kind {
+        match kind {
             K::PackedBitXorU32x4Reg | K::PackedBitXorU64x2Reg => {
                 let blend = if bsl_target.is_some() && has_tracked_and && has_tracked_xor {
                     orders.into_iter().find_map(|(masked, base)| {
@@ -114,11 +202,15 @@ pub(super) fn fold_block(
                 };
                 if let Some((xor, and, mask, a, b)) = blend
                     && let Some((key, row)) = bsl_target
+                    && row.operands[0].class == op_class
+                    && clobbers_safe_at(block, index, &row.clobbers)
+                    && can_transfer_producers(&block.instructions, &[xor, and], index)
                 {
+                    let inst = &mut block.instructions[index];
                     inst.kind = K::PackedBitSelectI16x8Reg;
                     replace_operands(inst, key, row, &[mask, a, b, dst]);
-                    transfer(xor, index);
-                    transfer(and, index);
+                    transfer_producers(&mut block.instructions, &[xor, and], index);
+                    changed = true;
                 } else if track {
                     xors.insert(dst.0, producer);
                     has_tracked_xor = true;
@@ -138,11 +230,23 @@ pub(super) fn fold_block(
                 };
                 if let Some((xor, mask, value)) = clear
                     && let Some((key, row)) = bic_target
+                    && row.operands[0].class == op_class
+                    && clobbers_safe_at(block, index, &row.clobbers)
+                    && can_transfer_producers(&block.instructions, &[xor], index)
                 {
+                    let inst = &mut block.instructions[index];
                     inst.kind = K::PackedBitAndNotI16x8Reg;
                     replace_operands(inst, key, row, &[mask, value, dst]);
-                    transfer(xor, index);
-                    if track && bsl_target.is_some() {
+                    transfer_producers(&mut block.instructions, &[xor], index);
+                    changed = true;
+                    if track
+                        && bsl_target.is_some()
+                        && !block.instructions[index].provenance.has_any_obligations()
+                        && block.instructions[index].provenance.edges.is_empty()
+                        && block.instructions[index]
+                            .provenance
+                            .work_settles_only_claimed_sites()
+                    {
                         andnots.insert(
                             dst.0,
                             Binary {
@@ -177,11 +281,15 @@ pub(super) fn fold_block(
                 };
                 if let Some((and_idx, andnot_idx, mask, if_true, if_false)) = blend
                     && let Some((key, row)) = bsl_target
+                    && row.operands[0].class == op_class
+                    && clobbers_safe_at(block, index, &row.clobbers)
+                    && can_transfer_producers(&block.instructions, &[and_idx, andnot_idx], index)
                 {
+                    let inst = &mut block.instructions[index];
                     inst.kind = K::PackedBitSelectI16x8Reg;
                     replace_operands(inst, key, row, &[mask, if_true, if_false, dst]);
-                    transfer(and_idx, index);
-                    transfer(andnot_idx, index);
+                    transfer_producers(&mut block.instructions, &[and_idx, andnot_idx], index);
+                    changed = true;
                 }
             }
             K::PackedCmpEqI16x8Reg
@@ -196,6 +304,7 @@ pub(super) fn fold_block(
             _ => {}
         }
     }
+    changed
 }
 
 fn replace_operands(

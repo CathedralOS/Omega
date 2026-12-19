@@ -36,8 +36,18 @@ pub(super) fn fuse_packed_reg_ops(
         return false;
     }
     let rounding_pack_counts = if is_aarch64 { 1..=16 } else { 18..=31 };
-    let clean_row_effects = |row: &RegisterInstructionConstraint| {
-        row.implicit_uses.is_empty() && row.implicit_defs.is_empty()
+    let clean_row_effects = |row: &RegisterInstructionConstraint, expected_operands: usize| {
+        row.operands.len() == expected_operands
+            && row.implicit_uses.is_empty()
+            && row.implicit_defs.is_empty()
+            && row
+                .operands
+                .iter()
+                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+            && row
+                .operands
+                .first()
+                .is_some_and(|first| row.operands.iter().all(|o| o.class == first.class))
     };
     let inst_is_unconstrained = |inst: &SelectedInstruction| {
         inst.implicit_uses.is_empty()
@@ -46,26 +56,30 @@ pub(super) fn fuse_packed_reg_ops(
                 .operands
                 .iter()
                 .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+            && inst
+                .operands
+                .first()
+                .is_some_and(|first| inst.operands.iter().all(|o| o.class == first.class))
     };
-    let neon_constraint = |key: Option<RegisterConstraintKey>| {
+    let neon_constraint = |key: Option<RegisterConstraintKey>, expected_operands: usize| {
         key.filter(|_| is_aarch64)
             .and_then(|k| environment.constraint(k))
-            .filter(|row| clean_row_effects(row))
+            .filter(|row| clean_row_effects(row, expected_operands))
     };
     let fma_key = packed_keys.fma_f32x4_reg;
-    let fma_row = neon_constraint(fma_key);
+    let fma_row = neon_constraint(fma_key, 4);
     let mla16_key = packed_keys.mul_add_i16x8_reg;
-    let mla16_row = neon_constraint(mla16_key);
+    let mla16_row = neon_constraint(mla16_key, 4);
     let uaddl_key = packed_keys.abs_diff_i16x8_reg;
-    let uaddl_row = neon_constraint(uaddl_key);
+    let uaddl_row = neon_constraint(uaddl_key, 3);
     let pack_key = packed_keys.round_pack_i32x4_pair_to_i16x8_reg;
     let pack_row = pack_key
         .and_then(|k| environment.constraint(k))
-        .filter(|row| clean_row_effects(row));
+        .filter(|row| clean_row_effects(row, 3));
     let narrow_pair_key = packed_keys.narrow_pair_i16x8_to_u8x16_reg;
-    let narrow_pair_row = neon_constraint(narrow_pair_key);
+    let narrow_pair_row = neon_constraint(narrow_pair_key, 3);
     let narrow_u8x8_key = packed_keys.narrow_u8x8_reg;
-    let narrow_u8x8_row = neon_constraint(Some(narrow_u8x8_key));
+    let narrow_u8x8_row = neon_constraint(Some(narrow_u8x8_key), 2);
     if fma_row.is_none()
         && mla16_row.is_none()
         && uaddl_row.is_none()
@@ -91,8 +105,88 @@ pub(super) fn fuse_packed_reg_ops(
         return false;
     }
 
+    let (has_settlements, settled_blocks) = collect_settled_blocks(function);
+    let flag_units = environment
+        .constraint(environment.selected_keys().compare_i64)
+        .map(|row| row.implicit_defs.as_slice())
+        .unwrap_or(&[]);
+    let flags_live_on_entry =
+        super::strength_reduce::compute_flags_live_on_entry(&function.blocks, flag_units);
+    let clobbers_safe_at = |block: &SelectedBlock,
+                            idx: usize,
+                            new_clobbers: &[register_model::RegisterUnitId]|
+     -> bool {
+        let existing = &block.instructions[idx].clobbers;
+        for unit in new_clobbers {
+            if existing.contains(unit) {
+                continue;
+            }
+            let mut killed = false;
+            for after in block.instructions[idx + 1..]
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+            {
+                if after.implicit_uses.contains(unit) {
+                    return false;
+                }
+                if after.implicit_defs.contains(unit) || after.clobbers.contains(unit) {
+                    killed = true;
+                    break;
+                }
+            }
+            if !killed
+                && flag_units.contains(unit)
+                && !super::strength_reduce::flags_dead_into_successors(
+                    &block.terminator,
+                    &flags_live_on_entry,
+                )
+            {
+                return false;
+            }
+        }
+        true
+    };
+    let can_transfer_producers =
+        |instructions: &[SelectedInstruction], producers: &[usize], consumer_idx: usize| -> bool {
+            if !instructions[consumer_idx]
+                .provenance
+                .work_settles_only_claimed_sites()
+            {
+                return false;
+            }
+            for &prod_idx in producers {
+                if prod_idx >= consumer_idx {
+                    return false;
+                }
+                let prod = &instructions[prod_idx];
+                if prod.provenance.has_any_obligations()
+                    || !prod.provenance.edges.is_empty()
+                    || !prod.provenance.work_settles_only_claimed_sites()
+                {
+                    return false;
+                }
+                if !prod.provenance.work.is_empty()
+                    && instructions[prod_idx + 1..consumer_idx].iter().any(|mid| {
+                        mid.kind.effect().may_trap
+                            || mid.kind.call_target().is_some()
+                            || mid.provenance.has_any_obligations()
+                    })
+                {
+                    return false;
+                }
+            }
+            true
+        };
+    let transfer_producers =
+        |instructions: &mut [SelectedInstruction], producers: &[usize], consumer_idx: usize| {
+            for &prod_idx in producers {
+                let prod_prov = std::mem::take(&mut instructions[prod_idx].provenance);
+                merge_provenance_into(&mut instructions[consumer_idx].provenance, prod_prov);
+            }
+        };
+
     let use_counts = collect_vreg_use_counts(function);
-    let mut fused_transfers: Vec<(usize, usize, usize)> = Vec::new();
+    let mut changed = false;
     let mut mul_defs: StampMap<(usize, VirtualRegisterId, VirtualRegisterId)> = StampMap::new();
     let mut mul16_defs: StampMap<(usize, VirtualRegisterId, VirtualRegisterId)> = StampMap::new();
     let mut umull_defs: StampMap<(usize, VirtualRegisterId, VirtualRegisterId)> = StampMap::new();
@@ -100,15 +194,18 @@ pub(super) fn fuse_packed_reg_ops(
     let mut srshr_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
     let mut sshr16_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
 
-    for (b_idx, block) in function.blocks.iter_mut().enumerate() {
+    for block in &mut function.blocks {
+        if has_settlements && settled_blocks.contains(block.id.0) {
+            continue;
+        }
         if is_aarch64 {
-            super::aarch64_bitops_pack::fold_block(
+            changed |= super::aarch64_bitops_pack::fold_block(
                 block,
                 environment,
                 packed_keys,
                 &use_counts,
                 &is_multi_def,
-                |producer, consumer| fused_transfers.push((b_idx, producer, consumer)),
+                &clobbers_safe_at,
             );
         }
         mul_defs.clear();
@@ -118,145 +215,155 @@ pub(super) fn fuse_packed_reg_ops(
         srshr_defs.clear();
         sshr16_defs.clear();
 
-        for (i_idx, inst) in block.instructions.iter_mut().enumerate() {
-            if !inst_is_unconstrained(inst) {
+        for i_idx in 0..block.instructions.len() {
+            if !inst_is_unconstrained(&block.instructions[i_idx]) {
                 continue;
             }
+            let (kind, op_len, op_class) = {
+                let inst = &block.instructions[i_idx];
+                (inst.kind, inst.operands.len(), inst.operands[0].class)
+            };
+            let trackable_producer = |inst: &SelectedInstruction,
+                                      dst: VirtualRegisterId,
+                                      srcs: &[VirtualRegisterId]|
+             -> bool {
+                inst.provenance.edges.is_empty()
+                    && !inst.provenance.has_any_obligations()
+                    && inst.provenance.work_settles_only_claimed_sites()
+                    && !is_multi_def(dst)
+                    && srcs.iter().all(|&s| !is_multi_def(s))
+                    && use_counts.get(dst.0).copied() == Some(1)
+            };
             #[allow(clippy::wildcard_enum_match_arm)]
             // Targeted fused-shift/mask peephole match; unmatched instructions are left unchanged.
-            match inst.kind {
-                SelectedInstructionKind::PackedMulI32x4Reg
-                    if is_aarch64 && inst.operands.len() == 3 =>
-                {
+            match kind {
+                SelectedInstructionKind::PackedMulI32x4Reg if is_aarch64 && op_len == 3 => {
+                    let inst = &block.instructions[i_idx];
                     let a = inst.operands[0].virtual_register;
                     let b = inst.operands[1].virtual_register;
                     let dst = inst.operands[2].virtual_register;
-                    if inst.provenance.edges.is_empty()
-                        && !is_multi_def(dst)
-                        && !is_multi_def(a)
-                        && !is_multi_def(b)
-                        && use_counts.get(dst.0).copied() == Some(1)
-                    {
+                    if trackable_producer(inst, dst, &[a, b]) {
                         mul_defs.insert(dst.0, (i_idx, a, b));
                     }
                 }
-                SelectedInstructionKind::PackedMulI16x8Reg
-                    if is_aarch64 && inst.operands.len() == 3 =>
-                {
-                    let a = inst.operands[0].virtual_register;
-                    let b = inst.operands[1].virtual_register;
-                    let dst = inst.operands[2].virtual_register;
+                SelectedInstructionKind::PackedMulI16x8Reg if is_aarch64 && op_len == 3 => {
+                    let (a, b, dst) = {
+                        let inst = &block.instructions[i_idx];
+                        (
+                            inst.operands[0].virtual_register,
+                            inst.operands[1].virtual_register,
+                            inst.operands[2].virtual_register,
+                        )
+                    };
                     if a != b
                         && let (Some(key), Some(row)) = (uaddl_key, uaddl_row)
+                        && row.operands[0].class == op_class
                         && let (Some(&(l_idx, l_src)), Some(&(r_idx, r_src))) =
                             (widen_u8x8_defs.get(a.0), widen_u8x8_defs.get(b.0))
+                        && clobbers_safe_at(block, i_idx, &row.clobbers)
+                        && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
                     {
-                        inst.kind = SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg;
-                        inst.constraint = key;
-                        inst.operands = make_operands(row, &[l_src, r_src, dst]);
-                        inst.implicit_uses = row.implicit_uses.clone();
-                        inst.implicit_defs = row.implicit_defs.clone();
-                        inst.clobbers = row.clobbers.clone();
-                        fused_transfers.push((b_idx, l_idx, i_idx));
-                        fused_transfers.push((b_idx, r_idx, i_idx));
-                        if inst.provenance.edges.is_empty()
-                            && !is_multi_def(dst)
-                            && !is_multi_def(l_src)
-                            && !is_multi_def(r_src)
-                            && use_counts.get(dst.0).copied() == Some(1)
                         {
+                            let inst = &mut block.instructions[i_idx];
+                            inst.kind = SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg;
+                            inst.constraint = key;
+                            inst.operands = make_operands(row, &[l_src, r_src, dst]);
+                            inst.implicit_uses = row.implicit_uses.clone();
+                            inst.implicit_defs = row.implicit_defs.clone();
+                            inst.clobbers = row.clobbers.clone();
+                        }
+                        transfer_producers(&mut block.instructions, &[l_idx, r_idx], i_idx);
+                        changed = true;
+                        let inst = &block.instructions[i_idx];
+                        if trackable_producer(inst, dst, &[l_src, r_src]) {
                             umull_defs.insert(dst.0, (i_idx, l_src, r_src));
                         }
-                    } else if inst.provenance.edges.is_empty()
-                        && !is_multi_def(dst)
-                        && !is_multi_def(a)
-                        && !is_multi_def(b)
-                        && use_counts.get(dst.0).copied() == Some(1)
-                    {
+                    } else if trackable_producer(&block.instructions[i_idx], dst, &[a, b]) {
                         mul16_defs.insert(dst.0, (i_idx, a, b));
                     }
                 }
                 SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg
-                    if is_aarch64 && inst.operands.len() == 3 =>
+                    if is_aarch64 && op_len == 3 =>
                 {
+                    let inst = &block.instructions[i_idx];
                     let a = inst.operands[0].virtual_register;
                     let b = inst.operands[1].virtual_register;
                     let dst = inst.operands[2].virtual_register;
-                    if inst.provenance.edges.is_empty()
-                        && !is_multi_def(dst)
-                        && !is_multi_def(a)
-                        && !is_multi_def(b)
-                        && use_counts.get(dst.0).copied() == Some(1)
-                    {
+                    if trackable_producer(inst, dst, &[a, b]) {
                         umull_defs.insert(dst.0, (i_idx, a, b));
                     }
                 }
-                SelectedInstructionKind::PackedMulAddI16x8Reg
-                    if is_aarch64 && inst.operands.len() == 4 =>
-                {
-                    let a = inst.operands[0].virtual_register;
-                    let b = inst.operands[1].virtual_register;
-                    let c = inst.operands[2].virtual_register;
-                    let dst = inst.operands[3].virtual_register;
+                SelectedInstructionKind::PackedMulAddI16x8Reg if is_aarch64 && op_len == 4 => {
+                    let (a, b, c, dst) = {
+                        let inst = &block.instructions[i_idx];
+                        (
+                            inst.operands[0].virtual_register,
+                            inst.operands[1].virtual_register,
+                            inst.operands[2].virtual_register,
+                            inst.operands[3].virtual_register,
+                        )
+                    };
                     if a != b
                         && let (Some(key), Some(row)) = (mla16_key, mla16_row)
+                        && row.operands[0].class == op_class
                         && let (Some(&(l_idx, l_src)), Some(&(r_idx, r_src))) =
                             (widen_u8x8_defs.get(a.0), widen_u8x8_defs.get(b.0))
+                        && clobbers_safe_at(block, i_idx, &row.clobbers)
+                        && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
                     {
-                        inst.kind = SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg;
-                        inst.constraint = key;
-                        inst.operands = make_operands(row, &[l_src, r_src, c, dst]);
-                        inst.implicit_uses = row.implicit_uses.clone();
-                        inst.implicit_defs = row.implicit_defs.clone();
-                        inst.clobbers = row.clobbers.clone();
-                        fused_transfers.push((b_idx, l_idx, i_idx));
-                        fused_transfers.push((b_idx, r_idx, i_idx));
+                        {
+                            let inst = &mut block.instructions[i_idx];
+                            inst.kind = SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg;
+                            inst.constraint = key;
+                            inst.operands = make_operands(row, &[l_src, r_src, c, dst]);
+                            inst.implicit_uses = row.implicit_uses.clone();
+                            inst.implicit_defs = row.implicit_defs.clone();
+                            inst.clobbers = row.clobbers.clone();
+                        }
+                        transfer_producers(&mut block.instructions, &[l_idx, r_idx], i_idx);
+                        changed = true;
                     }
                 }
-                SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg
-                    if is_aarch64 && inst.operands.len() == 2 =>
-                {
+                SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg if is_aarch64 && op_len == 2 => {
+                    let inst = &block.instructions[i_idx];
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
-                    if inst.provenance.edges.is_empty()
-                        && !is_multi_def(dst)
-                        && !is_multi_def(src)
-                        && use_counts.get(dst.0).copied() == Some(1)
-                    {
+                    if trackable_producer(inst, dst, &[src]) {
                         widen_u8x8_defs.insert(dst.0, (i_idx, src));
                     }
                 }
                 SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { count }
-                    if rounding_pack_counts.contains(&count) && inst.operands.len() == 2 =>
+                    if rounding_pack_counts.contains(&count) && op_len == 2 =>
                 {
+                    let inst = &block.instructions[i_idx];
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
-                    if inst.provenance.edges.is_empty()
-                        && !is_multi_def(dst)
-                        && !is_multi_def(src)
-                        && use_counts.get(dst.0).copied() == Some(1)
-                    {
+                    if trackable_producer(inst, dst, &[src]) {
                         srshr_defs.insert(dst.0, (i_idx, count, src));
                     }
                 }
                 SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count }
-                    if is_aarch64 && (1..=8).contains(&count) && inst.operands.len() == 2 =>
+                    if is_aarch64 && (1..=8).contains(&count) && op_len == 2 =>
                 {
+                    let inst = &block.instructions[i_idx];
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
-                    if inst.provenance.edges.is_empty()
-                        && !is_multi_def(dst)
-                        && !is_multi_def(src)
-                        && use_counts.get(dst.0).copied() == Some(1)
-                    {
+                    if trackable_producer(inst, dst, &[src]) {
                         sshr16_defs.insert(dst.0, (i_idx, count, src));
                     }
                 }
-                SelectedInstructionKind::PackedAddU32x4Reg if inst.operands.len() == 3 => {
-                    if let (Some(key), Some(row)) = (fma_key, fma_row) {
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
+                SelectedInstructionKind::PackedAddU32x4Reg if op_len == 3 => {
+                    if let (Some(key), Some(row)) = (fma_key, fma_row)
+                        && row.operands[0].class == op_class
+                    {
+                        let (lhs, rhs, dst) = {
+                            let inst = &block.instructions[i_idx];
+                            (
+                                inst.operands[0].virtual_register,
+                                inst.operands[1].virtual_register,
+                                inst.operands[2].virtual_register,
+                            )
+                        };
                         let matched = if let Some(&(mul_idx, a, b)) = mul_defs.get(rhs.0) {
                             Some((mul_idx, a, b, lhs))
                         } else if let Some(&(mul_idx, a, b)) = mul_defs.get(lhs.0) {
@@ -264,37 +371,56 @@ pub(super) fn fuse_packed_reg_ops(
                         } else {
                             None
                         };
-                        if let Some((mul_idx, a, b, c)) = matched {
-                            inst.kind = SelectedInstructionKind::PackedMulAddI32x4Reg;
-                            inst.constraint = key;
-                            inst.operands = make_operands(row, &[a, b, c, dst]);
-                            inst.implicit_uses = row.implicit_uses.clone();
-                            inst.implicit_defs = row.implicit_defs.clone();
-                            inst.clobbers = row.clobbers.clone();
-                            fused_transfers.push((b_idx, mul_idx, i_idx));
+                        if let Some((mul_idx, a, b, c)) = matched
+                            && clobbers_safe_at(block, i_idx, &row.clobbers)
+                            && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
+                        {
+                            {
+                                let inst = &mut block.instructions[i_idx];
+                                inst.kind = SelectedInstructionKind::PackedMulAddI32x4Reg;
+                                inst.constraint = key;
+                                inst.operands = make_operands(row, &[a, b, c, dst]);
+                                inst.implicit_uses = row.implicit_uses.clone();
+                                inst.implicit_defs = row.implicit_defs.clone();
+                                inst.clobbers = row.clobbers.clone();
+                            }
+                            transfer_producers(&mut block.instructions, &[mul_idx], i_idx);
+                            changed = true;
                         }
                     }
                 }
-                SelectedInstructionKind::PackedAddI16x8Reg
-                    if is_aarch64 && inst.operands.len() == 3 =>
-                {
-                    let lhs = inst.operands[0].virtual_register;
-                    let rhs = inst.operands[1].virtual_register;
-                    let dst = inst.operands[2].virtual_register;
+                SelectedInstructionKind::PackedAddI16x8Reg if is_aarch64 && op_len == 3 => {
+                    let (lhs, rhs, dst) = {
+                        let inst = &block.instructions[i_idx];
+                        (
+                            inst.operands[0].virtual_register,
+                            inst.operands[1].virtual_register,
+                            inst.operands[2].virtual_register,
+                        )
+                    };
                     if lhs != rhs
                         && let (Some(key), Some(row)) = (uaddl_key, uaddl_row)
+                        && row.operands[0].class == op_class
                         && let (Some(&(l_idx, l_src)), Some(&(r_idx, r_src))) =
                             (widen_u8x8_defs.get(lhs.0), widen_u8x8_defs.get(rhs.0))
+                        && clobbers_safe_at(block, i_idx, &row.clobbers)
+                        && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
                     {
-                        inst.kind = SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg;
-                        inst.constraint = key;
-                        inst.operands = make_operands(row, &[l_src, r_src, dst]);
-                        inst.implicit_uses = row.implicit_uses.clone();
-                        inst.implicit_defs = row.implicit_defs.clone();
-                        inst.clobbers = row.clobbers.clone();
-                        fused_transfers.push((b_idx, l_idx, i_idx));
-                        fused_transfers.push((b_idx, r_idx, i_idx));
-                    } else if let (Some(key), Some(row)) = (mla16_key, mla16_row) {
+                        {
+                            let inst = &mut block.instructions[i_idx];
+                            inst.kind = SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg;
+                            inst.constraint = key;
+                            inst.operands = make_operands(row, &[l_src, r_src, dst]);
+                            inst.implicit_uses = row.implicit_uses.clone();
+                            inst.implicit_defs = row.implicit_defs.clone();
+                            inst.clobbers = row.clobbers.clone();
+                        }
+                        transfer_producers(&mut block.instructions, &[l_idx, r_idx], i_idx);
+                        changed = true;
+                    } else if let (Some(key), Some(row)) = (mla16_key, mla16_row)
+                        && row.operands[0].class == op_class
+                        && clobbers_safe_at(block, i_idx, &row.clobbers)
+                    {
                         let matched_umull = if let Some(&(mul_idx, a, b)) = umull_defs.get(rhs.0) {
                             Some((mul_idx, a, b, lhs))
                         } else if let Some(&(mul_idx, a, b)) = umull_defs.get(lhs.0) {
@@ -302,14 +428,21 @@ pub(super) fn fuse_packed_reg_ops(
                         } else {
                             None
                         };
-                        if let Some((mul_idx, a, b, c)) = matched_umull {
-                            inst.kind = SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg;
-                            inst.constraint = key;
-                            inst.operands = make_operands(row, &[a, b, c, dst]);
-                            inst.implicit_uses = row.implicit_uses.clone();
-                            inst.implicit_defs = row.implicit_defs.clone();
-                            inst.clobbers = row.clobbers.clone();
-                            fused_transfers.push((b_idx, mul_idx, i_idx));
+                        if let Some((mul_idx, a, b, c)) = matched_umull
+                            && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
+                        {
+                            {
+                                let inst = &mut block.instructions[i_idx];
+                                inst.kind =
+                                    SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg;
+                                inst.constraint = key;
+                                inst.operands = make_operands(row, &[a, b, c, dst]);
+                                inst.implicit_uses = row.implicit_uses.clone();
+                                inst.implicit_defs = row.implicit_defs.clone();
+                                inst.clobbers = row.clobbers.clone();
+                            }
+                            transfer_producers(&mut block.instructions, &[mul_idx], i_idx);
+                            changed = true;
                         } else {
                             let matched = if let Some(&(mul_idx, a, b)) = mul16_defs.get(rhs.0) {
                                 Some((mul_idx, a, b, lhs))
@@ -318,105 +451,157 @@ pub(super) fn fuse_packed_reg_ops(
                             } else {
                                 None
                             };
-                            if let Some((mul_idx, a, b, c)) = matched {
-                                inst.kind = SelectedInstructionKind::PackedMulAddI16x8Reg;
-                                inst.constraint = key;
-                                inst.operands = make_operands(row, &[a, b, c, dst]);
-                                inst.implicit_uses = row.implicit_uses.clone();
-                                inst.implicit_defs = row.implicit_defs.clone();
-                                inst.clobbers = row.clobbers.clone();
-                                fused_transfers.push((b_idx, mul_idx, i_idx));
+                            if let Some((mul_idx, a, b, c)) = matched
+                                && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
+                            {
+                                {
+                                    let inst = &mut block.instructions[i_idx];
+                                    inst.kind = SelectedInstructionKind::PackedMulAddI16x8Reg;
+                                    inst.constraint = key;
+                                    inst.operands = make_operands(row, &[a, b, c, dst]);
+                                    inst.implicit_uses = row.implicit_uses.clone();
+                                    inst.implicit_defs = row.implicit_defs.clone();
+                                    inst.clobbers = row.clobbers.clone();
+                                }
+                                transfer_producers(&mut block.instructions, &[mul_idx], i_idx);
+                                changed = true;
                             }
                         }
                     }
                 }
-                SelectedInstructionKind::PackedSubI16x8Reg
-                    if is_aarch64 && inst.operands.len() == 3 =>
-                {
-                    if let (Some(key), Some(row)) = (mla16_key, mla16_row) {
-                        let lhs = inst.operands[0].virtual_register;
-                        let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
-                        if let Some(&(mul_idx, a, b)) = mul16_defs.get(rhs.0) {
-                            inst.kind = SelectedInstructionKind::PackedMulSubI16x8Reg;
-                            inst.constraint = key;
-                            inst.operands = make_operands(row, &[a, b, lhs, dst]);
-                            inst.implicit_uses = row.implicit_uses.clone();
-                            inst.implicit_defs = row.implicit_defs.clone();
-                            inst.clobbers = row.clobbers.clone();
-                            fused_transfers.push((b_idx, mul_idx, i_idx));
+                SelectedInstructionKind::PackedSubI16x8Reg if is_aarch64 && op_len == 3 => {
+                    if let (Some(key), Some(row)) = (mla16_key, mla16_row)
+                        && row.operands[0].class == op_class
+                    {
+                        let (lhs, rhs, dst) = {
+                            let inst = &block.instructions[i_idx];
+                            (
+                                inst.operands[0].virtual_register,
+                                inst.operands[1].virtual_register,
+                                inst.operands[2].virtual_register,
+                            )
+                        };
+                        if let Some(&(mul_idx, a, b)) = mul16_defs.get(rhs.0)
+                            && clobbers_safe_at(block, i_idx, &row.clobbers)
+                            && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
+                        {
+                            {
+                                let inst = &mut block.instructions[i_idx];
+                                inst.kind = SelectedInstructionKind::PackedMulSubI16x8Reg;
+                                inst.constraint = key;
+                                inst.operands = make_operands(row, &[a, b, lhs, dst]);
+                                inst.implicit_uses = row.implicit_uses.clone();
+                                inst.implicit_defs = row.implicit_defs.clone();
+                                inst.clobbers = row.clobbers.clone();
+                            }
+                            transfer_producers(&mut block.instructions, &[mul_idx], i_idx);
+                            changed = true;
                         }
                     }
                 }
-                SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
-                    if inst.operands.len() == 3 =>
-                {
-                    if let (Some(key), Some(row)) = (pack_key, pack_row) {
-                        let left = inst.operands[0].virtual_register;
-                        let right = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
+                SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg if op_len == 3 => {
+                    if let (Some(key), Some(row)) = (pack_key, pack_row)
+                        && row.operands[0].class == op_class
+                    {
+                        let (left, right, dst) = {
+                            let inst = &block.instructions[i_idx];
+                            (
+                                inst.operands[0].virtual_register,
+                                inst.operands[1].virtual_register,
+                                inst.operands[2].virtual_register,
+                            )
+                        };
                         if left != right
                             && let (Some(&(l_idx, l_count, l_src)), Some(&(r_idx, r_count, r_src))) =
                                 (srshr_defs.get(left.0), srshr_defs.get(right.0))
                             && l_count == r_count
+                            && clobbers_safe_at(block, i_idx, &row.clobbers)
+                            && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
                         {
-                            inst.kind =
-                                SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
-                                    count: l_count,
-                                };
-                            inst.constraint = key;
-                            inst.operands = make_operands(row, &[l_src, r_src, dst]);
-                            inst.implicit_uses = row.implicit_uses.clone();
-                            inst.implicit_defs = row.implicit_defs.clone();
-                            inst.clobbers = row.clobbers.clone();
-                            fused_transfers.push((b_idx, l_idx, i_idx));
-                            fused_transfers.push((b_idx, r_idx, i_idx));
+                            {
+                                let inst = &mut block.instructions[i_idx];
+                                inst.kind =
+                                    SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
+                                        count: l_count,
+                                    };
+                                inst.constraint = key;
+                                inst.operands = make_operands(row, &[l_src, r_src, dst]);
+                                inst.implicit_uses = row.implicit_uses.clone();
+                                inst.implicit_defs = row.implicit_defs.clone();
+                                inst.clobbers = row.clobbers.clone();
+                            }
+                            transfer_producers(&mut block.instructions, &[l_idx, r_idx], i_idx);
+                            changed = true;
                         }
                     }
                 }
                 SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg
-                    if inst.operands.len() == 3 =>
+                    if op_len == 3 =>
                 {
-                    if let (Some(key), Some(row)) = (narrow_pair_key, narrow_pair_row) {
-                        let left = inst.operands[0].virtual_register;
-                        let right = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
+                    if let (Some(key), Some(row)) = (narrow_pair_key, narrow_pair_row)
+                        && row.operands[0].class == op_class
+                    {
+                        let (left, right, dst) = {
+                            let inst = &block.instructions[i_idx];
+                            (
+                                inst.operands[0].virtual_register,
+                                inst.operands[1].virtual_register,
+                                inst.operands[2].virtual_register,
+                            )
+                        };
                         if left != right
                             && let (Some(&(l_idx, l_count, l_src)), Some(&(r_idx, r_count, r_src))) =
                                 (sshr16_defs.get(left.0), sshr16_defs.get(right.0))
                             && l_count == r_count
+                            && clobbers_safe_at(block, i_idx, &row.clobbers)
+                            && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
                         {
-                            inst.kind =
-                                SelectedInstructionKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg {
-                                    count: l_count,
-                                };
-                            inst.constraint = key;
-                            inst.operands = make_operands(row, &[l_src, r_src, dst]);
-                            inst.implicit_uses = row.implicit_uses.clone();
-                            inst.implicit_defs = row.implicit_defs.clone();
-                            inst.clobbers = row.clobbers.clone();
-                            fused_transfers.push((b_idx, l_idx, i_idx));
-                            fused_transfers.push((b_idx, r_idx, i_idx));
+                            {
+                                let inst = &mut block.instructions[i_idx];
+                                inst.kind =
+                                    SelectedInstructionKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg {
+                                        count: l_count,
+                                    };
+                                inst.constraint = key;
+                                inst.operands = make_operands(row, &[l_src, r_src, dst]);
+                                inst.implicit_uses = row.implicit_uses.clone();
+                                inst.implicit_defs = row.implicit_defs.clone();
+                                inst.clobbers = row.clobbers.clone();
+                            }
+                            transfer_producers(&mut block.instructions, &[l_idx, r_idx], i_idx);
+                            changed = true;
                         }
                     }
                 }
-                SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg
-                    if inst.operands.len() == 2 =>
-                {
-                    if let Some(row) = narrow_u8x8_row {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if let Some(&(s_idx, count, raw_src)) = sshr16_defs.get(src.0) {
-                            inst.kind =
-                                SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
-                                    count,
-                                };
-                            inst.constraint = narrow_u8x8_key;
-                            inst.operands = make_operands(row, &[raw_src, dst]);
-                            inst.implicit_uses = row.implicit_uses.clone();
-                            inst.implicit_defs = row.implicit_defs.clone();
-                            inst.clobbers = row.clobbers.clone();
-                            fused_transfers.push((b_idx, s_idx, i_idx));
+                SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg if op_len == 2 => {
+                    if let Some(row) = narrow_u8x8_row
+                        && row.operands[0].class == op_class
+                    {
+                        let (src, dst) = {
+                            let inst = &block.instructions[i_idx];
+                            (
+                                inst.operands[0].virtual_register,
+                                inst.operands[1].virtual_register,
+                            )
+                        };
+                        if let Some(&(s_idx, count, raw_src)) = sshr16_defs.get(src.0)
+                            && clobbers_safe_at(block, i_idx, &row.clobbers)
+                            && can_transfer_producers(&block.instructions, &[s_idx], i_idx)
+                        {
+                            {
+                                let inst = &mut block.instructions[i_idx];
+                                inst.kind =
+                                    SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+                                        count,
+                                    };
+                                inst.constraint = narrow_u8x8_key;
+                                inst.operands = make_operands(row, &[raw_src, dst]);
+                                inst.implicit_uses = row.implicit_uses.clone();
+                                inst.implicit_defs = row.implicit_defs.clone();
+                                inst.clobbers = row.clobbers.clone();
+                            }
+                            transfer_producers(&mut block.instructions, &[s_idx], i_idx);
+                            changed = true;
                         }
                     }
                 }
@@ -425,12 +610,6 @@ pub(super) fn fuse_packed_reg_ops(
         }
     }
 
-    let changed = !fused_transfers.is_empty();
-    for (b_idx, prod_idx, cons_idx) in fused_transfers {
-        let block = &mut function.blocks[b_idx];
-        let prod_prov = std::mem::take(&mut block.instructions[prod_idx].provenance);
-        merge_provenance_into(&mut block.instructions[cons_idx].provenance, prod_prov);
-    }
     changed
 }
 
@@ -454,9 +633,15 @@ pub(super) fn fuse_compare_zero_branches(
     let Some(constraint_row) = environment.constraint(branch_if_zero_key) else {
         return false;
     };
-    let Some(expected_class) = constraint_row.operands.first().map(|op| op.class) else {
+    if constraint_row.operands.len() != 1
+        || constraint_row.operands[0].access != RegisterOperandAccess::Use
+        || constraint_row.operands[0].fixed_view.is_some()
+        || constraint_row.operands[0].tied_to.is_some()
+        || !constraint_row.clobbers.is_empty()
+    {
         return false;
-    };
+    }
+    let expected_class = constraint_row.operands[0].class;
     let has_candidate = function.blocks.iter().any(|block| {
         (matches!(
             &block.terminator,
@@ -536,8 +721,9 @@ pub(super) fn fuse_compare_zero_branches(
             || last.operands[0].fixed_view.is_some()
             || last.operands[0].tied_to.is_some()
             || origin_index.has_any(last.id)
-            || !last.provenance.obligations.is_empty()
+            || last.provenance.has_any_obligations()
             || !last.provenance.edges.is_empty()
+            || !last.provenance.work_settles_only_claimed_sites()
             || (has_op_continuation && !last.provenance.work.is_empty())
             || is_mem_inst
         {
@@ -565,13 +751,17 @@ pub(super) fn fuse_compare_zero_branches(
         let new_kind = match &block.terminator {
             SelectedTerminator::ConditionalBranch { instruction, .. }
                 if instruction.kind == SelectedInstructionKind::ConditionalBranchNonZero
-                    && instruction.operands.is_empty() =>
+                    && instruction.operands.is_empty()
+                    && instruction.clobbers.is_empty()
+                    && instruction.provenance.work_settles_only_claimed_sites() =>
             {
                 SelectedInstructionKind::BranchIfNonZeroI64
             }
             SelectedTerminator::ConditionalBranchZero { instruction, .. }
                 if instruction.kind == SelectedInstructionKind::ConditionalBranchZero
-                    && instruction.operands.is_empty() =>
+                    && instruction.operands.is_empty()
+                    && instruction.clobbers.is_empty()
+                    && instruction.provenance.work_settles_only_claimed_sites() =>
             {
                 SelectedInstructionKind::BranchIfZeroI64
             }
@@ -659,11 +849,36 @@ pub(super) fn split_x86_tbl_u8x16(
     ) else {
         return false;
     };
+    let clean_vec_row = |row: &RegisterInstructionConstraint, expected_len: usize| {
+        row.operands.len() == expected_len
+            && row.implicit_uses.is_empty()
+            && row.implicit_defs.is_empty()
+            && row
+                .operands
+                .iter()
+                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && o.class == vec128_class)
+    };
+    if !clean_vec_row(sanitize_row, 2)
+        || !sanitize_row.clobbers.is_empty()
+        || !clean_vec_row(raw_row, 3)
+    {
+        return false;
+    }
+    let tbl_inst_rewritable = |inst: &SelectedInstruction| {
+        inst.kind == SelectedInstructionKind::PackedTblU8x16Reg
+            && inst.operands.len() == 3
+            && inst.implicit_uses.is_empty()
+            && inst.implicit_defs.is_empty()
+            && inst
+                .operands
+                .iter()
+                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && o.class == vec128_class)
+    };
 
     let mut tbl_indices: Vec<VirtualRegisterId> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
-            if inst.kind == SelectedInstructionKind::PackedTblU8x16Reg && inst.operands.len() == 3 {
+            if tbl_inst_rewritable(inst) {
                 let idx = inst.operands[1].virtual_register;
                 if !tbl_indices.contains(&idx) {
                     tbl_indices.push(idx);
@@ -673,6 +888,12 @@ pub(super) fn split_x86_tbl_u8x16(
     }
     if tbl_indices.is_empty() {
         return false;
+    }
+    let mut obligation_read_insts = StampSet::new();
+    for access in &function.memory_accesses {
+        if super::licm::is_obligation_read_role(&access.role) {
+            obligation_read_insts.insert(access.instruction.0);
+        }
     }
 
     let mut const_gpr: StampMap<u64> = StampMap::new();
@@ -786,12 +1007,14 @@ pub(super) fn split_x86_tbl_u8x16(
                         already_sanitized.insert(dst.virtual_register.0);
                         // A low-half byte in each even position and a zero
                         // in each odd position extend eight bytes to words.
-                        if bytes
-                            .as_chunks::<2>()
-                            .0
-                            .iter()
-                            .enumerate()
-                            .all(|(lane, pair)| usize::from(pair[0]) == lane && pair[1] >= 128)
+                        if !inst.provenance.has_any_obligations()
+                            && !obligation_read_insts.contains(inst.id.0)
+                            && bytes
+                                .as_chunks::<2>()
+                                .0
+                                .iter()
+                                .enumerate()
+                                .all(|(lane, pair)| usize::from(pair[0]) == lane && pair[1] >= 128)
                         {
                             widening_masks.insert(dst.virtual_register.0, inst.id);
                         }
@@ -944,8 +1167,7 @@ pub(super) fn split_x86_tbl_u8x16(
     let mut changed = false;
     for block in &mut function.blocks {
         for inst in &mut block.instructions {
-            if inst.kind == SelectedInstructionKind::PackedTblU8x16Reg
-                && inst.operands.len() == 3
+            if tbl_inst_rewritable(inst)
                 && let Some(&mapped_idx) = sanitized_map.get(inst.operands[1].virtual_register.0)
             {
                 let table = inst.operands[0].virtual_register;
@@ -953,6 +1175,8 @@ pub(super) fn split_x86_tbl_u8x16(
                 if let Some(&load) = widening_masks.get(mapped_idx.0)
                     && let Some(key) = keys.packed_widen_u8x8_to_i16x8_reg
                     && let Some(row) = environment.constraint(key)
+                    && clean_vec_row(row, 2)
+                    && row.clobbers.iter().all(|u| inst.clobbers.contains(u))
                 {
                     // The full literal window was proved readable above.
                     // Let DCE check remaining uses and transfer provenance.
@@ -966,13 +1190,15 @@ pub(super) fn split_x86_tbl_u8x16(
                     changed = true;
                     continue;
                 }
-                inst.kind = SelectedInstructionKind::PackedTblU8x16RawReg;
-                inst.constraint = raw_key;
-                inst.operands = make_operands(raw_row, &[table, mapped_idx, dst]);
-                inst.implicit_uses = raw_row.implicit_uses.clone();
-                inst.implicit_defs = raw_row.implicit_defs.clone();
-                inst.clobbers = raw_row.clobbers.clone();
-                changed = true;
+                if raw_row.clobbers.iter().all(|u| inst.clobbers.contains(u)) {
+                    inst.kind = SelectedInstructionKind::PackedTblU8x16RawReg;
+                    inst.constraint = raw_key;
+                    inst.operands = make_operands(raw_row, &[table, mapped_idx, dst]);
+                    inst.implicit_uses = raw_row.implicit_uses.clone();
+                    inst.implicit_defs = raw_row.implicit_defs.clone();
+                    inst.clobbers = raw_row.clobbers.clone();
+                    changed = true;
+                }
             }
         }
     }
@@ -1328,10 +1554,11 @@ pub(super) fn forward_split_store32_to_load64(
                 && inst.operands[0].tied_to.is_none()
                 && inst.operands[1].fixed_view.is_none()
                 && inst.operands[1].tied_to.is_none()
+                && inst.operands[1].class == gpr64_class
                 && !inst.operands[1].early_clobber
                 && inst.implicit_uses.is_empty()
                 && inst.implicit_defs.is_empty()
-                && inst.provenance.obligations.is_empty()
+                && !inst.provenance.has_any_obligations()
                 && inst.provenance.edges.is_empty()
                 && !obligation_read_insts.contains(inst.id.0)
                 && let Some(&(slot, base_off)) = frame_ptr.get(inst.operands[0].virtual_register.0)
@@ -1501,10 +1728,14 @@ pub(super) fn forward_split_store32_to_load64(
                                 #[allow(clippy::wildcard_enum_match_arm)]
                                 // Only 32-bit GPR and XMM pointer stores populate stores32; overlapping writes were already invalidated above.
                                 match inst.kind {
-                                    SelectedInstructionKind::Store { byte_size: 4, .. } => {
+                                    SelectedInstructionKind::Store { byte_size: 4, .. }
+                                        if inst.operands[1].class == gpr64_class =>
+                                    {
                                         stores32.insert((slot, off), SplitStore32Val::Gpr(val_reg));
                                     }
-                                    SelectedInstructionKind::PackedStore32 { .. } => {
+                                    SelectedInstructionKind::PackedStore32 { .. }
+                                        if inst.operands[1].class == vec128_class =>
+                                    {
                                         stores32.insert((slot, off), SplitStore32Val::Xmm(val_reg));
                                     }
                                     _ => {}
@@ -2202,8 +2433,15 @@ pub(crate) fn fold_constant_branches(
                             .unwrap_or(true);
                     let removable_cmp = cmp_idx_opt.filter(|&cmp_idx| {
                         let cmp_inst = &block.instructions[cmp_idx];
+                        let work_barrier_between = !cmp_inst.provenance.work.is_empty()
+                            && block.instructions[cmp_idx + 1..].iter().any(|mid| {
+                                mid.kind.effect().may_trap
+                                    || mid.kind.call_target().is_some()
+                                    || mid.provenance.has_any_obligations()
+                            });
                         !cmp_has_remaining_reader
                             && !live_succ_reads_flags
+                            && !work_barrier_between
                             && !protected_origin_insts.contains(cmp_inst.id.0)
                             && (!has_mem_accesses || !mem_access_insts.contains(cmp_inst.id.0))
                             && cmp_inst
@@ -2211,7 +2449,9 @@ pub(crate) fn fold_constant_branches(
                                 .iter()
                                 .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
                             && cmp_inst.provenance.edges.is_empty()
-                            && cmp_inst.provenance.obligations.is_empty()
+                            && !cmp_inst.provenance.has_any_obligations()
+                            && cmp_inst.provenance.work_settles_only_claimed_sites()
+                            && jump_inst.provenance.work_settles_only_claimed_sites()
                             && (!matches!(
                                 live_succ_owned.role,
                                 SelectedSuccessorRole::OperationContinuation { .. }
@@ -2352,6 +2592,19 @@ pub(crate) fn fold_constant_branches(
                         register,
                     } = reg.origin
                         && !dead_insts.contains(instruction.0)
+                    {
+                        live_vregs.insert(register.0);
+                    }
+                }
+                for slot in &function.local_storage_slots {
+                    if let LocalStorageSlotId::Spill { register } = slot.id {
+                        live_vregs.insert(register.0);
+                    }
+                }
+                for access in &function.memory_accesses {
+                    if !dead_insts.contains(access.instruction.0)
+                        && let Some(register) =
+                            super::strength_reduce::spill_register_of_memory_access(access.role)
                     {
                         live_vregs.insert(register.0);
                     }
@@ -3157,6 +3410,7 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
     let inst_is_pairable = |inst: &SelectedInstruction| -> bool {
         inst.operands.len() == 2
             && inst.provenance.edges.is_empty()
+            && inst.provenance.work_settles_only_claimed_sites()
             && inst.implicit_defs.is_empty()
             && inst.clobbers.is_empty()
             && inst
@@ -3201,32 +3455,16 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
         })
     };
     let merge_provenance = |dst: &mut SelectedInstructionProvenance,
-                            src: &SelectedInstructionProvenance| {
-        for op in &src.operations {
-            if !dst.operations.contains(op) {
-                dst.operations.push(*op);
-            }
-        }
+                            src: SelectedInstructionProvenance| {
         for v in &src.values {
             if !dst.values.contains(v) {
                 dst.values.push(*v);
             }
         }
-        for ob in &src.obligations {
-            if !dst.obligations.contains(ob) {
-                dst.obligations.push(*ob);
-            }
-        }
-        for w in &src.work {
-            if !dst.work.contains(w) {
-                dst.work.push(*w);
-            }
-        }
-        for e in &src.edges {
-            if !dst.edges.contains(e) {
-                dst.edges.push(*e);
-            }
-        }
+        merge_provenance_into(dst, src);
+    };
+    let has_ordered_evidence = |inst: &SelectedInstruction| -> bool {
+        inst.provenance.has_any_obligations() || !inst.provenance.work.is_empty()
     };
 
     let (has_settlements, settled_blocks) = collect_settled_blocks(function);
@@ -3257,10 +3495,15 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
                 SelectedInstructionKind::PackedLoad128Frame {
                     slot: slot0,
                     byte_offset: o0,
-                } => {
+                } if !matches!(slot0, FrameStorageSlotId::ActivationBase) => {
                     let (Some(key), Some(row)) = (load_frame_pair_key, load_frame_pair_row) else {
                         continue;
                     };
+                    if block.instructions[i].operands[0].class != row.operands[0].class
+                        || block.instructions[i].operands[1].class != row.operands[2].class
+                    {
+                        continue;
+                    }
                     let dst0 = block.instructions[i].operands[0].virtual_register;
                     let scratch0 = block.instructions[i].operands[1].virtual_register;
                     let limit = (i + 1 + MAX_PAIR_WINDOW).min(len);
@@ -3274,6 +3517,8 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
                         } = block.instructions[j].kind
                             && inst_is_pairable(&block.instructions[j])
                             && slot1 == slot0
+                            && block.instructions[j].operands[0].class == row.operands[1].class
+                            && block.instructions[j].operands[1].class == row.operands[2].class
                         {
                             let dst1 = block.instructions[j].operands[0].virtual_register;
                             let scratch1 = block.instructions[j].operands[1].virtual_register;
@@ -3284,6 +3529,7 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
                             } else {
                                 None
                             };
+                            let move_has_evidence = has_ordered_evidence(&block.instructions[j]);
                             if let Some((low, t0, t1)) = pair
                                 && dst0 != dst1
                                 && dst1 != scratch0
@@ -3302,12 +3548,15 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
                                         selected_instructions::MemoryEffect::None
                                             | selected_instructions::MemoryEffect::Read
                                     ) && !eff.may_trap
+                                        && mid.kind.call_target().is_none()
+                                        && (!move_has_evidence || !has_ordered_evidence(mid))
                                         && !touches_vreg(mid, dst1)
                                 })
                             {
                                 let kept_id = block.instructions[i].id;
                                 let removed_id = block.instructions[j].id;
-                                let removed_prov = block.instructions[j].provenance.clone();
+                                let removed_prov =
+                                    std::mem::take(&mut block.instructions[j].provenance);
                                 let inst_i = &mut block.instructions[i];
                                 inst_i.kind = SelectedInstructionKind::PackedLoad128FramePair {
                                     slot: slot0,
@@ -3318,7 +3567,7 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
                                 inst_i.implicit_uses = row.implicit_uses.clone();
                                 inst_i.implicit_defs = row.implicit_defs.clone();
                                 inst_i.clobbers = row.clobbers.clone();
-                                merge_provenance(&mut inst_i.provenance, &removed_prov);
+                                merge_provenance(&mut inst_i.provenance, removed_prov);
                                 mem_remap_entries.push((removed_id, (true, kept_id)));
                                 vreg_rebinds.push((t0, removed_id, kept_id, 0));
                                 vreg_rebinds.push((t1, removed_id, kept_id, 1));
@@ -3347,16 +3596,26 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
                 SelectedInstructionKind::PackedStore128Frame {
                     slot: slot0,
                     byte_offset: o0,
-                } => {
+                } if !matches!(
+                    slot0,
+                    FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Incoming { .. }
+                ) =>
+                {
                     let (Some(key), Some(row)) = (store_frame_pair_key, store_frame_pair_row)
                     else {
                         continue;
                     };
+                    if block.instructions[i].operands[0].class != row.operands[0].class
+                        || block.instructions[i].operands[1].class != row.operands[2].class
+                    {
+                        continue;
+                    }
                     let src0 = block.instructions[i].operands[0].virtual_register;
                     let scratch0 = block.instructions[i].operands[1].virtual_register;
                     if !can_drop_scratch(scratch0) {
                         continue;
                     }
+                    let move_has_evidence = has_ordered_evidence(&block.instructions[i]);
                     let limit = (i + 1 + MAX_PAIR_WINDOW).min(len);
                     for j in (i + 1)..limit {
                         if consumed[j] || removed[j] {
@@ -3368,6 +3627,8 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
                         } = block.instructions[j].kind
                             && inst_is_pairable(&block.instructions[j])
                             && slot1 == slot0
+                            && block.instructions[j].operands[0].class == row.operands[1].class
+                            && block.instructions[j].operands[1].class == row.operands[2].class
                         {
                             let src1 = block.instructions[j].operands[0].virtual_register;
                             let scratch1 = block.instructions[j].operands[1].virtual_register;
@@ -3379,6 +3640,7 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
                                 None
                             };
                             if let Some((low, s0, s1)) = pair
+                                && src0 != scratch1
                                 && scratch0 != src1
                                 && scratch0 != scratch1
                                 && (i + 1..j).all(|k| {
@@ -3389,12 +3651,15 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
                                     let eff = mid.kind.effect();
                                     eff.memory == selected_instructions::MemoryEffect::None
                                         && !eff.may_trap
+                                        && mid.kind.call_target().is_none()
+                                        && (!move_has_evidence || !has_ordered_evidence(mid))
                                         && !defines_vreg(mid, src0)
                                 })
                             {
                                 let kept_id = block.instructions[j].id;
                                 let removed_id = block.instructions[i].id;
-                                let removed_prov = block.instructions[i].provenance.clone();
+                                let removed_prov =
+                                    std::mem::take(&mut block.instructions[i].provenance);
                                 let inst_j = &mut block.instructions[j];
                                 inst_j.kind = SelectedInstructionKind::PackedStore128FramePair {
                                     slot: slot0,
@@ -3405,7 +3670,7 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
                                 inst_j.implicit_uses = row.implicit_uses.clone();
                                 inst_j.implicit_defs = row.implicit_defs.clone();
                                 inst_j.clobbers = row.clobbers.clone();
-                                merge_provenance(&mut inst_j.provenance, &removed_prov);
+                                merge_provenance(&mut inst_j.provenance, removed_prov);
                                 mem_remap_entries.push((removed_id, (false, kept_id)));
                                 vreg_rebinds.push((scratch1, removed_id, kept_id, 2));
                                 if def_counts.get(scratch0.0).copied() == Some(1) {
@@ -4558,6 +4823,762 @@ mod tests {
                 .iter()
                 .any(|r| r.id == VirtualRegisterId(3)),
             "removed load's dead scratch vreg should be dropped rather than left with a stale origin"
+        );
+    }
+
+    #[test]
+    fn pair_aarch64_packed_128_frame_transfers_preserves_inlined_obligations_coalesces_work_and_respects_barriers()
+     {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let load_key = keys.packed_load_128_frame.unwrap();
+        let load_row = env.constraint(load_key).unwrap();
+        let copy_row = env.constraint(keys.copy_i64).unwrap();
+        let vec_class = load_row.operands[0].class;
+        let gpr = load_row.operands[1].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let local_slot = LocalStorageSlotId::Structural {
+            operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+        };
+        let slot = FrameStorageSlotId::Local(local_slot);
+        let op1 = semantic_vocabulary::OperationId::new(10).unwrap();
+        let ob1 = semantic_vocabulary::ObligationId::new(1).unwrap();
+        let ob2 = semantic_vocabulary::ObligationId::new(2).unwrap();
+        let callee = MachineId::new(7).unwrap();
+
+        let make_func = |intervening_obligation: bool| {
+            let mut prov0 = SelectedInstructionProvenance::default();
+            prov0.operations.push(op1);
+            prov0
+                .work
+                .push(operation_evidence::provenance::WorkSettlement {
+                    site: operation_evidence::provenance::PsiProvenance::Operation(op1),
+                    units: 3,
+                });
+            prov0.push_inlined_obligation(callee, ob1);
+
+            let mut prov1 = SelectedInstructionProvenance::default();
+            prov1.operations.push(op1);
+            prov1.values.push(ValueId::new(9).unwrap());
+            prov1
+                .work
+                .push(operation_evidence::provenance::WorkSettlement {
+                    site: operation_evidence::provenance::PsiProvenance::Operation(op1),
+                    units: 3,
+                });
+            prov1.push_inlined_obligation(callee, ob2);
+
+            let mut instructions = vec![SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::PackedLoad128Frame {
+                    slot,
+                    byte_offset: 0,
+                },
+                constraint: load_key,
+                operands: make_operands(load_row, &[VirtualRegisterId(0), VirtualRegisterId(1)]),
+                implicit_uses: load_row.implicit_uses.clone(),
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: prov0,
+            }];
+            if intervening_obligation {
+                let mut mid_prov = SelectedInstructionProvenance::default();
+                mid_prov.push_inlined_obligation(
+                    callee,
+                    semantic_vocabulary::ObligationId::new(3).unwrap(),
+                );
+                instructions.push(SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::CopyI64,
+                    constraint: keys.copy_i64,
+                    operands: make_operands(
+                        copy_row,
+                        &[VirtualRegisterId(4), VirtualRegisterId(5)],
+                    ),
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: mid_prov,
+                });
+            }
+            instructions.push(SelectedInstruction {
+                id: SelectedInstructionId(2),
+                kind: SelectedInstructionKind::PackedLoad128Frame {
+                    slot,
+                    byte_offset: 16,
+                },
+                constraint: load_key,
+                operands: make_operands(load_row, &[VirtualRegisterId(2), VirtualRegisterId(3)]),
+                implicit_uses: load_row.implicit_uses.clone(),
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: prov1,
+            });
+
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: vec![selected_instructions::SelectedLocalStorageSlot {
+                        id: local_slot,
+                        byte_size: 32,
+                        alignment: 16,
+                    }],
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![],
+                    boundary_settlements: vec![],
+                    structural_block_parameters: vec![],
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: VirtualRegisterId(0),
+                            class: vec_class,
+                            scalar_type: packed_vector_scalar_type(),
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(1),
+                                operand: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(1),
+                            class: gpr,
+                            scalar_type: u64_ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(1),
+                                operand: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(2),
+                            class: vec_class,
+                            scalar_type: packed_vector_scalar_type(),
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(2),
+                                operand: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(3),
+                            class: gpr,
+                            scalar_type: u64_ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(2),
+                                operand: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(4),
+                            class: gpr,
+                            scalar_type: u64_ty,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(1).unwrap(),
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(5),
+                            class: gpr,
+                            scalar_type: u64_ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(3),
+                                operand: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions,
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(10),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: keys.return_unit,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]
+                .into(),
+            }
+        };
+
+        // Adjacent loads pair cleanly: work units for op1 coalesce (3 + 3 = 6),
+        // inlined_obligations from both loads survive, and values survive.
+        let mut func_ok = make_func(false);
+        let remaps = pair_aarch64_packed_128_frame_transfers(&mut func_ok, &env, &keys);
+        assert_eq!(remaps.len(), 1);
+        let paired = &func_ok.blocks[0].instructions[0];
+        assert!(matches!(
+            paired.kind,
+            SelectedInstructionKind::PackedLoad128FramePair { byte_offset: 0, .. }
+        ));
+        assert!(paired.provenance.work_settles_only_claimed_sites());
+        assert_eq!(paired.provenance.work.len(), 1);
+        assert_eq!(paired.provenance.work[0].units, 6);
+        assert!(
+            paired
+                .provenance
+                .inlined_obligations()
+                .contains(&(callee, ob1))
+        );
+        assert!(
+            paired
+                .provenance
+                .inlined_obligations()
+                .contains(&(callee, ob2))
+        );
+        assert!(paired.provenance.values.contains(&ValueId::new(9).unwrap()));
+
+        // Intervening obligation-bearing instruction must block hoisting load 2 past it.
+        let mut func_barrier = make_func(true);
+        assert!(
+            pair_aarch64_packed_128_frame_transfers(&mut func_barrier, &env, &keys).is_empty(),
+            "must not hoist obligation/work-bearing load past an intervening obligation"
+        );
+    }
+
+    #[test]
+    fn fuse_packed_reg_ops_and_bitops_pack_respect_settlements_obligations_barriers_and_pins() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let packed_keys = PackedRegKeys::from_keys(&keys, &env).unwrap();
+        let xor_key = packed_keys.bit_xor_u32x4_reg.unwrap();
+        let and_key = packed_keys.bit_and_i16x8_reg;
+        let xor_row = env.constraint(xor_key).unwrap();
+        let and_row = env.constraint(and_key).unwrap();
+        let vec_class = xor_row.operands[0].class;
+        let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+        let copy_row = env.constraint(keys.copy_i64).unwrap();
+        let vec_view = env
+            .physical()
+            .model()
+            .classes
+            .iter()
+            .find(|c| c.id == vec_class)
+            .unwrap()
+            .views[0];
+        let op1 = semantic_vocabulary::OperationId::new(5).unwrap();
+        let callee = MachineId::new(3).unwrap();
+        let ob1 = semantic_vocabulary::ObligationId::new(1).unwrap();
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let build = |settled: bool,
+                     producer_inlined_ob: bool,
+                     work_across_barrier: bool,
+                     pin_consumer: bool| {
+            let v_a = VirtualRegisterId(0);
+            let v_b = VirtualRegisterId(1);
+            let v_m = VirtualRegisterId(2);
+            let v_diff = VirtualRegisterId(3);
+            let v_masked = VirtualRegisterId(4);
+            let v_out = VirtualRegisterId(5);
+            let v_g0 = VirtualRegisterId(6);
+            let v_g1 = VirtualRegisterId(7);
+
+            let mut xor_prov = SelectedInstructionProvenance::default();
+            if producer_inlined_ob {
+                xor_prov.push_inlined_obligation(callee, ob1);
+            }
+            if work_across_barrier {
+                xor_prov.operations.push(op1);
+                xor_prov
+                    .work
+                    .push(operation_evidence::provenance::WorkSettlement {
+                        site: operation_evidence::provenance::PsiProvenance::Operation(op1),
+                        units: 2,
+                    });
+            }
+
+            let mut instructions = vec![
+                SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::PackedBitXorU32x4Reg,
+                    constraint: xor_key,
+                    operands: make_operands(xor_row, &[v_a, v_b, v_diff]),
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: xor_prov,
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::PackedBitAndI16x8Reg,
+                    constraint: and_key,
+                    operands: make_operands(and_row, &[v_diff, v_m, v_masked]),
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            ];
+            if work_across_barrier {
+                let mut barrier_prov = SelectedInstructionProvenance::default();
+                barrier_prov.push_inlined_obligation(callee, ob1);
+                instructions.push(SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::CopyI64,
+                    constraint: keys.copy_i64,
+                    operands: make_operands(copy_row, &[v_g0, v_g1]),
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: barrier_prov,
+                });
+            }
+            let mut consumer_ops = make_operands(xor_row, &[v_masked, v_b, v_out]);
+            if pin_consumer {
+                consumer_ops[2].fixed_view = Some(vec_view);
+            }
+            instructions.push(SelectedInstruction {
+                id: SelectedInstructionId(4),
+                kind: SelectedInstructionKind::PackedBitXorU32x4Reg,
+                constraint: xor_key,
+                operands: consumer_ops,
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            });
+
+            let boundary_settlements = if settled {
+                vec![selected_instructions::SelectedBoundarySettlement {
+                    block: SelectedBlockId(0),
+                    instruction_index: 1,
+                    settlement:
+                        selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                            edge: EdgeId::new(1).unwrap(),
+                            execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                                target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                            ),
+                            boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                            source: ValueId::new(1).unwrap(),
+                        },
+                }]
+            } else {
+                vec![]
+            };
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: vec![],
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![],
+                    boundary_settlements,
+                    structural_block_parameters: vec![],
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: v_a,
+                            class: vec_class,
+                            scalar_type: packed_vector_scalar_type(),
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(1).unwrap(),
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_b,
+                            class: vec_class,
+                            scalar_type: packed_vector_scalar_type(),
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(2).unwrap(),
+                                parameter_index: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_m,
+                            class: vec_class,
+                            scalar_type: packed_vector_scalar_type(),
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(3).unwrap(),
+                                parameter_index: 2,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_diff,
+                            class: vec_class,
+                            scalar_type: packed_vector_scalar_type(),
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(1),
+                                operand: 2,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_masked,
+                            class: vec_class,
+                            scalar_type: packed_vector_scalar_type(),
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(2),
+                                operand: 2,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_out,
+                            class: vec_class,
+                            scalar_type: packed_vector_scalar_type(),
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(4),
+                                operand: 2,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_g0,
+                            class: gpr_class,
+                            scalar_type: u64_ty,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(4).unwrap(),
+                                parameter_index: 3,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_g1,
+                            class: gpr_class,
+                            scalar_type: u64_ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(3),
+                                operand: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions,
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(10),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: keys.return_unit,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]
+                .into(),
+            }
+        };
+
+        // Positive case: fuses cleanly to PackedBitSelectI16x8Reg.
+        let mut func_ok = build(false, false, false, false);
+        assert!(fuse_packed_reg_ops(
+            &mut func_ok,
+            &env,
+            &packed_keys,
+            |_| false
+        ));
+        assert_eq!(
+            func_ok.blocks[0].instructions.last().unwrap().kind,
+            SelectedInstructionKind::PackedBitSelectI16x8Reg
+        );
+
+        // Negative cases: settled block, producer with inlined obligations,
+        // work moving across an obligation barrier, and fixed_view consumer.
+        for (label, settled, ob, barrier, pin) in [
+            ("settled block", true, false, false, false),
+            ("producer has inlined obligation", false, true, false, false),
+            ("work crosses obligation barrier", false, false, true, false),
+            ("consumer operand has fixed_view", false, false, false, true),
+        ] {
+            let mut func = build(settled, ob, barrier, pin);
+            assert!(
+                !fuse_packed_reg_ops(&mut func, &env, &packed_keys, |_| false),
+                "must refuse packed bitops fusion when {label}"
+            );
+            assert_eq!(
+                func.blocks[0].instructions.last().unwrap().kind,
+                SelectedInstructionKind::PackedBitXorU32x4Reg,
+                "consumer kind must remain unchanged when {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn fold_constant_branches_protects_spill_slot_vregs_and_inlined_obligations() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let cmp_row = env.constraint(keys.compare_i64_zero).unwrap();
+        let gpr = mat_row.operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let callee = MachineId::new(2).unwrap();
+        let ob = semantic_vocabulary::ObligationId::new(1).unwrap();
+
+        let make_func = |cmp_has_inlined_ob: bool, dead_vreg_in_spill_slot: bool| {
+            let mut cmp_prov = SelectedInstructionProvenance::default();
+            if cmp_has_inlined_ob {
+                cmp_prov.push_inlined_obligation(callee, ob);
+            }
+            let b0 = SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(1),
+                        },
+                        constraint: keys.materialize_i64,
+                        operands: make_operands(mat_row, &[VirtualRegisterId(0)]),
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::CompareI64Zero,
+                        constraint: keys.compare_i64_zero,
+                        operands: make_operands(cmp_row, &[VirtualRegisterId(0)]),
+                        implicit_uses: vec![],
+                        implicit_defs: cmp_row.implicit_defs.clone(),
+                        clobbers: vec![],
+                        provenance: cmp_prov,
+                    },
+                ],
+                terminator: SelectedTerminator::ConditionalBranch {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                        constraint: keys.conditional_branch,
+                        operands: vec![],
+                        implicit_uses: cmp_row.implicit_defs.clone(),
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    when_nonzero: SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(EdgeId::new(1).unwrap()),
+                        block: SelectedBlockId(1),
+                        source_target: BlockId::new(2).unwrap(),
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        structural_case: None,
+                        work: vec![],
+                    },
+                    when_zero: SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(EdgeId::new(2).unwrap()),
+                        block: SelectedBlockId(2),
+                        source_target: BlockId::new(3).unwrap(),
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        structural_case: None,
+                        work: vec![],
+                    },
+                },
+            };
+            let b1 = SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(4),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(3).unwrap(),
+                },
+            };
+            let b2 = SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                instructions: vec![SelectedInstruction {
+                    id: SelectedInstructionId(5),
+                    kind: SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(99),
+                    },
+                    constraint: keys.materialize_i64,
+                    operands: make_operands(mat_row, &[VirtualRegisterId(1)]),
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                }],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(6),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(4).unwrap(),
+                },
+            };
+            let local_storage_slots = if dead_vreg_in_spill_slot {
+                vec![selected_instructions::SelectedLocalStorageSlot {
+                    id: LocalStorageSlotId::Spill {
+                        register: VirtualRegisterId(1),
+                    },
+                    byte_size: 8,
+                    alignment: 8,
+                }]
+            } else {
+                vec![]
+            };
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots,
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![],
+                    boundary_settlements: vec![],
+                    structural_block_parameters: vec![],
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: VirtualRegisterId(0),
+                            class: gpr,
+                            scalar_type: u64_ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(1),
+                                operand: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(1),
+                            class: gpr,
+                            scalar_type: u64_ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(5),
+                                operand: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![b0, b1, b2].into(),
+            }
+        };
+
+        // Positive case: folds branch, removes compare, prunes dead block & dead vreg.
+        let mut func_ok = make_func(false, false);
+        assert!(fold_constant_branches(
+            &mut func_ok,
+            &env,
+            &keys,
+            |_| false,
+            false
+        ));
+        assert_eq!(func_ok.blocks.len(), 2);
+        assert_eq!(func_ok.blocks[0].instructions.len(), 1);
+
+        // Compare carrying an inlined obligation must NOT be removed (branch still folds to Jump).
+        let mut func_ob = make_func(true, false);
+        assert!(fold_constant_branches(
+            &mut func_ob,
+            &env,
+            &keys,
+            |_| false,
+            false
+        ));
+        assert!(matches!(
+            func_ob.blocks[0].terminator,
+            SelectedTerminator::Jump { .. }
+        ));
+        assert!(
+            func_ob.blocks[0]
+                .instructions
+                .iter()
+                .any(|i| i.kind == SelectedInstructionKind::CompareI64Zero),
+            "must not remove CompareI64Zero that carries inlined_obligations"
+        );
+
+        // Dead block defining a vreg referenced by LocalStorageSlotId::Spill must NOT be pruned.
+        let mut func_spill = make_func(false, true);
+        assert!(fold_constant_branches(
+            &mut func_spill,
+            &env,
+            &keys,
+            |_| false,
+            false
+        ));
+        assert!(
+            func_spill
+                .virtual_registers
+                .iter()
+                .any(|r| r.id == VirtualRegisterId(1)),
+            "must not drop virtual register referenced by LocalStorageSlotId::Spill"
+        );
+
+        // fuse_compare_zero_branches must also refuse CompareI64Zero with inlined_obligations,
+        // while fusing the clean twin into BranchIfNonZeroI64.
+        let mut func_cbnz_ob = make_func(true, false);
+        assert!(
+            !fuse_compare_zero_branches(&mut func_cbnz_ob, &env, &keys),
+            "must not fuse CompareI64Zero that carries inlined_obligations"
+        );
+        let mut func_cbnz_ok = make_func(false, false);
+        assert!(
+            fuse_compare_zero_branches(&mut func_cbnz_ok, &env, &keys),
+            "clean CompareI64Zero should fuse into BranchIfNonZeroI64"
         );
     }
 }
