@@ -14,10 +14,24 @@
 // little-endian Mach-O (`MH_MAGIC_64`) images to recover the signing identifier
 // while rejecting malformed load commands or out-of-bounds blob lengths.
 
+use diagnostics::Diagnostic;
 use wire::crypto::sha256::Sha256;
 
-use crate::file_layout::layout::align_to;
+use crate::file_layout::layout::checked_align_to;
 use crate::isa::MachoIsa;
+
+fn code_signature_error(detail: &str) -> Diagnostic {
+    Diagnostic::error(format!("Mach-O code signature: {detail}"))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
+}
+
+fn checked_u32(value: usize, label: &str) -> Result<u32, Diagnostic> {
+    u32::try_from(value).map_err(|_| code_signature_error(&format!("{label} overflows u32")))
+}
+
+fn checked_u64(value: usize, label: &str) -> Result<u64, Diagnostic> {
+    u64::try_from(value).map_err(|_| code_signature_error(&format!("{label} overflows u64")))
+}
 
 // Fixed size of a v0x20400 `CS_CodeDirectory` header (through `execSegFlags`):
 // 9 u32s + 4 u8s + 4 u32s + 4 u64s = 88 bytes.
@@ -58,16 +72,40 @@ struct CodeSignatureLayout {
 }
 
 impl CodeSignatureLayout {
-    fn for_code_limit(code_limit: usize, identifier: &str, isa: MachoIsa) -> Self {
-        let page_size = usize::try_from(isa.page_size()).expect("Mach-O page size");
+    fn for_code_limit(
+        code_limit: usize,
+        identifier: &str,
+        isa: MachoIsa,
+    ) -> Result<Self, Diagnostic> {
+        let page_size = usize::try_from(isa.page_size())
+            .map_err(|_| code_signature_error("page size overflows usize"))?;
         let page_count = code_limit.div_ceil(page_size);
-        let special_hash_offset = align_to(CODE_DIRECTORY_HEADER_SIZE + identifier.len() + 1, 4);
-        let hash_offset = special_hash_offset + SPECIAL_SLOT_COUNT * 32;
+        let identifier_end = CODE_DIRECTORY_HEADER_SIZE
+            .checked_add(identifier.len())
+            .and_then(|v| v.checked_add(1))
+            .ok_or_else(|| code_signature_error("identifier length overflows"))?;
+        let special_hash_offset = checked_align_to(identifier_end, 4)
+            .ok_or_else(|| code_signature_error("special hash offset overflows"))?;
+        let hash_offset = special_hash_offset
+            .checked_add(SPECIAL_SLOT_COUNT * 32)
+            .ok_or_else(|| code_signature_error("hash offset overflows"))?;
         let code_directory_offset = super_blob_header_size();
-        let code_directory_length = hash_offset + page_count * 32;
-        let requirements_offset = code_directory_offset + code_directory_length;
-        let entitlements_offset = requirements_offset + requirements_blob().len();
-        Self {
+        let page_hashes_len = page_count
+            .checked_mul(32)
+            .ok_or_else(|| code_signature_error("page hash table size overflows"))?;
+        let code_directory_length = hash_offset
+            .checked_add(page_hashes_len)
+            .ok_or_else(|| code_signature_error("CodeDirectory length overflows"))?;
+        let requirements_offset = code_directory_offset
+            .checked_add(code_directory_length)
+            .ok_or_else(|| code_signature_error("requirements offset overflows"))?;
+        let entitlements_offset = requirements_offset
+            .checked_add(requirements_blob().len())
+            .ok_or_else(|| code_signature_error("entitlements offset overflows"))?;
+        let super_blob_length = entitlements_offset
+            .checked_add(empty_entitlements_blob().len())
+            .ok_or_else(|| code_signature_error("SuperBlob length overflows"))?;
+        let layout = Self {
             page_count,
             page_size,
             identifier_offset: CODE_DIRECTORY_HEADER_SIZE,
@@ -77,17 +115,31 @@ impl CodeSignatureLayout {
             code_directory_length,
             requirements_offset,
             entitlements_offset,
-            super_blob_length: entitlements_offset + empty_entitlements_blob().len(),
-        }
+            super_blob_length,
+        };
+        let _ = layout.blob_length()?;
+        checked_u32(code_limit, "code limit")?;
+        checked_u32(layout.page_count, "page count")?;
+        checked_u32(layout.hash_offset, "hash offset")?;
+        checked_u32(layout.code_directory_length, "CodeDirectory length")?;
+        checked_u32(layout.requirements_offset, "requirements offset")?;
+        checked_u32(layout.entitlements_offset, "entitlements offset")?;
+        checked_u32(layout.super_blob_length, "SuperBlob length")?;
+        Ok(layout)
     }
 
-    fn blob_length(&self) -> usize {
-        align_to(self.super_blob_length, 16)
+    fn blob_length(&self) -> Result<usize, Diagnostic> {
+        checked_align_to(self.super_blob_length, 16)
+            .ok_or_else(|| code_signature_error("padded SuperBlob length overflows"))
     }
 }
 
-pub(super) fn code_signature_size(code_limit: usize, identifier: &str, isa: MachoIsa) -> usize {
-    CodeSignatureLayout::for_code_limit(code_limit, identifier, isa).blob_length()
+pub(super) fn code_signature_size(
+    code_limit: usize,
+    identifier: &str,
+    isa: MachoIsa,
+) -> Result<usize, Diagnostic> {
+    CodeSignatureLayout::for_code_limit(code_limit, identifier, isa)?.blob_length()
 }
 
 pub(super) fn macho_ad_hoc_code_signature_for_container(
@@ -96,37 +148,29 @@ pub(super) fn macho_ad_hoc_code_signature_for_container(
     identifier: &str,
     isa: MachoIsa,
     main_binary: bool,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, Diagnostic> {
     let code_limit = code_bytes.len();
-    let layout = CodeSignatureLayout::for_code_limit(code_limit, identifier, isa);
+    let layout = CodeSignatureLayout::for_code_limit(code_limit, identifier, isa)?;
+    let blob_length = layout.blob_length()?;
 
-    let mut bytes = Vec::with_capacity(layout.blob_length());
+    let mut bytes = Vec::with_capacity(blob_length);
     // SuperBlob header (12 bytes) + 3 BlobIndex entries (24 bytes):
     // slot 0 = CodeDirectory (0), slot 1 = Requirements (2), slot 2 = Entitlements (0x10000).
     let mut header = [0u8; 36 + CODE_DIRECTORY_HEADER_SIZE];
     header[0..4].copy_from_slice(&0xfade_0cc0u32.to_be_bytes());
-    header[4..8].copy_from_slice(
-        &u32::try_from(layout.super_blob_length)
-            .expect("code signature size overflow")
-            .to_be_bytes(),
-    );
+    header[4..8]
+        .copy_from_slice(&checked_u32(layout.super_blob_length, "SuperBlob size")?.to_be_bytes());
     header[8..12].copy_from_slice(&3u32.to_be_bytes());
     header[16..20].copy_from_slice(
-        &u32::try_from(layout.code_directory_offset)
-            .expect("CodeDirectory offset overflow")
-            .to_be_bytes(),
+        &checked_u32(layout.code_directory_offset, "CodeDirectory offset")?.to_be_bytes(),
     );
     header[20..24].copy_from_slice(&2u32.to_be_bytes());
     header[24..28].copy_from_slice(
-        &u32::try_from(layout.requirements_offset)
-            .expect("requirements offset overflow")
-            .to_be_bytes(),
+        &checked_u32(layout.requirements_offset, "requirements offset")?.to_be_bytes(),
     );
     header[28..32].copy_from_slice(&0x1_0000u32.to_be_bytes());
     header[32..36].copy_from_slice(
-        &u32::try_from(layout.entitlements_offset)
-            .expect("entitlements offset overflow")
-            .to_be_bytes(),
+        &checked_u32(layout.entitlements_offset, "entitlements offset")?.to_be_bytes(),
     );
 
     // CodeDirectory v0x20400 (`CS_MAGIC_CODEDIRECTORY = 0xfade0c02`),
@@ -134,49 +178,31 @@ pub(super) fn macho_ad_hoc_code_signature_for_container(
     let code_directory_start = 36usize;
     header[36..40].copy_from_slice(&0xfade_0c02u32.to_be_bytes());
     header[40..44].copy_from_slice(
-        &u32::try_from(layout.code_directory_length)
-            .expect("CodeDirectory size overflow")
-            .to_be_bytes(),
+        &checked_u32(layout.code_directory_length, "CodeDirectory size")?.to_be_bytes(),
     );
     header[44..48].copy_from_slice(&0x2_0400u32.to_be_bytes());
     header[48..52].copy_from_slice(&0x2u32.to_be_bytes());
     header[52..56].copy_from_slice(
-        &u32::try_from(layout.hash_offset)
-            .expect("CodeDirectory hash offset overflow")
-            .to_be_bytes(),
+        &checked_u32(layout.hash_offset, "CodeDirectory hash offset")?.to_be_bytes(),
     );
     header[56..60].copy_from_slice(
-        &u32::try_from(layout.identifier_offset)
-            .expect("CodeDirectory identifier offset overflow")
-            .to_be_bytes(),
+        &checked_u32(layout.identifier_offset, "CodeDirectory identifier offset")?.to_be_bytes(),
     );
     header[60..64].copy_from_slice(
-        &u32::try_from(SPECIAL_SLOT_COUNT)
-            .expect("CodeDirectory special slot count overflow")
-            .to_be_bytes(),
+        &checked_u32(SPECIAL_SLOT_COUNT, "CodeDirectory special slot count")?.to_be_bytes(),
     );
     header[64..68].copy_from_slice(
-        &u32::try_from(layout.page_count)
-            .expect("CodeDirectory page count overflow")
-            .to_be_bytes(),
+        &checked_u32(layout.page_count, "CodeDirectory page count")?.to_be_bytes(),
     );
-    header[68..72].copy_from_slice(
-        &u32::try_from(code_limit)
-            .expect("CodeDirectory code limit overflow")
-            .to_be_bytes(),
-    );
+    header[68..72]
+        .copy_from_slice(&checked_u32(code_limit, "CodeDirectory code limit")?.to_be_bytes());
     header[72] = 32;
     header[73] = 2;
     header[75] = isa.code_signature_page_power();
-    header[92..100].copy_from_slice(
-        &u64::try_from(code_limit)
-            .expect("CodeDirectory code limit overflow")
-            .to_be_bytes(),
-    );
+    header[92..100]
+        .copy_from_slice(&checked_u64(code_limit, "CodeDirectory code limit")?.to_be_bytes());
     header[108..116].copy_from_slice(
-        &u64::try_from(executable_segment_limit)
-            .expect("CodeDirectory exec segment limit overflow")
-            .to_be_bytes(),
+        &checked_u64(executable_segment_limit, "CodeDirectory exec segment limit")?.to_be_bytes(),
     );
     header[116..124].copy_from_slice(&u64::from(main_binary).to_be_bytes());
     bytes.extend_from_slice(&header);
@@ -200,8 +226,8 @@ pub(super) fn macho_ad_hoc_code_signature_for_container(
     bytes.extend_from_slice(requirements);
     debug_assert_eq!(bytes.len(), layout.entitlements_offset);
     bytes.extend_from_slice(empty_entitlements_blob());
-    bytes.resize(layout.blob_length(), 0);
-    bytes
+    bytes.resize(blob_length, 0);
+    Ok(bytes)
 }
 
 fn slice_is_all_zero(bytes: &[u8]) -> bool {

@@ -60,10 +60,12 @@ fn recorded_signature_extent_is_the_emitted_blob_length() {
                 let code = vec![0u8; code_limit];
                 let blob = macho_ad_hoc_code_signature_for_container(
                     &code, code_limit, identifier, isa, true,
-                );
+                )
+                .expect("valid code signature");
                 assert_eq!(
                     blob.len(),
-                    code_signature_size(code_limit, identifier, isa),
+                    code_signature_size(code_limit, identifier, isa)
+                        .expect("valid code signature size"),
                     "{identifier} over {code_limit} bytes on {}",
                     isa.format_name(),
                 );
@@ -81,7 +83,8 @@ fn code_signature_identifier_rejects_malformed_headers_commands_and_superblob() 
         "com.omega.parity",
         MachoIsa::X86_64,
         true,
-    );
+    )
+    .expect("valid code signature");
     let sig_offset = 48usize;
     let mut valid = vec![0u8; sig_offset + blob.len()];
     valid[0..4].copy_from_slice(&0xfeed_facfu32.to_le_bytes());
@@ -162,7 +165,8 @@ fn signed_page_slots_match_live_sha256_across_padding_and_partial_pages() {
         code[0] = 1;
         code[4 * page_size - 1] = 1;
         let blob =
-            macho_ad_hoc_code_signature_for_container(&code, page_size, "omega-padding", isa, true);
+            macho_ad_hoc_code_signature_for_container(&code, page_size, "omega-padding", isa, true)
+                .expect("valid code signature");
 
         // Read the emitted CodeDirectory instead of assuming the writer's layout.
         let word = |offset: usize| {
@@ -174,5 +178,19 @@ fn signed_page_slots_match_live_sha256_across_padding_and_partial_pages() {
         let expected: Vec<u8> = code.chunks(page_size).flat_map(Sha256::digest).collect();
         assert_eq!(word(directory + 28), 5);
         assert_eq!(&blob[hashes..end], expected);
+    }
+}
+
+#[test]
+fn code_signature_size_rejects_u32_and_usize_overflow() {
+    for isa in [MachoIsa::X86_64, MachoIsa::Aarch64] {
+        let huge_limit = (u32::MAX as usize).saturating_add(1);
+        let err = code_signature_size(huge_limit, "omega-program", isa)
+            .expect_err("code limit above u32::MAX must return Diagnostic");
+        assert!(err.message.contains("code limit"), "{err:?}");
+
+        let max_err = code_signature_size(usize::MAX, "omega-program", isa)
+            .expect_err("usize::MAX code limit must return Diagnostic");
+        assert!(max_err.message.contains("overflows"), "{max_err:?}");
     }
 }

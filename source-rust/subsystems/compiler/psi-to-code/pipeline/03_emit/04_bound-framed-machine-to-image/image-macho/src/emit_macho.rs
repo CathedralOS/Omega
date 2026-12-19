@@ -102,9 +102,70 @@ pub fn emit_macho_executable_signed(
     emit_macho_container_contents(image, code_signature_identifier, isa, None, &[])
 }
 
-fn measure_macho_symtab(image: &FinalImage) -> (usize, usize, usize) {
+fn macho_emission_error(message: impl Into<String>) -> Diagnostic {
+    Diagnostic::error(message)
+        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
+}
+
+fn validate_macho_symtab_symbol(
+    image: &FinalImage,
+    symbol: &image::FinalImageSymbol,
+) -> Result<(), Diagnostic> {
+    if symbol.name.as_bytes().contains(&0) {
+        return Err(macho_emission_error(format!(
+            "Mach-O symbol `{}` contains an interior NUL byte",
+            symbol.name.escape_default()
+        )));
+    }
+    match symbol.section {
+        image::FinalImageSection::Text => {
+            if symbol.offset > image.memory.text.len() {
+                return Err(macho_emission_error(format!(
+                    "Mach-O symbol `{}` offset {} exceeds .text length {}",
+                    symbol.name,
+                    symbol.offset,
+                    image.memory.text.len()
+                )));
+            }
+        }
+        image::FinalImageSection::Data => {
+            if image.memory.data.is_empty() {
+                return Err(macho_emission_error(format!(
+                    "Mach-O symbol `{}` targets .data when no __data section is emitted",
+                    symbol.name
+                )));
+            }
+            if symbol.offset > image.memory.data.len() {
+                return Err(macho_emission_error(format!(
+                    "Mach-O symbol `{}` offset {} exceeds .data length {}",
+                    symbol.name,
+                    symbol.offset,
+                    image.memory.data.len()
+                )));
+            }
+        }
+        image::FinalImageSection::Bss => {
+            if image.memory.bss_size == 0 {
+                return Err(macho_emission_error(format!(
+                    "Mach-O symbol `{}` targets .bss when no __bss section is emitted",
+                    symbol.name
+                )));
+            }
+            if symbol.offset > image.memory.bss_size {
+                return Err(macho_emission_error(format!(
+                    "Mach-O symbol `{}` offset {} exceeds .bss size {}",
+                    symbol.name, symbol.offset, image.memory.bss_size
+                )));
+            }
+        }
+        image::FinalImageSection::None => {}
+    }
+    Ok(())
+}
+
+fn measure_macho_symtab(image: &FinalImage) -> Result<(usize, usize, usize), Diagnostic> {
     if image.symbol_table.symbols.is_empty() {
-        return (0, 0, 0);
+        return Ok((0, 0, 0));
     }
     let mut strtab_len = 1usize; // Mach-O string table begins with NUL at offset 0.
     let mut symbol_count = 0usize;
@@ -112,17 +173,31 @@ fn measure_macho_symtab(image: &FinalImage) -> (usize, usize, usize) {
         if symbol.name.is_empty() || symbol.section == image::FinalImageSection::None {
             continue;
         }
-        if !symbol.name.starts_with('_') {
-            strtab_len += 1;
-        }
-        strtab_len += symbol.name.len() + 1;
-        symbol_count += 1;
+        validate_macho_symtab_symbol(image, symbol)?;
+        let prefix_len = usize::from(!symbol.name.starts_with('_'));
+        strtab_len = strtab_len
+            .checked_add(prefix_len)
+            .and_then(|value| value.checked_add(symbol.name.len()))
+            .and_then(|value| value.checked_add(1))
+            .ok_or_else(|| macho_emission_error("Mach-O string table length overflows usize"))?;
+        symbol_count = symbol_count
+            .checked_add(1)
+            .ok_or_else(|| macho_emission_error("Mach-O symbol count overflows usize"))?;
     }
     if symbol_count == 0 {
-        return (0, 0, 0);
+        return Ok((0, 0, 0));
     }
-    let aligned_strtab_len = file_layout::layout::align_to(strtab_len, 8);
-    (symbol_count * 16, aligned_strtab_len, symbol_count)
+    let aligned_strtab_len = file_layout::layout::checked_align_to(strtab_len, 8)
+        .ok_or_else(|| macho_emission_error("Mach-O string table alignment overflows usize"))?;
+    let symtab_bytes = symbol_count
+        .checked_mul(16)
+        .ok_or_else(|| macho_emission_error("Mach-O symbol table size overflows usize"))?;
+    if u32::try_from(aligned_strtab_len).is_err() || u32::try_from(symbol_count).is_err() {
+        return Err(macho_emission_error(
+            "Mach-O symbol or string table exceeds 32-bit header bounds",
+        ));
+    }
+    Ok((symtab_bytes, aligned_strtab_len, symbol_count))
 }
 
 fn write_macho_symtab_into(
@@ -132,7 +207,7 @@ fn write_macho_symtab_into(
     symtab_offset: usize,
     strtab_offset: usize,
     strtab_len: usize,
-) {
+) -> Result<(), Diagnostic> {
     // Mach-O section indices are 1-based across all segments: 1 = `__text`,
     // 2 = `__data` (when present) or `__bss`, 3 = `__bss` when `__data` exists.
     let has_data = !image.memory.data.is_empty();
@@ -141,18 +216,48 @@ fn write_macho_symtab_into(
     output.pad_to(symtab_offset);
     let mut string_offset = 1usize;
     for (_, symbol) in image.symbol_table.symbols.iter() {
-        if symbol.name.is_empty() {
+        if symbol.name.is_empty() || symbol.section == image::FinalImageSection::None {
             continue;
         }
+        validate_macho_symtab_symbol(image, symbol)?;
+        let offset_u64 = u64::try_from(symbol.offset).map_err(|_| {
+            macho_emission_error(format!(
+                "Mach-O symbol `{}` offset overflows u64",
+                symbol.name
+            ))
+        })?;
         let (section_index, symbol_value) = match symbol.section {
-            image::FinalImageSection::Text => (1u8, layout.text_address + symbol.offset as u64),
-            image::FinalImageSection::Data => (2u8, layout.data_address + symbol.offset as u64),
-            image::FinalImageSection::Bss => {
-                (bss_section, layout.bss_address + symbol.offset as u64)
-            }
+            image::FinalImageSection::Text => (
+                1u8,
+                layout.text_address.checked_add(offset_u64).ok_or_else(|| {
+                    macho_emission_error(format!(
+                        "Mach-O symbol `{}` virtual address overflows u64",
+                        symbol.name
+                    ))
+                })?,
+            ),
+            image::FinalImageSection::Data => (
+                2u8,
+                layout.data_address.checked_add(offset_u64).ok_or_else(|| {
+                    macho_emission_error(format!(
+                        "Mach-O symbol `{}` virtual address overflows u64",
+                        symbol.name
+                    ))
+                })?,
+            ),
+            image::FinalImageSection::Bss => (
+                bss_section,
+                layout.bss_address.checked_add(offset_u64).ok_or_else(|| {
+                    macho_emission_error(format!(
+                        "Mach-O symbol `{}` virtual address overflows u64",
+                        symbol.name
+                    ))
+                })?,
+            ),
             image::FinalImageSection::None => continue,
         };
-        let strx = u32::try_from(string_offset).expect("Mach-O strtab overflow");
+        let strx = u32::try_from(string_offset)
+            .map_err(|_| macho_emission_error("Mach-O string table offset overflows u32"))?;
         // nlist_64: n_strx (u32), n_type (u8 = N_SECT 0x0e), n_sect (u8), n_desc (u16), n_value (u64)
         output.write_u32_le(strx);
         output.write_u8(0x0e);
@@ -160,12 +265,17 @@ fn write_macho_symtab_into(
         output.write_u16_le(0);
         output.write_u64_le(symbol_value);
 
-        if !symbol.name.starts_with('_') {
-            string_offset += 1;
-        }
-        string_offset += symbol.name.len() + 1;
+        let prefix_len = usize::from(!symbol.name.starts_with('_'));
+        string_offset = string_offset
+            .checked_add(prefix_len)
+            .and_then(|value| value.checked_add(symbol.name.len()))
+            .and_then(|value| value.checked_add(1))
+            .ok_or_else(|| macho_emission_error("Mach-O string table offset overflows usize"))?;
     }
 
+    let strtab_end = strtab_offset
+        .checked_add(strtab_len)
+        .ok_or_else(|| macho_emission_error("Mach-O string table end offset overflows usize"))?;
     output.pad_to(strtab_offset);
     output.write_u8(0);
     for (_, symbol) in image.symbol_table.symbols.iter() {
@@ -178,7 +288,8 @@ fn write_macho_symtab_into(
         output.write_bytes(symbol.name.as_bytes());
         output.write_u8(0);
     }
-    output.pad_to(strtab_offset + strtab_len);
+    output.pad_to(strtab_end);
+    Ok(())
 }
 
 fn emit_macho_container_contents(
@@ -227,6 +338,11 @@ fn emit_macho_container_contents(
     write_macho_bind_info_for_segment(&mut dyld_bytes, &import_thunks, segment)?;
     // File alignment belongs to the layout plan, outside both opcode streams.
     let (rebase_bytes, bind_info) = dyld_bytes.split_at(bind_start);
+    if data_segment.is_none() && (!rebase_bytes.is_empty() || !bind_info.is_empty()) {
+        return Err(macho_emission_error(
+            "Mach-O dyld rebase or bind opcodes require an emitted __DATA segment",
+        ));
+    }
     let mut plan = file_layout::plan::plan_macho_container(
         &image,
         import_thunks.len(),
@@ -239,11 +355,11 @@ fn emit_macho_container_contents(
         0,
         0,
         0,
-    );
+    )?;
     let export_bytes =
         shared_component::export_trie(&image, exports, plan.text_offset, plan.data_offset)?;
     let (symtab_len, strtab_len, nsyms) = if identity.is_none() {
-        measure_macho_symtab(&image)
+        measure_macho_symtab(&image)?
     } else {
         (0, 0, 0)
     };
@@ -266,7 +382,7 @@ fn emit_macho_container_contents(
             export_bytes.len(),
             symtab_len,
             strtab_len,
-        );
+        )?;
         if plan.text_offset != text_offset
             || plan.data_offset != data_offset
             || plan.data_segment_index != data_segment
@@ -278,7 +394,19 @@ fn emit_macho_container_contents(
         }
     }
     let entry_offset = if identity.is_none() {
-        Some(plan.text_offset + image::final_image_entry_symbol(&image, "Mach-O")?.offset)
+        let entry_symbol = image::final_image_entry_symbol(&image, "Mach-O")?;
+        if entry_symbol.offset > image.memory.text.len() {
+            return Err(macho_emission_error(format!(
+                "Mach-O entry symbol offset {} exceeds .text length {}",
+                entry_symbol.offset,
+                image.memory.text.len()
+            )));
+        }
+        Some(
+            plan.text_offset
+                .checked_add(entry_symbol.offset)
+                .ok_or_else(|| macho_emission_error("Mach-O entry file offset overflows usize"))?,
+        )
     } else {
         None
     };
@@ -286,13 +414,16 @@ fn emit_macho_container_contents(
 
     patch_import_thunks(&mut image, &layout, &import_thunks)?;
 
-    let file_size = plan.code_signature_offset + plan.code_signature_size;
+    let file_size = plan
+        .code_signature_offset
+        .checked_add(plan.code_signature_size)
+        .ok_or_else(|| macho_emission_error("Mach-O output file size overflows usize"))?;
     let mut output =
         OutputBuffer::with_capacity(file_size, image.relocation_table.relocations.len());
     if identity.is_some() {
-        write_macho_dylib_header(&mut output, plan.command_count, plan.sizeofcmds, isa);
+        write_macho_dylib_header(&mut output, plan.command_count, plan.sizeofcmds, isa)?;
     } else {
-        write_macho_executable_header(&mut output, plan.command_count, plan.sizeofcmds, isa);
+        write_macho_executable_header(&mut output, plan.command_count, plan.sizeofcmds, isa)?;
         write_macho_pagezero_segment(&mut output);
     }
     write_macho_executable_text_segment(
@@ -301,7 +432,7 @@ fn emit_macho_container_contents(
         image.memory.text.len(),
         plan.text_file_size,
         isa.page_size(),
-    );
+    )?;
     if plan.has_data_segment {
         write_macho_executable_data_segment(
             &mut output,
@@ -311,7 +442,7 @@ fn emit_macho_container_contents(
             image.memory.bss_size,
             plan.data_vm_size,
             image.memory.bss_alignment,
-        );
+        )?;
     }
     if identity.is_none() {
         write_macho_load_dylinker_command(&mut output);
@@ -319,13 +450,13 @@ fn emit_macho_container_contents(
     write_macho_uuid_command(&mut output);
     write_macho_executable_build_version_command(&mut output);
     if let Some(entry_offset) = entry_offset {
-        write_macho_main_command(&mut output, entry_offset);
+        write_macho_main_command(&mut output, entry_offset)?;
     }
     if let Some(identity) = identity {
-        write_macho_id_dylib_command(&mut output, identity);
+        write_macho_id_dylib_command(&mut output, identity)?;
     }
     for dylib in &dylibs {
-        write_macho_load_dylib_command(&mut output, dylib);
+        write_macho_load_dylib_command(&mut output, dylib)?;
     }
     if plan.has_dyld_info {
         write_macho_dyld_info_command(
@@ -334,10 +465,10 @@ fn emit_macho_container_contents(
             rebase_bytes.len(),
             plan.bind_offset,
             bind_info.len(),
-        );
+        )?;
     }
     if identity.is_some() {
-        write_macho_exports_trie_command(&mut output, plan.export_offset, export_bytes.len());
+        write_macho_exports_trie_command(&mut output, plan.export_offset, export_bytes.len())?;
     }
     write_macho_linkedit_segment(
         &mut output,
@@ -345,22 +476,30 @@ fn emit_macho_container_contents(
         plan.linkedit_offset,
         plan.linkedit_filesize,
         plan.linkedit_vmsize,
-    );
+    )?;
     write_macho_symtab_command(
         &mut output,
         plan.symtab_offset,
         nsyms,
         plan.strtab_offset,
         strtab_len,
-    );
-    write_macho_dysymtab_command(&mut output, nsyms);
+    )?;
+    write_macho_dysymtab_command(&mut output, nsyms)?;
     write_macho_code_signature_command(
         &mut output,
         plan.code_signature_offset,
         plan.code_signature_size,
-    );
-    let text = plan.text_offset..plan.text_offset + image.memory.text.len();
-    let data = plan.data_offset..plan.data_offset + image.memory.data.len();
+    )?;
+    let text_end = plan
+        .text_offset
+        .checked_add(image.memory.text.len())
+        .ok_or_else(|| macho_emission_error("Mach-O .text range overflows usize"))?;
+    let data_end = plan
+        .data_offset
+        .checked_add(image.memory.data.len())
+        .ok_or_else(|| macho_emission_error("Mach-O .data range overflows usize"))?;
+    let text = plan.text_offset..text_end;
+    let data = plan.data_offset..data_end;
     output.pad_to(plan.text_offset);
     output.write_bytes(&image.memory.text);
     if plan.has_data_segment {
@@ -406,7 +545,7 @@ fn emit_macho_container_contents(
             plan.symtab_offset,
             plan.strtab_offset,
             strtab_len,
-        );
+        )?;
     }
     output.pad_to(plan.code_signature_offset);
     let code_signature = code_signature::macho_ad_hoc_code_signature_for_container(
@@ -415,7 +554,7 @@ fn emit_macho_container_contents(
         code_signature_identifier,
         isa,
         identity.is_none(),
-    );
+    )?;
     output.write_bytes(&code_signature);
 
     // Default compilation does not reparse its own container. This crate's

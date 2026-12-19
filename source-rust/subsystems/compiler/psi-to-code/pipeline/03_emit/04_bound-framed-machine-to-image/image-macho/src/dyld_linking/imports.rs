@@ -4,7 +4,7 @@
 
 use crate::dyld_linking::load_commands::MachoDylib;
 use crate::dyld_linking::write_uleb128;
-use crate::file_layout::layout::align_to;
+use crate::file_layout::layout::checked_align_to;
 use crate::isa::MachoIsa;
 use diagnostics::Diagnostic;
 use image::{
@@ -239,7 +239,9 @@ pub(crate) fn install_import_thunks(
         let symbol_handle = prepared_import.symbol_handle;
         let symbol = prepared_import.symbol;
         let unpadded_data_len = image.memory.data.len();
-        image.memory.data.resize(align_to(unpadded_data_len, 8), 0);
+        let aligned_data_len = checked_align_to(unpadded_data_len, 8)
+            .ok_or_else(|| thunk_diagnostic(&symbol, "data slot alignment overflows"))?;
+        image.memory.data.resize(aligned_data_len, 0);
         if image.memory.data.len() != unpadded_data_len {
             image.data_regions.push(FinalDataRegion {
                 origin: FinalDataRegionOrigin::AlignmentPadding,
@@ -291,12 +293,24 @@ pub(crate) fn patch_import_thunks(
     thunks: &[MachoImportThunk],
 ) -> Result<(), Diagnostic> {
     for thunk in thunks {
+        let text_offset = u64::try_from(thunk.text_offset)
+            .map_err(|_| thunk_diagnostic(&thunk.symbol, "text offset overflows u64"))?;
+        let data_offset = u64::try_from(thunk.data_offset)
+            .map_err(|_| thunk_diagnostic(&thunk.symbol, "data offset overflows u64"))?;
+        let thunk_address = layout
+            .text_address
+            .checked_add(text_offset)
+            .ok_or_else(|| thunk_diagnostic(&thunk.symbol, "virtual text address overflows"))?;
+        let slot_address = layout
+            .data_address
+            .checked_add(data_offset)
+            .ok_or_else(|| thunk_diagnostic(&thunk.symbol, "virtual data address overflows"))?;
         image.patch_slot_thunk(
             "Mach-O",
             &thunk.symbol,
             thunk.text_offset,
-            layout.text_address + thunk.text_offset as u64,
-            layout.data_address + thunk.data_offset as u64,
+            thunk_address,
+            slot_address,
         )?;
     }
     Ok(())

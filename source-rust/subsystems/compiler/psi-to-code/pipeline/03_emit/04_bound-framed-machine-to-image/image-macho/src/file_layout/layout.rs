@@ -6,4 +6,18 @@ pub(crate) fn alignment_power(alignment: usize) -> u32 {
     alignment.max(1).trailing_zeros()
 }
 
-pub(crate) use image::{align_to, align_to_u64};
+pub(crate) fn checked_align_to(value: usize, alignment: usize) -> Option<usize> {
+    if !alignment.is_power_of_two() {
+        return None;
+    }
+    let mask = alignment - 1;
+    value.checked_add(mask).map(|rounded| rounded & !mask)
+}
+
+pub(crate) fn checked_align_to_u64(value: u64, alignment: u64) -> Option<u64> {
+    if !alignment.is_power_of_two() {
+        return None;
+    }
+    let mask = alignment - 1;
+    value.checked_add(mask).map(|rounded| rounded & !mask)
+}

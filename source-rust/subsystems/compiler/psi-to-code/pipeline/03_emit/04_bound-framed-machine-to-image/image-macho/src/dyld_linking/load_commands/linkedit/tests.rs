@@ -5,7 +5,8 @@ use super::write_macho_dyld_info_command;
 #[test]
 fn dyld_info_retains_rebase_and_bind_ranges_independently() {
     let mut output = image::OutputBuffer::new();
-    write_macho_dyld_info_command(&mut output, 0x8000, 5, 0x8005, 0);
+    write_macho_dyld_info_command(&mut output, 0x8000, 5, 0x8005, 0)
+        .expect("valid dyld info command");
     let bytes = output.into_bytes();
 
     let word = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
