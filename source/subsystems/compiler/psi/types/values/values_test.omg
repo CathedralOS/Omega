@@ -1,7 +1,7 @@
 use places.omg as pl;
 use signatures.omg as sig;
 use opaque_storage.omg as opq;
-use values_entrypoints.omg as entry;
+use values.omg as entry;
 
 public trait PsiTypesValuesTests {
     machine run()

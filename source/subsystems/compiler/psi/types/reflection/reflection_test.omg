@@ -5,7 +5,7 @@
 use nodes.omg as n;
 use revision.omg as rev;
 use runtime_image.omg as img;
-use reflection_entrypoints.omg as sre;
+use reflection.omg as sre;
 
 public data ReflectionTestBufs {
     graph: |n|::SchemaGraph;

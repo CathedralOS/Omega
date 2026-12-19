@@ -1,4 +1,11 @@
+// Package entry point for `psi_types_qualifications`.
 // Port of `source-rust/subsystems/compiler/psi/types/qualifications/mod.rs`.
+//
+// Directory map (`source/subsystems/compiler/psi/types/qualifications/`):
+// - `qualifications.omg` (this file) — package entry point and establishment route descriptors
+// - `requirements.omg` — requirement satisfaction, domain closure, and content-independent memberships
+// - `scalar.omg` — scalar float NaN and range ordering predicates
+// - `qualifications_test.omg` — package tests
 
 public const ROUTE_CHECKED_REQUIREMENT: u8 = 0u8;
 public const ROUTE_EXACT_MACHINE: u8 = 1u8;

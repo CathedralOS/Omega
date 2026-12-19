@@ -1,5 +1,11 @@
-// Stored descriptor locations, ordering, containment, transport, and path overlap.
+// Package entry point for `psi_types_descriptor_locations`: stored descriptor
+// locations, ordering, containment, transport, and path overlap.
 // 1:1 port of source-rust/subsystems/compiler/psi/types/descriptor_locations.rs.
+//
+// Directory map (`source/subsystems/compiler/psi/types/descriptor-locations/`):
+// - `descriptor_locations.omg` (this file) — package entry point, segments, ordering, and overlap
+// - `structural_path_encoding.omg` — structural path byte encoding and tag validation
+// - `descriptor_locations_test.omg` — package tests
 
 public const SEG_FIELD: u8 = 0u8;
 public const SEG_CASE: u8 = 1u8;

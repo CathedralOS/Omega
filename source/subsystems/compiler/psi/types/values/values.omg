@@ -1,5 +1,12 @@
-// Canonical facade entrypoints for the psi_types_values package.
-// Wires all 3 sibling modules (opaque_storage, places, signatures).
+// Package entry point for `psi_types_values`: wires opaque storage shapes,
+// value places, and value signatures behind one package surface.
+//
+// Directory map (`source/subsystems/compiler/psi/types/values/`):
+// - `values.omg` (this file) — package entry point
+// - `opaque_storage.omg` — opaque storage shape extraction
+// - `places.omg` — value place descriptors
+// - `signatures.omg` — value signature definitions
+// - `values_test.omg` — package tests
 
 use opaque_storage.omg as opq;
 use places.omg as pl;

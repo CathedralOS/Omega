@@ -2,7 +2,7 @@ use contracts.omg as ct;
 use declarations.omg as decl;
 use values_and_outputs.omg as vo;
 use content_and_recursion.omg as cr;
-use evidence_entrypoints.omg as eep;
+use evidence.omg as eep;
 
 public trait PsiProofsEvidenceTests {
     machine run()

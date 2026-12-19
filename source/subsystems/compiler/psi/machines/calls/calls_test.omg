@@ -3,7 +3,7 @@
 use call_contexts.omg as cc;
 use direct_calls.omg as dc;
 use invocations.omg as inv;
-use calls_entrypoints.omg as ep;
+use calls.omg as ep;
 
 public data TestBufs {
     ops: [|dc|::CallOperationSummary; 2];

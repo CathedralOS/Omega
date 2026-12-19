@@ -3,7 +3,6 @@ use {wire}/hashes/digest_encoder.omg as digest;
 use portable_propositions.omg as pp;
 use quotients.omg as qt;
 use queries.omg as q;
-use portable_propositions_entrypoints.omg as entry;
 
 public trait PsiTypesPortablePropositionsTests {
     machine run()
@@ -638,7 +637,7 @@ public machine test_wired_all_portable_propositions_entrypoints()
     let no_terms: [|pp|::PortableScalarTerm; 0] = [];
     mutable truth_prop: |pp|::PortableProposition;
     truth_prop.kind = |pp|::PROP_TRUTH;
-    let d: |pp|::DigestResult = |entry|::portable_propositions_digest(
+    let d: |pp|::DigestResult = |pp|::portable_proposition_digest(
         @no_types[..],
         0u64,
         @no_fields[..],
@@ -655,10 +654,10 @@ public machine test_wired_all_portable_propositions_entrypoints()
     expect(d.ok);
 
     let counts: [u64; 2] = [3u64, 4u64];
-    expect(|entry|::portable_propositions_module_operation_count(@counts[..], 2u64) == 7u64);
+    expect(|q|::module_operation_count(@counts[..], 2u64) == 7u64);
 
     let no_reps: [|qt|::TerminalQuotientRepresentation; 0] = [];
-    expect(|entry|::portable_propositions_find_quotient_representation(@no_reps[..], 0u64, 1u64) == 0u64);
+    expect(|qt|::find_quotient_representation(@no_reps[..], 0u64, 1u64) == 0u64);
 
     let ub: |bounds|::UnsignedBound = |bounds|::UnsignedBound {
         value_id: 1u64,
@@ -668,6 +667,6 @@ public machine test_wired_all_portable_propositions_entrypoints()
         literal_first: false,
         equal: false
     };
-    let ubd: |bounds|::PropositionDigest = |entry|::portable_propositions_unsigned_bound_digest(ub);
+    let ubd: |bounds|::PropositionDigest = |bounds|::portable_proposition_digest(ub);
     expect(ubd.ok);
 }

@@ -1,5 +1,11 @@
-// Representation view declaration resolution against supplied storage.
+// Package entry point for `psi_types_representation_views`: representation view
+// declaration resolution against supplied storage.
 // 1:1 port of source-rust/subsystems/compiler/psi/types/representation_views.rs.
+//
+// Directory map (`source/subsystems/compiler/psi/types/representation-views/`):
+// - `representation_views.omg` (this file) — package entry point and view declaration resolution
+// - `scalars.omg` — scalar type descriptors and equality checks
+// - `representation_views_test.omg` — package tests
 
 use scalars.omg as sc;
 
