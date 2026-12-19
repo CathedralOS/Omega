@@ -6,60 +6,60 @@ use crate::instruction_selection::selection::constraints::row;
 use register_model::{PreparedRegisterConstraintCatalog, RegisterOperandAccess};
 use selected_instructions::{
     SelectedBlockId, SelectedFunction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, SelectedInstructionProvenanceData, SelectedOperand,
-    SelectedSelectionConstraints, ShiftDirection, ShiftedAluOp, terminator_instruction,
-    terminator_successors,
+    SelectedInstructionProvenance, SelectedOperand, SelectedSelectionConstraints, ShiftDirection,
+    ShiftedAluOp, terminator_instruction, terminator_successors,
 };
 
 fn merge_provenance(
     target: &mut SelectedInstructionProvenance,
-    mut extra: SelectedInstructionProvenanceData,
+    extra: &SelectedInstructionProvenance,
 ) {
     if extra.operations.is_empty()
         && extra.edges.is_empty()
         && extra.work.is_empty()
-        && extra.obligations.is_empty()
+        && !extra.has_any_obligations()
     {
         return;
     }
-    let mut data = target.clone().into_data();
     if !extra.operations.is_empty() {
-        data.operations.append(&mut extra.operations);
-        if data.operations.len() > 1 {
-            if !data.operations.is_sorted() {
-                data.operations.sort_unstable();
+        target.operations.extend(extra.operations.iter().copied());
+        if target.operations.len() > 1 {
+            if !target.operations.is_sorted() {
+                target.operations.sort_unstable();
             }
-            data.operations.dedup();
+            target.operations.dedup();
         }
     }
     if !extra.edges.is_empty() {
-        data.edges.append(&mut extra.edges);
-        if data.edges.len() > 1 {
-            if !data.edges.is_sorted() {
-                data.edges.sort_unstable();
+        target.edges.extend(extra.edges.iter().copied());
+        if target.edges.len() > 1 {
+            if !target.edges.is_sorted() {
+                target.edges.sort_unstable();
             }
-            data.edges.dedup();
+            target.edges.dedup();
         }
     }
     if !extra.work.is_empty() {
-        data.work.append(&mut extra.work);
-        if data.work.len() > 1 {
-            if !data.work.is_sorted() {
-                data.work.sort_unstable();
+        for &item in &extra.work {
+            if let Some(existing) = target.work.iter_mut().find(|w| w.site == item.site) {
+                existing.units = existing.units.saturating_add(item.units);
+            } else {
+                target.work.push(item);
             }
-            data.work.dedup();
         }
     }
     if !extra.obligations.is_empty() {
-        data.obligations.append(&mut extra.obligations);
-        if data.obligations.len() > 1 {
-            if !data.obligations.is_sorted() {
-                data.obligations.sort_unstable();
+        target.obligations.extend(extra.obligations.iter().copied());
+        if target.obligations.len() > 1 {
+            if !target.obligations.is_sorted() {
+                target.obligations.sort_unstable();
             }
-            data.obligations.dedup();
+            target.obligations.dedup();
         }
     }
-    *target = SelectedInstructionProvenance::from_data(data);
+    if !extra.inlined_obligations().is_empty() {
+        target.extend_inlined_obligations(extra.inlined_obligations().iter().copied());
+    }
 }
 
 fn alu_kind(kind: SelectedInstructionKind) -> Option<(ShiftedAluOp, bool)> {
@@ -338,6 +338,8 @@ fn fuse_shifted_alu_inner(
         mem_inst_ids.sort_unstable();
     }
     let has_settlements = !function.boundary_settlements.is_empty();
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
     let mut any_fused = false;
 
@@ -347,7 +349,9 @@ fn fuse_shifted_alu_inner(
     let mut touched_shifts: Vec<usize> = Vec::new();
     let mut touched_writes: Vec<usize> = Vec::new();
     let mut deleted: Vec<bool> = Vec::new();
+    let mut block_settlement_indices: Vec<usize> = Vec::new();
 
+    let contracts_ref = std::sync::Arc::clone(&function.contracts);
     for block in function.blocks.iter_mut() {
         if !block_has_shift_before_alu(&block.instructions) {
             continue;
@@ -355,8 +359,17 @@ fn fuse_shifted_alu_inner(
         let len = block.instructions.len();
         deleted.clear();
         deleted.resize(len, false);
+        block_settlement_indices.clear();
+        if has_settlements {
+            for settlement in &contracts_ref.boundary_settlements {
+                if settlement.block == block.id {
+                    block_settlement_indices.push(settlement.instruction_index as usize);
+                }
+            }
+        }
         let mut block_changed = false;
-        let mut last_call_barrier_pos: Option<usize> = None;
+        let mut last_barrier_pos: Option<usize> = None;
+        let mut last_work_pos: Option<usize> = None;
 
         for k in 0..len {
             if !deleted[k] && k > 0 {
@@ -422,15 +435,23 @@ fn fuse_shifted_alu_inner(
                         if deleted[sh_pos] {
                             continue;
                         }
-                        let (dir, shift, src_op, sh_has_work_or_obl) = {
+                        let (dir, shift, src_op, sh_has_work, sh_has_obl, sh_id) = {
                             let sh_inst = &block.instructions[sh_pos];
                             let Some((dir, shift)) = shift_kind(sh_inst.kind) else {
                                 continue;
                             };
-                            let has_work_or_obl = !sh_inst.provenance.work.is_empty()
-                                || !sh_inst.provenance.obligations.is_empty();
-                            (dir, shift, sh_inst.operands[0], has_work_or_obl)
+                            (
+                                dir,
+                                shift,
+                                sh_inst.operands[0],
+                                !sh_inst.provenance.work.is_empty(),
+                                sh_inst.provenance.has_any_obligations(),
+                                sh_inst.id,
+                            )
                         };
+                        if origin_index.has_other(sh_id, sh_reg) {
+                            continue;
+                        }
 
                         let src_idx = src_op.virtual_register.0 as usize;
                         let src_clobbered = if src_idx < vreg_count {
@@ -439,13 +460,23 @@ fn fuse_shifted_alu_inner(
                         } else {
                             true
                         };
-                        let barrier_blocked = sh_has_work_or_obl
-                            && last_call_barrier_pos.is_some_and(|pos| pos > sh_pos);
-                        if src_clobbered || barrier_blocked {
+                        let sh_has_work_or_obl = sh_has_work || sh_has_obl;
+                        let barrier_blocked = (sh_has_work_or_obl
+                            && last_barrier_pos.is_some_and(|pos| pos > sh_pos))
+                            || (sh_has_obl && last_work_pos.is_some_and(|pos| pos > sh_pos));
+                        let settlement_blocked = !block_settlement_indices.is_empty()
+                            && block_settlement_indices.iter().any(|&idx| {
+                                idx == sh_pos || (sh_has_work_or_obl && idx > sh_pos && idx <= k)
+                            });
+                        if src_clobbered || barrier_blocked || settlement_blocked {
                             continue;
                         }
 
-                        let sh_prov = block.instructions[sh_pos].provenance.clone().into_data();
+                        let mut merged_prov = block.instructions[k].provenance.clone();
+                        merge_provenance(&mut merged_prov, &block.instructions[sh_pos].provenance);
+                        if !merged_prov.work_settles_only_claimed_sites() {
+                            continue;
+                        }
                         let dst_inst = &mut block.instructions[k];
                         dst_inst.kind = SelectedInstructionKind::ShiftedAluI64 {
                             op,
@@ -468,7 +499,7 @@ fn fuse_shifted_alu_inner(
                         dst_inst.implicit_uses = implicit_uses.clone();
                         dst_inst.implicit_defs = implicit_defs.clone();
                         dst_inst.clobbers = clobbers.clone();
-                        merge_provenance(&mut dst_inst.provenance, sh_prov);
+                        dst_inst.provenance = merged_prov;
                         deleted[sh_pos] = true;
                         uses[sh_idx] = 0;
                         eligible_shift_pos[sh_idx] = NO_POS;
@@ -520,15 +551,14 @@ fn fuse_shifted_alu_inner(
                     }
                 }
             }
-            if inst.kind.call_target().is_some()
-                || matches!(
-                    inst.kind,
-                    SelectedInstructionKind::NormalizedForeignCall { .. }
-                        | SelectedInstructionKind::AtomicFence
-                        | SelectedInstructionKind::Crash
-                )
+            if inst.kind.is_call_or_barrier()
+                || inst.kind.effect().may_trap
+                || inst.provenance.has_any_obligations()
             {
-                last_call_barrier_pos = Some(k);
+                last_barrier_pos = Some(k);
+            }
+            if !inst.provenance.work.is_empty() {
+                last_work_pos = Some(k);
             }
         }
 
@@ -560,6 +590,7 @@ fn fuse_shifted_alu_inner(
             });
         }
     }
+    drop(contracts_ref);
 
     if any_fused {
         if !settlement_remaps.is_empty() {
@@ -884,5 +915,222 @@ mod tests {
         });
         fuse_shifted_alu(&mut spill_dst, &c, &cat).unwrap();
         assert_eq!(spill_dst.blocks[0].instructions.len(), 2);
+    }
+
+    #[test]
+    fn preserves_inlined_obligations_and_saturates_matching_work_settlements() {
+        let (mut func, c, cat) = build_fn(
+            NativeTarget::macos_arm64(),
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
+            SelectedInstructionKind::BitwiseXorI64,
+            true,
+            false,
+        );
+        let op1 = semantic_vocabulary::OperationId::new(1).unwrap();
+        let shift_prov = &mut func.blocks[0].instructions[0].provenance;
+        shift_prov.operations.push(op1);
+        shift_prov
+            .work
+            .push(operation_evidence::provenance::WorkSettlement {
+                site: operation_evidence::provenance::PsiProvenance::Operation(op1),
+                units: 2,
+            });
+        shift_prov.push_inlined_obligation(
+            MachineId::new(7).unwrap(),
+            semantic_vocabulary::ObligationId::new(11).unwrap(),
+        );
+        let alu_prov = &mut func.blocks[0].instructions[1].provenance;
+        alu_prov.operations.push(op1);
+        alu_prov
+            .work
+            .push(operation_evidence::provenance::WorkSettlement {
+                site: operation_evidence::provenance::PsiProvenance::Operation(op1),
+                units: 3,
+            });
+        alu_prov.push_inlined_obligation(
+            MachineId::new(8).unwrap(),
+            semantic_vocabulary::ObligationId::new(12).unwrap(),
+        );
+
+        fuse_shifted_alu(&mut func, &c, &cat).unwrap();
+        assert_eq!(func.blocks[0].instructions.len(), 1);
+        let fused = &func.blocks[0].instructions[0];
+        assert!(fused.provenance.work_settles_only_claimed_sites());
+        assert_eq!(fused.provenance.work.len(), 1);
+        assert_eq!(fused.provenance.work[0].units, 5);
+        assert_eq!(
+            fused.provenance.inlined_obligations(),
+            &[
+                (
+                    MachineId::new(8).unwrap(),
+                    semantic_vocabulary::ObligationId::new(12).unwrap()
+                ),
+                (
+                    MachineId::new(7).unwrap(),
+                    semantic_vocabulary::ObligationId::new(11).unwrap()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn blocks_fusion_across_traps_obligations_work_settlements_and_unclaimed_sites() {
+        let make_with_middle = |middle: selected_instructions::SelectedInstruction| {
+            let (mut func, c, cat) = build_fn(
+                NativeTarget::macos_arm64(),
+                SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
+                SelectedInstructionKind::BitwiseXorI64,
+                true,
+                false,
+            );
+            let next_vreg = VirtualRegisterId(func.virtual_registers.len() as u32);
+            let template = func.virtual_registers[0].clone();
+            Arc::make_mut(&mut func.contracts)
+                .virtual_registers
+                .push(VirtualRegister {
+                    id: next_vreg,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: middle.id,
+                        operand: 1,
+                    },
+                    ..template
+                });
+            func.blocks[0].instructions.insert(1, middle);
+            (func, c, cat)
+        };
+
+        // 1. Shift with inlined obligation must not cross trapping ExactRemainderI64.
+        let env =
+            register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+                .unwrap();
+        let cat = env.constraints().clone();
+        let keys = env.selected_keys();
+        let gpr_class = super::row(&cat, keys.copy_i64).unwrap().operands[0].class;
+        let trap_mid = selected_instructions::SelectedInstruction {
+            id: SelectedInstructionId(99),
+            kind: SelectedInstructionKind::ExactRemainderI64 {
+                obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                    [1; 32],
+                ),
+            },
+            constraint: keys.add_i64,
+            operands: vec![
+                selected_instructions::SelectedOperand {
+                    operand: 0,
+                    virtual_register: VirtualRegisterId(0),
+                    access: register_model::RegisterOperandAccess::Use,
+                    class: gpr_class,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                },
+                selected_instructions::SelectedOperand {
+                    operand: 1,
+                    virtual_register: VirtualRegisterId(1),
+                    access: register_model::RegisterOperandAccess::Use,
+                    class: gpr_class,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                },
+                selected_instructions::SelectedOperand {
+                    operand: 2,
+                    virtual_register: VirtualRegisterId(4),
+                    access: register_model::RegisterOperandAccess::Def,
+                    class: gpr_class,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                },
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let (mut trap_fn, c, cat) = make_with_middle(trap_mid);
+        trap_fn.blocks[0].instructions[0]
+            .provenance
+            .push_inlined_obligation(
+                MachineId::new(7).unwrap(),
+                semantic_vocabulary::ObligationId::new(11).unwrap(),
+            );
+        fuse_shifted_alu(&mut trap_fn, &c, &cat).unwrap();
+        assert_eq!(trap_fn.blocks[0].instructions.len(), 3);
+
+        // 2. Shift with inlined obligation must not cross intervening work-bearing instruction.
+        let op2 = semantic_vocabulary::OperationId::new(2).unwrap();
+        let mut work_prov = SelectedInstructionProvenance::default();
+        work_prov.operations.push(op2);
+        work_prov
+            .work
+            .push(operation_evidence::provenance::WorkSettlement {
+                site: operation_evidence::provenance::PsiProvenance::Operation(op2),
+                units: 1,
+            });
+        let work_mid = crate::instruction_selection::selection::constraints::instruction(
+            SelectedInstructionId(99),
+            SelectedInstructionKind::CopyI64,
+            keys.copy_i64,
+            &[VirtualRegisterId(0), VirtualRegisterId(4)],
+            work_prov,
+            &cat,
+        )
+        .unwrap();
+        let (mut work_fn, c, cat) = make_with_middle(work_mid);
+        work_fn.blocks[0].instructions[0]
+            .provenance
+            .push_inlined_obligation(
+                MachineId::new(7).unwrap(),
+                semantic_vocabulary::ObligationId::new(11).unwrap(),
+            );
+        fuse_shifted_alu(&mut work_fn, &c, &cat).unwrap();
+        assert_eq!(work_fn.blocks[0].instructions.len(), 3);
+
+        // 3. Shift anchored by a boundary settlement must not be deleted.
+        let (mut settled_fn, c, cat) = build_fn(
+            NativeTarget::macos_arm64(),
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
+            SelectedInstructionKind::BitwiseXorI64,
+            true,
+            false,
+        );
+        Arc::make_mut(&mut settled_fn.contracts)
+            .boundary_settlements
+            .push(selected_instructions::SelectedBoundarySettlement {
+                block: SelectedBlockId(0),
+                instruction_index: 0,
+                settlement:
+                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                        edge: EdgeId::new(10).unwrap(),
+                        execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                            target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                        ),
+                        boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                        source: ValueId::new(1).unwrap(),
+                    },
+            });
+        fuse_shifted_alu(&mut settled_fn, &c, &cat).unwrap();
+        assert_eq!(settled_fn.blocks[0].instructions.len(), 2);
+
+        // 4. Unclaimed work settlement site blocks fusion.
+        let (mut unclaimed_fn, c, cat) = build_fn(
+            NativeTarget::macos_arm64(),
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
+            SelectedInstructionKind::BitwiseXorI64,
+            true,
+            false,
+        );
+        unclaimed_fn.blocks[0].instructions[0].provenance.work.push(
+            operation_evidence::provenance::WorkSettlement {
+                site: operation_evidence::provenance::PsiProvenance::Operation(
+                    semantic_vocabulary::OperationId::new(99).unwrap(),
+                ),
+                units: 1,
+            },
+        );
+        fuse_shifted_alu(&mut unclaimed_fn, &c, &cat).unwrap();
+        assert_eq!(unclaimed_fn.blocks[0].instructions.len(), 2);
     }
 }

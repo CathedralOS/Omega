@@ -2,6 +2,73 @@
 
 use super::*;
 
+fn has_provenance_to_merge(provenance: &SelectedInstructionProvenance) -> bool {
+    !provenance.operations.is_empty()
+        || !provenance.values.is_empty()
+        || !provenance.work.is_empty()
+        || provenance.has_any_obligations()
+}
+
+fn merge_provenance_preserving_inlined(
+    target: &mut SelectedInstructionProvenance,
+    extra: &SelectedInstructionProvenance,
+) {
+    if !has_provenance_to_merge(extra) {
+        return;
+    }
+    if !extra.operations.is_empty() {
+        target.operations.extend(extra.operations.iter().copied());
+        if target.operations.len() > 1 {
+            if !target.operations.is_sorted() {
+                target.operations.sort_unstable();
+            }
+            target.operations.dedup();
+        }
+    }
+    if !extra.values.is_empty() {
+        target.values.extend(extra.values.iter().copied());
+        if target.values.len() > 1 {
+            if !target.values.is_sorted() {
+                target.values.sort_unstable();
+            }
+            target.values.dedup();
+        }
+    }
+    if !extra.obligations.is_empty() {
+        target.obligations.extend(extra.obligations.iter().copied());
+        if target.obligations.len() > 1 {
+            if !target.obligations.is_sorted() {
+                target.obligations.sort_unstable();
+            }
+            target.obligations.dedup();
+        }
+    }
+    if !extra.work.is_empty() {
+        for &item in &extra.work {
+            if let Some(existing) = target.work.iter_mut().find(|w| w.site == item.site) {
+                existing.units = existing.units.saturating_add(item.units);
+            } else {
+                target.work.push(item);
+            }
+        }
+    }
+    if !extra.inlined_obligations().is_empty() {
+        target.extend_inlined_obligations(extra.inlined_obligations().iter().copied());
+    }
+}
+
+fn flush_merged_terminator_provenance_preserving_inlined(
+    function: &mut SelectedFunction,
+    merged_term_prov: Vec<Option<SelectedInstructionProvenance>>,
+) {
+    for (block_idx, prov_opt) in merged_term_prov.into_iter().enumerate() {
+        if let Some(prov) = prov_opt {
+            terminator_instruction_mut(&mut function.blocks[block_idx].terminator).provenance =
+                prov;
+        }
+    }
+}
+
 pub(super) fn delete_dead_pure_materializations(
     function: &mut SelectedFunction,
     foreign_call_ops: &[semantic_vocabulary::OperationId],
@@ -19,14 +86,36 @@ pub(super) fn delete_dead_pure_materializations(
     let inst_accesses = InstructionAccessIndex::new(function);
     let usage = RegisterUsage::new(function);
     let edge_transported = collect_edge_transported_registers(function);
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
+    let has_settlements = !function.boundary_settlements.is_empty();
     let mut deleted: Vec<bool> = Vec::new();
-    let mut merged_term_prov: Vec<
-        Option<selected_instructions::SelectedInstructionProvenanceData>,
-    > = Vec::new();
+    let mut merged_term_prov: Vec<Option<SelectedInstructionProvenance>> = Vec::new();
+    let mut block_settlement_indices: Vec<usize> = Vec::new();
 
     for (block_idx, block) in function.blocks.iter().enumerate() {
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
-        for inst in &block.instructions {
+        let last_barrier_pos = block.instructions.iter().rposition(|mid| {
+            mid.kind.is_call_or_barrier()
+                || mid.kind.effect().may_trap
+                || mid.provenance.has_any_obligations()
+        });
+        let last_work_pos = block
+            .instructions
+            .iter()
+            .rposition(|mid| !mid.provenance.work.is_empty());
+        block_settlement_indices.clear();
+        if has_settlements {
+            for settlement in &function.boundary_settlements {
+                if settlement.block == block.id {
+                    block_settlement_indices.push(settlement.instruction_index as usize);
+                }
+            }
+        }
+        for (pos, inst) in block.instructions.iter().enumerate() {
+            let inst_has_work = !inst.provenance.work.is_empty();
+            let inst_has_obl = inst.provenance.has_any_obligations();
+            let inst_has_work_or_obl = inst_has_work || inst_has_obl;
             if !matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. })
                 || !inst.clobbers.is_empty()
                 || !inst.implicit_defs.is_empty()
@@ -34,9 +123,13 @@ pub(super) fn delete_dead_pure_materializations(
                 || !inst_accesses.of(inst.id).is_empty()
                 || inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
                 || !inst.provenance.edges.is_empty()
-                || (!term_accepts_prov
-                    && (!inst.provenance.work.is_empty()
-                        || !inst.provenance.obligations.is_empty()))
+                || (!term_accepts_prov && inst_has_work_or_obl)
+                || (inst_has_work_or_obl && last_barrier_pos.is_some_and(|b_pos| b_pos > pos))
+                || (inst_has_obl && last_work_pos.is_some_and(|w_pos| w_pos > pos))
+                || (!block_settlement_indices.is_empty()
+                    && block_settlement_indices
+                        .iter()
+                        .any(|&idx| idx == pos || (inst_has_work_or_obl && idx > pos)))
             {
                 continue;
             }
@@ -46,11 +139,29 @@ pub(super) fn delete_dead_pure_materializations(
             if usage.uses_of(dst) == 0
                 && usage.is_ssa_value(dst)
                 && !is_entry_fixed(function, dst)
+                && !origin_index.has_other(inst.id, dst)
                 && !edge_transported
                     .get(dst.0 as usize)
                     .copied()
                     .unwrap_or(true)
             {
+                let next_term_prov =
+                    if term_accepts_prov && has_provenance_to_merge(&inst.provenance) {
+                        let mut candidate = merged_term_prov
+                            .get(block_idx)
+                            .and_then(|slot| slot.as_ref())
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                terminator_instruction(&block.terminator).provenance.clone()
+                            });
+                        merge_provenance_preserving_inlined(&mut candidate, &inst.provenance);
+                        if !candidate.work_settles_only_claimed_sites() {
+                            continue;
+                        }
+                        Some(candidate)
+                    } else {
+                        None
+                    };
                 if deleted.is_empty() {
                     let max_inst_id = function
                         .blocks
@@ -63,15 +174,15 @@ pub(super) fn delete_dead_pure_materializations(
                     merged_term_prov.resize(function.blocks.len(), None);
                 }
                 deleted[inst.id.0 as usize] = true;
-                if term_accepts_prov {
-                    append_merged_provenance(&mut merged_term_prov[block_idx], inst);
+                if let Some(candidate) = next_term_prov {
+                    merged_term_prov[block_idx] = Some(candidate);
                 }
             }
         }
     }
 
     if !deleted.is_empty() {
-        flush_merged_terminator_provenance(function, merged_term_prov);
+        flush_merged_terminator_provenance_preserving_inlined(function, merged_term_prov);
         remove_deleted_instructions(function, &deleted);
     }
 }
@@ -171,6 +282,9 @@ pub(super) fn hoist_loop_float_constants(
     let mut inst_accesses = InstructionAccessIndex::new(function);
     let mut usage = RegisterUsage::new(function);
     let mut edge_transported = collect_edge_transported_registers(function);
+    let mut origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
+    let has_settlements = !function.boundary_settlements.is_empty();
 
     // Build flat CSR block-parameter membership per block for liveness analysis.
     let mut block_param_offsets: Vec<u32> = Vec::new();
@@ -248,6 +362,8 @@ pub(super) fn hoist_loop_float_constants(
             inst_accesses = InstructionAccessIndex::new(function);
             usage = RegisterUsage::new(function);
             edge_transported = collect_edge_transported_registers(function);
+            origin_index =
+                selected_instructions::compaction::OriginInstructionIndex::from_function(function);
             dirty = false;
         }
         if header == entry_idx {
@@ -279,6 +395,11 @@ pub(super) fn hoist_loop_float_constants(
                 function.blocks[preheader].terminator,
                 selected_instructions::SelectedTerminator::Jump { .. }
             )
+            || (has_settlements
+                && function
+                    .boundary_settlements
+                    .iter()
+                    .any(|s| s.block == function.blocks[preheader].id))
         {
             for &b_u32 in &loop_blocks {
                 block_to_loop_pos[b_u32 as usize] = u32::MAX;
@@ -314,18 +435,28 @@ pub(super) fn hoist_loop_float_constants(
         }
 
         // Identify candidate scalar-float constants in `loop_blocks`.
-        let is_hoistable_inst = |inst: &SelectedInstruction, term_accepts_prov: bool| -> bool {
+        let is_hoistable_inst = |inst: &SelectedInstruction,
+                                 pos: usize,
+                                 term_accepts_prov: bool,
+                                 term_work_valid: bool,
+                                 last_barrier_pos: Option<usize>|
+         -> bool {
+            let has_work = !inst.provenance.work.is_empty();
             inst.clobbers.is_empty()
                 && inst.implicit_defs.is_empty()
                 && inst.implicit_uses.is_empty()
                 && inst_accesses.of(inst.id).is_empty()
                 && !inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
                 && inst.provenance.edges.is_empty()
-                && inst.provenance.obligations.is_empty()
+                && !inst.provenance.has_any_obligations()
                 && (term_accepts_prov
-                    || (inst.provenance.work.is_empty()
+                    || (!has_work
                         && inst.provenance.operations.is_empty()
                         && inst.provenance.values.is_empty()))
+                && (!has_work
+                    || (term_work_valid
+                        && inst.provenance.work_settles_only_claimed_sites()
+                        && last_barrier_pos.is_none_or(|b_pos| b_pos <= pos)))
                 && inst
                     .operands
                     .iter()
@@ -336,11 +467,33 @@ pub(super) fn hoist_loop_float_constants(
         for &b_u32 in &loop_blocks {
             let b = b_u32 as usize;
             let block = &function.blocks[b];
+            if has_settlements
+                && function
+                    .boundary_settlements
+                    .iter()
+                    .any(|s| s.block == block.id)
+            {
+                continue;
+            }
             let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
+            let term_work_valid = terminator_instruction(&block.terminator)
+                .provenance
+                .work_settles_only_claimed_sites();
+            let last_barrier_pos = block.instructions.iter().rposition(|mid| {
+                mid.kind.is_call_or_barrier()
+                    || mid.kind.effect().may_trap
+                    || mid.provenance.has_any_obligations()
+            });
             local_mats.clear();
 
             for (pos, inst) in block.instructions.iter().enumerate() {
-                if !is_hoistable_inst(inst, term_accepts_prov) {
+                if !is_hoistable_inst(
+                    inst,
+                    pos,
+                    term_accepts_prov,
+                    term_work_valid,
+                    last_barrier_pos,
+                ) {
                     continue;
                 }
                 #[allow(
@@ -356,6 +509,7 @@ pub(super) fn hoist_loop_float_constants(
                             && usage.is_ssa_value(dst)
                             && usage.uses_of(dst) == 1
                             && !is_entry_fixed(function, dst)
+                            && !origin_index.has_other(inst.id, dst)
                             && !edge_transported
                                 .get(dst.0 as usize)
                                 .copied()
@@ -373,6 +527,7 @@ pub(super) fn hoist_loop_float_constants(
                             && usage.is_ssa_value(dst)
                             && usage.uses_of(dst) > 0
                             && !is_entry_fixed(function, dst)
+                            && !origin_index.has_other(inst.id, dst)
                             && !edge_transported
                                 .get(dst.0 as usize)
                                 .copied()
@@ -408,6 +563,7 @@ pub(super) fn hoist_loop_float_constants(
                             && usage.is_ssa_value(dst)
                             && usage.uses_of(dst) > 0
                             && !is_entry_fixed(function, dst)
+                            && !origin_index.has_other(inst.id, dst)
                             && !edge_transported
                                 .get(dst.0 as usize)
                                 .copied()
@@ -790,9 +946,8 @@ pub(super) fn hoist_loop_float_constants(
             continue;
         }
 
-        let mut merged_term_prov: Vec<
-            Option<selected_instructions::SelectedInstructionProvenanceData>,
-        > = vec![None; block_count];
+        let mut merged_term_prov: Vec<Option<SelectedInstructionProvenance>> =
+            vec![None; block_count];
         let needs_subst = hoist_actions
             .iter()
             .any(|&(_, _, _, reuse_reg)| reuse_reg.is_some());
@@ -806,10 +961,20 @@ pub(super) fn hoist_loop_float_constants(
 
         for &(b_idx, mat_pos, conv_pos, reuse_reg) in &hoist_actions {
             let block = &function.blocks[b_idx];
+            let merge_into_term = |slot: &mut Option<SelectedInstructionProvenance>,
+                                   inst: &SelectedInstruction| {
+                if !has_provenance_to_merge(&inst.provenance) {
+                    return;
+                }
+                let target = slot.get_or_insert_with(|| {
+                    terminator_instruction(&block.terminator).provenance.clone()
+                });
+                merge_provenance_preserving_inlined(target, &inst.provenance);
+            };
             if let Some(mp) = mat_pos {
-                append_merged_provenance(&mut merged_term_prov[b_idx], &block.instructions[mp]);
+                merge_into_term(&mut merged_term_prov[b_idx], &block.instructions[mp]);
             }
-            append_merged_provenance(&mut merged_term_prov[b_idx], &block.instructions[conv_pos]);
+            merge_into_term(&mut merged_term_prov[b_idx], &block.instructions[conv_pos]);
 
             if let Some(existing_reg) = reuse_reg {
                 let dst = block.instructions[conv_pos]
@@ -865,7 +1030,7 @@ pub(super) fn hoist_loop_float_constants(
         function.blocks[preheader]
             .instructions
             .append(&mut to_preheader);
-        flush_merged_terminator_provenance(function, merged_term_prov);
+        flush_merged_terminator_provenance_preserving_inlined(function, merged_term_prov);
         if any_sub {
             apply_substitutions(function, &substitutions);
         }
@@ -874,4 +1039,485 @@ pub(super) fn hoist_loop_float_constants(
     }
 
     total_changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{delete_dead_pure_materializations, hoist_loop_float_constants};
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use optimization_core::AcceptedObligationFactIdentity;
+    use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBoundarySettlement,
+        SelectedBoundarySettlementPayload, SelectedCallTarget, SelectedFunction,
+        SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+        SelectedInstructionKind, SelectedInstructionProvenance, SelectedOperand, SelectedSuccessor,
+        SelectedSuccessorRole, SelectedTerminator, VirtualRegister, VirtualRegisterId,
+        VirtualRegisterOrigin, terminator_instruction,
+    };
+    use semantic_vocabulary::{
+        BlockId, BoundaryMachineId, EdgeId, IeeeFloatFormat, IntegerSign, IntegerType,
+        IntegerValue, MachineId, ObligationId, OperationId, ScalarType, ValueId,
+    };
+    use std::sync::Arc;
+
+    fn sample_settlement(
+        block: SelectedBlockId,
+        instruction_index: u32,
+    ) -> SelectedBoundarySettlement {
+        SelectedBoundarySettlement {
+            block,
+            instruction_index,
+            settlement: SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                edge: EdgeId::new(10).unwrap(),
+                execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                    target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                ),
+                boundary: BoundaryMachineId::new(1).unwrap(),
+                source: ValueId::new(1).unwrap(),
+            },
+        }
+    }
+
+    fn op(operand: u16, vreg: u32, access: RegisterOperandAccess) -> SelectedOperand {
+        SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(vreg),
+            access,
+            class: RegisterClassId(0),
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        }
+    }
+
+    fn make_inst(
+        id: u32,
+        kind: SelectedInstructionKind,
+        operands: Vec<SelectedOperand>,
+    ) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: RegisterConstraintKey::instruction(0),
+            operands,
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    fn make_succ(target: u32, src_block: u64) -> SelectedSuccessor {
+        SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: None,
+            block: SelectedBlockId(target),
+            source_target: BlockId::new(src_block).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        }
+    }
+
+    fn build_dead_materialize_fn(with_trap_after: bool, with_work_after: bool) -> SelectedFunction {
+        let gpr_class = RegisterClassId(0);
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let v = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: u64_ty,
+            class: gpr_class,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let i0 = make_inst(
+            0,
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(42),
+            },
+            vec![op(0, 2, RegisterOperandAccess::Def)],
+        );
+        let mut instructions = vec![i0];
+        let mut virtual_registers = vec![
+            v(
+                0,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+            ),
+            v(
+                1,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(2).unwrap(),
+                    parameter_index: 1,
+                },
+            ),
+            v(
+                2,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(0),
+                    operand: 0,
+                },
+            ),
+        ];
+        if with_trap_after {
+            let i1 = make_inst(
+                1,
+                SelectedInstructionKind::ExactRemainderI64 {
+                    obligation: ObligationId::new(1).unwrap(),
+                    accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
+                },
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Use),
+                    op(2, 3, RegisterOperandAccess::Def),
+                ],
+            );
+            instructions.push(i1);
+            virtual_registers.push(v(
+                3,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(1),
+                    operand: 2,
+                },
+            ));
+        } else if with_work_after {
+            let op2 = OperationId::new(2).unwrap();
+            let mut i1 = make_inst(
+                1,
+                SelectedInstructionKind::CopyI64,
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 3, RegisterOperandAccess::Def),
+                ],
+            );
+            i1.provenance.operations.push(op2);
+            i1.provenance.work.push(WorkSettlement {
+                site: PsiProvenance::Operation(op2),
+                units: 1,
+            });
+            instructions.push(i1);
+            virtual_registers.push(v(
+                3,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(1),
+                    operand: 1,
+                },
+            ));
+        }
+        let ret = make_inst(
+            instructions.len() as u32,
+            SelectedInstructionKind::ReturnScalar,
+            vec![op(0, 0, RegisterOperandAccess::Use)],
+        );
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                local_storage_slots: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    instruction: ret,
+                    psi_return_edge: EdgeId::new(10).unwrap(),
+                },
+            }]
+            .into(),
+        }
+    }
+
+    fn build_loop_float_fn(with_call_after_const: bool) -> SelectedFunction {
+        let gpr_class = RegisterClassId(0);
+        let fp_class = RegisterClassId(1);
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+        let pre_jump = make_inst(0, SelectedInstructionKind::Jump, Vec::new());
+        let fconst = make_inst(
+            1,
+            SelectedInstructionKind::MaterializeScalarFloatImmediate {
+                format: IeeeFloatFormat::Binary64,
+                bits: 1.5_f64.to_bits(),
+            },
+            vec![op(0, 2, RegisterOperandAccess::Def)],
+        );
+        let fbits = make_inst(
+            2,
+            SelectedInstructionKind::Float64ToBits,
+            vec![
+                op(0, 2, RegisterOperandAccess::Use),
+                op(1, 3, RegisterOperandAccess::Def),
+            ],
+        );
+        let mut loop_insts = vec![fconst, fbits];
+        if with_call_after_const {
+            loop_insts.push(make_inst(
+                3,
+                SelectedInstructionKind::CallUnit {
+                    target: SelectedCallTarget::Machine(MachineId::new(2).unwrap()),
+                },
+                Vec::new(),
+            ));
+        }
+        let br = make_inst(
+            4,
+            SelectedInstructionKind::ConditionalBranchZero,
+            vec![op(0, 3, RegisterOperandAccess::Use)],
+        );
+        let ret = make_inst(
+            5,
+            SelectedInstructionKind::ReturnScalar,
+            vec![op(0, 3, RegisterOperandAccess::Use)],
+        );
+        let virtual_registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: u64_ty,
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: f64_ty,
+                class: fp_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(2).unwrap(),
+                    parameter_index: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(2),
+                scalar_type: f64_ty,
+                class: fp_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(1),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(3),
+                scalar_type: u64_ty,
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(2),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                local_storage_slots: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Jump {
+                        instruction: pre_jump,
+                        successor: make_succ(1, 2),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: loop_insts,
+                    terminator: SelectedTerminator::ConditionalBranchZero {
+                        instruction: br,
+                        when_nonzero: make_succ(1, 2),
+                        when_zero: make_succ(2, 3),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: ret,
+                        psi_return_edge: EdgeId::new(4).unwrap(),
+                    },
+                },
+            ]
+            .into(),
+        }
+    }
+
+    #[test]
+    fn delete_dead_pure_materializations_preserves_inlined_obligations_and_guards_barriers() {
+        // Positive: preserves inlined obligations on both deleted inst and terminator, and sums work.
+        let mut ok_fn = build_dead_materialize_fn(false, false);
+        let op1 = OperationId::new(1).unwrap();
+        let inst_prov = &mut ok_fn.blocks[0].instructions[0].provenance;
+        inst_prov.operations.push(op1);
+        inst_prov.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(op1),
+            units: 2,
+        });
+        inst_prov
+            .push_inlined_obligation(MachineId::new(5).unwrap(), ObligationId::new(9).unwrap());
+        let term_prov =
+            &mut selected_instructions::terminator_instruction_mut(&mut ok_fn.blocks[0].terminator)
+                .provenance;
+        term_prov.operations.push(op1);
+        term_prov.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(op1),
+            units: 4,
+        });
+        term_prov
+            .push_inlined_obligation(MachineId::new(6).unwrap(), ObligationId::new(10).unwrap());
+        delete_dead_pure_materializations(&mut ok_fn, &[]);
+        assert!(ok_fn.blocks[0].instructions.is_empty());
+        let term = terminator_instruction(&ok_fn.blocks[0].terminator);
+        assert!(term.provenance.work_settles_only_claimed_sites());
+        assert_eq!(term.provenance.work.len(), 1);
+        assert_eq!(term.provenance.work[0].units, 6);
+        assert_eq!(
+            term.provenance.inlined_obligations(),
+            &[
+                (MachineId::new(6).unwrap(), ObligationId::new(10).unwrap()),
+                (MachineId::new(5).unwrap(), ObligationId::new(9).unwrap()),
+            ]
+        );
+
+        // Negative 1: inlined obligation cannot sink past trapping ExactRemainderI64.
+        let mut trap_fn = build_dead_materialize_fn(true, false);
+        trap_fn.blocks[0].instructions[0]
+            .provenance
+            .push_inlined_obligation(MachineId::new(5).unwrap(), ObligationId::new(9).unwrap());
+        delete_dead_pure_materializations(&mut trap_fn, &[]);
+        assert_eq!(trap_fn.blocks[0].instructions.len(), 2);
+
+        // Negative 2: inlined obligation cannot sink past intervening work.
+        let mut work_fn = build_dead_materialize_fn(false, true);
+        work_fn.blocks[0].instructions[0]
+            .provenance
+            .push_inlined_obligation(MachineId::new(5).unwrap(), ObligationId::new(9).unwrap());
+        delete_dead_pure_materializations(&mut work_fn, &[]);
+        assert_eq!(work_fn.blocks[0].instructions.len(), 2);
+
+        // Negative 3: boundary settlement at instruction blocks deletion.
+        let mut settled_fn = build_dead_materialize_fn(false, false);
+        Arc::make_mut(&mut settled_fn.contracts)
+            .boundary_settlements
+            .push(sample_settlement(SelectedBlockId(0), 0));
+        delete_dead_pure_materializations(&mut settled_fn, &[]);
+        assert_eq!(settled_fn.blocks[0].instructions.len(), 1);
+    }
+
+    #[test]
+    fn hoist_loop_float_constants_guards_inlined_obligations_barriers_and_settlements() {
+        // Negative 1: float constant with inlined obligation must NOT hoist.
+        let mut obl_fn = build_loop_float_fn(false);
+        obl_fn.blocks[1].instructions[0]
+            .provenance
+            .push_inlined_obligation(MachineId::new(5).unwrap(), ObligationId::new(9).unwrap());
+        let mut cfg = None;
+        assert!(!hoist_loop_float_constants(&mut obl_fn, 8, &mut cfg, &[]));
+        assert!(obl_fn.blocks[0].instructions.is_empty());
+
+        // Negative 2: work-bearing float constant must NOT hoist past CallUnit in same block.
+        let mut call_work_fn = build_loop_float_fn(true);
+        let op1 = OperationId::new(1).unwrap();
+        let prov = &mut call_work_fn.blocks[1].instructions[0].provenance;
+        prov.operations.push(op1);
+        prov.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(op1),
+            units: 1,
+        });
+        let mut cfg = None;
+        assert!(!hoist_loop_float_constants(
+            &mut call_work_fn,
+            8,
+            &mut cfg,
+            &[]
+        ));
+        assert!(call_work_fn.blocks[0].instructions.is_empty());
+
+        // Negative 3: loop block or preheader with boundary_settlement must NOT hoist.
+        let mut settled_loop_fn = build_loop_float_fn(false);
+        Arc::make_mut(&mut settled_loop_fn.contracts)
+            .boundary_settlements
+            .push(sample_settlement(SelectedBlockId(1), 1));
+        let mut cfg = None;
+        assert!(!hoist_loop_float_constants(
+            &mut settled_loop_fn,
+            8,
+            &mut cfg,
+            &[]
+        ));
+        assert!(settled_loop_fn.blocks[0].instructions.is_empty());
+
+        let mut settled_pre_fn = build_loop_float_fn(false);
+        Arc::make_mut(&mut settled_pre_fn.contracts)
+            .boundary_settlements
+            .push(sample_settlement(SelectedBlockId(0), 0));
+        let mut cfg = None;
+        assert!(!hoist_loop_float_constants(
+            &mut settled_pre_fn,
+            8,
+            &mut cfg,
+            &[]
+        ));
+        assert!(settled_pre_fn.blocks[0].instructions.is_empty());
+
+        // Positive: hoisting work-bearing float constant with no intervening barrier preserves terminator inlined_obligations.
+        let mut ok_fn = build_loop_float_fn(false);
+        let prov = &mut ok_fn.blocks[1].instructions[0].provenance;
+        prov.operations.push(op1);
+        prov.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(op1),
+            units: 3,
+        });
+        selected_instructions::terminator_instruction_mut(&mut ok_fn.blocks[1].terminator)
+            .provenance
+            .push_inlined_obligation(MachineId::new(7).unwrap(), ObligationId::new(11).unwrap());
+        let mut cfg = None;
+        assert!(hoist_loop_float_constants(&mut ok_fn, 8, &mut cfg, &[]));
+        assert_eq!(ok_fn.blocks[0].instructions.len(), 1);
+        let loop_term = terminator_instruction(&ok_fn.blocks[1].terminator);
+        assert_eq!(
+            loop_term.provenance.inlined_obligations(),
+            &[(MachineId::new(7).unwrap(), ObligationId::new(11).unwrap())]
+        );
+        assert_eq!(loop_term.provenance.work.len(), 1);
+        assert_eq!(loop_term.provenance.work[0].units, 3);
+    }
 }
