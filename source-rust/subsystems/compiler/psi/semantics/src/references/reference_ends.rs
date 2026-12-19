@@ -2224,21 +2224,59 @@ fn machine_candidates(
                 });
                 (auth, surv)
             };
-        for parent in &lifetimes {
+        // Find the loans that supplied each input at birth, before edge
+        // cleanup can retire their descriptor homes.
+        let mut lenders = vec![Vec::new(); lifetimes.len()];
+        for (index, parent) in lifetimes.iter().enumerate() {
             for (at, authorities) in &parent.authorized {
                 let Ok(idx) = retained_inputs.binary_search_by_key(at, |(pos, _)| *pos) else {
                     continue;
                 };
                 for (input, child) in &retained_inputs[idx].1 {
                     if authorities.contains(input) {
-                        record_parent_homes(
-                            &predecessors,
-                            &lifetimes[*child],
-                            ParentHomes::FlatMap(&parent.authorized),
-                            Some(ParentHomes::FlatMap(&parent.surviving)),
-                            &mut dependencies,
-                            &mut live,
-                        );
+                        lenders[*child].push(index);
+                    }
+                }
+            }
+        }
+        let mut descendants = vec![Vec::new(); lifetimes.len()];
+        let mut visited = vec![usize::MAX; lifetimes.len()];
+        let mut pending = Vec::new();
+        for (child, loan) in lifetimes.iter().enumerate() {
+            visited[child] = child;
+            pending.extend_from_slice(&lenders[child]);
+            while let Some(index) = pending.pop() {
+                if std::mem::replace(&mut visited[index], child) == child {
+                    continue;
+                }
+                let parent = &lifetimes[index];
+                let missing_home = record_parent_homes(
+                    &predecessors,
+                    loan,
+                    ParentHomes::FlatMap(&parent.authorized),
+                    Some(ParentHomes::FlatMap(&parent.surviving)),
+                    &mut dependencies,
+                    &mut live,
+                );
+                // A child may survive the intermediate descriptor. Where
+                // that descriptor no longer has a home, there is no slot to
+                // carry the ordering edge. Follow its original lenders.
+                if missing_home {
+                    descendants[index].push(child);
+                    pending.extend_from_slice(&lenders[index]);
+                }
+            }
+        }
+        // Owned inputs represented by compact or symmetric lifetimes are
+        // leaves of this ancestry walk. Match descendants at the same birth
+        // and exact path as the intermediate loan.
+        for (_, inputs) in &mut retained_inputs {
+            for index in 0..inputs.len() {
+                let (input, child) = &inputs[index];
+                if !descendants[*child].is_empty() {
+                    let input = input.clone();
+                    for &descendant in &descendants[*child] {
+                        inputs.push((input.clone(), descendant));
                     }
                 }
             }
@@ -3452,6 +3490,7 @@ impl SharedWindow<'_> {
     }
 }
 
+/// Return whether any child position lacked a parent home to order against.
 fn record_parent_homes(
     predecessors: &FlowPredecessors<'_>,
     child: &crate::descriptor_lifetimes::DescriptorLifetime,
@@ -3459,11 +3498,14 @@ fn record_parent_homes(
     surviving_homes: Option<ParentHomes<'_>>,
     dependencies: &mut PositionMap<Vec<(DescriptorLocation, DescriptorLocation)>>,
     live: &mut PositionMap<Vec<DescriptorLocation>>,
-) {
-    let parents_at = |at: DescriptorPosition| {
-        homes
+) -> bool {
+    let mut missing_home = false;
+    let mut parents_at = |at: DescriptorPosition| {
+        let parents = homes
             .get(at)
-            .or_else(|| surviving_homes.and_then(|surviving| surviving.get(at)))
+            .or_else(|| surviving_homes.and_then(|surviving| surviving.get(at)));
+        missing_home |= parents.is_none();
+        parents
     };
     // An opaque or provider result can keep an input borrowed without granting
     // access to it. Keep that input alive while the result still needs it.
@@ -3516,6 +3558,7 @@ fn record_parent_homes(
             record(at, children);
         }
     }
+    missing_home
 }
 
 #[cfg(test)]
