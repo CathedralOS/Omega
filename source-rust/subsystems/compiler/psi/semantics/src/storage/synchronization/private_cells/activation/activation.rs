@@ -202,6 +202,7 @@ pub(super) struct Arrival<'m> {
     pub(super) edge: EdgeId,
     pub(super) bindings: Bindings<'m>,
     forgotten_places: Vec<(PlaceId, Location)>,
+    forgotten_views: Vec<(PlaceId, Views)>,
     async_shared_places: Vec<PlaceId>,
     pub(super) cleanup: &'m [TerminalAffineCleanupAction],
     block: &'m Block,
@@ -211,6 +212,12 @@ impl Arrival<'_> {
     pub(super) fn join_sharing(&mut self, other: &Self) {
         self.forgotten_places
             .retain(|entry| other.forgotten_places.contains(entry));
+        self.forgotten_views.retain(|(place, view)| {
+            other
+                .forgotten_views
+                .iter()
+                .any(|(other_place, other_view)| other_place == place && view.same_view(other_view))
+        });
         self.async_shared_places
             .retain(|place| other.async_shared_places.contains(place));
     }
@@ -225,7 +232,7 @@ fn is_direct_borrow(argument: &StructuralArgument) -> bool {
 }
 
 fn project_forgotten_location(base: &Location, path: &[StructuralPathSegment]) -> Option<Location> {
-    base.project_fields(path)
+    base.project_static_path(path)
 }
 
 #[derive(Clone)]
@@ -242,6 +249,7 @@ pub(super) struct Frame<'m> {
     /// registration (`pthread_create` after an opaque call like QoS setup).
     /// Never supplies stored values or proves waits.
     pub(super) forgotten_places: BranchFacts<PlaceId, Location>,
+    pub(super) forgotten_views: BranchFacts<PlaceId, Views>,
     pub(super) async_shared_places: Vec<PlaceId>, // Places whose storage was shared with an async worker.
     scalar_types: Rc<OnceCell<crate::MachineScalarIndex<'m>>>,
     pub(super) return_to: Destination, // Where this frame writes its return value in the caller.
@@ -281,21 +289,23 @@ impl<'m> Frame<'m> {
             visited,
             bindings,
             forgotten_places: BranchFacts::default(),
+            forgotten_views: BranchFacts::default(),
             async_shared_places: Vec::new(),
             return_to,
             scalar_types: Rc::default(),
         })
     }
-    pub(super) fn forget_storage(
-        &mut self,
-        async_shared_allocations: &[(usize, Vec<terminal_psi::StructuralPathSegment>)],
-    ) {
+    pub(super) fn forget_storage(&mut self, memory: &Storage) {
+        let async_shared_allocations = &memory.async_shared_allocations;
         for (place, loc) in self.bindings.places.entries() {
             if !async_shared_allocations.is_empty()
                 && loc.is_async_shared(async_shared_allocations)
                 && !self.async_shared_places.contains(place)
             {
                 self.async_shared_places.push(*place);
+            }
+            if let Stored::View(views) = memory.get(loc) {
+                self.forgotten_views.insert(*place, views);
             }
             self.forgotten_places.insert(*place, loc.clone());
         }
@@ -307,6 +317,17 @@ impl<'m> Frame<'m> {
                     && !arrival.async_shared_places.contains(place)
                 {
                     arrival.async_shared_places.push(*place);
+                }
+                if let Stored::View(views) = memory.get(loc) {
+                    if let Some(existing) = arrival
+                        .forgotten_views
+                        .iter_mut()
+                        .find(|(existing_place, _)| *existing_place == *place)
+                    {
+                        existing.1 = views;
+                    } else {
+                        arrival.forgotten_views.push((*place, views));
+                    }
                 }
                 if let Some(existing) = arrival
                     .forgotten_places
@@ -325,6 +346,12 @@ impl<'m> Frame<'m> {
     pub(super) fn locate_forgotten(&self, argument: &StructuralArgument) -> Option<Location> {
         if !is_direct_borrow(argument) {
             return None;
+        }
+        if let Some((StructuralPathSegment::FixedIndex(index), rest)) = argument.path.split_first()
+            && let Some(views) = self.forgotten_views.get(&argument.place)
+        {
+            let element = views.fixed_element(*index)?;
+            return project_forgotten_location(&element, rest);
         }
         let base = self.forgotten_places.get(&argument.place)?;
         project_forgotten_location(base, &argument.path)
@@ -366,15 +393,20 @@ impl<'m> Frame<'m> {
             {
                 self.async_shared_places.push(formal.place);
             }
-            if self.bindings.places.get(&formal.place).is_none()
-                && let Some(projected) = caller.locate_forgotten(actual)
-            {
-                if projected.is_async_shared(async_shared_allocations)
-                    && !self.async_shared_places.contains(&formal.place)
+            if self.bindings.places.get(&formal.place).is_none() {
+                if actual.path.is_empty()
+                    && let Some(view) = caller.forgotten_views.get(&actual.place)
                 {
-                    self.async_shared_places.push(formal.place);
+                    self.forgotten_views.insert(formal.place, view.clone());
                 }
-                self.forgotten_places.insert(formal.place, projected);
+                if let Some(projected) = caller.locate_forgotten(actual) {
+                    if projected.is_async_shared(async_shared_allocations)
+                        && !self.async_shared_places.contains(&formal.place)
+                    {
+                        self.async_shared_places.push(formal.place);
+                    }
+                    self.forgotten_places.insert(formal.place, projected);
+                }
             }
         }
     }
@@ -505,6 +537,11 @@ impl<'m> Frame<'m> {
                             && !self.async_shared_places.contains(&destination_place)
                         {
                             self.async_shared_places.push(destination_place);
+                        }
+                        if source.path.is_empty()
+                            && let Some(view) = self.forgotten_views.get(&source.place)
+                        {
+                            self.forgotten_views.insert(destination_place, view.clone());
                         }
                         if let Some(projected) = self.locate_forgotten(source) {
                             if projected.is_async_shared(&memory.async_shared_allocations)
@@ -768,6 +805,7 @@ impl<'m> Frame<'m> {
             places,
         )?;
         let mut arrival_forgotten = Vec::new();
+        let mut arrival_forgotten_views = Vec::new();
         let mut arrival_async_shared = Vec::new();
         for (formal, actual) in block.structural_parameters.iter().zip(places) {
             if !is_direct_borrow(actual) {
@@ -778,15 +816,20 @@ impl<'m> Frame<'m> {
             {
                 arrival_async_shared.push(formal.place);
             }
-            if bindings.places.get(&formal.place).is_none()
-                && let Some(projected) = self.locate_forgotten(actual)
-            {
-                if projected.is_async_shared(&memory.async_shared_allocations)
-                    && !arrival_async_shared.contains(&formal.place)
+            if bindings.places.get(&formal.place).is_none() {
+                if actual.path.is_empty()
+                    && let Some(view) = self.forgotten_views.get(&actual.place)
                 {
-                    arrival_async_shared.push(formal.place);
+                    arrival_forgotten_views.push((formal.place, view.clone()));
                 }
-                arrival_forgotten.push((formal.place, projected));
+                if let Some(projected) = self.locate_forgotten(actual) {
+                    if projected.is_async_shared(&memory.async_shared_allocations)
+                        && !arrival_async_shared.contains(&formal.place)
+                    {
+                        arrival_async_shared.push(formal.place);
+                    }
+                    arrival_forgotten.push((formal.place, projected));
+                }
             }
         }
         self.arrival = Some(Arrival {
@@ -794,6 +837,7 @@ impl<'m> Frame<'m> {
             block,
             bindings,
             forgotten_places: arrival_forgotten,
+            forgotten_views: arrival_forgotten_views,
             async_shared_places: arrival_async_shared,
             cleanup,
         });
@@ -806,6 +850,7 @@ impl<'m> Frame<'m> {
             block,
             bindings: binding,
             forgotten_places,
+            forgotten_views,
             async_shared_places,
             ..
         } = self.arrival.take()?;
@@ -830,6 +875,7 @@ impl<'m> Frame<'m> {
             }
             for place in rebound_places(block) {
                 self.forgotten_places.remove(&place);
+                self.forgotten_views.remove(&place);
             }
             for op in &block.operations {
                 match &op.result {
@@ -854,9 +900,13 @@ impl<'m> Frame<'m> {
             }
             self.async_shared_places.retain(|old| *old != formal.place);
             self.forgotten_places.remove(&formal.place);
+            self.forgotten_views.remove(&formal.place);
         }
         for (place, loc) in forgotten_places {
             self.forgotten_places.insert(place, loc);
+        }
+        for (place, view) in forgotten_views {
+            self.forgotten_views.insert(place, view);
         }
         for place in async_shared_places {
             if !self.async_shared_places.contains(&place) {
@@ -958,7 +1008,7 @@ mod tests {
 
         // Simulate an opaque call with `UnknownServiceEffects` (such as `pthread_attr_init`)
         // before any async worker has been spawned.
-        caller.forget_storage(&memory.async_shared_allocations);
+        caller.forget_storage(&memory);
         memory.forget_storage();
         assert!(caller.bindings.places.get(&caller_pool).is_none());
         assert!(caller.forgotten_places.get(&caller_pool) == Some(&pool_location));
@@ -976,9 +1026,9 @@ mod tests {
         indexed_arg.path.push(StructuralPathSegment::FixedIndex(0));
         let actuals = [whole_arg, field_arg, owned_arg, referent_arg, indexed_arg];
 
-        // 1. Pre-spawn helper call: direct whole and field borrows propagate forgotten
-        //    allocation identities so a downstream async registrar can locate them,
-        //    while Owned, Referent, and FixedIndex fail closed.
+        // 1. Pre-spawn helper call: direct whole, field, and static FixedIndex borrows
+        //    propagate forgotten allocation identities so a downstream async registrar can
+        //    locate them, while Owned and Referent fail closed.
         let mut pre_spawn_callee = Frame::enter(
             &callee_machine,
             Bindings::new(&module, &callee_machine),
@@ -991,8 +1041,12 @@ mod tests {
             &memory.async_shared_allocations,
         );
         assert!(pre_spawn_callee.forgotten_places.get(&callee_whole) == Some(&pool_location));
-        let expected_field = pool_location.project_fields(&[ctrl_field]).unwrap();
+        let expected_field = pool_location.project_static_path(&[ctrl_field]).unwrap();
         assert!(pre_spawn_callee.forgotten_places.get(&callee_field) == Some(&expected_field));
+        let expected_indexed = pool_location
+            .project_static_path(&[StructuralPathSegment::FixedIndex(0)])
+            .unwrap();
+        assert!(pre_spawn_callee.forgotten_places.get(&callee_indexed) == Some(&expected_indexed));
         assert!(
             pre_spawn_callee
                 .forgotten_places
@@ -1003,12 +1057,6 @@ mod tests {
             pre_spawn_callee
                 .forgotten_places
                 .get(&callee_referent)
-                .is_none()
-        );
-        assert!(
-            pre_spawn_callee
-                .forgotten_places
-                .get(&callee_indexed)
                 .is_none()
         );
         assert!(pre_spawn_callee.async_shared_places.is_empty());
@@ -1142,8 +1190,8 @@ mod tests {
         let mut unshared_arm = shared_arm.clone();
 
         // Both arms forget storage; only `shared_arm` marks `pool_location` async-shared.
-        shared_arm.forget_storage(&memory.async_shared_allocations);
-        unshared_arm.forget_storage(&memory.async_shared_allocations);
+        shared_arm.forget_storage(&memory);
+        unshared_arm.forget_storage(&memory);
         memory.forget_storage();
         memory.mark_async_shared(&pool_location);
         shared_arm.promote_forgotten_async_shared(&memory.async_shared_allocations);
@@ -1198,5 +1246,145 @@ mod tests {
         assert!(!shared_arm.async_shared_places.contains(&target_owned));
         assert!(shared_arm.forgotten_places.get(&target_borrow) == Some(&pool_location));
         assert!(shared_arm.forgotten_places.get(&target_owned).is_none());
+    }
+
+    #[test]
+    fn forgotten_run_slice_view_projects_fixed_index_and_isolates_siblings() {
+        let module = TerminalModule::declarations();
+        let pool_run = PlaceId::new(1).unwrap();
+        let pool_slice = PlaceId::new(2).unwrap();
+        let bounded_slice = PlaceId::new(3).unwrap();
+        let callee_elem0 = PlaceId::new(10).unwrap();
+        let callee_elem0_field = PlaceId::new(11).unwrap();
+        let callee_elem1 = PlaceId::new(12).unwrap();
+        let callee_oob = PlaceId::new(13).unwrap();
+        let callee_owned = PlaceId::new(14).unwrap();
+        let callee_referent = PlaceId::new(15).unwrap();
+
+        let caller_machine = test_machine(
+            1,
+            vec![
+                (pool_run, StructuralAccess::MutableBorrow),
+                (pool_slice, StructuralAccess::MutableBorrow),
+                (bounded_slice, StructuralAccess::MutableBorrow),
+            ],
+        );
+        let callee_machine = test_machine(
+            2,
+            vec![
+                (callee_elem0, StructuralAccess::MutableBorrow),
+                (callee_elem0_field, StructuralAccess::SharedBorrow),
+                (callee_elem1, StructuralAccess::MutableBorrow),
+                (callee_oob, StructuralAccess::SharedBorrow),
+                (callee_owned, StructuralAccess::Owned),
+                (callee_referent, StructuralAccess::SharedBorrow),
+            ],
+        );
+
+        let mut memory = Storage::default();
+        let run_location = memory.allocate(Stored::Unknown);
+        let slice_location =
+            memory.allocate(Stored::View(Views::new(run_location.clone(), 0..u64::MAX)));
+        let bounded_location =
+            memory.allocate(Stored::View(Views::new(run_location.clone(), 0..1)));
+        let mut caller_bindings = Bindings::new(&module, &caller_machine);
+        caller_bindings
+            .places
+            .insert(pool_run, run_location.clone());
+        caller_bindings.places.insert(pool_slice, slice_location);
+        caller_bindings
+            .places
+            .insert(bounded_slice, bounded_location);
+
+        // Before `forget_storage`, indexing `pool_slice[0]` resolves to `run_location[0]`.
+        let elem0_before = memory
+            .locate(
+                &caller_bindings,
+                pool_slice,
+                &[StructuralPathSegment::FixedIndex(0)],
+            )
+            .unwrap();
+
+        let mut caller = Frame::enter(&caller_machine, caller_bindings, Destination::Unit).unwrap();
+        caller.forget_storage(&memory);
+        memory.forget_storage();
+
+        // Simulate `pthread_create` marking element 0 of the `Run` async-shared.
+        memory.mark_async_shared(&elem0_before);
+        caller.promote_forgotten_async_shared(&memory.async_shared_allocations);
+        // The whole `pool_run` and `pool_slice` are NOT async-shared, only element 0.
+        assert!(!caller.is_place_async_shared(pool_run, &memory.async_shared_allocations));
+        assert!(!caller.is_place_async_shared(pool_slice, &memory.async_shared_allocations));
+
+        let ctrl_field = StructuralPathSegment::Field(TerminalIdentityIndex(9));
+        let mut elem0_arg = StructuralArgument::whole(pool_slice, StructuralAccess::MutableBorrow);
+        elem0_arg.path.push(StructuralPathSegment::FixedIndex(0));
+
+        let mut elem0_field_arg =
+            StructuralArgument::whole(pool_slice, StructuralAccess::SharedBorrow);
+        elem0_field_arg
+            .path
+            .push(StructuralPathSegment::FixedIndex(0));
+        elem0_field_arg.path.push(ctrl_field.clone());
+
+        let mut elem1_arg = StructuralArgument::whole(pool_slice, StructuralAccess::MutableBorrow);
+        elem1_arg.path.push(StructuralPathSegment::FixedIndex(1));
+
+        let mut oob_arg = StructuralArgument::whole(bounded_slice, StructuralAccess::SharedBorrow);
+        oob_arg.path.push(StructuralPathSegment::FixedIndex(1));
+
+        let mut owned_elem0_arg = StructuralArgument::whole(pool_slice, StructuralAccess::Owned);
+        owned_elem0_arg
+            .path
+            .push(StructuralPathSegment::FixedIndex(0));
+
+        let mut referent_elem0_arg =
+            StructuralArgument::whole(pool_slice, StructuralAccess::SharedBorrow);
+        referent_elem0_arg
+            .path
+            .push(StructuralPathSegment::FixedIndex(0));
+        referent_elem0_arg
+            .path
+            .push(StructuralPathSegment::Referent);
+
+        let actuals = [
+            elem0_arg,
+            elem0_field_arg,
+            elem1_arg,
+            oob_arg,
+            owned_elem0_arg,
+            referent_elem0_arg,
+        ];
+
+        let mut callee = Frame::enter(
+            &callee_machine,
+            Bindings::new(&module, &callee_machine),
+            Destination::Unit,
+        )
+        .unwrap();
+        callee.propagate_call_sharing(&caller, &actuals, &memory.async_shared_allocations);
+
+        // Positive: `pool_slice[0]` and `pool_slice[0].ctrl` resolve through the forgotten
+        // view to `run_location[0]` / `run_location[0].ctrl` and inherit async-sharing.
+        assert!(callee.forgotten_places.get(&callee_elem0) == Some(&elem0_before));
+        assert!(callee.async_shared_places.contains(&callee_elem0));
+        let expected_elem0_field = elem0_before.project_static_path(&[ctrl_field]).unwrap();
+        assert!(callee.forgotten_places.get(&callee_elem0_field) == Some(&expected_elem0_field));
+        assert!(callee.async_shared_places.contains(&callee_elem0_field));
+
+        // Negative: sibling `pool_slice[1]` keeps its distinct location and is NOT async-shared.
+        let expected_elem1 = run_location
+            .project_static_path(&[StructuralPathSegment::FixedIndex(1)])
+            .unwrap();
+        assert!(callee.forgotten_places.get(&callee_elem1) == Some(&expected_elem1));
+        assert!(!callee.async_shared_places.contains(&callee_elem1));
+
+        // Negative: out-of-bounds FixedIndex, Owned copy, and Referent indirection fail closed.
+        assert!(callee.forgotten_places.get(&callee_oob).is_none());
+        assert!(!callee.async_shared_places.contains(&callee_oob));
+        assert!(callee.forgotten_places.get(&callee_owned).is_none());
+        assert!(!callee.async_shared_places.contains(&callee_owned));
+        assert!(callee.forgotten_places.get(&callee_referent).is_none());
+        assert!(!callee.async_shared_places.contains(&callee_referent));
     }
 }

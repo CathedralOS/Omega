@@ -89,13 +89,13 @@ impl Location {
         Self::allocation(Allocation::SharedInput(place))
     }
 
-    pub(in super::super) fn project_fields(&self, path: &[Segment]) -> Option<Self> {
+    pub(in super::super) fn project_static_path(&self, path: &[Segment]) -> Option<Self> {
         if path.is_empty() {
             return Some(self.clone());
         }
         if !path
             .iter()
-            .all(|segment| matches!(segment, Segment::Field(_)))
+            .all(|segment| matches!(segment, Segment::Field(_) | Segment::FixedIndex(_)))
         {
             return None;
         }
