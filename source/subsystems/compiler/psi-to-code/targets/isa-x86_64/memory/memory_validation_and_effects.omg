@@ -8,7 +8,7 @@ operand footprint classification, byte verification, and return-home / alias-par
 Zero `terminates?`.
 */
 
-use selected_form_encoding.omg as sfe;
+use encoding/selected_form_encoding.omg as sfe;
 use memory/memory_and_byte_loops.omg as mbl;
 
 public data FrameSlotClass [copy] {

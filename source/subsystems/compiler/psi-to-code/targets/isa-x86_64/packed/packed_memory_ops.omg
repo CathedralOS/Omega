@@ -10,7 +10,7 @@ Zero `terminates?`.
 
 use packed/packed_simd.omg as ps;
 use packed/packed_width_changes.omg as pwc;
-use selected_form_encoding.omg as sfe;
+use encoding/selected_form_encoding.omg as sfe;
 
 // Legacy AES-NI / SHA-NI operations (`CryptoOperation`).
 public const CRYPTO_AES_ENCRYPT_ROUND: u8 = 0u8;

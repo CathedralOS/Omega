@@ -3,7 +3,7 @@
 
 use {wire}/codec_bytes.omg as codec;
 use {backend_target}/features/x86_features.omg;
-use selected_form_encoding.omg as selected_form;
+use encoding/selected_form_encoding.omg as selected_form;
 
 public const CPUID_REG_EAX: u8 = 0u8;
 public const CPUID_REG_ECX: u8 = 1u8;

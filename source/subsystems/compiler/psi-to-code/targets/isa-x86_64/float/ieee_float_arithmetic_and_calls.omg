@@ -3,8 +3,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/{calls/scalar_call.rs,float_forms/float_result_policy.rs,float_forms/ieee_float_arithmetic.rs}`.
 
 use {wire}/codec_bytes.omg as cb;
-use ieee_float.omg as ifl;
-use selected_form_encoding.omg as sfe;
+use float/ieee_float.omg as ifl;
+use encoding/selected_form_encoding.omg as sfe;
 
 // Scalar-call template constants.
 public const SCALAR_CALL_TEMPLATE_BYTE_COUNT: u64 = 5u64;

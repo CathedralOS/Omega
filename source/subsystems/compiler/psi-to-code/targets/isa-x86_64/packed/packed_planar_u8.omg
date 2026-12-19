@@ -15,7 +15,7 @@ Zero `terminates?`.
 */
 
 use packed/packed_simd.omg as ps;
-use selected_form_encoding.omg as sfe;
+use encoding/selected_form_encoding.omg as sfe;
 
 public const DEINTERLEAVE3_SHUF_LO: u64 = 288529684433208064u64;
 public const DEINTERLEAVE3_SHUF_HI: u64 = 1012002975852923399u64;

@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/{scalar_forms.rs,float_forms/scalar_float_reg.rs}`.
 
 use {wire}/codec_bytes.omg as cb;
-use selected_form_encoding.omg as sfe;
+use encoding/selected_form_encoding.omg as sfe;
 use {backend_target_x86_64}/model/form_effects.omg as effects;
 use {backend_target_x86_64}/model/float_sizes.omg as sizes;
 
