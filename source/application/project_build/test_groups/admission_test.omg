@@ -65,7 +65,7 @@ machine prepare(
     mutable additional: [|batch|::ParsedSource; 2];
     mutable bindings: [|resolution|::ResolvedPage; 2];
     mutable selection: |scopes|::SourceRoots;
-    let count: u64 = match build {
+    match build {
         true -> {
             output.file.path = |custody|::TextSpan { start: 0, len: 12 };
             output.file.source = |custody|::TextSpan { start: 24, len: 141 };
@@ -87,14 +87,12 @@ machine prepare(
             selection.deferred_bodies = |scopes|::DeferredBodies::Imported;
             selection.namespace_count = 1;
             selection.namespaces[0] = |scopes|::SourceNamespace { source_id: 2, name_start: 16, name_end: 21 };
-            2
         },
         false -> {
             output.file.path = |custody|::TextSpan { start: 12, len: 12 };
             check(pool.length == 322);
             output.file.source = |custody|::TextSpan { start: 165, len: 157 };
             output.file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
-            0
         }
     };
     output.file.origin = |custody|::SOURCE_ORIGIN_USER;
@@ -104,20 +102,36 @@ machine prepare(
     output.file.package_identity.digest[0] = 1;
     let start: u64 = output.file.source.start;
     let len: u64 = output.file.source.len;
-    check(start <= pool.length && len <= pool.length - start && count <= 2);
+    check(start <= pool.length && len <= pool.length - start);
     let entry: @[u8] = @pool[start..start + len];
     check(|syntax|::parse_text(entry, @mutable output.workspace.parsed) in |syntax|::ParseResult::Complete);
+    match build {
+        true -> resolve_and_type(entry, bytes, selection, @additional[..], @mutable bindings[..], output),
+        false -> resolve_and_type(entry, bytes, selection, @additional[..0], @mutable bindings[..0], output)
+    }
+}
+
+machine resolve_and_type(
+    entry: @[u8],
+    bytes: @[u8],
+    selection: |scopes|::SourceRoots,
+    additional: @[|batch|::ParsedSource],
+    bindings: @mutable [|resolution|::ResolvedPage],
+    output: @mutable Entry
+)
+    crashes? Trap
+{
     let imports: [|scopes|::SourceImportBinding; 0] = [];
     check(|resolution|::resolve_imported_with_entry(
         entry,
         output.file,
         @output.workspace.parsed.roots,
         bytes,
-        @additional[..count],
+        additional,
         selection,
         @imports[..],
         @mutable output.binding,
-        @mutable bindings[..count],
+        bindings,
         @mutable output.workspace.resolved
     ) in |resolution|::ModuleResult::Complete);
     check(|typing|::type_with_entry(
@@ -125,11 +139,11 @@ machine prepare(
         @output.workspace.parsed.roots,
         @output.binding,
         bytes,
-        @additional[..count],
-        @bindings[..count],
+        additional,
+        @bindings[..],
         @mutable output.workspace.resolved,
         @mutable output.workspace.typed,
-        @mutable output.page[..count + 1]
+        @mutable output.page[..]
     ) in |typing|::ModuleResult::Complete);
 }
 
@@ -332,6 +346,14 @@ machine check_entries(
     product.binding.type_syms[0] = 0;
     check(!publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]).ok);
     product.binding.type_syms[0] = owner;
+
+    // A missing input page rejects preparation before lowering. The old
+    // test must no longer publish, even with its original binding.
+    check(product.workspace.verdict.admitted);
+    check(!|entries|::prepare(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..0]));
+    check(!product.workspace.verdict.admitted);
+    let stale: |frontend|::ApplicationPublication = publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]);
+    check(!stale.ok && stale.written == 0);
 }
 
 public machine test_registrations_use_checked_product_requirements_in_execution_order()

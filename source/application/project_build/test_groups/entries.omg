@@ -29,6 +29,8 @@ public machine prepare(
     binding: @|resolution|::ResolvedPage,
     pages: @[|typing|::TypedPage]
 ) -> bool {
+    // Even a rejected input must revoke the previous Product before discovery.
+    workspace.verdict.admitted = false;
     let additional: [|batch|::ParsedSource; 0] = [];
     let bindings: [|resolution|::ResolvedPage; 0] = [];
     mutable facts: [|preparation|::PreparedPage; 1];
@@ -41,7 +43,7 @@ public machine prepare(
         !(|lowering|::lower_with_entry(@pool[start..start + len], @workspace.parsed, binding, pool, @additional[..], @bindings[..], pages, @facts[..], @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable workspace.lowered) in |lowering|::ModuleResult::Complete) ->
             false,
         !|frontend|::load_application_entry(binding, @pages[0], @facts[0], workspace) -> false,
-        _ -> |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict)
+        _ -> |frontend|::check_workspace_lowered(workspace)
     }
 }
 
@@ -355,46 +357,34 @@ public machine execute_page_groups(
     crashes? Trap
 {
     mutable rows: [|policy|::AdmittedTestGroupRow; 512];
-    let accepted: |policy|::DeclarationAdmission = |admission|::admit_pools(
-        session,
-        build_pool,
-        build,
-        roots,
-        resolved,
-        typed,
-        product_pool,
-        file,
-        product,
-        binding,
-        page,
-        @mutable rows[..]
-    );
-    let start: u64 = file.source.start;
-    let len: u64 = file.source.len;
-    transition {
-        accepted.status != |policy|::DECL_OK -> GroupRunResult::AdmissionRefused { status: accepted.status },
-        accepted.count > rows.length || accepted.count > session.groups.rows.length || start > product_pool.length || len > product_pool.length - start ->
-            GroupRunResult::DiscoveryFailed,
-        _ -> {
-            mutable discovered: [|test_entry|::Entry; |parser|::ROOT_ITEM_CAPACITY];
-            let source: @[u8] = @product_pool[start..start + len];
-            transition |test_entry|::discover(
-                    source,
-                    @product.parsed.roots,
-                    binding,
-                    @product.resolved,
-                    @product.typed,
-                    @product.prepared,
-                    @product.lowered,
-                    @product.verdict,
-                    @mutable discovered[..]
-                ) {
-                false -> GroupRunResult::DiscoveryFailed,
-                true ->
+    mutable discovered: [|test_entry|::Entry; |parser|::ROOT_ITEM_CAPACITY];
+    transition admit_and_discover(
+            session,
+            build_pool,
+            build,
+            roots,
+            resolved,
+            typed,
+            product_pool,
+            file,
+            product,
+            binding,
+            page,
+            @mutable rows[..],
+            @mutable discovered[..]
+        ) {
+        DiscoveryOutcome::AdmissionRefused { status } -> GroupRunResult::AdmissionRefused { status: status },
+        DiscoveryOutcome::DiscoveryFailed -> GroupRunResult::DiscoveryFailed,
+        DiscoveryOutcome::Ready { admitted_count } -> {
+            let start: u64 = file.source.start;
+            let len: u64 = file.source.len;
+            transition admitted_count > rows.length || start > product_pool.length || len > product_pool.length - start {
+                true -> GroupRunResult::DiscoveryFailed,
+                false ->
                     run_groups_loop(
                         session,
-                        @rows[..accepted.count],
-                        source,
+                        @rows[..admitted_count],
+                        @product_pool[start..start + len],
                         product,
                         binding,
                         @discovered[..],
