@@ -39,6 +39,7 @@ fn match_constant_header_branch(
     let (compare_inst, setup_insts) = header.instructions.split_last()?;
     if !compare_inst.provenance.obligations.is_empty()
         || !compare_inst.provenance.work.is_empty()
+        || !compare_inst.provenance.edges.is_empty()
         || compare_inst.operands.iter().any(|operand| {
             operand.access != RegisterOperandAccess::Use
                 || operand.fixed_view.is_some()
@@ -151,6 +152,7 @@ fn match_constant_header_branch(
                     [mat_inst]
                         if mat_inst.provenance.obligations.is_empty()
                             && mat_inst.provenance.work.is_empty()
+                            && mat_inst.provenance.edges.is_empty()
                             && mat_inst.operands.len() == 1
                             && mat_inst.operands[0].access == RegisterOperandAccess::Def
                             && mat_inst.operands[0].virtual_register == bound_reg
@@ -460,6 +462,11 @@ fn remap_successor_arguments(
         }
     }
     if let Some(case_edge) = &mut successor.structural_case {
+        if let selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. } =
+            &mut case_edge.source
+        {
+            *pointer = remap_register(*pointer, remap);
+        }
         for payload in &mut case_edge.payloads {
             if let selected_instructions::SelectedCasePayloadTransport::Registers {
                 argument, ..
@@ -506,8 +513,11 @@ pub(super) fn unroll_tiny_constant_loops(
         }
 
         // Collect single-def counts and constant materializations across the function.
+        let origin_index =
+            selected_instructions::compaction::OriginInstructionIndex::from_function(function);
         let mut def_counts: StampMap<u32> =
             StampMap::with_capacity(function.virtual_registers.len());
+        let mut block_entry_param_seen = StampSet::new();
         let mut const_defs: StampMap<IntegerValue> = StampMap::new();
         let mut vreg_meta: StampMap<usize> =
             StampMap::with_capacity(function.virtual_registers.len());
@@ -516,7 +526,8 @@ pub(super) fn unroll_tiny_constant_loops(
             vreg_meta.insert(reg.id.0, index);
             if reg.origin.is_entry_defined()
                 || reg.entry_fixed_view.is_some()
-                || matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
+                || (matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
+                    && block_entry_param_seen.insert(reg.id.0))
             {
                 let count = def_counts.get_or_insert_with(reg.id.0, || 0);
                 *count = count.saturating_add(1);
@@ -551,6 +562,16 @@ pub(super) fn unroll_tiny_constant_loops(
                     let count = def_counts.get_or_insert_with(operand.virtual_register.0, || 0);
                     *count = count.saturating_add(1);
                 }
+            }
+            for succ in terminator_successors(&block.terminator) {
+                successor_registers(succ, |role, reg| {
+                    if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
+                        && block_entry_param_seen.insert(reg.0)
+                    {
+                        let count = def_counts.get_or_insert_with(reg.0, || 0);
+                        *count = count.saturating_add(1);
+                    }
+                });
             }
         }
         for block in function.blocks.iter() {
@@ -807,8 +828,11 @@ pub(super) fn unroll_tiny_constant_loops(
             for &body_idx in &body_indices {
                 for inst in &function.blocks[body_idx].instructions {
                     if is_call_like_inst(&inst.kind)
+                        || inst.kind.is_call_or_barrier()
+                        || matches!(inst.kind, SelectedInstructionKind::Crash)
                         || !inst.provenance.work.is_empty()
                         || !inst.provenance.obligations.is_empty()
+                        || !inst.provenance.edges.is_empty()
                         || inst.operands.iter().any(|operand| {
                             operand.access == RegisterOperandAccess::UseDef
                                 || operand.fixed_view.is_some()
@@ -958,8 +982,60 @@ pub(super) fn unroll_tiny_constant_loops(
                 })
                 .collect();
 
-            // Check that every header parameter updated on the backedge is a plain
-            // register (not forbidden) and collect memory accesses belonging to the body.
+            // Verify every backedge-updated parameter is a single-def, non-forbidden
+            // BlockParameter owned by `header_id`.
+            for &(param, _) in &back_bindings {
+                if forbidden_vregs.contains(param.0) || def_counts.get(param.0).copied() != Some(1)
+                {
+                    continue 'header_loop;
+                }
+                let Some(&meta_idx) = vreg_meta.get(param.0) else {
+                    continue 'header_loop;
+                };
+                if !matches!(
+                    function.virtual_registers[meta_idx].origin,
+                    VirtualRegisterOrigin::BlockParameter { block, .. } if block == header_id
+                ) {
+                    continue 'header_loop;
+                }
+            }
+
+            // Verify no surviving virtual register anchors its origin to any deleted
+            // header or body instruction or terminator.
+            if origin_index
+                .has_any(terminator_instruction(&function.blocks[header_idx].terminator).id)
+            {
+                continue 'header_loop;
+            }
+            for inst in &function.blocks[header_idx].instructions {
+                let anchored = if let Some(bound_reg) = branch_match.header_mat_bound_reg
+                    && inst.operands.len() == 1
+                    && inst.operands[0].access == RegisterOperandAccess::Def
+                    && inst.operands[0].virtual_register == bound_reg
+                {
+                    origin_index.has_other(inst.id, bound_reg)
+                } else {
+                    origin_index.has_any(inst.id)
+                };
+                if anchored {
+                    continue 'header_loop;
+                }
+            }
+            for &body_idx in &body_indices {
+                if origin_index
+                    .has_any(terminator_instruction(&function.blocks[body_idx].terminator).id)
+                {
+                    continue 'header_loop;
+                }
+                for inst in &function.blocks[body_idx].instructions {
+                    if origin_index.has_matching(inst.id, |reg| !body_defined_vregs.contains(reg.0))
+                    {
+                        continue 'header_loop;
+                    }
+                }
+            }
+
+            // Collect memory accesses belonging to the body.
             let mut body_inst_ids = StampSet::new();
             for &body_idx in &body_indices {
                 for inst in &function.blocks[body_idx].instructions {
@@ -1005,6 +1081,9 @@ pub(super) fn unroll_tiny_constant_loops(
                         .provenance
                         .clone(),
                 );
+            }
+            if !merged_jump_prov.work_settles_only_claimed_sites() {
+                continue 'header_loop;
             }
             let mut new_exit_edge = exit_edge_ref.clone();
 
@@ -1760,5 +1839,85 @@ mod tests {
             "exit block reading live-on-entry flags from deleted header compare must refuse unrolling"
         );
         assert_eq!(func, before);
+    }
+
+    #[test]
+    fn refuses_unrolling_when_origin_anchors_to_deleted_instruction_or_backedge_param_not_header() {
+        let fixture = LoopFixture::new();
+
+        // Case 1: surviving vreg anchored to header CompareI64 (instruction id 5).
+        let mut anchored = fixture.build_loop_with_header_bound(false);
+        anchored.virtual_registers.push(fixture.vreg(
+            8,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(5),
+                operand: 0,
+            },
+        ));
+        anchored.blocks[3].instructions.push(fixture.inst(
+            13,
+            SelectedInstructionKind::CopyI64,
+            fixture.keys.copy_i64,
+            &[VirtualRegisterId(8), VirtualRegisterId(7)],
+        ));
+        let before = anchored.clone();
+        assert!(
+            !unroll_tiny_constant_loops(
+                &mut anchored,
+                &fixture.env,
+                &fixture.keys,
+                fixture.gpr_class
+            ),
+            "surviving vreg anchored to deleted header compare must refuse unrolling"
+        );
+        assert_eq!(anchored, before);
+
+        // Case 2: backedge-updated parameter whose origin belongs to a different block.
+        let mut foreign_param = fixture.build_loop_with_header_bound(false);
+        foreign_param.virtual_registers[3].origin = VirtualRegisterOrigin::BlockParameter {
+            block: SelectedBlockId(0),
+            source_value: ValueId::new(4).unwrap(),
+            parameter_index: 1,
+        };
+        let before_foreign = foreign_param.clone();
+        assert!(
+            !unroll_tiny_constant_loops(
+                &mut foreign_param,
+                &fixture.env,
+                &fixture.keys,
+                fixture.gpr_class
+            ),
+            "backedge parameter not owned by loop header must refuse unrolling"
+        );
+        assert_eq!(foreign_param, before_foreign);
+    }
+
+    #[test]
+    fn remap_successor_arguments_remaps_borrowed_case_pointer() {
+        let fixture = LoopFixture::new();
+        let mut succ = fixture.succ(3, 4, 3, Vec::new());
+        succ.structural_case = Some(selected_instructions::SelectedStructuralCaseEdge {
+            source: selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                pointer: VirtualRegisterId(3),
+                byte_size: 16,
+            },
+            case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+            case_tag: 0,
+            payloads: Vec::new(),
+            cleanup_actions: Vec::new(),
+        });
+        let mut remap = StampMap::new();
+        remap.insert(3, VirtualRegisterId(9));
+        remap_successor_arguments(&mut succ, &remap);
+        assert!(matches!(
+            succ.structural_case.as_ref().map(|edge| edge.source),
+            Some(
+                selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                    pointer: VirtualRegisterId(9),
+                    ..
+                }
+            )
+        ));
     }
 }

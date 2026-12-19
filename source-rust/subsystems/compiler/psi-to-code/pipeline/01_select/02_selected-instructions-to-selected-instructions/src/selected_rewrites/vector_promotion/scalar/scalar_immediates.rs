@@ -2,9 +2,9 @@
 // zero-extension/mask elision, and `ByteViewAddress` reassociation for
 // `vector_promotion`.
 
-use super::cleanup::{collect_used_vregs, is_pure_scalar_provenance};
+use super::cleanup::{collect_used_vregs, is_pure_scalar_provenance, merge_provenance_into};
 use super::*;
-use selected_instructions::scratch::StampMap;
+use selected_instructions::scratch::{StampMap, StampSet};
 
 struct MultiDefLookup<F>(F);
 
@@ -67,6 +67,36 @@ impl<V> VregStampMap<V> {
 #[inline]
 fn is_clean_within(clean_bits: &VregStampMap<u8>, key: VirtualRegisterId, max_width: u8) -> bool {
     clean_bits.get(&key).is_some_and(|&bits| bits <= max_width)
+}
+
+#[inline]
+fn clear_dst_facts(
+    dst: VirtualRegisterId,
+    consts: &mut VregStampMap<u64>,
+    clean_bits: &mut VregStampMap<u8>,
+    masked_mod64: &mut VregStampMap<VirtualRegisterId>,
+    linear_offset: &mut VregStampMap<(VirtualRegisterId, u64)>,
+) {
+    consts.remove(&dst);
+    clean_bits.remove(&dst);
+    masked_mod64.remove(&dst);
+    linear_offset.remove(&dst);
+}
+
+#[inline]
+fn is_work_motion_barrier(inst: &SelectedInstruction) -> bool {
+    inst.kind.is_call_or_barrier() || matches!(inst.kind, SelectedInstructionKind::Crash)
+}
+
+#[inline]
+fn row_effects_fit(row: &RegisterInstructionConstraint, existing: &SelectedInstruction) -> bool {
+    row.implicit_defs
+        .iter()
+        .all(|u| existing.implicit_defs.contains(u) || existing.clobbers.contains(u))
+        && row
+            .clobbers
+            .iter()
+            .all(|u| existing.clobbers.contains(u) || existing.implicit_defs.contains(u))
 }
 
 #[inline]
@@ -184,14 +214,29 @@ pub(super) fn fold_scalar_immediates(
                     .is_some())
     };
 
-    let is_untied = |row: &RegisterInstructionConstraint, expected_len: usize| -> bool {
+    let can_rewrite = |row: &RegisterInstructionConstraint,
+                       expected_len: usize,
+                       existing: &SelectedInstruction|
+     -> bool {
         row.operands.len() == expected_len
             && row
                 .operands
                 .iter()
                 .all(|o| o.tied_to.is_none() && o.fixed_view.is_none())
+            && row_effects_fit(row, existing)
     };
     let mut def_counts: VregStampMap<u8> = VregStampMap::with_capacity(vreg_cap);
+    let mut block_entry_param_seen = StampSet::new();
+    for reg in &function.virtual_registers {
+        if reg.origin.is_entry_defined()
+            || reg.entry_fixed_view.is_some()
+            || (matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
+                && block_entry_param_seen.insert(reg.id.0))
+        {
+            let count = def_counts.get_or_insert_with(reg.id, || 0);
+            *count = count.saturating_add(1);
+        }
+    }
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -203,6 +248,25 @@ pub(super) fn fold_scalar_immediates(
                     *count = count.saturating_add(1);
                 }
             }
+        }
+        for op in &terminator_instruction(&block.terminator).operands {
+            if matches!(
+                op.access,
+                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+            ) {
+                let count = def_counts.get_or_insert_with(op.virtual_register, || 0);
+                *count = count.saturating_add(1);
+            }
+        }
+        for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, reg| {
+                if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
+                    && block_entry_param_seen.insert(reg.0)
+                {
+                    let count = def_counts.get_or_insert_with(reg, || 0);
+                    *count = count.saturating_add(1);
+                }
+            });
         }
     }
     let mut global_consts: VregStampMap<u64> = VregStampMap::new();
@@ -311,42 +375,47 @@ pub(super) fn fold_scalar_immediates(
                         {
                             const_defs.insert(dst, (b_idx, i_idx));
                         }
-                        clean_bits.remove(&dst);
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
                         if !multi_def_vregs.contains(&dst)
                             && let Some(v) = integer_value_to_u64(value)
                         {
                             record_const_and_bits(&mut consts, &mut clean_bits, dst, v);
-                        } else {
-                            consts.remove(&dst);
                         }
                         continue;
                     }
                     SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        clean_bits.remove(&dst);
+                        let src_const = consts.get(&src).copied();
+                        let src_bits = clean_bits.get(&src).copied();
+                        let src_lin = linear_offset.get(&src).copied();
+                        let src_mod64 = masked_mod64.get(&src).copied();
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
                         if !multi_def_vregs.contains(&dst) {
-                            if let Some(&v) = consts.get(&src) {
+                            if let Some(v) = src_const {
                                 consts.insert(dst, v);
-                            } else {
-                                consts.remove(&dst);
                             }
-                            if let Some(&b) = clean_bits.get(&src) {
+                            if let Some(b) = src_bits {
                                 clean_bits.insert(dst, b);
                             }
-                            if let Some(&lin) = linear_offset.get(&src) {
+                            if let Some(lin) = src_lin {
                                 linear_offset.insert(dst, lin);
-                            } else {
-                                linear_offset.remove(&dst);
                             }
-                            if let Some(&raw) = masked_mod64.get(&src) {
+                            if let Some(raw) = src_mod64 {
                                 masked_mod64.insert(dst, raw);
-                            } else {
-                                masked_mod64.remove(&dst);
                             }
-                        } else {
-                            consts.remove(&dst);
-                            linear_offset.remove(&dst);
                         }
                         continue;
                     }
@@ -355,12 +424,18 @@ pub(super) fn fold_scalar_immediates(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
-                        linear_offset.remove(&dst);
-                        if let Some(&c) = consts.get(&src)
+                        let src_const = consts.get(&src).copied();
+                        let src_lin = linear_offset.get(&src).copied();
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
+                        if let Some(c) = src_const
                             && let Some(row) = mat_row
-                            && is_untied(row, 1)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = c.wrapping_add(u64::from(byte_offset));
                             rewrite(
@@ -378,8 +453,7 @@ pub(super) fn fold_scalar_immediates(
                             continue;
                         }
                         if !multi_def_vregs.contains(&dst) && !multi_def_vregs.contains(&src) {
-                            let (root, base_off) =
-                                linear_offset.get(&src).copied().unwrap_or((src, 0));
+                            let (root, base_off) = src_lin.unwrap_or((src, 0));
                             if let Some(total) = base_off.checked_add(u64::from(byte_offset)) {
                                 linear_offset.insert(dst, (root, total));
                             }
@@ -391,12 +465,18 @@ pub(super) fn fold_scalar_immediates(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
-                        linear_offset.remove(&dst);
-                        if let (Some(&c), Some(imm), Some(row)) =
-                            (consts.get(&src), integer_value_to_u64(immediate), mat_row)
-                            && is_untied(row, 1)
+                        let src_const = consts.get(&src).copied();
+                        let src_lin = linear_offset.get(&src).copied();
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
+                        if let (Some(c), Some(imm), Some(row)) =
+                            (src_const, integer_value_to_u64(immediate), mat_row)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = c.wrapping_add(imm);
                             rewrite(
@@ -417,8 +497,7 @@ pub(super) fn fold_scalar_immediates(
                             && !multi_def_vregs.contains(&src)
                             && let Some(imm) = integer_value_to_u64(immediate)
                         {
-                            let (root, base_off) =
-                                linear_offset.get(&src).copied().unwrap_or((src, 0));
+                            let (root, base_off) = src_lin.unwrap_or((src, 0));
                             if let Some(total) = base_off.checked_add(imm) {
                                 linear_offset.insert(dst, (root, total));
                             }
@@ -430,12 +509,17 @@ pub(super) fn fold_scalar_immediates(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
-                        linear_offset.remove(&dst);
-                        if let (Some(&c), Some(imm), Some(row)) =
-                            (consts.get(&src), integer_value_to_u64(immediate), mat_row)
-                            && is_untied(row, 1)
+                        let src_const = consts.get(&src).copied();
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
+                        if let (Some(c), Some(imm), Some(row)) =
+                            (src_const, integer_value_to_u64(immediate), mat_row)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = c.wrapping_sub(imm);
                             rewrite(
@@ -458,11 +542,16 @@ pub(super) fn fold_scalar_immediates(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
-                        linear_offset.remove(&dst);
-                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
-                            && is_untied(row, 1)
+                        let src_const = consts.get(&src).copied();
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
+                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = c.wrapping_shl(u32::from(shift));
                             rewrite(
@@ -485,11 +574,17 @@ pub(super) fn fold_scalar_immediates(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
-                        linear_offset.remove(&dst);
-                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
-                            && is_untied(row, 1)
+                        let src_const = consts.get(&src).copied();
+                        let src_bits = clean_bits.get(&src).copied();
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
+                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = c.wrapping_shr(u32::from(shift));
                             rewrite(
@@ -506,8 +601,7 @@ pub(super) fn fold_scalar_immediates(
                             }
                         } else if !multi_def_vregs.contains(&dst) {
                             let rem = 64u8.saturating_sub(shift);
-                            let src_bits = clean_bits.get(&src).copied().unwrap_or(64);
-                            let out_bits = src_bits.saturating_sub(shift).min(rem);
+                            let out_bits = src_bits.unwrap_or(64).saturating_sub(shift).min(rem);
                             clean_bits.insert(dst, out_bits);
                         }
                         continue;
@@ -517,11 +611,16 @@ pub(super) fn fold_scalar_immediates(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
-                        linear_offset.remove(&dst);
-                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
-                            && is_untied(row, 1)
+                        let src_const = consts.get(&src).copied();
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
+                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = ((c as i64).wrapping_shr(u32::from(shift))) as u64;
                             rewrite(
@@ -544,11 +643,16 @@ pub(super) fn fold_scalar_immediates(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
-                        linear_offset.remove(&dst);
-                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
-                            && is_untied(row, 1)
+                        let src_const = consts.get(&src).copied();
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
+                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = c.rotate_right(u32::from(shift));
                             rewrite(
@@ -571,11 +675,16 @@ pub(super) fn fold_scalar_immediates(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
-                        linear_offset.remove(&dst);
-                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
-                            && is_untied(row, 1)
+                        let src_const = consts.get(&src).copied();
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
+                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = u64::from((c as u32).rotate_right(u32::from(shift)));
                             rewrite(
@@ -600,11 +709,16 @@ pub(super) fn fold_scalar_immediates(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
-                        linear_offset.remove(&dst);
-                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
-                            && is_untied(row, 1)
+                        let src_const = consts.get(&src).copied();
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
+                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = c.wrapping_add(i64::from(offset) as u64);
                             rewrite(
@@ -627,11 +741,16 @@ pub(super) fn fold_scalar_immediates(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
-                        linear_offset.remove(&dst);
-                        if let (Some(c), Some(row)) = (get_const(src, &consts), mat_row)
-                            && is_untied(row, 1)
+                        let src_const = get_const(src, &consts);
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
+                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = c & mask;
                             rewrite(
@@ -661,11 +780,16 @@ pub(super) fn fold_scalar_immediates(
                         );
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
-                        linear_offset.remove(&dst);
-                        if let (Some(c), Some(row)) = (get_const(src, &consts), mat_row)
-                            && is_untied(row, 1)
+                        let src_const = get_const(src, &consts);
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
+                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = if is_or { c | mask } else { c ^ mask };
                             rewrite(
@@ -691,11 +815,16 @@ pub(super) fn fold_scalar_immediates(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
-                        linear_offset.remove(&dst);
-                        if let (Some(c), Some(row)) = (get_const(src, &consts), mat_row)
-                            && is_untied(row, 1)
+                        let src_const = get_const(src, &consts);
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
+                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                            && can_rewrite(row, 1, inst)
                         {
                             let shifted = c >> shift;
                             let val = if width == 64 {
@@ -727,7 +856,7 @@ pub(super) fn fold_scalar_immediates(
                         let dst = inst.operands[1].virtual_register;
                         let mask = (1u64 << width) - 1;
                         if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
-                            && is_untied(row, 1)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = c & mask;
                             rewrite(
@@ -739,17 +868,22 @@ pub(super) fn fold_scalar_immediates(
                                 row,
                                 &[dst],
                             );
-                            consts.remove(&dst);
-                            clean_bits.remove(&dst);
-                            linear_offset.remove(&dst);
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
                             if !multi_def_vregs.contains(&dst) {
                                 record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
                             continue;
                         }
+                        let mut kept_mask6 = false;
                         if is_clean_within(&clean_bits, src, width)
                             && let Some(row) = copy_row
-                            && is_untied(row, 2)
+                            && can_rewrite(row, 2, inst)
                         {
                             rewrite(
                                 inst,
@@ -760,7 +894,7 @@ pub(super) fn fold_scalar_immediates(
                             );
                         } else if matches!(width, 8 | 16 | 32)
                             && let Some(row) = copy_row
-                            && is_untied(row, 2)
+                            && can_rewrite(row, 2, inst)
                         {
                             let zext = match width {
                                 8 => SelectedInstructionKind::ZeroExtendU8,
@@ -768,13 +902,27 @@ pub(super) fn fold_scalar_immediates(
                                 _ => SelectedInstructionKind::ZeroExtendU32,
                             };
                             rewrite(inst, zext, keys.copy_i64, row, &[src, dst]);
+                        } else if width == 6 {
+                            kept_mask6 = true;
                         }
-                        consts.remove(&dst);
                         let out_bits = clean_bits.get(&src).copied().unwrap_or(64).min(width);
-                        clean_bits.remove(&dst);
-                        linear_offset.remove(&dst);
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
                         if !multi_def_vregs.contains(&dst) {
                             clean_bits.insert(dst, out_bits);
+                            if kept_mask6 && !multi_def_vregs.contains(&src) {
+                                masked_mod64.insert(dst, src);
+                                if inst.provenance.edges.is_empty()
+                                    && inst.provenance.obligations.is_empty()
+                                {
+                                    mask6_defs.insert(dst, (b_idx, i_idx));
+                                }
+                            }
                         }
                         continue;
                     }
@@ -787,8 +935,13 @@ pub(super) fn fold_scalar_immediates(
                             .find(|o| o.access == RegisterOperandAccess::Def)
                         {
                             let dst = dst_op.virtual_register;
-                            consts.remove(&dst);
-                            clean_bits.remove(&dst);
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
                             if !multi_def_vregs.contains(&dst) {
                                 clean_bits.insert(dst, 8);
                             }
@@ -804,8 +957,13 @@ pub(super) fn fold_scalar_immediates(
                             .find(|o| o.access == RegisterOperandAccess::Def)
                         {
                             let dst = dst_op.virtual_register;
-                            consts.remove(&dst);
-                            clean_bits.remove(&dst);
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
                             if !multi_def_vregs.contains(&dst) {
                                 clean_bits.insert(dst, 16);
                             }
@@ -821,8 +979,13 @@ pub(super) fn fold_scalar_immediates(
                             .find(|o| o.access == RegisterOperandAccess::Def)
                         {
                             let dst = dst_op.virtual_register;
-                            consts.remove(&dst);
-                            clean_bits.remove(&dst);
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
                             if !multi_def_vregs.contains(&dst) {
                                 clean_bits.insert(dst, 32);
                             }
@@ -833,7 +996,7 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
-                            && is_untied(row, 1)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = c & 0xff;
                             rewrite(
@@ -845,6 +1008,13 @@ pub(super) fn fold_scalar_immediates(
                                 row,
                                 &[dst],
                             );
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
                             if !multi_def_vregs.contains(&dst) {
                                 record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
@@ -852,7 +1022,7 @@ pub(super) fn fold_scalar_immediates(
                         }
                         if is_clean_within(&clean_bits, src, 8)
                             && let Some(row) = copy_row
-                            && is_untied(row, 2)
+                            && can_rewrite(row, 2, inst)
                         {
                             rewrite(
                                 inst,
@@ -862,9 +1032,14 @@ pub(super) fn fold_scalar_immediates(
                                 &[src, dst],
                             );
                         }
-                        consts.remove(&dst);
                         let out_bits = clean_bits.get(&src).copied().unwrap_or(8).min(8);
-                        clean_bits.remove(&dst);
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
                         if !multi_def_vregs.contains(&dst) {
                             clean_bits.insert(dst, out_bits);
                         }
@@ -874,7 +1049,7 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
-                            && is_untied(row, 1)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = c & 0xffff;
                             rewrite(
@@ -886,6 +1061,13 @@ pub(super) fn fold_scalar_immediates(
                                 row,
                                 &[dst],
                             );
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
                             if !multi_def_vregs.contains(&dst) {
                                 record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
@@ -893,7 +1075,7 @@ pub(super) fn fold_scalar_immediates(
                         }
                         if is_clean_within(&clean_bits, src, 16)
                             && let Some(row) = copy_row
-                            && is_untied(row, 2)
+                            && can_rewrite(row, 2, inst)
                         {
                             rewrite(
                                 inst,
@@ -903,9 +1085,14 @@ pub(super) fn fold_scalar_immediates(
                                 &[src, dst],
                             );
                         }
-                        consts.remove(&dst);
                         let out_bits = clean_bits.get(&src).copied().unwrap_or(16).min(16);
-                        clean_bits.remove(&dst);
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
                         if !multi_def_vregs.contains(&dst) {
                             clean_bits.insert(dst, out_bits);
                         }
@@ -915,7 +1102,7 @@ pub(super) fn fold_scalar_immediates(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
-                            && is_untied(row, 1)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = c & 0xffff_ffff;
                             rewrite(
@@ -927,6 +1114,13 @@ pub(super) fn fold_scalar_immediates(
                                 row,
                                 &[dst],
                             );
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
                             if !multi_def_vregs.contains(&dst) {
                                 record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
@@ -934,7 +1128,7 @@ pub(super) fn fold_scalar_immediates(
                         }
                         if is_clean_within(&clean_bits, src, 32)
                             && let Some(row) = copy_row
-                            && is_untied(row, 2)
+                            && can_rewrite(row, 2, inst)
                         {
                             rewrite(
                                 inst,
@@ -944,9 +1138,14 @@ pub(super) fn fold_scalar_immediates(
                                 &[src, dst],
                             );
                         }
-                        consts.remove(&dst);
                         let out_bits = clean_bits.get(&src).copied().unwrap_or(32).min(32);
-                        clean_bits.remove(&dst);
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
                         if !multi_def_vregs.contains(&dst) {
                             clean_bits.insert(dst, out_bits);
                         }
@@ -957,9 +1156,13 @@ pub(super) fn fold_scalar_immediates(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
-                        masked_mod64.remove(&dst);
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
                         if !multi_def_vregs.contains(&dst) {
                             if width <= 32 {
                                 clean_bits.insert(dst, width);
@@ -981,7 +1184,7 @@ pub(super) fn fold_scalar_immediates(
                         let dst = inst.operands[2].virtual_register;
                         if let (Some(a), Some(b), Some(row)) =
                             (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
-                            && is_untied(row, 1)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = a & b;
                             rewrite(
@@ -993,9 +1196,13 @@ pub(super) fn fold_scalar_immediates(
                                 row,
                                 &[dst],
                             );
-                            consts.remove(&dst);
-                            clean_bits.remove(&dst);
-                            masked_mod64.remove(&dst);
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
                             if !multi_def_vregs.contains(&dst) {
                                 record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
@@ -1004,13 +1211,14 @@ pub(super) fn fold_scalar_immediates(
                         let pair = get_const(rhs, &consts)
                             .map(|c| (lhs, c))
                             .or_else(|| get_const(lhs, &consts).map(|c| (rhs, c)));
+                        let mut new_mask6_base = None;
                         if let Some((base, c)) = pair
                             && let Some(row) = copy_row
-                            && is_untied(row, 2)
+                            && can_rewrite(row, 2, inst)
                         {
                             if c == 0
                                 && let Some(mrow) = mat_row
-                                && is_untied(mrow, 1)
+                                && can_rewrite(mrow, 1, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1021,8 +1229,13 @@ pub(super) fn fold_scalar_immediates(
                                     mrow,
                                     &[dst],
                                 );
-                                consts.remove(&dst);
-                                clean_bits.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 if !multi_def_vregs.contains(&dst) {
                                     consts.insert(dst, 0);
                                     clean_bits.insert(dst, 0);
@@ -1072,7 +1285,7 @@ pub(super) fn fold_scalar_immediates(
                             } else if (1..=0x7fff_ffff).contains(&c)
                                 && (c & (c + 1)) == 0
                                 && let Some(erow) = ext_row
-                                && is_untied(erow, 2)
+                                && can_rewrite(erow, 2, inst)
                             {
                                 let width = (c + 1).trailing_zeros() as u8;
                                 rewrite(
@@ -1086,16 +1299,11 @@ pub(super) fn fold_scalar_immediates(
                                     && !multi_def_vregs.contains(&dst)
                                     && !multi_def_vregs.contains(&base)
                                 {
-                                    masked_mod64.insert(dst, base);
-                                    if inst.provenance.edges.is_empty()
-                                        && inst.provenance.obligations.is_empty()
-                                    {
-                                        mask6_defs.insert(dst, (b_idx, i_idx));
-                                    }
+                                    new_mask6_base = Some(base);
                                 }
                             } else if can_encode_logical_imm(c)
                                 && let Some(erow) = ext_row
-                                && is_untied(erow, 2)
+                                && can_rewrite(erow, 2, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1106,8 +1314,21 @@ pub(super) fn fold_scalar_immediates(
                                 );
                             }
                         }
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
+                        if let Some(base) = new_mask6_base {
+                            masked_mod64.insert(dst, base);
+                            if inst.provenance.edges.is_empty()
+                                && inst.provenance.obligations.is_empty()
+                            {
+                                mask6_defs.insert(dst, (b_idx, i_idx));
+                            }
+                        }
                         if !multi_def_vregs.contains(&dst)
                             && let Some((_, c)) = pair
                         {
@@ -1121,7 +1342,7 @@ pub(super) fn fold_scalar_immediates(
                         let dst = inst.operands[2].virtual_register;
                         if let (Some(a), Some(b), Some(row)) =
                             (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
-                            && is_untied(row, 1)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = a ^ b;
                             rewrite(
@@ -1133,8 +1354,13 @@ pub(super) fn fold_scalar_immediates(
                                 row,
                                 &[dst],
                             );
-                            consts.remove(&dst);
-                            clean_bits.remove(&dst);
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
                             if !multi_def_vregs.contains(&dst) {
                                 record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
@@ -1146,7 +1372,7 @@ pub(super) fn fold_scalar_immediates(
                         if let Some((base, c)) = pair {
                             if c == 0
                                 && let Some(row) = copy_row
-                                && is_untied(row, 2)
+                                && can_rewrite(row, 2, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1157,7 +1383,7 @@ pub(super) fn fold_scalar_immediates(
                                 );
                             } else if can_encode_logical_imm(c)
                                 && let Some(erow) = ext_row
-                                && is_untied(erow, 2)
+                                && can_rewrite(erow, 2, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1168,8 +1394,13 @@ pub(super) fn fold_scalar_immediates(
                                 );
                             }
                         }
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
                         continue;
                     }
                     SelectedInstructionKind::BitwiseOrI64 if inst.operands.len() == 3 => {
@@ -1178,7 +1409,7 @@ pub(super) fn fold_scalar_immediates(
                         let dst = inst.operands[2].virtual_register;
                         if let (Some(a), Some(b), Some(row)) =
                             (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
-                            && is_untied(row, 1)
+                            && can_rewrite(row, 1, inst)
                         {
                             let val = a | b;
                             rewrite(
@@ -1190,8 +1421,13 @@ pub(super) fn fold_scalar_immediates(
                                 row,
                                 &[dst],
                             );
-                            consts.remove(&dst);
-                            clean_bits.remove(&dst);
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
                             if !multi_def_vregs.contains(&dst) {
                                 record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
                             }
@@ -1203,7 +1439,7 @@ pub(super) fn fold_scalar_immediates(
                         if let Some((base, c)) = pair {
                             if c == 0
                                 && let Some(row) = copy_row
-                                && is_untied(row, 2)
+                                && can_rewrite(row, 2, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1214,7 +1450,7 @@ pub(super) fn fold_scalar_immediates(
                                 );
                             } else if c == u64::MAX
                                 && let Some(mrow) = mat_row
-                                && is_untied(mrow, 1)
+                                && can_rewrite(mrow, 1, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1225,8 +1461,13 @@ pub(super) fn fold_scalar_immediates(
                                     mrow,
                                     &[dst],
                                 );
-                                consts.remove(&dst);
-                                clean_bits.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 if !multi_def_vregs.contains(&dst) {
                                     consts.insert(dst, u64::MAX);
                                     clean_bits.insert(dst, 64);
@@ -1234,7 +1475,7 @@ pub(super) fn fold_scalar_immediates(
                                 continue;
                             } else if can_encode_logical_imm(c)
                                 && let Some(erow) = ext_row
-                                && is_untied(erow, 2)
+                                && can_rewrite(erow, 2, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1245,8 +1486,13 @@ pub(super) fn fold_scalar_immediates(
                                 );
                             }
                         }
-                        consts.remove(&dst);
-                        clean_bits.remove(&dst);
+                        clear_dst_facts(
+                            dst,
+                            &mut consts,
+                            &mut clean_bits,
+                            &mut masked_mod64,
+                            &mut linear_offset,
+                        );
                         continue;
                     }
                     SelectedInstructionKind::WrappingMultiplyI64
@@ -1258,7 +1504,7 @@ pub(super) fn fold_scalar_immediates(
                         let dst = inst.operands[2].virtual_register;
                         if let (Some(&a), Some(&b), Some(row)) =
                             (consts.get(&lhs), consts.get(&rhs), mat_row)
-                            && is_untied(row, 1)
+                            && can_rewrite(row, 1, inst)
                         {
                             let prod = a.wrapping_mul(b);
                             rewrite(
@@ -1270,8 +1516,15 @@ pub(super) fn fold_scalar_immediates(
                                 row,
                                 &[dst],
                             );
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, prod);
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, prod);
                             }
                             continue;
                         }
@@ -1282,7 +1535,7 @@ pub(super) fn fold_scalar_immediates(
                             .or_else(|| consts.get(&lhs).copied().map(|c| (rhs, c)));
                         if let Some((base, c)) = pair
                             && let Some(row) = copy_row
-                            && is_untied(row, 2)
+                            && can_rewrite(row, 2, inst)
                         {
                             if c == 1 {
                                 rewrite(
@@ -1292,13 +1545,18 @@ pub(super) fn fold_scalar_immediates(
                                     row,
                                     &[base, dst],
                                 );
-                                consts.remove(&dst);
-                                clean_bits.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 continue;
                             } else if c >= 2
                                 && c.is_power_of_two()
                                 && let Some(erow) = ext_row
-                                && is_untied(erow, 2)
+                                && can_rewrite(erow, 2, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1309,8 +1567,13 @@ pub(super) fn fold_scalar_immediates(
                                     erow,
                                     &[base, dst],
                                 );
-                                consts.remove(&dst);
-                                clean_bits.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 continue;
                             }
                         }
@@ -1324,7 +1587,7 @@ pub(super) fn fold_scalar_immediates(
                         let dst = inst.operands[2].virtual_register;
                         if let Some(&c) = consts.get(&rhs)
                             && let Some(row) = copy_row
-                            && is_untied(row, 2)
+                            && can_rewrite(row, 2, inst)
                         {
                             if c == 0 {
                                 rewrite(
@@ -1334,12 +1597,17 @@ pub(super) fn fold_scalar_immediates(
                                     row,
                                     &[lhs, dst],
                                 );
-                                consts.remove(&dst);
-                                clean_bits.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 continue;
                             } else if (1..=63).contains(&c)
                                 && let Some(erow) = ext_row
-                                && is_untied(erow, 2)
+                                && can_rewrite(erow, 2, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1350,8 +1618,13 @@ pub(super) fn fold_scalar_immediates(
                                     erow,
                                     &[lhs, dst],
                                 );
-                                consts.remove(&dst);
-                                clean_bits.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 continue;
                             }
                         }
@@ -1365,7 +1638,7 @@ pub(super) fn fold_scalar_immediates(
                         let dst = inst.operands[2].virtual_register;
                         if let Some(&c) = consts.get(&rhs)
                             && let Some(row) = copy_row
-                            && is_untied(row, 2)
+                            && can_rewrite(row, 2, inst)
                         {
                             if c == 0 {
                                 rewrite(
@@ -1375,12 +1648,17 @@ pub(super) fn fold_scalar_immediates(
                                     row,
                                     &[lhs, dst],
                                 );
-                                consts.remove(&dst);
-                                clean_bits.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 continue;
                             } else if (1..=63).contains(&c)
                                 && let Some(erow) = ext_row
-                                && is_untied(erow, 2)
+                                && can_rewrite(erow, 2, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1391,8 +1669,13 @@ pub(super) fn fold_scalar_immediates(
                                     erow,
                                     &[lhs, dst],
                                 );
-                                consts.remove(&dst);
-                                clean_bits.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 if !multi_def_vregs.contains(&dst) {
                                     let out_bits = 64u8.saturating_sub(c as u8);
                                     clean_bits.insert(dst, out_bits);
@@ -1410,7 +1693,7 @@ pub(super) fn fold_scalar_immediates(
                         let dst = inst.operands[2].virtual_register;
                         if let Some(&c) = consts.get(&rhs)
                             && let Some(row) = copy_row
-                            && is_untied(row, 2)
+                            && can_rewrite(row, 2, inst)
                         {
                             if c == 0 {
                                 rewrite(
@@ -1420,12 +1703,17 @@ pub(super) fn fold_scalar_immediates(
                                     row,
                                     &[lhs, dst],
                                 );
-                                consts.remove(&dst);
-                                clean_bits.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 continue;
                             } else if (1..=63).contains(&c)
                                 && let Some(erow) = ext_row
-                                && is_untied(erow, 2)
+                                && can_rewrite(erow, 2, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1436,8 +1724,13 @@ pub(super) fn fold_scalar_immediates(
                                     erow,
                                     &[lhs, dst],
                                 );
-                                consts.remove(&dst);
-                                clean_bits.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 continue;
                             }
                         }
@@ -1448,7 +1741,7 @@ pub(super) fn fold_scalar_immediates(
                         let dst = inst.operands[2].virtual_register;
                         if let (Some(a), Some(b), Some(row)) =
                             (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
-                            && is_untied(row, 1)
+                            && can_rewrite(row, 1, inst)
                         {
                             let diff = a.wrapping_sub(b);
                             rewrite(
@@ -1460,15 +1753,22 @@ pub(super) fn fold_scalar_immediates(
                                 row,
                                 &[dst],
                             );
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, diff);
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, diff);
                             }
                             continue;
                         }
                         if let Some(c) = get_const(rhs, &consts) {
                             if c == 0
                                 && let Some(row) = copy_row
-                                && is_untied(row, 2)
+                                && can_rewrite(row, 2, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1477,12 +1777,17 @@ pub(super) fn fold_scalar_immediates(
                                     row,
                                     &[lhs, dst],
                                 );
-                                consts.remove(&dst);
-                                masked_mod64.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 continue;
                             } else if environment.admits_scalar_unsigned_immediate(c)
                                 && let Some(row) = sub_imm_row
-                                && is_untied(row, 2)
+                                && can_rewrite(row, 2, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1493,13 +1798,18 @@ pub(super) fn fold_scalar_immediates(
                                     row,
                                     &[lhs, dst],
                                 );
-                                consts.remove(&dst);
-                                masked_mod64.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 continue;
                             } else if is_x86_64
                                 && let Ok(offset) = i32::try_from(c.wrapping_neg() as i64)
                                 && let Some(row) = add_imm_row
-                                && is_untied(row, 2)
+                                && can_rewrite(row, 2, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1508,8 +1818,13 @@ pub(super) fn fold_scalar_immediates(
                                     row,
                                     &[lhs, dst],
                                 );
-                                consts.remove(&dst);
-                                masked_mod64.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 continue;
                             }
                         }
@@ -1523,7 +1838,7 @@ pub(super) fn fold_scalar_immediates(
                         let dst = inst.operands[2].virtual_register;
                         if let (Some(&a), Some(&b), Some(row)) =
                             (consts.get(&lhs), consts.get(&rhs), mat_row)
-                            && is_untied(row, 1)
+                            && can_rewrite(row, 1, inst)
                         {
                             let sum = a.wrapping_add(b);
                             rewrite(
@@ -1535,8 +1850,15 @@ pub(super) fn fold_scalar_immediates(
                                 row,
                                 &[dst],
                             );
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
                             if !multi_def_vregs.contains(&dst) {
-                                consts.insert(dst, sum);
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, sum);
                             }
                             continue;
                         }
@@ -1546,7 +1868,7 @@ pub(super) fn fold_scalar_immediates(
                         if let Some((base, c)) = imm_pair {
                             if c == 0
                                 && let Some(row) = copy_row
-                                && is_untied(row, 2)
+                                && can_rewrite(row, 2, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1555,14 +1877,20 @@ pub(super) fn fold_scalar_immediates(
                                     row,
                                     &[base, dst],
                                 );
-                                consts.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 continue;
                             } else if arch == target::Architecture::Aarch64
                                 && c > 4095
                                 && matches!(inst.kind, SelectedInstructionKind::WrappingAddI64)
                                 && environment.admits_scalar_unsigned_immediate(c)
                                 && let Some(row) = add_imm_row
-                                && is_untied(row, 2)
+                                && can_rewrite(row, 2, inst)
                             {
                                 // Keep page-sized scalar sums visible as arithmetic to the DAG.
                                 rewrite(
@@ -1574,12 +1902,19 @@ pub(super) fn fold_scalar_immediates(
                                     row,
                                     &[base, dst],
                                 );
-                                consts.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 continue;
                             } else if environment.admits_scalar_unsigned_immediate(c)
                                 && let (Some(key), Some(row)) = (ao_key, ao_row)
-                                && is_untied(row, 2)
+                                && can_rewrite(row, 2, inst)
                             {
+                                let base_lin = linear_offset.get(&base).copied();
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::AddressOffset {
@@ -1589,12 +1924,17 @@ pub(super) fn fold_scalar_immediates(
                                     row,
                                     &[base, dst],
                                 );
-                                consts.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 if !multi_def_vregs.contains(&dst)
                                     && !multi_def_vregs.contains(&base)
                                 {
-                                    let (root, base_off) =
-                                        linear_offset.get(&base).copied().unwrap_or((base, 0));
+                                    let (root, base_off) = base_lin.unwrap_or((base, 0));
                                     if let Some(total) = base_off.checked_add(c) {
                                         linear_offset.insert(dst, (root, total));
                                     }
@@ -1604,7 +1944,7 @@ pub(super) fn fold_scalar_immediates(
                                 && matches!(inst.kind, SelectedInstructionKind::WrappingAddI64)
                                 && let Ok(offset) = i32::try_from(c as i64)
                                 && let Some(row) = add_imm_row
-                                && is_untied(row, 2)
+                                && can_rewrite(row, 2, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1613,7 +1953,13 @@ pub(super) fn fold_scalar_immediates(
                                     row,
                                     &[base, dst],
                                 );
-                                consts.remove(&dst);
+                                clear_dst_facts(
+                                    dst,
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    &mut masked_mod64,
+                                    &mut linear_offset,
+                                );
                                 continue;
                             }
                         }
@@ -1635,7 +1981,7 @@ pub(super) fn fold_scalar_immediates(
                             {
                                 if off == 0
                                     && let Some(row) = copy_row
-                                    && is_untied(row, 2)
+                                    && can_rewrite(row, 2, inst)
                                 {
                                     rewrite(
                                         inst,
@@ -1644,12 +1990,17 @@ pub(super) fn fold_scalar_immediates(
                                         row,
                                         &[base_ptr, dst],
                                     );
-                                    consts.remove(&dst);
-                                    linear_offset.remove(&dst);
+                                    clear_dst_facts(
+                                        dst,
+                                        &mut consts,
+                                        &mut clean_bits,
+                                        &mut masked_mod64,
+                                        &mut linear_offset,
+                                    );
                                     continue;
                                 } else if environment.admits_scalar_unsigned_immediate(off)
                                     && let (Some(key), Some(row)) = (ao_key, ao_row)
-                                    && is_untied(row, 2)
+                                    && can_rewrite(row, 2, inst)
                                 {
                                     rewrite(
                                         inst,
@@ -1660,7 +2011,13 @@ pub(super) fn fold_scalar_immediates(
                                         row,
                                         &[base_ptr, dst],
                                     );
-                                    consts.remove(&dst);
+                                    clear_dst_facts(
+                                        dst,
+                                        &mut consts,
+                                        &mut clean_bits,
+                                        &mut masked_mod64,
+                                        &mut linear_offset,
+                                    );
                                     linear_offset.insert(dst, (base_ptr, off));
                                     continue;
                                 }
@@ -1684,8 +2041,9 @@ pub(super) fn fold_scalar_immediates(
                         if let Some((base, c)) = imm_pair
                             && environment.admits_scalar_unsigned_immediate(c)
                             && let Some(row) = add_imm_row
-                            && is_untied(row, 2)
+                            && can_rewrite(row, 2, inst)
                         {
+                            let base_lin = linear_offset.get(&base).copied();
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::ExactAddI64Immediate {
@@ -1697,10 +2055,15 @@ pub(super) fn fold_scalar_immediates(
                                 row,
                                 &[base, dst],
                             );
-                            consts.remove(&dst);
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
                             if !multi_def_vregs.contains(&dst) && !multi_def_vregs.contains(&base) {
-                                let (root, base_off) =
-                                    linear_offset.get(&base).copied().unwrap_or((base, 0));
+                                let (root, base_off) = base_lin.unwrap_or((base, 0));
                                 if let Some(total) = base_off.checked_add(c) {
                                     linear_offset.insert(dst, (root, total));
                                 }
@@ -1718,7 +2081,7 @@ pub(super) fn fold_scalar_immediates(
                         if let Some(c) = get_const(rhs, &consts)
                             && environment.admits_scalar_unsigned_immediate(c)
                             && let Some(row) = sub_imm_row
-                            && is_untied(row, 2)
+                            && can_rewrite(row, 2, inst)
                         {
                             rewrite(
                                 inst,
@@ -1731,8 +2094,13 @@ pub(super) fn fold_scalar_immediates(
                                 row,
                                 &[lhs, dst],
                             );
-                            consts.remove(&dst);
-                            masked_mod64.remove(&dst);
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
                             continue;
                         }
                     }
@@ -1742,7 +2110,7 @@ pub(super) fn fold_scalar_immediates(
                         if let Some(c) = get_const(rhs, &consts) {
                             if c == 0
                                 && let Some(row) = cmp0_row
-                                && is_untied(row, 1)
+                                && can_rewrite(row, 1, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1754,7 +2122,7 @@ pub(super) fn fold_scalar_immediates(
                                 continue;
                             } else if environment.admits_scalar_unsigned_immediate(c)
                                 && let Some(row) = cmp_imm_row
-                                && is_untied(row, 1)
+                                && can_rewrite(row, 1, inst)
                             {
                                 rewrite(
                                     inst,
@@ -1769,7 +2137,7 @@ pub(super) fn fold_scalar_immediates(
                             } else if is_x86_64
                                 && let Ok(signed_imm) = i32::try_from(c as i64)
                                 && let Some(row) = cmp_imm_row
-                                && is_untied(row, 1)
+                                && can_rewrite(row, 1, inst)
                             {
                                 let immediate = if signed_imm >= 0 {
                                     IntegerValue::Unsigned(u128::from(signed_imm as u64))
@@ -1834,6 +2202,32 @@ pub(super) fn fold_scalar_immediates(
 
     if !folded_into.is_empty() || !folded_mask6_into.is_empty() {
         let used = collect_used_vregs(function);
+        let transfer_folded_provenance = |blocks: &mut selected_instructions::SelectedBlocks,
+                                          src_b: usize,
+                                          src_i: usize,
+                                          cons_b: usize,
+                                          cons_i: usize| {
+            if src_b != cons_b || src_i >= cons_i {
+                return;
+            }
+            let block_insts = &blocks[cons_b].instructions;
+            let src_prov = &block_insts[src_i].provenance;
+            if !src_prov.edges.is_empty() || !src_prov.obligations.is_empty() {
+                return;
+            }
+            if !src_prov.work.is_empty() {
+                if ((src_i + 1)..=cons_i).any(|k| is_work_motion_barrier(&block_insts[k])) {
+                    return;
+                }
+                let mut candidate = block_insts[cons_i].provenance.clone();
+                merge_provenance_into(&mut candidate, src_prov.clone());
+                if !candidate.work_settles_only_claimed_sites() {
+                    return;
+                }
+            }
+            let taken = std::mem::take(&mut blocks[src_b].instructions[src_i].provenance);
+            merge_provenance_into(&mut blocks[cons_b].instructions[cons_i].provenance, taken);
+        };
         for (const_vreg, (cons_b, cons_i)) in folded_into.into_sorted() {
             if used.contains(const_vreg.0) || multi_def_vregs.contains(&const_vreg) {
                 continue;
@@ -1841,26 +2235,7 @@ pub(super) fn fold_scalar_immediates(
             let Some(&(mat_b, mat_i)) = const_defs.get(&const_vreg) else {
                 continue;
             };
-            if mat_b != cons_b || (mat_b, mat_i) == (cons_b, cons_i) {
-                continue;
-            }
-            let (ops, work) = {
-                let mat = &mut function.blocks[mat_b].instructions[mat_i];
-                if !mat.provenance.edges.is_empty() || !mat.provenance.obligations.is_empty() {
-                    continue;
-                }
-                (
-                    std::mem::take(&mut mat.provenance.operations),
-                    std::mem::take(&mut mat.provenance.work),
-                )
-            };
-            let cons = &mut function.blocks[cons_b].instructions[cons_i];
-            let mut merged_ops = ops;
-            merged_ops.extend(std::mem::take(&mut cons.provenance.operations));
-            cons.provenance.operations = merged_ops;
-            let mut merged_work = work;
-            merged_work.extend(std::mem::take(&mut cons.provenance.work));
-            cons.provenance.work = merged_work;
+            transfer_folded_provenance(&mut function.blocks, mat_b, mat_i, cons_b, cons_i);
         }
         for (mask_vreg, (cons_b, cons_i)) in folded_mask6_into.into_sorted() {
             if used.contains(mask_vreg.0) || multi_def_vregs.contains(&mask_vreg) {
@@ -1869,28 +2244,217 @@ pub(super) fn fold_scalar_immediates(
             let Some(&(mask_b, mask_i)) = mask6_defs.get(&mask_vreg) else {
                 continue;
             };
-            if mask_b != cons_b || (mask_b, mask_i) == (cons_b, cons_i) {
-                continue;
-            }
-            let (ops, work) = {
-                let mask_inst = &mut function.blocks[mask_b].instructions[mask_i];
-                if !mask_inst.provenance.edges.is_empty()
-                    || !mask_inst.provenance.obligations.is_empty()
-                {
-                    continue;
-                }
-                (
-                    std::mem::take(&mut mask_inst.provenance.operations),
-                    std::mem::take(&mut mask_inst.provenance.work),
-                )
-            };
-            let cons = &mut function.blocks[cons_b].instructions[cons_i];
-            let mut merged_ops = ops;
-            merged_ops.extend(std::mem::take(&mut cons.provenance.operations));
-            cons.provenance.operations = merged_ops;
-            let mut merged_work = work;
-            merged_work.extend(std::mem::take(&mut cons.provenance.work));
-            cons.provenance.work = merged_work;
+            transfer_folded_provenance(&mut function.blocks, mask_b, mask_i, cons_b, cons_i);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use register_environment::baseline_target_register_environment;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks,
+        SelectedFunctionContracts, SelectedInstructionProvenance, SelectedTerminator,
+        VirtualRegister,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, OperationId, ScalarType, ValueId,
+    };
+    use std::sync::Arc;
+    use target::NativeTarget;
+    use target_vocabulary::TerminalPsiProvenance;
+
+    #[test]
+    fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let add_row = env.constraint(keys.add_i64).unwrap();
+        let ext_row = env.constraint(keys.extend_integer_word).unwrap();
+        let shl_key = keys
+            .for_semantic(selected_instructions::MachineSemanticKind::WrappingShiftLeftI64)
+            .unwrap();
+        let shl_row = env.constraint(shl_key).unwrap();
+        let gpr_class = mat_row.operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let mk_vreg = |id: u32, entry: bool| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr_class,
+            scalar_type: u64_ty,
+            origin: if entry {
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                    parameter_index: id as usize,
+                }
+            } else {
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(id + 50),
+                    operand: 0,
+                }
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst =
+            |id: u32,
+             key: RegisterConstraintKey,
+             row: &RegisterInstructionConstraint,
+             kind: SelectedInstructionKind,
+             regs: &[VirtualRegisterId],
+             provenance: SelectedInstructionProvenance| SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: key,
+                operands: make_operands(row, regs),
+                implicit_uses: row.implicit_uses.clone(),
+                implicit_defs: row.implicit_defs.clone(),
+                clobbers: row.clobbers.clone(),
+                provenance,
+            };
+        let wrap = |instructions: Vec<SelectedInstruction>, num_vregs: u32| SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: (0..num_vregs).map(|id| mk_vreg(id, id < 2)).collect(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(99),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]),
+        };
+
+        // Case 1: overwriting `v2` after `BitwiseAndI64Mask { width: 6 }` must clear
+        // `masked_mod64[v2]` so a later shift does not read the stale unmasked `v0`.
+        let mut stale_mask = wrap(
+            vec![
+                mk_inst(
+                    1,
+                    keys.extend_integer_word,
+                    ext_row,
+                    SelectedInstructionKind::BitwiseAndI64Mask { width: 6 },
+                    &[VirtualRegisterId(0), VirtualRegisterId(2)],
+                    SelectedInstructionProvenance::default(),
+                ),
+                mk_inst(
+                    2,
+                    keys.materialize_i64,
+                    mat_row,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(3),
+                    },
+                    &[VirtualRegisterId(2)],
+                    SelectedInstructionProvenance::default(),
+                ),
+                mk_inst(
+                    3,
+                    shl_key,
+                    shl_row,
+                    SelectedInstructionKind::WrappingShiftLeftI64,
+                    &[
+                        VirtualRegisterId(1),
+                        VirtualRegisterId(2),
+                        VirtualRegisterId(3),
+                    ],
+                    SelectedInstructionProvenance::default(),
+                ),
+            ],
+            4,
+        );
+        fold_scalar_immediates(&mut stale_mask, &env, &keys, |_| false);
+        assert_eq!(
+            stale_mask.blocks[0].instructions[2].kind,
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift: 3 },
+            "overwritten shift count must not reuse stale masked_mod64 source"
+        );
+
+        // Case 2: folding a constant across an AtomicFence must not transfer work across it.
+        let build_work_test = |with_fence: bool| {
+            let op_id = OperationId::new(1).unwrap();
+            let mut mat_prov = SelectedInstructionProvenance::default();
+            mat_prov.operations.push(op_id);
+            mat_prov.work.push(WorkSettlement {
+                site: PsiProvenance::Operation(op_id),
+                units: 1,
+            });
+            let mut insts = vec![mk_inst(
+                1,
+                keys.materialize_i64,
+                mat_row,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(4),
+                },
+                &[VirtualRegisterId(2)],
+                mat_prov,
+            )];
+            if with_fence {
+                insts.push(SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::AtomicFence,
+                    constraint: keys.jump,
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+            }
+            insts.push(mk_inst(
+                3,
+                keys.add_i64,
+                add_row,
+                SelectedInstructionKind::WrappingAddI64,
+                &[
+                    VirtualRegisterId(0),
+                    VirtualRegisterId(2),
+                    VirtualRegisterId(3),
+                ],
+                SelectedInstructionProvenance::default(),
+            ));
+            wrap(insts, 4)
+        };
+
+        let mut plain = build_work_test(false);
+        fold_scalar_immediates(&mut plain, &env, &keys, |_| false);
+        assert!(
+            plain.blocks[0].instructions[0].provenance.work.is_empty(),
+            "without a barrier, folded constant work should transfer to consumer"
+        );
+        assert_eq!(plain.blocks[0].instructions[1].provenance.work.len(), 1);
+
+        let mut fenced = build_work_test(true);
+        fold_scalar_immediates(&mut fenced, &env, &keys, |_| false);
+        assert_eq!(
+            fenced.blocks[0].instructions[0].provenance.work.len(),
+            1,
+            "must not move folded constant work across an AtomicFence barrier"
+        );
+        assert!(fenced.blocks[0].instructions[2].provenance.work.is_empty());
     }
 }
