@@ -54,8 +54,12 @@ pub fn plan_hosted_entry(
         HostedEntryMode::LinuxArguments => 16,
         HostedEntryMode::Receiver if target == NativeTarget::windows_x64() => 72,
         HostedEntryMode::OwnedStack if target == NativeTarget::windows_x64() => 40,
-        _ if target.architecture == Architecture::X86_64 => 8,
-        _ => 0,
+        HostedEntryMode::OwnedStack | HostedEntryMode::Receiver
+            if target.architecture == Architecture::X86_64 =>
+        {
+            8
+        }
+        HostedEntryMode::OwnedStack | HostedEntryMode::Receiver => 0,
     };
     match mode {
         HostedEntryMode::LoaderStack => plan_loader(target, &mut operations, &mut imports)?,
@@ -106,7 +110,9 @@ pub fn plan_hosted_entry(
         HostedEntryMode::Receiver if target == NativeTarget::windows_arm64() => {
             plan_windows_aarch64(storage, &mut operations, &mut imports)?
         }
-        _ if target.architecture == Architecture::Aarch64 => {
+        HostedEntryMode::OwnedStack | HostedEntryMode::Receiver
+            if target.architecture == Architecture::Aarch64 =>
+        {
             plan_aarch64(target, storage, &mut operations)?
         }
         HostedEntryMode::Receiver if target == NativeTarget::windows_x64() => {
@@ -115,7 +121,9 @@ pub fn plan_hosted_entry(
         HostedEntryMode::Receiver if target == NativeTarget::linux_x64() => {
             plan_linux(storage, &mut operations)?
         }
-        _ => return Err("hosted entry has no physical program for its selected target"),
+        HostedEntryMode::OwnedStack | HostedEntryMode::Receiver => {
+            return Err("hosted entry has no physical program for its selected target");
+        }
     }
     let effects = operation_effects(target.architecture, &operations);
     Ok(HostedEntryProgram::from_planner(

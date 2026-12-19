@@ -67,6 +67,7 @@
 //! }
 //! ```
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 mod body_cpu;
 #[path = "bridges/bridge_values.rs"]

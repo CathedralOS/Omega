@@ -276,6 +276,9 @@ pub(super) fn collect_from(
                 footprint.add_states(ceiling, ceiling);
             }
             footprint.decoded(model, encoded)?;
+            // Subset dispatch over the 600+ variant ISA `MachineAlternativeFamily` catalog for
+            // control/segment/FX/MSR families whose architectural state extends beyond `footprint.decoded`.
+            #[allow(clippy::wildcard_enum_match_arm)]
             match row.alternative.family {
                 MachineAlternativeFamily::CodeSegmentReload
                 | MachineAlternativeFamily::DataSegmentReload => {

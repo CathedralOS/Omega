@@ -177,21 +177,33 @@ pub(super) fn settlements(
         let mut cached_fragment = None;
         let mut cached_function = None;
         for located in settlements {
-            let selected_instructions::SelectedBoundarySettlementPayload::ClaimCompletion(row) =
-                &located.settlement
-            else {
-                result.push(match located.settlement {
-                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 { .. } => {
-                        process_exit::settlement(source, placed.machine, located)?
-                    }
-                    _ => {
-                        let frame = frames
-                            .get_or_insert_with(|| source::frame_index(source))
-                            .unique(placed.machine, "shared frame has no unique function geometry")?;
-                        byte_output::settlement(source, placed.machine, frame, located)?
-                    }
-                });
-                continue;
+            let row = match &located.settlement {
+                selected_instructions::SelectedBoundarySettlementPayload::ClaimCompletion(row) => {
+                    row
+                }
+                selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                    ..
+                } => {
+                    result.push(process_exit::settlement(source, placed.machine, located)?);
+                    continue;
+                }
+                selected_instructions::SelectedBoundarySettlementPayload::HostedWriteByteI32 {
+                    ..
+                } => {
+                    let frame = frames
+                        .get_or_insert_with(|| source::frame_index(source))
+                        .unique(
+                            placed.machine,
+                            "shared frame has no unique function geometry",
+                        )?;
+                    result.push(byte_output::settlement(
+                        source,
+                        placed.machine,
+                        frame,
+                        located,
+                    )?);
+                    continue;
+                }
             };
             let fragment = match cached_fragment {
                 Some(fragment) => fragment,

@@ -122,7 +122,20 @@ fn callback_image(target: TargetProfile) -> FinalImage {
             image.memory.text[CALLBACK_MATERIALIZATION_OFFSET..CALLBACK_MATERIALIZATION_OFFSET + 8]
                 .copy_from_slice(&[0, 0, 0, 0x90, 0, 0, 0, 0x91]);
         }
-        _ => unreachable!(),
+        TargetProfile::MacosArm64
+        | TargetProfile::MacosX64
+        | TargetProfile::WindowsX64
+        | TargetProfile::WindowsArm64
+        | TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => unreachable!(),
     }
     relocate(
         FinalImageSection::Data,
@@ -169,7 +182,20 @@ fn materialized_callback_address(target: TargetProfile, text: &[u8], text_addres
             let page = (instruction_address & !0xfff).wrapping_add_signed(signed_pages * 4096);
             page + u64::from((add >> 10) & 0xfff)
         }
-        _ => unreachable!(),
+        TargetProfile::MacosArm64
+        | TargetProfile::MacosX64
+        | TargetProfile::WindowsX64
+        | TargetProfile::WindowsArm64
+        | TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => unreachable!(),
     }
 }
 
@@ -277,7 +303,20 @@ fn both_linux_targets_emit_deterministic_elf64_headers_sections_and_dynamic_tags
             match target {
                 TargetProfile::LinuxX64 => 62,
                 TargetProfile::LinuxArm64 => 183,
-                _ => unreachable!(),
+                TargetProfile::MacosArm64
+                | TargetProfile::MacosX64
+                | TargetProfile::WindowsX64
+                | TargetProfile::WindowsArm64
+                | TargetProfile::UefiX64
+                | TargetProfile::CrossPlatformCli
+                | TargetProfile::LocalUnchecked
+                | TargetProfile::AlphaBootstrap
+                | TargetProfile::Wasm32Wasi
+                | TargetProfile::Wasm32Freestanding
+                | TargetProfile::Wasm32WasiP2
+                | TargetProfile::Wasm64Wasi
+                | TargetProfile::Wasm64Freestanding
+                | TargetProfile::LinuxRiscv64 => unreachable!(),
             }
         );
         assert_eq!(read_u16(bytes, 56), 5);

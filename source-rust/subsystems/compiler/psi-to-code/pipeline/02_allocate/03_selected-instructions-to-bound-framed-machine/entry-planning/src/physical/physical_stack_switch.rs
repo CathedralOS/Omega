@@ -26,7 +26,7 @@ fn incoming_stack_piece(location: &ValueLocation) -> Option<(u32, u32)> {
                 },
             ..
         } => Some((stack_byte_offset, 8)),
-        _ => None,
+        ValueLocation::Register { .. } | ValueLocation::Indirect { .. } => None,
     }
 }
 

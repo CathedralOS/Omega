@@ -96,24 +96,19 @@ pub(crate) fn prepare_shim(
         .map(|locator| install_import(&mut object, locator))
         .collect();
     let destination = |symbol: EntrySymbol| -> Result<ObjectSymbolHandle, Diagnostic> {
+        let storage_plan = || Ok(&placed.as_ref().ok_or_else(invalid)?.1);
         Ok(match symbol {
             EntrySymbol::Body => artifact.entry_function().symbol,
             EntrySymbol::Import(index) => *imports.get(index).ok_or_else(invalid)?,
-            storage => {
-                let storage_plan = &placed.as_ref().ok_or_else(invalid)?.1;
-                match storage {
-                    EntrySymbol::Scratch => storage_plan.scratch,
-                    EntrySymbol::StackTop => storage_plan.stack_top,
-                    EntrySymbol::PrivateRam(index) => {
-                        *storage_plan.private_ram.get(index).ok_or_else(invalid)?
-                    }
-                    EntrySymbol::ObservationHeader(index) => *storage_plan
-                        .observation_headers
-                        .get(index)
-                        .ok_or_else(invalid)?,
-                    _ => return Err(invalid()),
-                }
+            EntrySymbol::Scratch => storage_plan()?.scratch,
+            EntrySymbol::StackTop => storage_plan()?.stack_top,
+            EntrySymbol::PrivateRam(index) => {
+                *storage_plan()?.private_ram.get(index).ok_or_else(invalid)?
             }
+            EntrySymbol::ObservationHeader(index) => *storage_plan()?
+                .observation_headers
+                .get(index)
+                .ok_or_else(invalid)?,
         })
     };
     let mut bytes = code.bytes.clone();
@@ -207,7 +202,9 @@ pub(crate) fn prepare_shim(
                             &(0x9400_0000 | ((delta / 4) as u32 & 0x03ff_ffff)).to_le_bytes(),
                         );
                 }
-                _ => return Err(invalid()),
+                EntryFixupKind::Aarch64Page21 | EntryFixupKind::Aarch64PageOffset12 => {
+                    return Err(invalid());
+                }
             }
         } else {
             let destination = destination(fixup.destination)?;

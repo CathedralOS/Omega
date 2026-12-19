@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We provide target-neutral conformance test suites that both `isa-aarch64` and
 // `isa-x86_64` run against their selected-form encoders, decoders, and validators.

@@ -274,7 +274,10 @@ fn plan_fault_exclusion(
                         ));
                     }
                 }
-                _ => {
+                Trap::ExplicitCrashV1
+                | Trap::TrappingIntegerV1
+                | Trap::HostedExitReturnedV1
+                | Trap::HostedWriteFailureV1 => {
                     return Err(fail(
                         "instruction retains an architectural trap or hosted failure route",
                     ));

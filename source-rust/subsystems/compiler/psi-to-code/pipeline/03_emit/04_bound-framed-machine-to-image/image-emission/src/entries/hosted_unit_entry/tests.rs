@@ -25,7 +25,9 @@ fn placed_hosted_code(
             {
                 continue;
             }
-            _ => panic!("unexpected unit entry address"),
+            EntrySymbol::PrivateRam(_)
+            | EntrySymbol::ObservationHeader(_)
+            | EntrySymbol::Import(_) => panic!("unexpected unit entry address"),
         };
         let origin = address + fixup.offset as u64;
         let field = &mut bytes[fixup.offset..fixup.offset + 4];

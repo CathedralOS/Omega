@@ -430,7 +430,11 @@ fn stack_temporary_bytes(effects: &selected_instructions::MachineEncodedEffects)
         selected_instructions::MachineEncodedStackEffect::TemporaryBytesV1 {
             byte_count, ..
         } => u32::from(byte_count),
-        _ => 0,
+        selected_instructions::MachineEncodedStackEffect::UnchangedV1
+        | selected_instructions::MachineEncodedStackEffect::PopBytesV1 { .. }
+        | selected_instructions::MachineEncodedStackEffect::CallReturnAddressLifecycleV1 {
+            ..
+        } => 0,
     }
 }
 

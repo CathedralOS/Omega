@@ -77,7 +77,13 @@ pub(super) fn validate(
             target::Architecture::Aarch64 if linked[linked.len() - 1] & 0xfc == 0x94 => {
                 RelocationKind::Aarch64Branch26
             }
-            _ => return Err(invalid("expected Windows process exit call")),
+            target::Architecture::Aarch64
+            | target::Architecture::Wasm32
+            | target::Architecture::Wasm64
+            | target::Architecture::Alpha
+            | target::Architecture::Riscv64 => {
+                return Err(invalid("expected Windows process exit call"));
+            }
         };
         let mut expected = artifact.relocations.clone();
         expected.push_record(RelocationRecord {

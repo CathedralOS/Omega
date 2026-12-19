@@ -45,7 +45,7 @@ fn implementation_successor(
                 && provenance.edges.is_empty()
                 && provenance.work.is_empty()
         }
-        _ => false,
+        SelectedSuccessorRole::Semantic | SelectedSuccessorRole::EdgeTransferContinuation => false,
     }
 }
 
