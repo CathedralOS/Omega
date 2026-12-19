@@ -217,6 +217,17 @@ impl Execution<'_> {
                 }
             }
             frame.forgotten_places = joined_forgotten;
+            let mut joined_forgotten_views = super::super::facts::BranchFacts::default();
+            for (place, view) in frame.forgotten_views.entries() {
+                if incoming
+                    .forgotten_views
+                    .get(place)
+                    .is_some_and(|other_view| view.same_view(other_view))
+                {
+                    joined_forgotten_views.insert(*place, view.clone());
+                }
+            }
+            frame.forgotten_views = joined_forgotten_views;
             frame
                 .async_shared_places
                 .retain(|p| incoming.async_shared_places.contains(p));

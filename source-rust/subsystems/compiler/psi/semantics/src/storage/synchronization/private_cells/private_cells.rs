@@ -677,6 +677,7 @@ fn advance<'m>(
                                 .is_place_async_shared(arg.place, &memory.async_shared_allocations)
                                 || memory
                                     .locate(&frame.bindings, arg.place, &arg.path)
+                                    .or_else(|| frame.locate_forgotten(arg))
                                     .is_some_and(|loc| {
                                         loc.is_async_shared(&memory.async_shared_allocations)
                                     }))
@@ -823,7 +824,9 @@ fn advance<'m>(
                                     .structural_arguments
                                     .first()
                                     .and_then(|arg| {
-                                        memory.locate(&frame.bindings, arg.place, &arg.path)
+                                        memory
+                                            .locate(&frame.bindings, arg.place, &arg.path)
+                                            .or_else(|| frame.locate_forgotten(arg))
                                     })
                                     .unwrap_or_else(|| memory.allocate(storage::Stored::Unknown));
                                 let view = memory.allocate(storage::Stored::View(
@@ -873,8 +876,7 @@ fn advance<'m>(
                             // The provider may have reached storage through another service.
                             // Only newly established storage can prove a wait after it returns.
                             for active in stack.iter_mut() {
-                                Rc::make_mut(active)
-                                    .forget_storage(&memory.async_shared_allocations);
+                                Rc::make_mut(active).forget_storage(memory);
                             }
                             memory.forget_storage();
                             path.coverage = control::Coverage::Partial;

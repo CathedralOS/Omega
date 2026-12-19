@@ -31,6 +31,16 @@ impl Views {
         Self::One(Window { backing, range })
     }
 
+    pub(in super::super) fn same_view(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::One(left), Self::One(right)) => left == right,
+            (Self::Several { windows: left, .. }, Self::Several { windows: right, .. }) => {
+                Rc::ptr_eq(left, right)
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn join(
         &mut self,
         other: &Self,
@@ -175,7 +185,7 @@ impl Views {
         self.project(|w| Storage::index_in(w.backing.clone(), index, w.range.clone()))
     }
 
-    pub(super) fn fixed_element(&self, offset: u64) -> Option<Location> {
+    pub(in super::super) fn fixed_element(&self, offset: u64) -> Option<Location> {
         self.project(|window| {
             let index = window.range.start.checked_add(offset)?;
             if index >= window.range.end {
