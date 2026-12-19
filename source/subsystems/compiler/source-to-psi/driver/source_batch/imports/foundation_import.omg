@@ -398,6 +398,8 @@ public machine is_core(
                 |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 70937, digest)
             },
             |core_files|::BF_CORE_FOUNDATION -> |bundled|::recognize_core_file(relative, source, |bundled|::foundation_bytes()),
+            |core_files|::BF_CORE_PROCESS_EXIT -> |bundled|::recognize_core_file(relative, source, |bundled|::process_exit_bytes()),
+            |core_files|::BF_CORE_PROCESS_EXIT_NATIVE -> |bundled|::recognize_core_file(relative, source, |bundled|::process_exit_native_bytes()),
             _ -> |core_files|::BundledFileResult { found: false, file: 0u8 }
         };
         file.found && file.file == expected

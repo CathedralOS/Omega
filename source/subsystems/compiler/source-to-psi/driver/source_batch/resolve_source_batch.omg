@@ -961,6 +961,16 @@ machine page_origin(
                 source_id: file.source_id.index,
                 file: |core_files|::BF_CORE_INTEGER
             },
+        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_PROCESS_EXIT) ->
+            PageOrigin::Bundled {
+                source_id: file.source_id.index,
+                file: |core_files|::BF_CORE_PROCESS_EXIT
+            },
+        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_PROCESS_EXIT_NATIVE) ->
+            PageOrigin::Bundled {
+                source_id: file.source_id.index,
+                file: |core_files|::BF_CORE_PROCESS_EXIT_NATIVE
+            },
         indexing && |foundation|::is_numeric_policy(bytes, file) ->
             PageOrigin::Bundled {
                 source_id: file.source_id.index,
