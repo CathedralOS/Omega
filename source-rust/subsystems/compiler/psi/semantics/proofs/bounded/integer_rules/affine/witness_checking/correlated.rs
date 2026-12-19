@@ -127,6 +127,7 @@ pub(super) fn check_correlated_witness(
             step
         }
     };
+    validate_witness_terms(context, witness)?;
     Ok(Some(CheckedIntegerAffineForm {
         root: witness.root.clone(),
         target: witness.target.clone(),

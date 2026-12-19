@@ -257,6 +257,18 @@ fn identity_ring_target(target: &ScalarTerm, root: &ScalarTerm) -> Option<Intege
     .then_some(integer_type)
 }
 
+fn validate_witness_terms(
+    context: &PropositionContext,
+    witness: &IntegerAffineWitness,
+) -> Result<(), IntegerAffineWitnessError> {
+    context
+        .validate(&Proposition::Equal(
+            witness.root.clone(),
+            witness.target.clone(),
+        ))
+        .map_err(IntegerAffineWitnessError::MalformedProposition)
+}
+
 fn trivial_affine_form(
     witness: &IntegerAffineWitness,
     integer_type: IntegerType,
@@ -316,12 +328,7 @@ pub fn check_integer_affine_witness_with_premise(
             && let Some((divisor, _)) = signed_literal(right, *scalar_type, None)
             && (scalar_type.sign() == IntegerSign::Unsigned || divisor != -1)
         {
-            context
-                .validate(&Proposition::Equal(
-                    witness.root.clone(),
-                    witness.target.clone(),
-                ))
-                .map_err(IntegerAffineWitnessError::MalformedProposition)?;
+            validate_witness_terms(context, witness)?;
             if divisor == 0 {
                 return Err(IntegerAffineWitnessError::ZeroDivisionLiteral);
             }
@@ -346,6 +353,7 @@ pub fn check_integer_affine_witness_with_premise(
             && direct_math_leaf(left, *scalar_type).is_some()
             && direct_math_leaf(right, *scalar_type).is_some()
         {
+            validate_witness_terms(context, witness)?;
             return Ok(CheckedIntegerAffineForm {
                 root: witness.root.clone(),
                 target: witness.target.clone(),
@@ -356,6 +364,7 @@ pub fn check_integer_affine_witness_with_premise(
             });
         }
         if let Some(integer_type) = identity_ring_target(&witness.target, &witness.root) {
+            validate_witness_terms(context, witness)?;
             return Ok(trivial_affine_form(witness, integer_type));
         }
         if let ScalarTerm::ExactIntegerShiftLeft {
@@ -374,6 +383,7 @@ pub fn check_integer_affine_witness_with_premise(
             && value_type.carrier() == IntegerCarrier::Fixed
             && count_type.carrier() == IntegerCarrier::Fixed
         {
+            validate_witness_terms(context, witness)?;
             return Ok(trivial_affine_form(witness, *value_type));
         }
     }
@@ -397,6 +407,7 @@ pub fn check_integer_affine_witness_with_premise(
             return Err(IntegerAffineWitnessError::LiteralAxiomCountMismatch);
         }
         let (coefficient, offset, endpoint_step) = expression_step?;
+        validate_witness_terms(context, witness)?;
         return Ok(CheckedIntegerAffineForm {
             root: witness.root.clone(),
             target: witness.target.clone(),
@@ -456,6 +467,7 @@ pub fn check_integer_affine_witness_with_premise(
         let (next_coefficient, next_offset, endpoint_step) =
             apply_expression_target(&witness.target, current, integer_type, coefficient, offset)
                 .ok_or(IntegerAffineWitnessError::TargetMismatch)??;
+        validate_witness_terms(context, witness)?;
         coefficient = next_coefficient;
         offset = next_offset;
         endpoint_steps.push(endpoint_step);
@@ -645,3 +657,128 @@ crate::debug_display!(IntegerAffineWitnessError);
 crate::checked_axiom!(IntegerAffineWitnessError);
 
 impl std::error::Error for IntegerAffineWitnessError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, IntegerValue, ScalarTerm, ScalarType, ValueId,
+    };
+
+    fn u32_type() -> IntegerType {
+        IntegerType::new(IntegerSign::Unsigned, 32).unwrap()
+    }
+
+    fn u32_value(id: u64) -> ScalarTerm {
+        ScalarTerm::Value {
+            id: ValueId::new(id).unwrap(),
+            scalar_type: ScalarType::Integer(u32_type()),
+        }
+    }
+
+    fn context_with_first_value() -> PropositionContext {
+        PropositionContext::from_value_types([(
+            ValueId::new(1).unwrap(),
+            ScalarType::Integer(u32_type()),
+        )])
+        .unwrap()
+    }
+
+    #[test]
+    fn direct_and_correlated_affine_witnesses_reject_undeclared_or_malformed_terms() {
+        let context = context_with_first_value();
+        let declared = u32_value(1);
+        let undeclared = u32_value(2);
+
+        // 1. Direct CorrelatedUnsignedSubtract with undeclared left operand.
+        let subtract_witness = IntegerAffineWitness {
+            root: declared.clone(),
+            target: ScalarTerm::ExactIntegerSubtract {
+                scalar_type: u32_type(),
+                left: Box::new(undeclared.clone()),
+                right: Box::new(declared.clone()),
+            },
+            definition_axioms: Vec::new(),
+            literal_axioms: Vec::new(),
+        };
+        assert!(matches!(
+            check_integer_affine_witness(&context, &[], &subtract_witness),
+            Err(IntegerAffineWitnessError::MalformedProposition(_))
+        ));
+
+        // 2. Direct identity_ring_target (exact add) with undeclared right operand.
+        let ring_witness = IntegerAffineWitness {
+            root: declared.clone(),
+            target: ScalarTerm::ExactIntegerAdd {
+                scalar_type: u32_type(),
+                left: Box::new(declared.clone()),
+                right: Box::new(undeclared.clone()),
+            },
+            definition_axioms: Vec::new(),
+            literal_axioms: Vec::new(),
+        };
+        assert!(matches!(
+            check_integer_affine_witness(&context, &[], &ring_witness),
+            Err(IntegerAffineWitnessError::MalformedProposition(_))
+        ));
+
+        // 3. Direct ExactIntegerShiftLeft with undeclared count operand.
+        let shift_witness = IntegerAffineWitness {
+            root: declared.clone(),
+            target: ScalarTerm::ExactIntegerShiftLeft {
+                value_type: u32_type(),
+                count_type: u32_type(),
+                value: Box::new(declared.clone()),
+                count: Box::new(undeclared.clone()),
+            },
+            definition_axioms: Vec::new(),
+            literal_axioms: Vec::new(),
+        };
+        assert!(matches!(
+            check_integer_affine_witness(&context, &[], &shift_witness),
+            Err(IntegerAffineWitnessError::MalformedProposition(_))
+        ));
+
+        // 4. Direct wrapping expression target with undeclared root.
+        let wrapping_witness = IntegerAffineWitness {
+            root: undeclared.clone(),
+            target: ScalarTerm::WrappingIntegerAdd {
+                scalar_type: u32_type(),
+                left: Box::new(undeclared.clone()),
+                right: Box::new(ScalarTerm::Integer {
+                    scalar_type: u32_type(),
+                    value: IntegerValue::Unsigned(1),
+                }),
+            },
+            definition_axioms: Vec::new(),
+            literal_axioms: Vec::new(),
+        };
+        assert!(matches!(
+            check_integer_affine_witness(&context, &[], &wrapping_witness),
+            Err(IntegerAffineWitnessError::MalformedProposition(_))
+        ));
+
+        // 5. Direct correlated inverse witness with undeclared operand.
+        let correlated_witness = IntegerAffineWitness {
+            root: ScalarTerm::ExactIntegerSubtract {
+                scalar_type: u32_type(),
+                left: Box::new(ScalarTerm::Integer {
+                    scalar_type: u32_type(),
+                    value: IntegerValue::Unsigned(10),
+                }),
+                right: Box::new(undeclared.clone()),
+            },
+            target: ScalarTerm::ExactIntegerAdd {
+                scalar_type: u32_type(),
+                left: Box::new(declared),
+                right: Box::new(undeclared),
+            },
+            definition_axioms: Vec::new(),
+            literal_axioms: Vec::new(),
+        };
+        assert!(matches!(
+            check_integer_affine_witness(&context, &[], &correlated_witness),
+            Err(IntegerAffineWitnessError::MalformedProposition(_))
+        ));
+    }
+}
