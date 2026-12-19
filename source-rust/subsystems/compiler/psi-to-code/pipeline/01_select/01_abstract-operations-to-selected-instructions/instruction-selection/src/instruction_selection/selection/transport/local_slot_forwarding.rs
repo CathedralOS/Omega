@@ -4,10 +4,12 @@
 use super::{
     CfgDominators, InstructionAccessIndex, RegisterUsage, apply_substitutions,
     can_move_provenance_between, collect_edge_transported_registers,
-    entry_block_without_predecessors, flush_merged_terminator_provenance, is_entry_fixed,
-    is_non_writing_instruction, is_obligation_memory_role, is_plain_store_with_explicit_writes,
-    remove_deleted_instructions, resolve_substitution, same_register_class_and_type,
-    terminator_accepts_merged_provenance, terminator_is_pure_transfer, try_stage_merged_provenance,
+    collect_exact_arithmetic_operand_registers, entry_block_without_predecessors,
+    flush_merged_terminator_provenance, is_entry_fixed, is_non_writing_instruction,
+    is_obligation_memory_role, is_plain_store_with_explicit_writes,
+    preserves_exact_arithmetic_provenance, remove_deleted_instructions, resolve_substitution,
+    same_register_class_and_type, terminator_accepts_merged_provenance,
+    terminator_is_pure_transfer, try_stage_merged_provenance,
 };
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
@@ -111,6 +113,8 @@ fn compute_known_zero_extended_bytes(
                     if inst.operands.len() == 1
                         && inst.operands[0].access == RegisterOperandAccess::Def
                         && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
                         && inst.implicit_defs.is_empty() =>
                 {
                     let dst = inst.operands[0].virtual_register;
@@ -125,6 +129,9 @@ fn compute_known_zero_extended_bytes(
                     if inst.operands.len() == 2
                         && inst.operands[1].access == RegisterOperandAccess::Def
                         && inst.operands[1].fixed_view.is_none()
+                        && inst.operands[1].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
+                        && !inst.operands[1].early_clobber
                         && inst.implicit_defs.is_empty() =>
                 {
                     let dst = inst.operands[1].virtual_register;
@@ -149,6 +156,8 @@ fn compute_known_zero_extended_bytes(
                         && inst.operands[1].fixed_view.is_none()
                         && inst.operands[0].tied_to.is_none()
                         && inst.operands[1].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
+                        && !inst.operands[1].early_clobber
                         && inst.clobbers.is_empty()
                         && inst.implicit_defs.is_empty()
                         && inst.implicit_uses.is_empty() =>
@@ -361,6 +370,7 @@ pub(super) fn forward_local_slot_loads(
     let inst_accesses = InstructionAccessIndex::new(function);
     let usage = RegisterUsage::new(function);
     let edge_transported = collect_edge_transported_registers(function);
+    let exact_arithmetic_operands = collect_exact_arithmetic_operand_registers(function);
     let known_zero_ext_bytes = if has_narrow_load {
         compute_known_zero_extended_bytes(function, &usage)
     } else {
@@ -420,6 +430,8 @@ pub(super) fn forward_local_slot_loads(
                 } if inst.operands.len() == 1
                     && inst.operands[0].access == RegisterOperandAccess::Def
                     && inst.operands[0].fixed_view.is_none()
+                    && inst.operands[0].tied_to.is_none()
+                    && !inst.operands[0].early_clobber
                     && inst.implicit_defs.is_empty() =>
                 {
                     let dst = inst.operands[0].virtual_register;
@@ -436,6 +448,8 @@ pub(super) fn forward_local_slot_loads(
                         && inst.operands[1].fixed_view.is_none()
                         && inst.operands[0].tied_to.is_none()
                         && inst.operands[1].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
+                        && !inst.operands[1].early_clobber
                         && inst.clobbers.is_empty()
                         && inst.implicit_defs.is_empty()
                         && inst.implicit_uses.is_empty() =>
@@ -457,6 +471,8 @@ pub(super) fn forward_local_slot_loads(
                         && inst.operands[1].fixed_view.is_none()
                         && inst.operands[0].tied_to.is_none()
                         && inst.operands[1].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
+                        && !inst.operands[1].early_clobber
                         && inst.clobbers.is_empty()
                         && inst.implicit_defs.is_empty()
                         && inst.implicit_uses.is_empty() =>
@@ -483,6 +499,8 @@ pub(super) fn forward_local_slot_loads(
                     && inst.operands[2].fixed_view.is_none()
                     && inst.operands[0].tied_to.is_none()
                     && inst.operands[2].tied_to.is_none()
+                    && !inst.operands[0].early_clobber
+                    && !inst.operands[2].early_clobber
                     && inst.clobbers.is_empty()
                     && inst.implicit_defs.is_empty()
                     && inst.implicit_uses.is_empty() =>
@@ -502,6 +520,8 @@ pub(super) fn forward_local_slot_loads(
                         && inst.operands[3].fixed_view.is_none()
                         && inst.operands[2].tied_to.is_none()
                         && inst.operands[3].tied_to.is_none()
+                        && !inst.operands[2].early_clobber
+                        && !inst.operands[3].early_clobber
                         && inst.clobbers.is_empty()
                         && inst.implicit_defs.is_empty()
                         && inst.implicit_uses.is_empty() =>
@@ -594,6 +614,7 @@ pub(super) fn forward_local_slot_loads(
         inst_accesses: &'a InstructionAccessIndex,
         usage: &'a RegisterUsage,
         edge_transported: &'a [bool],
+        exact_arithmetic_operands: &'a [bool],
         origin_index: &'a selected_instructions::compaction::OriginInstructionIndex,
         known_zero_ext_bytes: &'a [u8],
         non_return_fixed: &'a [bool],
@@ -623,28 +644,37 @@ pub(super) fn forward_local_slot_loads(
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset,
                 } => {
-                    invalidate_range(stored, slot, byte_offset, 8);
-                    if !inst.operands.is_empty()
-                        && inst.operands[0].access == RegisterOperandAccess::Use
-                        && inst.operands[0].fixed_view.is_none()
-                        && inst.operands[0].tied_to.is_none()
-                        && inst.implicit_defs.is_empty()
-                    {
-                        let val =
-                            resolve_if_active(inst.operands[0].virtual_register, ctx.substitutions);
-                        if (ctx.usage.is_ssa_value(val) || ctx.usage.is_edge_only_parameter(val))
-                            && !is_entry_fixed(ctx.function, val)
-                            && !ctx.usage.has_tied_use(val)
-                            && !ctx.usage.has_fixed_operand(val)
+                    if byte_offset.checked_add(8).is_some() {
+                        invalidate_range(stored, slot, byte_offset, 8);
+                        if inst.operands.len() == 1
+                            && inst.operands[0].access == RegisterOperandAccess::Use
+                            && inst.operands[0].fixed_view.is_none()
+                            && inst.operands[0].tied_to.is_none()
+                            && !inst.operands[0].early_clobber
+                            && inst.clobbers.is_empty()
+                            && inst.implicit_defs.is_empty()
                         {
-                            stored.push(TrackedLocalValue {
-                                slot,
-                                offset: byte_offset,
-                                size: 8,
-                                register: val,
-                                from_exact_load: false,
-                            });
+                            let val = resolve_if_active(
+                                inst.operands[0].virtual_register,
+                                ctx.substitutions,
+                            );
+                            if (ctx.usage.is_ssa_value(val)
+                                || ctx.usage.is_edge_only_parameter(val))
+                                && !is_entry_fixed(ctx.function, val)
+                                && !ctx.usage.has_tied_use(val)
+                                && !ctx.usage.has_fixed_operand(val)
+                            {
+                                stored.push(TrackedLocalValue {
+                                    slot,
+                                    offset: byte_offset,
+                                    size: 8,
+                                    register: val,
+                                    from_exact_load: false,
+                                });
+                            }
                         }
+                    } else {
+                        stored.retain(|entry| entry.slot != slot);
                     }
                     continue;
                 }
@@ -662,12 +692,15 @@ pub(super) fn forward_local_slot_loads(
                     if let Some((slot, addr_off)) =
                         ctx.local_addr.get(ptr.0 as usize).copied().flatten()
                         && let Some(total_off) = addr_off.checked_add(byte_offset)
+                        && total_off.checked_add(u32::from(byte_size)).is_some()
                     {
                         let size = u32::from(byte_size);
                         invalidate_range(stored, slot, total_off, size);
                         if matches!(byte_size, 1 | 2 | 4 | 8)
                             && inst.operands[1].fixed_view.is_none()
                             && inst.operands[1].tied_to.is_none()
+                            && !inst.operands[0].early_clobber
+                            && !inst.operands[1].early_clobber
                         {
                             let val = resolve_if_active(
                                 inst.operands[1].virtual_register,
@@ -702,6 +735,8 @@ pub(super) fn forward_local_slot_loads(
                 && inst.operands[1].fixed_view.is_none()
                 && inst.operands[0].tied_to.is_none()
                 && inst.operands[1].tied_to.is_none()
+                && !inst.operands[0].early_clobber
+                && !inst.operands[1].early_clobber
                 && inst.clobbers.is_empty()
                 && inst.implicit_defs.is_empty()
                 && inst.implicit_uses.is_empty()
@@ -730,7 +765,11 @@ pub(super) fn forward_local_slot_loads(
                     });
                     let can_forward = inst.provenance.edges.is_empty()
                         && !has_obligation_access
-                        && (term_accepts_prov || (!inst_has_work && !inst_has_obl))
+                        && (term_accepts_prov
+                            || (inst.provenance.operations.is_empty()
+                                && inst.provenance.values.is_empty()
+                                && !inst_has_work
+                                && !inst_has_obl))
                         && can_move_provenance_between(
                             block,
                             &ctx.function.boundary_settlements,
@@ -768,6 +807,12 @@ pub(super) fn forward_local_slot_loads(
                                 && entry.offset == total_off
                                 && entry.size == load_size
                                 && same_register_class_and_type(ctx.function, entry.register, dst)
+                                && preserves_exact_arithmetic_provenance(
+                                    ctx.function,
+                                    ctx.exact_arithmetic_operands,
+                                    dst,
+                                    entry.register,
+                                )
                                 && (entry.from_exact_load
                                     || load_size == 8
                                     || u32::from(
@@ -1006,6 +1051,7 @@ pub(super) fn forward_local_slot_loads(
         inst_accesses: &inst_accesses,
         usage: &usage,
         edge_transported: &edge_transported,
+        exact_arithmetic_operands: &exact_arithmetic_operands,
         origin_index: &origin_index,
         known_zero_ext_bytes: &known_zero_ext_bytes,
         non_return_fixed: &non_return_fixed,
@@ -1227,6 +1273,8 @@ fn compute_ssa_const_u64(function: &SelectedFunction, usage: &RegisterUsage) -> 
                     if inst.operands.len() == 1
                         && inst.operands[0].access == RegisterOperandAccess::Def
                         && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
                         && inst.implicit_defs.is_empty() =>
                 {
                     let dst = inst.operands[0].virtual_register;
@@ -1249,6 +1297,8 @@ fn compute_ssa_const_u64(function: &SelectedFunction, usage: &RegisterUsage) -> 
                         && inst.operands[1].fixed_view.is_none()
                         && inst.operands[0].tied_to.is_none()
                         && inst.operands[1].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
+                        && !inst.operands[1].early_clobber
                         && inst.clobbers.is_empty()
                         && inst.implicit_defs.is_empty()
                         && inst.implicit_uses.is_empty() =>
@@ -1452,6 +1502,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
                             && inst.operands[0].access == RegisterOperandAccess::Def
                             && inst.operands[0].fixed_view.is_none()
                             && inst.operands[0].tied_to.is_none()
+                            && !inst.operands[0].early_clobber
                             && inst.implicit_defs.is_empty()
                         {
                             let dst = inst.operands[0].virtual_register;
@@ -1489,6 +1540,8 @@ pub(super) fn eliminate_dead_local_slot_stores(
                         && inst.operands[1].fixed_view.is_none()
                         && inst.operands[0].tied_to.is_none()
                         && inst.operands[1].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
+                        && !inst.operands[1].early_clobber
                         && inst.clobbers.is_empty()
                         && inst.implicit_defs.is_empty()
                         && inst.implicit_uses.is_empty() =>
@@ -1507,6 +1560,8 @@ pub(super) fn eliminate_dead_local_slot_stores(
                         && inst.operands[1].fixed_view.is_none()
                         && inst.operands[0].tied_to.is_none()
                         && inst.operands[1].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
+                        && !inst.operands[1].early_clobber
                         && inst.clobbers.is_empty()
                         && inst.implicit_defs.is_empty()
                         && inst.implicit_uses.is_empty() =>
@@ -1671,6 +1726,8 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 && inst.operands[1].fixed_view.is_none()
                 && inst.operands[0].tied_to.is_none()
                 && inst.operands[1].tied_to.is_none()
+                && !inst.operands[0].early_clobber
+                && !inst.operands[1].early_clobber
                 && inst.clobbers.is_empty()
                 && inst.implicit_defs.is_empty()
                 && inst.implicit_uses.is_empty()
@@ -1683,6 +1740,8 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 && inst.operands[1].access == RegisterOperandAccess::Use
                 && inst.operands[0].fixed_view.is_none()
                 && inst.operands[0].tied_to.is_none()
+                && !inst.operands[0].early_clobber
+                && !inst.operands[1].early_clobber
                 && inst.clobbers.is_empty()
                 && inst.implicit_defs.is_empty()
             {
@@ -1713,6 +1772,8 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 && inst.operands[1].access == RegisterOperandAccess::Def
                 && inst.operands[0].fixed_view.is_none()
                 && inst.operands[0].tied_to.is_none()
+                && !inst.operands[0].early_clobber
+                && !inst.operands[1].early_clobber
                 && inst.clobbers.is_empty()
                 && inst.implicit_defs.is_empty()
             {
@@ -1735,6 +1796,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 && inst.operands[0].access == RegisterOperandAccess::Use
                 && inst.operands[1].access == RegisterOperandAccess::Use
                 && inst.operands[2].access == RegisterOperandAccess::Def
+                && !inst.operands.iter().any(|op| op.early_clobber)
                 && inst.implicit_defs.is_empty()
                 && inst.implicit_uses.is_empty()
             {
@@ -1905,22 +1967,48 @@ pub(super) fn eliminate_dead_local_slot_stores(
         let mut first_escape = vec![block_len_u32; candidate_slots.len()];
         for (i_pos, inst) in block.instructions.iter().enumerate() {
             let i_pos_u32 = i_pos as u32;
+            let is_recognized = recognized_slot_inst
+                .get(inst.id.0 as usize)
+                .copied()
+                .unwrap_or(false);
             if let Some(slot) = inst.kind.local_slot()
-                && !matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
-                && frame_load_byte_size_and_offset(inst.kind).is_none()
-                && frame_store_byte_size_and_offset(inst.kind).is_none()
+                && !is_recognized
                 && let Some(s_idx) = slot_index(&candidate_slots, slot)
             {
                 first_escape[s_idx] = first_escape[s_idx].min(i_pos_u32);
             }
-            let is_safe_addr_inst = matches!(
+            let is_tracked_addr_copy = matches!(
                 inst.kind,
-                SelectedInstructionKind::CopyI64
-                    | SelectedInstructionKind::AddressOffset { .. }
-                    | SelectedInstructionKind::ZeroBytes
-                    | SelectedInstructionKind::CopyBytes
-            ) || pointer_load_byte_size_and_offset(inst.kind).is_some()
-                || pointer_store_byte_size_and_offset(inst.kind).is_some();
+                SelectedInstructionKind::CopyI64 | SelectedInstructionKind::AddressOffset { .. }
+            ) && inst.operands.len() == 2
+                && inst.operands[0].access == RegisterOperandAccess::Use
+                && inst.operands[1].access == RegisterOperandAccess::Def
+                && inst.operands[0].fixed_view.is_none()
+                && inst.operands[1].fixed_view.is_none()
+                && inst.operands[0].tied_to.is_none()
+                && inst.operands[1].tied_to.is_none()
+                && !inst.operands[0].early_clobber
+                && !inst.operands[1].early_clobber
+                && inst.clobbers.is_empty()
+                && inst.implicit_defs.is_empty()
+                && inst.implicit_uses.is_empty()
+                && lookup_local_addr(&local_addr, inst.operands[1].virtual_register).is_some();
+            let is_safe_copy_bytes = inst.kind == SelectedInstructionKind::CopyBytes
+                && inst.operands.len() == 5
+                && inst.operands[0].access == RegisterOperandAccess::Use
+                && inst.operands[1].access == RegisterOperandAccess::Use
+                && inst.operands[2].access == RegisterOperandAccess::Use;
+            if !is_recognized && !is_safe_copy_bytes {
+                for &access_idx in inst_accesses.of(inst.id) {
+                    if let SelectedMemoryAccessRole::ReadLocal { slot }
+                    | SelectedMemoryAccessRole::WriteLocal { slot } =
+                        function.memory_accesses[access_idx as usize].role
+                        && let Some(s_idx) = slot_index(&candidate_slots, slot)
+                    {
+                        first_escape[s_idx] = first_escape[s_idx].min(i_pos_u32);
+                    }
+                }
+            }
             for (op_pos, op) in inst.operands.iter().enumerate() {
                 if op.access == RegisterOperandAccess::Def {
                     continue;
@@ -1928,9 +2016,13 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 let Some((s_idx, _)) = lookup_local_addr(&local_addr, op.virtual_register) else {
                     continue;
                 };
-                let safe_pos = is_safe_addr_inst
-                    && (op_pos == 0
-                        || (op_pos == 1 && inst.kind == SelectedInstructionKind::CopyBytes));
+                let safe_pos = if is_tracked_addr_copy {
+                    op_pos == 0
+                } else if is_safe_copy_bytes {
+                    op_pos == 0 || op_pos == 1
+                } else {
+                    is_recognized && op_pos == 0
+                };
                 if !safe_pos {
                     first_escape[s_idx] = first_escape[s_idx].min(i_pos_u32);
                 }
@@ -2011,7 +2103,12 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 written_after.clear();
                 continue;
             }
-            if inst.kind == SelectedInstructionKind::CopyBytes && inst.operands.len() == 5 {
+            if inst.kind == SelectedInstructionKind::CopyBytes
+                && inst.operands.len() == 5
+                && inst.operands[0].access == RegisterOperandAccess::Use
+                && inst.operands[1].access == RegisterOperandAccess::Use
+                && inst.operands[2].access == RegisterOperandAccess::Use
+            {
                 let src_slot = lookup_local_addr(&local_addr, inst.operands[0].virtual_register);
                 let dst_slot = lookup_local_addr(&local_addr, inst.operands[1].virtual_register);
                 if let Some((s_src, _)) = src_slot
@@ -2117,14 +2214,16 @@ pub(super) fn eliminate_dead_local_slot_stores(
 
             let Some((s_idx, start, end, is_zero_bytes)) = store_target else {
                 // Any other instruction touching a local_addr conservatively clears
-                // `written_after` for that slot.
-                if !written_after.is_empty()
-                    && !matches!(
-                        inst.kind,
-                        SelectedInstructionKind::CopyI64
-                            | SelectedInstructionKind::AddressOffset { .. }
-                    )
-                {
+                // `written_after` for that slot unless it is a tracked address copy.
+                let is_tracked_addr_copy = matches!(
+                    inst.kind,
+                    SelectedInstructionKind::CopyI64
+                        | SelectedInstructionKind::AddressOffset { .. }
+                ) && inst.operands.len() == 2
+                    && inst.operands[0].access == RegisterOperandAccess::Use
+                    && inst.operands[1].access == RegisterOperandAccess::Def
+                    && lookup_local_addr(&local_addr, inst.operands[1].virtual_register).is_some();
+                if !written_after.is_empty() && !is_tracked_addr_copy {
                     for op in &inst.operands {
                         if op.access != RegisterOperandAccess::Def
                             && let Some((touched_idx, _)) =
@@ -2297,7 +2396,8 @@ pub(super) fn eliminate_dead_local_slot_stores(
                     if inst.operands.len() == 1
                         && inst.operands[0].access == RegisterOperandAccess::Def
                         && inst.operands[0].fixed_view.is_none()
-                        && inst.operands[0].tied_to.is_none() =>
+                        && inst.operands[0].tied_to.is_none()
+                        && !inst.operands[0].early_clobber =>
                 {
                     inst.operands[0].virtual_register
                 }
@@ -2309,7 +2409,9 @@ pub(super) fn eliminate_dead_local_slot_stores(
                         && inst.operands[0].fixed_view.is_none()
                         && inst.operands[1].fixed_view.is_none()
                         && inst.operands[0].tied_to.is_none()
-                        && inst.operands[1].tied_to.is_none() =>
+                        && inst.operands[1].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
+                        && !inst.operands[1].early_clobber =>
                 {
                     inst.operands[1].virtual_register
                 }
@@ -2352,16 +2454,25 @@ pub(super) fn eliminate_dead_local_slot_stores(
             {
                 continue;
             }
-            // Verify no other live vreg has its origin attached to this instruction.
+            // Verify no other live, non-SSA, or edge-transported vreg has its
+            // origin attached to this instruction.
+            let is_protected_origin_vreg = |reg: VirtualRegisterId| -> bool {
+                live_usage.uses_of(reg) > 0
+                    || !live_usage.is_ssa_value(reg)
+                    || edge_transported
+                        .get(reg.0 as usize)
+                        .copied()
+                        .unwrap_or(true)
+            };
             let other_origin_live = match origin_attachments[inst.id.0 as usize] {
                 OriginAttachment::None => false,
                 OriginAttachment::Single(only_vreg) => {
-                    only_vreg != def_reg && live_usage.uses_of(only_vreg) > 0
+                    only_vreg != def_reg && is_protected_origin_vreg(only_vreg)
                 }
                 OriginAttachment::Multiple => function.virtual_registers.iter().any(|r| {
                     r.id != def_reg
                         && r.origin.origin_instruction() == Some(inst.id)
-                        && live_usage.uses_of(r.id) > 0
+                        && is_protected_origin_vreg(r.id)
                 }),
             };
             if !other_origin_live {
@@ -3954,6 +4065,343 @@ mod tests {
                 .iter()
                 .any(|instruction| instruction.id == SelectedInstructionId(6)),
             "Boundary-slot Load64 belonging to NormalizedForeignCall must stay intact"
+        );
+    }
+
+    #[test]
+    fn entry_pre_escape_dse_preserves_store_read_through_untracked_fixed_view_copy() {
+        let slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(41).unwrap(),
+            place: PlaceId::new(41).unwrap(),
+        };
+        let mut pinned_copy_dst = op(1, 3, RegisterOperandAccess::Def);
+        pinned_copy_dst.fixed_view = Some(RegisterViewId(0));
+
+        let instructions = vec![
+            inst(
+                0,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                vec![op(0, 0, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                1,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(11),
+                },
+                vec![op(0, 1, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                2,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(22),
+                },
+                vec![op(0, 2, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                3,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Use),
+                ],
+            ),
+            inst(
+                4,
+                SelectedInstructionKind::CopyI64,
+                vec![op(0, 0, RegisterOperandAccess::Use), pinned_copy_dst],
+            ),
+            inst(
+                5,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                vec![
+                    op(0, 3, RegisterOperandAccess::Use),
+                    op(1, 4, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                6,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 2, RegisterOperandAccess::Use),
+                ],
+            ),
+            // Keep the second store live by reading through `p0` afterwards.
+            inst(
+                7,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 5, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                8,
+                SelectedInstructionKind::WrappingAddI64,
+                vec![
+                    op(0, 4, RegisterOperandAccess::Use),
+                    op(1, 5, RegisterOperandAccess::Use),
+                    op(2, 6, RegisterOperandAccess::Def),
+                ],
+            ),
+        ];
+        let vregs = vec![
+            vreg(0, 0, u64_ty()),
+            vreg(1, 1, u64_ty()),
+            vreg(2, 2, u64_ty()),
+            vreg(3, 4, u64_ty()),
+            vreg(4, 5, u64_ty()),
+            vreg(5, 7, u64_ty()),
+            vreg(6, 8, u64_ty()),
+        ];
+        let mut func = make_view_function(instructions, vregs, Vec::new(), 6);
+        std::sync::Arc::make_mut(&mut func.contracts)
+            .local_storage_slots
+            .push(selected_instructions::SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 8,
+                alignment: 8,
+            });
+
+        assert!(
+            !super::eliminate_dead_local_slot_stores(&mut func, None, &[]),
+            "untracked fixed-view CopyI64 must mark pre-escape point so live first store is kept"
+        );
+        let store_count = func.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::Store { .. }))
+            .count();
+        assert_eq!(store_count, 2);
+    }
+
+    #[test]
+    fn forward_local_slot_loads_preserves_exact_arithmetic_source_value_provenance() {
+        let slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(42).unwrap(),
+            place: PlaceId::new(42).unwrap(),
+        };
+        let build = |use_exact_add: bool, same_source_value: bool| {
+            let stored_val_id = ValueId::new(100).unwrap();
+            let loaded_val_id = if same_source_value {
+                stored_val_id
+            } else {
+                ValueId::new(101).unwrap()
+            };
+            let add_kind = if use_exact_add {
+                SelectedInstructionKind::ExactAddI64 {
+                    obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                    accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                        [7; 32],
+                    ),
+                }
+            } else {
+                SelectedInstructionKind::WrappingAddI64
+            };
+            let instructions = vec![
+                inst(
+                    0,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 0,
+                    },
+                    vec![op(0, 0, RegisterOperandAccess::Def)],
+                ),
+                inst(
+                    1,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(5),
+                    },
+                    vec![op(0, 1, RegisterOperandAccess::Def)],
+                ),
+                inst(
+                    2,
+                    SelectedInstructionKind::Store {
+                        byte_offset: 0,
+                        byte_size: 8,
+                    },
+                    vec![
+                        op(0, 0, RegisterOperandAccess::Use),
+                        op(1, 1, RegisterOperandAccess::Use),
+                    ],
+                ),
+                inst(
+                    3,
+                    SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    vec![
+                        op(0, 0, RegisterOperandAccess::Use),
+                        op(1, 2, RegisterOperandAccess::Def),
+                    ],
+                ),
+                inst(
+                    4,
+                    add_kind,
+                    vec![
+                        op(0, 2, RegisterOperandAccess::Use),
+                        op(1, 1, RegisterOperandAccess::Use),
+                        op(2, 3, RegisterOperandAccess::Def),
+                    ],
+                ),
+            ];
+            let vregs = vec![
+                vreg(0, 0, u64_ty()),
+                VirtualRegister {
+                    id: VirtualRegisterId(1),
+                    scalar_type: u64_ty(),
+                    class: gpr_class(),
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(1),
+                        source_value: stored_val_id,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(2),
+                    scalar_type: u64_ty(),
+                    class: gpr_class(),
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(3),
+                        source_value: loaded_val_id,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                vreg(3, 4, u64_ty()),
+            ];
+            let mut func = make_view_function(instructions, vregs, Vec::new(), 3);
+            std::sync::Arc::make_mut(&mut func.contracts)
+                .local_storage_slots
+                .push(selected_instructions::SelectedLocalStorageSlot {
+                    id: slot,
+                    byte_size: 8,
+                    alignment: 8,
+                });
+            func
+        };
+
+        // Distinct source values feeding ExactAddI64 must NOT forward.
+        let mut exact_distinct = build(true, false);
+        let mut cfg = None;
+        assert!(
+            !super::forward_local_slot_loads(&mut exact_distinct, &mut cfg),
+            "Load64 feeding ExactAddI64 must not be replaced by a register with a different source_value"
+        );
+        assert!(
+            exact_distinct.blocks[0]
+                .instructions
+                .iter()
+                .any(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
+        );
+
+        // Same source value feeding ExactAddI64 MAY forward.
+        let mut exact_same = build(true, true);
+        let mut cfg = None;
+        assert!(super::forward_local_slot_loads(&mut exact_same, &mut cfg));
+
+        // Distinct source values feeding WrappingAddI64 MAY forward.
+        let mut wrapping_distinct = build(false, false);
+        let mut cfg = None;
+        assert!(super::forward_local_slot_loads(
+            &mut wrapping_distinct,
+            &mut cfg
+        ));
+    }
+
+    #[test]
+    fn forward_local_slot_loads_preserves_provenance_on_operation_continuation() {
+        use selected_instructions::{
+            SelectedBlockId, SelectedInstructionProvenance, SelectedInstructionProvenanceData,
+            SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+        };
+        let slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(43).unwrap(),
+            place: PlaceId::new(43).unwrap(),
+        };
+        let mut load = inst(
+            3,
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            vec![
+                op(0, 0, RegisterOperandAccess::Use),
+                op(1, 2, RegisterOperandAccess::Def),
+            ],
+        );
+        load.provenance =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![OperationId::new(77).unwrap()],
+                values: vec![ValueId::new(88).unwrap()],
+                ..Default::default()
+            });
+        let instructions = vec![
+            inst(
+                0,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                vec![op(0, 0, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                1,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(9),
+                },
+                vec![op(0, 1, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                2,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Use),
+                ],
+            ),
+            load,
+        ];
+        let vregs = vec![
+            vreg(0, 0, u64_ty()),
+            vreg(1, 1, u64_ty()),
+            vreg(2, 3, u64_ty()),
+        ];
+        let mut func = make_view_function(instructions, vregs, Vec::new(), 2);
+        func.blocks[0].terminator = SelectedTerminator::Jump {
+            instruction: inst(99, SelectedInstructionKind::Jump, Vec::new()),
+            successor: SelectedSuccessor {
+                role: SelectedSuccessorRole::OperationContinuation {
+                    operation: OperationId::new(50).unwrap(),
+                },
+                psi_edge: None,
+                block: SelectedBlockId(0),
+                source_target: semantic_vocabulary::BlockId::new(1).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            },
+        };
+        std::sync::Arc::make_mut(&mut func.contracts)
+            .local_storage_slots
+            .push(selected_instructions::SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 8,
+                alignment: 8,
+            });
+        let mut cfg = None;
+        assert!(
+            !super::forward_local_slot_loads(&mut func, &mut cfg),
+            "Load64 with non-empty operations/values provenance must not be deleted on OperationContinuation block"
         );
     }
 }

@@ -1145,6 +1145,22 @@ fn is_packed_memory_write_instruction(kind: SelectedInstructionKind) -> bool {
     )
 }
 
+fn is_explicit_write_memory_role(role: &SelectedMemoryAccessRole) -> bool {
+    matches!(
+        role,
+        SelectedMemoryAccessRole::WriteByteSequence { .. }
+            | SelectedMemoryAccessRole::WriteByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteElementView { .. }
+            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+            | SelectedMemoryAccessRole::WriteOutgoing { .. }
+            | SelectedMemoryAccessRole::WritePlace
+            | SelectedMemoryAccessRole::WriteLocal { .. }
+            | SelectedMemoryAccessRole::WriteBacking
+            | SelectedMemoryAccessRole::WriteBackingSpan
+    )
+}
+
 fn is_plain_store_with_explicit_writes(
     kind: SelectedInstructionKind,
     all_accesses: &[SelectedMemoryAccess],
@@ -1153,26 +1169,16 @@ fn is_plain_store_with_explicit_writes(
     if indices.is_empty() {
         return false;
     }
-    if is_plain_store_instruction(kind) {
-        return true;
-    }
-    if matches!(
-        kind,
-        SelectedInstructionKind::CopyBytes | SelectedInstructionKind::StreamingCopy
-    ) || is_packed_memory_write_instruction(kind)
+    if is_plain_store_instruction(kind)
+        || matches!(
+            kind,
+            SelectedInstructionKind::CopyBytes | SelectedInstructionKind::StreamingCopy
+        )
+        || is_packed_memory_write_instruction(kind)
     {
-        return indices.iter().any(|&idx| {
-            matches!(
-                all_accesses[idx as usize].role,
-                SelectedMemoryAccessRole::WriteByteSequence { .. }
-                    | SelectedMemoryAccessRole::WriteElementView { .. }
-                    | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
-                    | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
-                    | SelectedMemoryAccessRole::WriteOutgoing { .. }
-                    | SelectedMemoryAccessRole::WritePlace
-                    | SelectedMemoryAccessRole::WriteLocal { .. }
-            )
-        });
+        return indices
+            .iter()
+            .any(|&idx| is_explicit_write_memory_role(&all_accesses[idx as usize].role));
     }
     false
 }
@@ -1239,6 +1245,10 @@ fn hoist_entry_parameter_descriptor_loads(
                 && inst.operands[1].access == RegisterOperandAccess::Def
                 && inst.operands[0].fixed_view.is_none()
                 && inst.operands[1].fixed_view.is_none()
+                && inst.operands[0].tied_to.is_none()
+                && inst.operands[1].tied_to.is_none()
+                && !inst.operands[0].early_clobber
+                && !inst.operands[1].early_clobber
             {
                 let base = inst.operands[0].virtual_register;
                 let dst = inst.operands[1].virtual_register;
@@ -1511,6 +1521,10 @@ fn reuse_in_block(
             && inst.operands[1].access == RegisterOperandAccess::Def
             && inst.operands[0].fixed_view.is_none()
             && inst.operands[1].fixed_view.is_none()
+            && inst.operands[0].tied_to.is_none()
+            && inst.operands[1].tied_to.is_none()
+            && !inst.operands[0].early_clobber
+            && !inst.operands[1].early_clobber
         {
             let base = inst.operands[0].virtual_register;
             let dst = inst.operands[1].virtual_register;
@@ -1868,7 +1882,9 @@ fn compute_base_views(
                     byte_offset: 0,
                 } if inst.operands.len() == 1
                     && inst.operands[0].access == RegisterOperandAccess::Def
-                    && inst.operands[0].fixed_view.is_none() =>
+                    && inst.operands[0].fixed_view.is_none()
+                    && inst.operands[0].tied_to.is_none()
+                    && !inst.operands[0].early_clobber =>
                 {
                     let dst = inst.operands[0].virtual_register;
                     if usage.is_ssa_value(dst)
@@ -1892,7 +1908,11 @@ fn compute_base_views(
                         && inst.operands[0].access == RegisterOperandAccess::Use
                         && inst.operands[1].access == RegisterOperandAccess::Def
                         && inst.operands[0].fixed_view.is_none()
-                        && inst.operands[1].fixed_view.is_none() =>
+                        && inst.operands[1].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none()
+                        && inst.operands[1].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
+                        && !inst.operands[1].early_clobber =>
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
@@ -2403,6 +2423,9 @@ fn same_register_class(
 fn single_unpinned_def(inst: &SelectedInstruction) -> Option<VirtualRegisterId> {
     let mut found = None;
     for op in &inst.operands {
+        if op.early_clobber {
+            return None;
+        }
         match op.access {
             RegisterOperandAccess::Def => {
                 if found.is_some() || op.fixed_view.is_some() || op.tied_to.is_some() {
@@ -3037,6 +3060,7 @@ fn pure_expr_of(
         if op.access == RegisterOperandAccess::Use
             && op.fixed_view.is_none()
             && op.tied_to.is_none()
+            && !op.early_clobber
         {
             let reg = resolve_substitution(op.virtual_register, substitutions);
             if usage.is_ssa_value(reg) || usage.is_edge_only_parameter(reg) {
@@ -3052,6 +3076,7 @@ fn pure_expr_of(
         if op.access == RegisterOperandAccess::Def
             && op.fixed_view.is_none()
             && op.tied_to.is_none()
+            && !op.early_clobber
         {
             Some(op.virtual_register)
         } else {
@@ -3679,7 +3704,11 @@ fn reuse_pure_expressions(
                         prev_reg,
                     )
                     && inst.provenance.edges.is_empty()
-                    && (term_accepts_prov || (!inst_has_work && !inst_has_obl))
+                    && (term_accepts_prov
+                        || (inst.provenance.operations.is_empty()
+                            && inst.provenance.values.is_empty()
+                            && !inst_has_work
+                            && !inst_has_obl))
                     && can_move_provenance_between(
                         block,
                         &ctx.function.boundary_settlements,
