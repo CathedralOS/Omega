@@ -907,6 +907,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     }
     machine machine_clause(index: i32, cursor: i32, limit: i32, cl: OmegaMachineClauseSyntax) {
         self.demand_push_expr(cl.subject_expression);
+        self.demand_push_expr(cl.second_subject_expression);
         self.demand_push_type(cl.trait_type);
         self.demand_drain_stacks(source);
         transition true { true -> machine_clauses(index, cursor + 1, limit) }
