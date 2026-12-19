@@ -91,7 +91,7 @@ machine OmegaScalarCompiler::check_policy_operator(@mutable self, source: @[u8],
         }
     }
     machine signed_wide_check() {
-        transition expected == 129 {
+        transition (expected == 129) || (expected == 65) {
             true -> signed_wide_rule()
             _ -> other_carrier()
         }
@@ -146,7 +146,7 @@ machine OmegaScalarCompiler::check_policy_operator(@mutable self, source: @[u8],
     }
     machine retain_kind(kind: OmegaCheckedValueKind) {
         self.value_kinds[expression] = kind;
-        self.value_payloads[expression] = omega_unsigned_width(expected);
+        self.value_payloads[expression] = omega_unsigned_width(expected) + omega_signed_width(expected);
         return 1;
     }
     machine invalid() { self.record_reject(-1, 4, row.operator_start); return 0; }

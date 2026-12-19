@@ -2238,10 +2238,13 @@ machine OmegaScalarCompiler::expr_u64_upper(
         let offset: i32 = self.place_offsets[expression];
         let guarded0: OmegaWordUpper = omega_word_upper_min(carrier,
             self.place_guard_upper(source, state_index, before, root, offset, guard, truth, depth - 1));
+        let guarded1: OmegaWordUpper = omega_word_upper_min(guarded0,
+            self.enclosing_unchanged_place_upper(source, state_index, before,
+                root, offset, self.place_extent[expression], depth - 1));
         let unwrapped: i32 = self.unwrap_unchanged_local_place(state_index, before, expression);
         transition unwrapped != expression {
-            true -> place_unwrapped_kind(root, offset, guarded0, unwrapped)
-            _ -> place_after_guard(root, offset, guarded0)
+            true -> place_unwrapped_kind(root, offset, guarded1, unwrapped)
+            _ -> place_after_guard(root, offset, guarded1)
         }
     }
     machine place_unwrapped_kind(root: i32, offset: i32, guarded0: OmegaWordUpper, unwrapped: i32) {
@@ -3779,7 +3782,7 @@ machine OmegaScalarCompiler::enclosing_unchanged_place_upper(
     root: i32, off: i32, ext: i32, depth: i32
 ) -> OmegaWordUpper {
     let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
-    transition (depth >= 12) && (before >= 0) && (before < body.statement_count) {
+    transition (depth >= 6) && (before >= 0) && (before < body.statement_count) {
         true -> next(body.first_statement, self.enclosing_match_edges[body.first_statement + before], 12, OmegaWordUpper::Unbounded)
         _ -> OmegaWordUpper::Unbounded
     }

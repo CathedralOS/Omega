@@ -1082,12 +1082,23 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine signed_relation(row: OmegaBinaryExpressionSyntax, value: i32) {
         transition row.operator {
             OmegaBinaryOperatorKind::Equal -> retain_signed(row, 1, value, 1, value)
+            OmegaBinaryOperatorKind::NotEqual -> retain_signed_ne(row, value)
             OmegaBinaryOperatorKind::Less -> signed_strict_max(row, value)
             OmegaBinaryOperatorKind::LessEqual -> retain_signed(row, 0, 0, 1, value)
             OmegaBinaryOperatorKind::Greater -> signed_strict_min(row, value)
             OmegaBinaryOperatorKind::GreaterEqual -> retain_signed(row, 1, value, 0, 0)
             _ -> unsupported()
         }
+    }
+    machine retain_signed_ne(row: OmegaBinaryExpressionSyntax, value: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SignedNotEqual;
+        self.entry_bounds[self.bound_total].root = self.place_roots[row.left];
+        self.entry_bounds[self.bound_total].offset = self.place_offsets[row.left];
+        self.entry_bounds[self.bound_total].field = self.place_fields[row.left];
+        self.entry_bounds[self.bound_total].minimum = value;
+        self.entry_bounds[self.bound_total].maximum = value;
+        self.bound_total = self.bound_total + 1;
+        return 1;
     }
     machine signed_strict_max(row: OmegaBinaryExpressionSyntax, value: i32) {
         transition value > -2147483647 {
@@ -1515,6 +1526,8 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> literal_set_call(index, bound, argument, lit_first, lit_count)
             OmegaEntryBoundKind::SignedRange{has_min, has_max} -> proved_order(index, self.prove_signed_range(source,
                 state_index, before, argument, has_min, bound.minimum, has_max, bound.maximum, guard, truth))
+            OmegaEntryBoundKind::SignedNotEqual -> proved_order(index, self.signed_not_equal_literal(
+                state_index, before, argument, bound.minimum, guard, truth))
             OmegaEntryBoundKind::WideSignedBound{is_upper} -> wide_signed_call(index, bound, argument, is_upper)
             OmegaEntryBoundKind::UnsignedCeiling -> upper(index, bound, argument)
             OmegaEntryBoundKind::VariableSum{limit, relation} -> variable(index, bound, argument, limit, relation)

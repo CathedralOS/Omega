@@ -623,6 +623,13 @@ machine OmegaScalarCompiler::prove_word_place(
         transition self.statement_arm_goal(state_index, before, root, offset, field, kind,
             OmegaGuardGoal::WordCeiling(root, offset, maximum, cap_high)) {
             1 -> 1
+            _ -> enclosing_unchanged_ceiling()
+        }
+    }
+    machine enclosing_unchanged_ceiling() {
+        transition self.prove_enclosing_unchanged_word_ceiling(source, state_index, before,
+            root, offset, kind, maximum, cap_high) {
+            1 -> 1
             _ -> preserved()
         }
     }
@@ -1089,12 +1096,21 @@ machine OmegaScalarCompiler::prove_signed_range(
                 self.parser.expressions[expression], OmegaMatchBound::Signed(has_min, minimum, has_max, maximum))
             OmegaCheckedValueKind::CaseMatch -> self.case_match_meets_bound(source, state_index, before,
                 self.parser.expressions[expression], OmegaMatchBound::Signed(has_min, minimum, has_max, maximum))
+            OmegaCheckedValueKind::CaseArmBody -> case_arm_body(self.parser.expressions[expression])
             OmegaCheckedValueKind::JoinedMatchValue -> self.joined_match_meets_bound(source, state_index,
                 self.value_payloads[expression], OmegaMatchBound::Signed(has_min, minimum, has_max, maximum))
             OmegaCheckedValueKind::SignedNegation -> signed_neg(self.value_payloads[expression])
             OmegaCheckedValueKind::Place -> place()
             OmegaCheckedValueKind::Call -> self.result_signed_bound_satisfies(self.value_payloads[expression], has_min, minimum, has_max, maximum)
             OmegaCheckedValueKind::ExactSignedArithmetic -> arith(self.parser.binary_expressions[self.value_payloads[expression]])
+            _ -> 0
+        }
+    }
+    machine case_arm_body(row: OmegaExpressionSyntax) {
+        let base: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
+        transition row.payload2 >= 0 {
+            true -> self.prove_signed_range(source, state_index, row.payload1 - 1 - base, row.payload2,
+                has_min, minimum, has_max, maximum, -1, 0)
             _ -> 0
         }
     }
@@ -1413,6 +1429,15 @@ machine OmegaScalarCompiler::prove_signed_range(
             ((has_max == 0) || ((maximum >= -1073741823) && (maximum <= 1073741823))) {
             true -> self.prove_signed_range(source, state_index, before, subtrahend,
                 has_max, k - maximum, has_min, k - minimum, guard, truth)
+            _ -> sub_wide_left_zero(subtrahend, k)
+        }
+    }
+    machine sub_wide_left_zero(subtrahend: i32, k: i32) {
+        transition (k == 0) &&
+            ((has_min == 0) || (minimum >= -2147483647)) &&
+            ((has_max == 0) || (maximum >= -2147483647)) {
+            true -> self.prove_signed_range(source, state_index, before, subtrahend,
+                has_max, 0 - maximum, has_min, 0 - minimum, guard, truth)
             _ -> 0
         }
     }
@@ -2276,13 +2301,13 @@ machine OmegaScalarCompiler::signed_not_i64_min(
     machine active(root: i32, offset: i32) {
         transition (guard >= 0) && (guard == self.value_guard.condition) && (truth == self.value_guard.truth) {
             true -> next(root, offset, self.operand_fact_count)
-            _ -> window()
+            _ -> enclosing_start(root, offset)
         }
     }
     machine next(root: i32, offset: i32, count: i32) {
         transition count > self.first_operand_fact {
             true -> fact(root, offset, count - 1, self.operand_facts[count - 1])
-            _ -> window()
+            _ -> enclosing_start(root, offset)
         }
     }
     machine fact(root: i32, offset: i32, index: i32, row: OmegaBranchFact) {
@@ -2290,6 +2315,34 @@ machine OmegaScalarCompiler::signed_not_i64_min(
         transition self.predicate_not_i64_min(root, offset, row.condition, row.truth, stable) {
             1 -> 1
             _ -> next(root, offset, index)
+        }
+    }
+    machine enclosing_start(root: i32, offset: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(root, offset, body.first_statement, self.enclosing_match_edges[body.first_statement + before], 12)
+            _ -> window()
+        }
+    }
+    machine enc_next(root: i32, offset: i32, base: i32, edge: i32, rem: i32) {
+        transition (rem > 0) && (edge > 0) {
+            true -> enc_check(root, offset, base, edge - 1, 1, rem - 1)
+            _ -> enc_neg(root, offset, base, edge, rem)
+        }
+    }
+    machine enc_neg(root: i32, offset: i32, base: i32, edge: i32, rem: i32) {
+        transition (rem > 0) && (edge < 0) {
+            true -> enc_check(root, offset, base, -1 - edge, 0, rem - 1)
+            _ -> window()
+        }
+    }
+    machine enc_check(root: i32, offset: i32, base: i32, test: i32, ctruth: i32, rem: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.place_unchanged_between(state_index, test - base, before, root, offset, 8) == 1) &&
+            (self.predicate_not_i64_min(root, offset, cond, ctruth, 0) == 1) {
+            true -> 1
+            _ -> enc_next(root, offset, base, self.enclosing_match_edges[test], rem)
         }
     }
     machine window() {
@@ -3036,6 +3089,30 @@ machine OmegaScalarCompiler::bool_match_expr_proves_ceiling(
     machine check_subject(row: OmegaExpressionSyntax) {
         transition row.payload2 >= 0 {
             true -> dispatch(row)
+            _ -> guarded_match(row)
+        }
+    }
+    machine guarded_match(row: OmegaExpressionSyntax) {
+        transition (row.payload1 >= 0) &&
+            ((self.is_false_bool_literal(row.payload1) == 1) ||
+             (self.bool_match_expr_proves_ceiling(row.payload1, root, offset, maximum, cap_high, depth - 1) == 1)) {
+            true -> guarded_arm(row.payload0, 0)
+            _ -> 0
+        }
+    }
+    machine guarded_arm(idx: i32, seen: i32) {
+        transition idx >= 0 {
+            true -> guarded_arm_check(self.parser.match_arms[idx])
+            _ -> seen
+        }
+    }
+    machine guarded_arm_check(choice: OmegaValueMatchArm) {
+        transition (self.is_false_bool_literal(choice.value) == 1) ||
+            ((choice.condition >= 0) &&
+             ((self.guard_implies(OmegaGuardGoal::WordCeiling(root, offset, maximum, cap_high), choice.condition, 1) == 1) ||
+              (self.bool_subject_eq_below_ceiling(choice.condition, root, offset, maximum, cap_high) == 1))) ||
+            (self.bool_match_expr_proves_ceiling(choice.value, root, offset, maximum, cap_high, depth - 1) == 1) {
+            true -> guarded_arm(choice.next_arm, 1)
             _ -> 0
         }
     }
@@ -3135,13 +3212,33 @@ machine OmegaScalarCompiler::is_false_bool_literal(@mutable self, expr: i32) -> 
 machine OmegaScalarCompiler::bool_subject_eq_below_ceiling(
     @mutable self, cond: i32, root: i32, offset: i32, maximum: i32, cap_high: i32
 ) -> i32 {
-    transition cond >= 0 {
+    return self.bool_subject_eq_below_ceiling_walk(cond, root, offset, maximum, cap_high, 8);
+}
+
+machine OmegaScalarCompiler::bool_subject_eq_below_ceiling_walk(
+    @mutable self, cond: i32, root: i32, offset: i32, maximum: i32, cap_high: i32, depth: i32
+) -> i32 {
+    transition (cond >= 0) && (depth > 0) {
         true -> check_kind()
         _ -> 0
     }
     machine check_kind() {
         transition self.value_kinds[cond] {
             OmegaCheckedValueKind::BooleanBinary -> check_bin(self.parser.binary_expressions[self.parser.expressions[cond].payload0])
+            OmegaCheckedValueKind::Place -> check_local(self.place_roots[cond])
+            _ -> 0
+        }
+    }
+    machine check_local(lroot: i32) {
+        transition (lroot >= 65536) && (lroot < 81920) &&
+            (self.place_offsets[cond] == 0) && (self.place_fields[cond] < 0) {
+            true -> check_local_row(self.parser.local_data_statements[lroot - 65536])
+            _ -> 0
+        }
+    }
+    machine check_local_row(lrow: OmegaLocalDataStatementSyntax) {
+        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) {
+            true -> self.bool_subject_eq_below_ceiling_walk(lrow.initial_value, root, offset, maximum, cap_high, depth - 1)
             _ -> 0
         }
     }
@@ -3152,7 +3249,129 @@ machine OmegaScalarCompiler::bool_subject_eq_below_ceiling(
                  (self.literal_below_ceiling(row.right, maximum, cap_high, 0) == 1)) ||
                 ((self.guard_place(row.right, root, offset) == 1) &&
                  (self.literal_below_ceiling(row.left, maximum, cap_high, 0) == 1))
+            OmegaBinaryOperatorKind::And ->
+                (self.bool_subject_eq_below_ceiling_walk(row.left, root, offset, maximum, cap_high, depth - 1) == 1) ||
+                (self.bool_subject_eq_below_ceiling_walk(row.right, root, offset, maximum, cap_high, depth - 1) == 1)
+            OmegaBinaryOperatorKind::Or ->
+                (self.bool_subject_eq_below_ceiling_walk(row.left, root, offset, maximum, cap_high, depth - 1) == 1) &&
+                (self.bool_subject_eq_below_ceiling_walk(row.right, root, offset, maximum, cap_high, depth - 1) == 1)
             _ -> 0
+        }
+    }
+}
+
+// Walk enclosing statement-match edges for an unchanged place `(root, offset)`:
+// 1. Direct `WordCeiling` implied by an enclosing guard while `(root, offset)` is unchanged.
+// 2. Transitive `place < rhs` (or `place <= rhs`) where `rhs` is an unchanged place
+//    whose own `enclosing_unchanged_place_upper` is `<= maximum + 1` (or `<= maximum`).
+machine OmegaScalarCompiler::prove_enclosing_unchanged_word_ceiling(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    root: i32, offset: i32, kind: i32, maximum: i32, cap_high: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+    let ext: i32 = self.type_size(source, kind);
+    transition (ext > 0) && (before >= 0) && (before < body.statement_count) {
+        true -> next(body.first_statement, ext, self.enclosing_match_edges[body.first_statement + before], 12)
+        _ -> 0
+    }
+    machine next(base: i32, sz: i32, edge: i32, rem: i32) {
+        transition (rem > 0) && (edge > 0) {
+            true -> check(base, sz, edge - 1, 1, rem - 1)
+            _ -> neg(base, sz, edge, rem)
+        }
+    }
+    machine neg(base: i32, sz: i32, edge: i32, rem: i32) {
+        transition (rem > 0) && (edge < 0) {
+            true -> check(base, sz, -1 - edge, 0, rem - 1)
+            _ -> 0
+        }
+    }
+    machine check(base: i32, sz: i32, test: i32, ctruth: i32, rem: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.place_unchanged_between(state_index, test - base, before, root, offset, sz) == 1) {
+            true -> check_cond(base, sz, test, cond, ctruth, rem)
+            _ -> next(base, sz, self.enclosing_match_edges[test], rem)
+        }
+    }
+    machine check_cond(base: i32, sz: i32, test: i32, cond: i32, ctruth: i32, rem: i32) {
+        transition (self.guard_implies(OmegaGuardGoal::WordCeiling(root, offset, maximum, cap_high), cond, ctruth) == 1) ||
+            (self.enclosing_trans_word_ceiling(source, state_index, before, test - base,
+                root, offset, maximum, cap_high, cond, ctruth, 6) == 1) {
+            true -> 1
+            _ -> next(base, sz, self.enclosing_match_edges[test], rem)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::enclosing_trans_word_ceiling(
+    @mutable self, source: @[u8], state_index: i32, before: i32, test_off: i32,
+    root: i32, offset: i32, maximum: i32, cap_high: i32, cond: i32, ctruth: i32, cdepth: i32
+) -> i32 {
+    transition (cond >= 0) && (cdepth > 0) {
+        true -> trans_kind()
+        _ -> 0
+    }
+    machine trans_kind() {
+        transition self.value_kinds[cond] {
+            OmegaCheckedValueKind::BooleanBinary -> trans_bin(self.parser.binary_expressions[self.parser.expressions[cond].payload0])
+            _ -> 0
+        }
+    }
+    machine trans_bin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> (ctruth == 1) &&
+                ((self.enclosing_trans_word_ceiling(source, state_index, before, test_off, root, offset, maximum, cap_high, row.left, 1, cdepth - 1) == 1) ||
+                 (self.enclosing_trans_word_ceiling(source, state_index, before, test_off, root, offset, maximum, cap_high, row.right, 1, cdepth - 1) == 1))
+            OmegaBinaryOperatorKind::Or -> (ctruth == 0) &&
+                ((self.enclosing_trans_word_ceiling(source, state_index, before, test_off, root, offset, maximum, cap_high, row.left, 0, cdepth - 1) == 1) ||
+                 (self.enclosing_trans_word_ceiling(source, state_index, before, test_off, root, offset, maximum, cap_high, row.right, 0, cdepth - 1) == 1))
+            OmegaBinaryOperatorKind::Less -> trans_cmp(row.left, row.right, ctruth == 1)
+            OmegaBinaryOperatorKind::LessEqual -> trans_cmp(row.left, row.right, ctruth == 0)
+            OmegaBinaryOperatorKind::Greater -> trans_cmp(row.right, row.left, ctruth == 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> trans_cmp(row.right, row.left, ctruth == 0)
+            _ -> 0
+        }
+    }
+    machine trans_cmp(lhs: i32, rhs: i32, strict: i32) {
+        transition ctruth {
+            1 -> trans_match(lhs, rhs, strict)
+            _ -> trans_match(rhs, lhs, strict)
+        }
+    }
+    machine trans_match(smaller: i32, larger: i32, strict: i32) {
+        transition (self.guard_place(smaller, root, offset) == 1) && (larger >= 0) {
+            true -> trans_larger_kind(larger, strict)
+            _ -> 0
+        }
+    }
+    machine trans_larger_kind(larger: i32, strict: i32) {
+        transition self.value_kinds[larger] {
+            OmegaCheckedValueKind::Place -> trans_larger_place(larger, strict)
+            _ -> 0
+        }
+    }
+    machine trans_larger_place(larger: i32, strict: i32) {
+        transition (self.place_roots[larger] >= 0) && (self.place_offsets[larger] >= 0) &&
+            (self.place_unchanged_between(state_index, test_off, before,
+                self.place_roots[larger], self.place_offsets[larger], self.place_extent[larger]) == 1) {
+            true -> trans_upper(strict,
+                self.enclosing_unchanged_place_upper(source, state_index, test_off,
+                    self.place_roots[larger], self.place_offsets[larger], self.place_extent[larger], 12))
+            _ -> 0
+        }
+    }
+    machine trans_upper(strict: i32, upper: OmegaWordUpper) {
+        transition upper {
+            OmegaWordUpper::AtMost{low, high} -> trans_bound(low, high, strict)
+            _ -> 0
+        }
+    }
+    machine trans_bound(low: i32, high: i32, strict: i32) {
+        transition strict {
+            0 -> omega_word_at_most(low, high, maximum, cap_high)
+            _ -> ((low != 0) || (high != 0)) &&
+                (omega_word_at_most(omega_previous_limb(low), omega_previous_high(low, high), maximum, cap_high) == 1)
         }
     }
 }

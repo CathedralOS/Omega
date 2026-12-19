@@ -98,6 +98,7 @@ data OmegaStateInvocation {
 data OmegaEntryBoundKind {
     case Interval;
     case SignedRange(has_min: i32, has_max: i32);
+    case SignedNotEqual;
     case WideSignedBound(is_upper: i32);
     case StrictOrder;
     case InclusiveOrder;
@@ -11466,6 +11467,13 @@ machine OmegaScalarCompiler::check_index_bound(
             (self.prove_bound(source, plan.owner_state, plan.before, selector, 0, plan.extent - 1,
                 self.value_guard.condition, self.value_guard.truth) == 1) {
             true -> retain(OmegaIndexBoundKind::BooleanArm, self.value_guard.condition, plan.extent - 1)
+            _ -> word_ceiling(plan)
+        }
+    }
+    machine word_ceiling(plan: OmegaIndexPlan) {
+        transition self.prove_word_ceiling(source, plan.owner_state, plan.before, selector,
+            plan.extent - 1, 0, self.value_guard.condition, self.value_guard.truth) {
+            1 -> retain(OmegaIndexBoundKind::ValueInterval, selector, plan.extent - 1)
             _ -> unsupported()
         }
     }
@@ -13666,7 +13674,36 @@ machine OmegaScalarCompiler::place_excludes_literal(
 ) -> i32 {
     return (self.guard_implies(OmegaGuardGoal::PlaceNotEqual(root, offset, target), guard, truth) == 1) ||
         (self.statement_arm_goal(state_index, before, root, offset, field, kind,
-            OmegaGuardGoal::PlaceNotEqual(root, offset, target)) == 1);
+            OmegaGuardGoal::PlaceNotEqual(root, offset, target)) == 1) ||
+        (self.entry_signed_not_equal(state_index, before, root, offset, field, target) == 1);
+}
+
+machine OmegaScalarCompiler::entry_signed_not_equal(
+    @mutable self, state_index: i32, before: i32, root: i32, offset: i32, field: i32, target: i32
+) -> i32 {
+    transition self.preserve_entry_place(state_index, before, root, offset) {
+        1 -> scan(0)
+        _ -> 0
+    }
+    machine scan(index: i32) {
+        transition index < self.bound_count[state_index] {
+            true -> check(index, self.entry_bounds[self.bound_first[state_index] + index])
+            _ -> 0
+        }
+    }
+    machine check(index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::SignedNotEqual -> match_bound(index, bound)
+            _ -> scan(index + 1)
+        }
+    }
+    machine match_bound(index: i32, bound: OmegaEntryBound) {
+        transition (bound.root == root) && (bound.offset == offset) &&
+            (bound.field == field) && (bound.minimum == target) {
+            true -> 1
+            _ -> scan(index + 1)
+        }
+    }
 }
 
 // Only pure expressions contribute reusable guard facts. In particular,
