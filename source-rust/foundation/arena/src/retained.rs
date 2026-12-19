@@ -135,23 +135,28 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
         use record_storage::Record;
-        self.directory.pages.len().write(output)?;
-        for page in &self.directory.pages {
-            let view = page.rows.storage_view();
-            page.start.write(output)?;
+        output.record(|output| {
+            output.record(|output| {
+                output.sequence(self.directory.pages.len())?;
+                for page in &self.directory.pages {
+                    let view = page.rows.storage_view();
+                    page.start.write(output)?;
+                    view.dummy.write(output)?;
+                    write_option_ref(view.slots, output)?;
+                    view.fresh_generation.write(output)?;
+                    view.fresh.write(output)?;
+                    view.items.len().write(output)?;
+                }
+                Ok(())
+            })?;
+            let view = self.appended.storage_view();
             view.dummy.write(output)?;
             write_option_ref(view.slots, output)?;
             view.fresh_generation.write(output)?;
             view.fresh.write(output)?;
             view.items.len().write(output)?;
-        }
-        let view = self.appended.storage_view();
-        view.dummy.write(output)?;
-        write_option_ref(view.slots, output)?;
-        view.fresh_generation.write(output)?;
-        view.fresh.write(output)?;
-        view.items.len().write(output)?;
-        self.start.write(output)
+            self.start.write(output)
+        })
     }
 
     pub fn write_split_range(
@@ -159,39 +164,45 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
         range: std::ops::Range<usize>,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
-        use record_storage::Record;
-        let requested_row_count = range.end.saturating_sub(range.start);
-        requested_row_count.write(output)?;
-        if requested_row_count == 0 {
-            return Ok(());
+        if range.start > range.end || range.end > self.split_item_count() {
+            return Err(output.error("retained arena split range out of bounds"));
         }
-        let first_page = self.first_page_index(range.start);
-        for page in &self.directory.pages[first_page..] {
-            if page.start >= range.end {
-                break;
+        let requested_row_count = range.end - range.start;
+        output.record(|output| {
+            output.sequence(requested_row_count)?;
+            if requested_row_count == 0 {
+                return Ok(());
             }
-            let page_rows = page.rows.storage_slice();
-            let overlap_start_row = range.start.max(page.start);
-            let overlap_end_row = range.end.min(page.start + page_rows.len());
-            if overlap_start_row < overlap_end_row {
-                for row in &page_rows[overlap_start_row - page.start..overlap_end_row - page.start]
-                {
-                    row.write(output)?;
+            let first_page = self.first_page_index(range.start);
+            for page in &self.directory.pages[first_page..] {
+                if page.start >= range.end {
+                    break;
+                }
+                let page_rows = page.rows.storage_slice();
+                let overlap_start_row = range.start.max(page.start);
+                let overlap_end_row = range.end.min(page.start + page_rows.len());
+                if overlap_start_row < overlap_end_row {
+                    for row in
+                        &page_rows[overlap_start_row - page.start..overlap_end_row - page.start]
+                    {
+                        row.write(output)?;
+                    }
                 }
             }
-        }
-        if range.end > self.start {
-            let page_rows = self.appended.storage_slice();
-            let overlap_start_row = range.start.max(self.start);
-            let overlap_end_row = range.end.min(self.start + page_rows.len());
-            if overlap_start_row < overlap_end_row {
-                for row in &page_rows[overlap_start_row - self.start..overlap_end_row - self.start]
-                {
-                    row.write(output)?;
+            if range.end > self.start {
+                let page_rows = self.appended.storage_slice();
+                let overlap_start_row = range.start.max(self.start);
+                let overlap_end_row = range.end.min(self.start + page_rows.len());
+                if overlap_start_row < overlap_end_row {
+                    for row in
+                        &page_rows[overlap_start_row - self.start..overlap_end_row - self.start]
+                    {
+                        row.write(output)?;
+                    }
                 }
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     pub fn read_split_header<Context>(
@@ -205,12 +216,12 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
         header: RetainedArenaSplitHeader<T>,
         mut items: Vec<T>,
     ) -> Result<Self, &'static str> {
-        let total_expected: usize = header
+        let total_expected = header
             .pages
             .iter()
-            .map(|p| p.5)
-            .sum::<usize>()
-            .saturating_add(header.appended.4);
+            .try_fold(0usize, |total, page| total.checked_add(page.5))
+            .and_then(|total| total.checked_add(header.appended.4))
+            .ok_or("retained arena split item count overflow")?;
         if items.len() != total_expected {
             return Err("retained arena split item count mismatch");
         }
