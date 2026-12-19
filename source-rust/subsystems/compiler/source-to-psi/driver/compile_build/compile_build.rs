@@ -572,6 +572,7 @@ impl SideTableBuildInterval {
                         package,
                         custody,
                         selected: true,
+                        trait_is_toolchain: false,
                         methods,
                     });
                 }

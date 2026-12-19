@@ -36,6 +36,7 @@ mod context;
 mod contracts;
 mod declarations;
 mod native_services;
+pub use native_services::complete_receiver;
 pub use native_services::{
     BoundaryRequirement, BoundaryServiceFact, DeclaredBoundaryMethod, LoweredRequirement,
     NativeServiceInput, SideTableCallingPolicySpec, attach_native_services,
@@ -614,19 +615,321 @@ pub fn attach_side_table_program_entry_contracts(
                 .map(|(_, text)| text.clone())
                 .unwrap_or_else(|| "@[@[u8]]".to_owned())
         });
-        let cli_params = [cli_arg_type.as_deref().unwrap_or("")];
-        let semantic_params: &[&str] = if is_linux_cli {
-            &cli_params
+        let target_entry_id = entry.entry_machine.unwrap_or(entry_machine);
+        let visible_entry_signature = elaboration
+            .module
+            .machines
+            .iter()
+            .find(|machine| machine.id == target_entry_id)
+            .and_then(|machine| {
+                if machine.structural_parameters.is_empty()
+                    || machine.parameter_order.len() != machine.structural_parameters.len()
+                    || machine
+                        .parameter_order
+                        .iter()
+                        .any(|kind| *kind != terminal_psi::BoundaryParameterKind::Structural)
+                {
+                    return None;
+                }
+                let checked = machine.declaration.as_ref()?;
+                if checked.parameter_types.len() != machine.structural_parameters.len() {
+                    return None;
+                }
+                let param_names: Option<Vec<String>> = checked
+                    .parameter_types
+                    .iter()
+                    .map(|&ty| identities.text(ty).map(str::to_owned))
+                    .collect();
+                let param_names = param_names?;
+                let result_name = identities
+                    .text(checked.result_type)
+                    .filter(|&name| name != "unit")
+                    .map(str::to_owned);
+                let abi_params: Vec<(
+                    semantic_vocabulary::StructuralTypeId,
+                    terminal_psi::StructuralAccess,
+                )> = machine
+                    .structural_parameters
+                    .iter()
+                    .map(|param| (param.structural_type, param.access))
+                    .collect();
+                let abi_result = match &machine.result {
+                    terminal_psi::TerminalMachineResult::Structural(value) => {
+                        Some(value.structural_type)
+                    }
+                    terminal_psi::TerminalMachineResult::Scalar(_)
+                    | terminal_psi::TerminalMachineResult::Unit => None,
+                };
+                Some((param_names, result_name, abi_params, abi_result))
+            });
+        let is_direct_physical =
+            entry.physical_arrival_requirement == Some(entry.semantic_arrival_requirement);
+        let (semantic_param_names, semantic_result_name, semantic_abi_override): (
+            Vec<String>,
+            Option<String>,
+            Option<(
+                Vec<(
+                    semantic_vocabulary::StructuralTypeId,
+                    terminal_psi::StructuralAccess,
+                )>,
+                Option<semantic_vocabulary::StructuralTypeId>,
+            )>,
+        ) = if is_direct_physical {
+            if let Some((param_names, result_name, abi_params, abi_result)) =
+                visible_entry_signature
+                    .as_ref()
+                    .filter(|(params, _, _, _)| params.len() == entry.physical_parameters.len())
+            {
+                (
+                    param_names.clone(),
+                    result_name.clone(),
+                    Some((abi_params.clone(), *abi_result)),
+                )
+            } else {
+                (
+                    entry
+                        .physical_parameters
+                        .iter()
+                        .map(|&name| name.to_owned())
+                        .collect(),
+                    entry.physical_result.map(str::to_owned),
+                    None,
+                )
+            }
+        } else if is_linux_cli {
+            (vec![cli_arg_type.clone().unwrap_or_default()], None, None)
+        } else if let Some((param_names, result_name, abi_params, abi_result)) =
+            visible_entry_signature
+                .as_ref()
+                .filter(|(params, result, _, _)| params.len() == 2 && result.is_none())
+        {
+            (
+                param_names.clone(),
+                result_name.clone(),
+                Some((abi_params.clone(), *abi_result)),
+            )
         } else {
-            &["Extent", "Extent"]
+            (vec!["Extent".to_owned(), "Extent".to_owned()], None, None)
         };
-        let arrivals = std::iter::once((entry.semantic_arrival_requirement, semantic_params, None))
-            .chain(
-                entry
-                    .physical_arrival_requirement
-                    .filter(|&name| name != entry.semantic_arrival_requirement)
-                    .map(|name| (name, entry.physical_parameters, entry.physical_result)),
-            );
+        let mut storage_grant_carrier_key: Option<String> = None;
+        let mut semantic_param_names = semantic_param_names;
+        if !is_direct_physical
+            && !is_linux_cli
+            && let Some((ref abi_params, None)) = semantic_abi_override
+            && abi_params.len() == 2
+            && abi_params[0].0 == abi_params[1].0
+        {
+            let extent_type_id = abi_params[0].0;
+            let is_extent_carrier = elaboration
+                .module
+                .types
+                .structural_types
+                .iter()
+                .find(|row| row.id == extent_type_id)
+                .is_some_and(|row| {
+                    row.owns_linear_claim
+                        && row.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+                        && matches!(row.shape, terminal_psi::StructuralTypeShape::Record { ref fields, .. } if fields.len() == 2)
+                });
+            if is_extent_carrier {
+                use application_identity::type_identity::{
+                    encoding::{CoordinateTag, atom, bare, byte_atom, compound},
+                    vocabulary::{ConstraintForm, Label, NameForm, OwnerForm, TypeForm},
+                };
+                let nominal = |path: &str| {
+                    compound(
+                        NameForm::Nominal,
+                        [bare(OwnerForm::Toolchain), atom(Label::Path, path)],
+                    )
+                };
+                let bundled_extent = |path: &str| {
+                    compound(
+                        NameForm::Nominal,
+                        [
+                            byte_atom(
+                                OwnerForm::ToolchainSource,
+                                &language_core::bundled_files::core_revision::EXTENT,
+                            ),
+                            atom(Label::Path, path),
+                        ],
+                    )
+                };
+                let carrier_key =
+                    compound(TypeForm::Named, [atom(Label::Name, &nominal("Extent"))]);
+                let owned = compound(
+                    CoordinateTag::Declaration,
+                    [
+                        atom(CoordinateTag::Path, "Extent::Granted"),
+                        compound(CoordinateTag::Owner, [carrier_key.clone()]),
+                    ],
+                );
+                let domain_key = bundled_extent(&owned);
+                let owner_key = bundled_extent("ProgramStorageEntry::enter");
+                let inner_domain = compound(
+                    ConstraintForm::DeclaredDomain,
+                    [atom(Label::Name, &nominal("Extent::Granted"))],
+                );
+                let outer_domain = compound(
+                    ConstraintForm::DeclaredDomain,
+                    [atom(Label::Name, &inner_domain)],
+                );
+                let checked_key =
+                    compound(TypeForm::Constrained, [carrier_key.clone(), outer_domain]);
+
+                let carrier_decl_id = identities.intern("toolchain::Extent");
+                let carrier_key_id = identities.intern(&carrier_key);
+                let domain_key_id = identities.intern(&domain_key);
+                let owner_key_id = identities.intern(&owner_key);
+                let req_key_id = identities.intern(entry.semantic_arrival_requirement);
+                let checked_key_id = identities.intern(&checked_key);
+
+                let mut extent_field_ids = None;
+                if let Some(carrier_row) = elaboration
+                    .module
+                    .types
+                    .structural_types
+                    .iter_mut()
+                    .find(|row| row.id == extent_type_id)
+                {
+                    carrier_row.declaration_identity = carrier_decl_id;
+                    carrier_row.identity = carrier_key_id;
+                    if let terminal_psi::StructuralTypeShape::Record { ref fields, .. } =
+                        carrier_row.shape
+                        && fields.len() == 2
+                    {
+                        extent_field_ids = Some((fields[0].id, fields[1].id));
+                    }
+                }
+                if let Some(domain_row) = elaboration
+                    .module
+                    .types
+                    .structural_domains
+                    .iter_mut()
+                    .find(|row| {
+                        row.carrier == extent_type_id
+                            && identities
+                                .text(row.identity)
+                                .is_some_and(|text| text.contains("Granted"))
+                    })
+                {
+                    domain_row.identity = domain_key_id;
+                    domain_row.subject_identity = carrier_key_id;
+                    domain_row.complete_predicate_theory = true;
+                    let route = terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement {
+                        requirement_identity: req_key_id,
+                        declaration: terminal_psi::NominalDeclarationIdentity::new(owner_key_id),
+                    };
+                    let routes = domain_row.establishment_routes.get_or_insert_with(Vec::new);
+                    if !routes.contains(&route) {
+                        routes.push(route);
+                    }
+                    if let Some((base_field, length_field)) = extent_field_ids {
+                        let subject = domain_row
+                            .predicate
+                            .as_ref()
+                            .map(|pred| pred.subject)
+                            .unwrap_or(
+                                semantic_vocabulary::PlaceId::new(1).expect("nonzero place"),
+                            );
+                        let field_term = |field, scalar_type| {
+                            Box::new(semantic_vocabulary::IntegerMathTerm::Embed(Box::new(
+                                semantic_vocabulary::ScalarTerm::IntegerField {
+                                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                                    root: subject,
+                                    path: vec![
+                                        semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                                            field,
+                                        ),
+                                    ],
+                                    scalar_type,
+                                },
+                            )))
+                        };
+                        let no_wrap = semantic_vocabulary::Proposition::IntegerMathLessOrEqual(
+                            semantic_vocabulary::IntegerMathTerm::Add(
+                                field_term(
+                                    base_field,
+                                    IntegerType::address(64).expect("address64"),
+                                ),
+                                field_term(
+                                    length_field,
+                                    IntegerType::new(
+                                        semantic_vocabulary::IntegerSign::Unsigned,
+                                        64,
+                                    )
+                                    .expect("u64"),
+                                ),
+                            ),
+                            semantic_vocabulary::IntegerMathTerm::IntegerLiteral(
+                                semantic_vocabulary::IntegerMathLiteral::from_integer_value(
+                                    semantic_vocabulary::IntegerValue::Unsigned(1u128 << 64),
+                                ),
+                            ),
+                        );
+                        domain_row.predicate = Some(terminal_psi::StructuralDomainPredicate {
+                            subject,
+                            proposition: no_wrap,
+                        });
+                    }
+                }
+                if let Some(entry_tm) = elaboration
+                    .module
+                    .machines
+                    .iter_mut()
+                    .find(|machine| machine.id == target_entry_id)
+                    && let Some(checked) = entry_tm.declaration.as_mut()
+                {
+                    checked.parameter_types = vec![checked_key_id, checked_key_id];
+                    let matching_handles: Vec<_> = elaboration
+                        .module
+                        .scalars
+                        .scalar_applications
+                        .proof_scope
+                        .declarations
+                        .iter()
+                        .filter_map(|(handle, scope_entry)| {
+                            if let terminal_psi::ProofScopeDeclaration::Callable(scope_decl) =
+                                scope_entry
+                                && scope_decl.callable == checked.callable
+                                && scope_decl.semantic_declaration == checked.semantic_declaration
+                            {
+                                Some(handle)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    for handle in matching_handles {
+                        if let terminal_psi::ProofScopeDeclaration::Callable(scope_decl) =
+                            elaboration
+                                .module
+                                .scalars
+                                .scalar_applications
+                                .proof_scope
+                                .declarations
+                                .get_mut(handle)
+                        {
+                            scope_decl.parameter_types = vec![checked_key_id, checked_key_id];
+                        }
+                    }
+                }
+                semantic_param_names = vec![checked_key.clone(), checked_key];
+                storage_grant_carrier_key = Some(carrier_key);
+            }
+        }
+        let semantic_param_refs: Vec<&str> =
+            semantic_param_names.iter().map(String::as_str).collect();
+        let arrivals = std::iter::once((
+            entry.semantic_arrival_requirement,
+            semantic_param_refs.as_slice(),
+            semantic_result_name.as_deref(),
+        ))
+        .chain(
+            entry
+                .physical_arrival_requirement
+                .filter(|&name| name != entry.semantic_arrival_requirement)
+                .map(|name| (name, entry.physical_parameters, entry.physical_result)),
+        );
         let declaration_id = identities.intern(entry.boundary_schema);
         let application_id = identities.intern(entry.boundary_schema);
         if !elaboration
@@ -680,6 +983,24 @@ pub fn attach_side_table_program_entry_contracts(
                     .as_deref()
                     .map(|name| surface.identities.intern(name))
                     .unwrap_or_default();
+                let entry_claims = if requirement == entry.semantic_arrival_requirement
+                    && let Some(ref carrier_key) = storage_grant_carrier_key
+                {
+                    let carrier_id = surface.identities.intern(carrier_key);
+                    (0..params.len())
+                        .map(|parameter_index| service_surface::ServiceEntryClaim {
+                            parameter_index,
+                            carrier_identity: carrier_id,
+                            domain: terminal_semantics::program_storage_entry::SURFACE_GRANT
+                                .to_owned(),
+                            predicate_presence: language_core::DomainPredicatePresence::Present,
+                            effective_carry: language_core::CarryPolicy::default(),
+                            authority_flow: service_surface::ServiceEntryAuthorityFlow::Accepts,
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 surface.methods.push(service_surface::ServiceMethod {
                     name: name.to_owned(),
                     requirement_owner: owner.to_owned(),
@@ -689,6 +1010,7 @@ pub fn attach_side_table_program_entry_contracts(
                     parameter_type_identities,
                     result_type_identity,
                     declared_type_signature,
+                    entry_claims,
                     ..Default::default()
                 });
             }
@@ -732,117 +1054,309 @@ pub fn attach_side_table_program_entry_contracts(
                     continue;
                 }
                 let declaring_application_id = identities.intern(declaring_owner);
-                let mut storage_type = |name: &str| {
-                    use semantic_vocabulary::{IntegerSign, ScalarType};
-                    if Some(name) == cli_arg_type.as_deref() {
-                        if let Some((existing_id, _)) = existing_cli_type {
-                            return existing_id;
-                        }
-                        let byte_ty = ensure_side_table_structural_scalar(
+                let req_id_for_abi = identities.intern(requirement);
+                let matching_boundaries: Vec<_> = elaboration
+                    .module
+                    .interfaces
+                    .boundary_machines
+                    .iter()
+                    .filter(|row| row.identity == req_id_for_abi)
+                    .map(|row| row.id)
+                    .collect();
+                let physical_boundary_abi = if Some(requirement)
+                    == entry.physical_arrival_requirement
+                    && requirement != entry.semantic_arrival_requirement
+                {
+                    matching_boundaries
+                        .first()
+                        .and_then(|&bid| {
+                            elaboration
+                                .module
+                                .interfaces
+                                .boundary_machines
+                                .iter()
+                                .find(|row| row.id == bid)
+                        })
+                        .cloned()
+                } else {
+                    None
+                };
+                let (parameters, result, formals) = if requirement
+                    == entry.semantic_arrival_requirement
+                    && let Some((ref abi_params, abi_result)) = semantic_abi_override
+                {
+                    let parameters = abi_params
+                        .iter()
+                        .map(
+                            |&(structural_type, access)| terminal_psi::CallingAbiParameter {
+                                structural_type,
+                                callback_backing: Some(structural_type),
+                                access,
+                            },
+                        )
+                        .collect();
+                    let formals = (0..abi_params.len())
+                        .map(|idx| terminal_psi::CallingRuntimeFormal {
+                            identity: semantic_vocabulary::NativeParameterId::new((idx as u64) + 1)
+                                .expect("nonzero param"),
+                            native_ordinal: idx as u32,
+                        })
+                        .collect();
+                    (parameters, abi_result, formals)
+                } else if let Some(ref b) = physical_boundary_abi {
+                    let mut intern_scalar_type = |scalar: semantic_vocabulary::ScalarType| {
+                        let name = match scalar {
+                            semantic_vocabulary::ScalarType::Boolean => "bool".to_owned(),
+                            semantic_vocabulary::ScalarType::Integer(int) if int.is_address() => {
+                                "address".to_owned()
+                            }
+                            semantic_vocabulary::ScalarType::Integer(int) => format!(
+                                "{}{}",
+                                if int.sign() == semantic_vocabulary::IntegerSign::Signed {
+                                    "i"
+                                } else {
+                                    "u"
+                                },
+                                int.bits().unwrap_or(64)
+                            ),
+                            _ => "u64".to_owned(),
+                        };
+                        ensure_side_table_structural_scalar(
                             &mut elaboration.module,
                             &mut identities,
-                            ScalarType::Integer(
-                                IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
-                            ),
-                            "u8",
-                        );
-                        let inner_id = semantic_vocabulary::StructuralTypeId::new(
-                            (elaboration.module.types.structural_types.len() as u64) + 1,
+                            scalar,
+                            &name,
                         )
-                        .expect("non-zero structural type id");
-                        elaboration.module.types.structural_types.push(
-                            terminal_psi::StructuralTypeDeclaration {
-                                declaration_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
-                                quotient_carrier: None,
-                                id: inner_id,
-                                identity: identities.intern("@[u8]"),
-                                owns_linear_claim: false,
-                                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                                no_code_affine_cleanup: true,
-                                descriptor_cleanup: true,
-                                has_erased_lifetimes: false,
-                                nominal_cleanup: None,
-                                shape: terminal_psi::StructuralTypeShape::ElementView {
-                                    element: byte_ty,
-                                    access: Some(terminal_psi::StructuralAccess::SharedBorrow),
-                                },
-                                scalar_restriction: None,
-                                requires: Vec::new(),
-                            },
-                        );
-                        let outer_id = semantic_vocabulary::StructuralTypeId::new(
-                            (elaboration.module.types.structural_types.len() as u64) + 1,
-                        )
-                        .expect("non-zero structural type id");
-                        elaboration.module.types.structural_types.push(
-                            terminal_psi::StructuralTypeDeclaration {
-                                declaration_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
-                                quotient_carrier: None,
-                                id: outer_id,
-                                identity: identities.intern(name),
-                                owns_linear_claim: false,
-                                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                                no_code_affine_cleanup: true,
-                                descriptor_cleanup: true,
-                                has_erased_lifetimes: false,
-                                nominal_cleanup: None,
-                                shape: terminal_psi::StructuralTypeShape::ElementView {
-                                    element: inner_id,
-                                    access: Some(terminal_psi::StructuralAccess::SharedBorrow),
-                                },
-                                scalar_restriction: None,
-                                requires: Vec::new(),
-                            },
-                        );
-                        return outer_id;
+                    };
+                    let mut scalar_idx = 0usize;
+                    let mut struct_idx = 0usize;
+                    let mut parameters = Vec::with_capacity(b.parameter_order.len());
+                    let mut formals = Vec::with_capacity(b.parameter_order.len());
+                    for (idx, kind) in b.parameter_order.iter().enumerate() {
+                        let (structural_type, access) = match kind {
+                            terminal_psi::BoundaryParameterKind::Scalar => {
+                                let scalar = b.scalar_parameters[scalar_idx];
+                                scalar_idx += 1;
+                                (
+                                    intern_scalar_type(scalar),
+                                    terminal_psi::StructuralAccess::Owned,
+                                )
+                            }
+                            terminal_psi::BoundaryParameterKind::Structural => {
+                                let param = &b.structural_parameters[struct_idx];
+                                struct_idx += 1;
+                                (param.structural_type, param.access)
+                            }
+                        };
+                        parameters.push(terminal_psi::CallingAbiParameter {
+                            structural_type,
+                            callback_backing: Some(structural_type),
+                            access,
+                        });
+                        formals.push(terminal_psi::CallingRuntimeFormal {
+                            identity: semantic_vocabulary::NativeParameterId::new((idx as u64) + 1)
+                                .expect("nonzero param"),
+                            native_ordinal: idx as u32,
+                        });
                     }
-                    let integer = match name {
-                        "Extent" => {
-                            return ensure_side_table_extent_structural_type(
-                                &mut elaboration.module.types.structural_types,
-                                &mut elaboration.module.layouts.native_layouts,
-                                &mut identities,
-                                address_type,
-                            );
+                    let result = match &b.result {
+                        terminal_psi::BoundaryMachineResult::Unit => None,
+                        terminal_psi::BoundaryMachineResult::Scalar(q) => {
+                            Some(intern_scalar_type(q.scalar_type))
                         }
-                        "address" => address_type,
-                        "i32" => IntegerType::new(IntegerSign::Signed, 32).expect("i32"),
-                        "u64" => IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
-                        _ => IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"),
+                        terminal_psi::BoundaryMachineResult::Structural(s) => {
+                            Some(s.structural_type)
+                        }
                     };
-                    let scalar = ScalarType::Integer(integer);
-                    ensure_side_table_structural_scalar(
-                        &mut elaboration.module,
-                        &mut identities,
-                        scalar,
-                        name,
-                    )
+                    (parameters, result, formals)
+                } else {
+                    let mut storage_type_with_access = |name: &str| -> (
+                        semantic_vocabulary::StructuralTypeId,
+                        terminal_psi::StructuralAccess,
+                    ) {
+                        if Some(name) != cli_arg_type.as_deref() {
+                            let trimmed = name.trim();
+                            let (access, rest) = if let Some(after_at) = trimmed.strip_prefix('@') {
+                                let after_at = after_at.trim_start();
+                                if let Some(after_mut) = after_at.strip_prefix("mutable ") {
+                                    (
+                                        terminal_psi::StructuralAccess::MutableBorrow,
+                                        after_mut.trim_start(),
+                                    )
+                                } else if let Some(after_write) = after_at.strip_prefix("write ") {
+                                    (
+                                        terminal_psi::StructuralAccess::WriteOnlyBorrow,
+                                        after_write.trim_start(),
+                                    )
+                                } else {
+                                    (terminal_psi::StructuralAccess::SharedBorrow, after_at)
+                                }
+                            } else {
+                                (terminal_psi::StructuralAccess::Owned, trimmed)
+                            };
+                            let base = rest.split(" in ").next().unwrap_or(rest).trim();
+                            let bare = base.rsplit("::").next().unwrap_or(base).trim();
+                            if !bare.is_empty() {
+                                let prefix = format!("{bare}@");
+                                if let Some(row) = elaboration
+                                    .module
+                                    .types
+                                    .structural_types
+                                    .iter()
+                                    .find(|row| {
+                                        identities.text(row.identity).is_some_and(|text| {
+                                            text == bare || text.starts_with(&prefix)
+                                        })
+                                    })
+                                {
+                                    return (row.id, access);
+                                }
+                            }
+                        }
+                        let mut storage_type = |name: &str| {
+                            use semantic_vocabulary::{IntegerSign, ScalarType};
+                            if Some(name) == cli_arg_type.as_deref() {
+                                if let Some((existing_id, _)) = existing_cli_type {
+                                    return existing_id;
+                                }
+                                let byte_ty = ensure_side_table_structural_scalar(
+                                    &mut elaboration.module,
+                                    &mut identities,
+                                    ScalarType::Integer(
+                                        IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
+                                    ),
+                                    "u8",
+                                );
+                                let inner_id = semantic_vocabulary::StructuralTypeId::new(
+                                    (elaboration.module.types.structural_types.len() as u64) + 1,
+                                )
+                                .expect("non-zero structural type id");
+                                elaboration.module.types.structural_types.push(
+                                    terminal_psi::StructuralTypeDeclaration {
+                                        declaration_identity:
+                                            terminal_psi::TerminalIdentityIndex::ABSENT,
+                                        quotient_carrier: None,
+                                        id: inner_id,
+                                        identity: identities.intern("@[u8]"),
+                                        owns_linear_claim: false,
+                                        multiplicity:
+                                            terminal_psi::StructuralMultiplicity::Unrestricted,
+                                        no_code_affine_cleanup: true,
+                                        descriptor_cleanup: true,
+                                        has_erased_lifetimes: false,
+                                        nominal_cleanup: None,
+                                        shape: terminal_psi::StructuralTypeShape::ElementView {
+                                            element: byte_ty,
+                                            access: Some(
+                                                terminal_psi::StructuralAccess::SharedBorrow,
+                                            ),
+                                        },
+                                        scalar_restriction: None,
+                                        requires: Vec::new(),
+                                    },
+                                );
+                                let outer_id = semantic_vocabulary::StructuralTypeId::new(
+                                    (elaboration.module.types.structural_types.len() as u64) + 1,
+                                )
+                                .expect("non-zero structural type id");
+                                elaboration.module.types.structural_types.push(
+                                    terminal_psi::StructuralTypeDeclaration {
+                                        declaration_identity:
+                                            terminal_psi::TerminalIdentityIndex::ABSENT,
+                                        quotient_carrier: None,
+                                        id: outer_id,
+                                        identity: identities.intern(name),
+                                        owns_linear_claim: false,
+                                        multiplicity:
+                                            terminal_psi::StructuralMultiplicity::Unrestricted,
+                                        no_code_affine_cleanup: true,
+                                        descriptor_cleanup: true,
+                                        has_erased_lifetimes: false,
+                                        nominal_cleanup: None,
+                                        shape: terminal_psi::StructuralTypeShape::ElementView {
+                                            element: inner_id,
+                                            access: Some(
+                                                terminal_psi::StructuralAccess::SharedBorrow,
+                                            ),
+                                        },
+                                        scalar_restriction: None,
+                                        requires: Vec::new(),
+                                    },
+                                );
+                                return outer_id;
+                            }
+                            let integer = match name {
+                                "Extent" => {
+                                    return ensure_side_table_extent_structural_type(
+                                        &mut elaboration.module.types.structural_types,
+                                        &mut elaboration.module.layouts.native_layouts,
+                                        &mut identities,
+                                        address_type,
+                                    );
+                                }
+                                "address" => address_type,
+                                "i32" => IntegerType::new(IntegerSign::Signed, 32).expect("i32"),
+                                "u64" => IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
+                                _ => IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"),
+                            };
+                            let scalar = ScalarType::Integer(integer);
+                            ensure_side_table_structural_scalar(
+                                &mut elaboration.module,
+                                &mut identities,
+                                scalar,
+                                name,
+                            )
+                        };
+                        let access = if Some(name) == cli_arg_type.as_deref() {
+                            terminal_psi::StructuralAccess::SharedBorrow
+                        } else {
+                            terminal_psi::StructuralAccess::Owned
+                        };
+                        (storage_type(name), access)
+                    };
+                    let result = result.map(|name| storage_type_with_access(name).0);
+                    let mut parameters = Vec::with_capacity(names.len());
+                    let mut formals = Vec::with_capacity(names.len());
+                    for (idx, &name) in names.iter().enumerate() {
+                        let (structural_type, access) = storage_type_with_access(name);
+                        parameters.push(terminal_psi::CallingAbiParameter {
+                            structural_type,
+                            callback_backing: Some(structural_type),
+                            access,
+                        });
+                        formals.push(terminal_psi::CallingRuntimeFormal {
+                            identity: semantic_vocabulary::NativeParameterId::new((idx as u64) + 1)
+                                .expect("nonzero param"),
+                            native_ordinal: idx as u32,
+                        });
+                    }
+                    (parameters, result, formals)
                 };
-                let result = result.map(&mut storage_type);
-                let mut parameters = Vec::with_capacity(names.len());
-                let mut formals = Vec::with_capacity(names.len());
-                for (idx, &name) in names.iter().enumerate() {
-                    let structural_type = storage_type(name);
-                    let access = if Some(name) == cli_arg_type.as_deref() {
-                        terminal_psi::StructuralAccess::SharedBorrow
-                    } else {
-                        terminal_psi::StructuralAccess::Owned
-                    };
-                    parameters.push(terminal_psi::CallingAbiParameter {
-                        structural_type,
-                        callback_backing: Some(structural_type),
-                        access,
-                    });
-                    formals.push(terminal_psi::CallingRuntimeFormal {
-                        identity: semantic_vocabulary::NativeParameterId::new((idx as u64) + 1)
-                            .expect("nonzero param"),
-                        native_ordinal: idx as u32,
-                    });
+                for matched_boundary in matching_boundaries {
+                    if !elaboration
+                        .module
+                        .interfaces
+                        .calling_signatures
+                        .iter()
+                        .any(|row| row.boundary == matched_boundary)
+                    {
+                        elaboration.module.interfaces.calling_signatures.push(
+                            terminal_psi::CallingSignatureDeclaration {
+                                boundary: matched_boundary,
+                                application: Ok(id),
+                            },
+                        );
+                    }
                 }
+                elaboration
+                    .module
+                    .interfaces
+                    .calling_signatures
+                    .sort_unstable_by_key(|row| row.boundary);
                 elaboration.module.interfaces.calling_abi_signatures.push(
                     terminal_psi::CallingAbiDeclaration {
                         id,
-                        requirement_identity: identities.intern(requirement),
+                        requirement_identity: req_id_for_abi,
                         declaring_application: declaring_application_id,
                         operands: Vec::new(),
                         formals: Vec::new(),
@@ -863,6 +1377,11 @@ pub fn attach_side_table_program_entry_contracts(
                 );
             }
 
+            elaboration
+                .module
+                .interfaces
+                .calling_abi_signatures
+                .sort_unstable_by_key(|row| row.id);
             elaboration.module.interfaces.calling_policy_requests.push(
                 terminal_psi::CallingPolicyRequest {
                     declaration: Ok(declaration_id),
@@ -1155,6 +1674,7 @@ pub struct PreparedProviderSelection {
     pub package: Option<semantic_vocabulary::PackageKeyIdentity>, // Owning package identity, or `None` for toolchain/local items.
     pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody, // Custody attached to the published provider selection.
     pub selected: bool, // True for Build-selected providers; false for unselected conformances checked statically.
+    pub trait_is_toolchain: bool, // True only when the boundary trait is declared in a toolchain/system source.
     pub methods: Vec<DeclaredBoundaryMethod>, // Declared trait methods paired against lowered conformance members.
 }
 
@@ -1184,6 +1704,7 @@ pub struct SideTableProviderSelectionInput<'a> {
     pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody, // Provider declaration custody.
     pub calling_policy: Option<MachineId>, // Specialized calling-policy machine for this schema, when selected.
     pub selected: bool, // When false, only queues static conformance checks without publishing a selection.
+    pub trait_is_toolchain: bool, // True only when the boundary trait is declared in a toolchain/system source.
     pub methods: &'a [SideTableProviderMethodInput<'a>], // Lowered method realizations for this conformance.
 }
 
@@ -1263,6 +1784,7 @@ fn attach_prepared_providers(
             package: sel.package,
             custody: sel.custody,
             selected: sel.selected,
+            trait_is_toolchain: sel.trait_is_toolchain,
             calling_policy: roots.policy_machines.iter().find_map(|&(owner, machine)| {
                 (sel.selected && owner == sel.trait_symbol_id).then_some(machine)
             }),
@@ -1273,6 +1795,11 @@ fn attach_prepared_providers(
     // Storage needs provisional candidates, while policy evidence needs the
     // completed declarations, including the inferred write frames.
     attach_provider_contracts(elaboration, &provider_inputs).map_err(unsupported)?;
+    attach_side_table_fixed_image_providers(
+        elaboration,
+        prepared_provider_selections,
+        lowered_requirements,
+    );
     crate::elaboration::finish_side_table_storage(entry, elaboration)?;
     if !roots.policy_machines.is_empty() {
         populate_side_table_proof_scope(
@@ -1283,6 +1810,330 @@ fn attach_prepared_providers(
         attach_provider_policies(elaboration, &provider_inputs).map_err(unsupported)?;
     }
     Ok(())
+}
+
+fn attach_side_table_fixed_image_providers(
+    elaboration: &mut Elaboration,
+    prepared_provider_selections: &[PreparedProviderSelection],
+    lowered_requirements: &[LoweredRequirement],
+) {
+    use application_identity::type_identity::{
+        compiler_type_identity,
+        encoding::{CoordinateTag, atom, bare, byte_atom, callable_declaration_path, compound},
+        vocabulary::{Label, NameForm, OwnerForm},
+    };
+    use language_core::bundled_files::core_revision;
+    use language_core::sealed_intrinsics::FixedImageOperation;
+    use semantic_vocabulary::{
+        BoundaryCompletion, BoundaryRequirementKind, ExternalBindingIdentity, IntegerType,
+        ScalarType,
+    };
+    use terminal_psi::{
+        BoundaryDeclarationRole, BoundaryMachineResult, CheckedBoundaryExecution,
+        CheckedMachineDeclaration, ExternalProviderConformance, ExternalProviderOwner,
+        NominalDeclarationIdentity, TerminalCallableEnvelope, TerminalCallableTermination,
+        TerminalMachineResult, TerminalProviderSelection, TerminalSealedNativeIntrinsic,
+    };
+
+    let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+    for sel in prepared_provider_selections {
+        if !sel.selected
+            || sel.target_name != FixedImageOperation::TARGET
+            || sel.schema_name != "ProgramImage"
+            || sel.provider_name != "ProgramImageNativeProvider"
+        {
+            continue;
+        }
+        let Some(method_decl) = sel
+            .methods
+            .iter()
+            .find(|m| m.requirement_name == "ProgramImage::retained_suffix_start")
+        else {
+            continue;
+        };
+        let Some(boundary_id) = lowered_requirements
+            .iter()
+            .find(|row| row.requirement == method_decl.requirement)
+            .map(|row| row.boundary)
+        else {
+            continue;
+        };
+        let Some(boundary_index) = elaboration
+            .module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .position(|row| row.id == boundary_id)
+        else {
+            continue;
+        };
+
+        let service = "ProgramImage";
+        let name = "retained_suffix_start";
+        let method = "ProgramImage::retained_suffix_start";
+        let provider = "ProgramImageNativeProvider";
+        let member = "ProgramImageNativeProvider::ProgramImage::retained_suffix_start";
+        let revision = core_revision::PROGRAM_IMAGE;
+        let exact = |path: &str| {
+            compound(
+                NameForm::Nominal,
+                [
+                    byte_atom(OwnerForm::ToolchainSource, &revision),
+                    atom(Label::Path, path),
+                ],
+            )
+        };
+        let callable = |path: &str| {
+            compound(
+                CoordinateTag::NamedCallable,
+                [
+                    atom(
+                        CoordinateTag::Path,
+                        &compound(
+                            NameForm::Nominal,
+                            [bare(OwnerForm::Toolchain), atom(Label::Path, path)],
+                        ),
+                    ),
+                    atom(CoordinateTag::Parameters, ""),
+                    atom(CoordinateTag::ResultDispatch, ""),
+                ],
+            )
+        };
+        let required_callable = callable(method);
+        let supplied_callable = callable(member);
+        let service_owner_id = identities.intern(&exact(service));
+        let method_state_id = identities.intern(&exact(method));
+        let required_callable_id = identities.intern(&required_callable);
+        let required_semantic_id = identities.intern(&format!(
+            "toolchain::{}",
+            callable_declaration_path(method, &required_callable)
+        ));
+        let provider_decl_id = identities.intern(&exact(provider));
+        let provider_identity_id =
+            identities.intern(&format!("toolchain::conformance({provider})"));
+        let member_machine_id = identities.intern(&exact(member));
+        let member_state_id = identities.intern(&exact(&format!("{member}::{name}")));
+        let supplied_callable_id = identities.intern(&supplied_callable);
+        let supplied_semantic_id = identities.intern(&format!(
+            "toolchain::{}",
+            callable_declaration_path(member, &supplied_callable)
+        ));
+        let schema_decl_id = identities.intern(&format!("toolchain::{service}"));
+        let address_type_id = identities.intern(&compiler_type_identity("address"));
+
+        let service_id = if let Some(existing_id) =
+            elaboration.module.interfaces.boundary_machines[boundary_index].owning_service
+            && let Some(row) = elaboration
+                .module
+                .interfaces
+                .services
+                .iter()
+                .find(|row| row.id == existing_id && row.parents.is_empty())
+        {
+            (row.id, row.identity)
+        } else {
+            let service_identity = identities.intern(service);
+            if let Some(row) = elaboration
+                .module
+                .interfaces
+                .services
+                .iter()
+                .find(|row| row.identity == service_identity && row.parents.is_empty())
+            {
+                (row.id, row.identity)
+            } else {
+                let next_id = semantic_vocabulary::ServiceId::new(
+                    (elaboration.module.interfaces.services.len() as u64) + 1,
+                )
+                .expect("nonzero service id");
+                elaboration
+                    .module
+                    .interfaces
+                    .services
+                    .push(terminal_psi::ServiceDeclaration {
+                        id: next_id,
+                        identity: service_identity,
+                        parents: Vec::new(),
+                    });
+                (next_id, service_identity)
+            }
+        };
+
+        let address = IntegerType::address(64).expect("address64");
+        {
+            let boundary = &mut elaboration.module.interfaces.boundary_machines[boundary_index];
+            boundary.owner = NominalDeclarationIdentity::new(service_owner_id);
+            boundary.identity = required_callable_id;
+            boundary.owning_service = Some(service_id.0);
+            boundary.kind = BoundaryRequirementKind::Trait;
+            boundary.role = BoundaryDeclarationRole::Callable;
+            boundary.completion = BoundaryCompletion::NormalReturn;
+            boundary.result = BoundaryMachineResult::Scalar(ScalarType::Integer(address).into());
+            if let Some(declaration) = boundary.declaration.as_mut() {
+                declaration.execution = CheckedBoundaryExecution::Provider;
+                declaration.method_arguments.clear();
+                declaration.source.machine = NominalDeclarationIdentity::new(service_owner_id);
+                declaration.source.state = NominalDeclarationIdentity::new(method_state_id);
+                declaration.source.semantic_declaration = required_semantic_id;
+                declaration.source.callable = required_callable_id;
+                declaration.source.parameter_types.clear();
+                declaration.source.result_type = address_type_id;
+                declaration.source.specialization = None;
+                declaration.source.published_may_suspend = false;
+                declaration.source.published_may_block = false;
+            }
+        }
+
+        let contract = side_table_machine_contract_commitment(
+            MachineId::new(boundary_id.get()).expect("nonzero machine"),
+            member,
+            name,
+            0,
+            false,
+            false,
+        );
+        let realization = CheckedMachineDeclaration {
+            crypto_round: None,
+            machine: NominalDeclarationIdentity::new(member_machine_id),
+            state: NominalDeclarationIdentity::new(member_state_id),
+            semantic_declaration: supplied_semantic_id,
+            parameter_types: Vec::new(),
+            callable: supplied_callable_id,
+            result_type: address_type_id,
+            contract,
+            published_may_suspend: false,
+            published_may_block: false,
+            specialization: None,
+        };
+        let owner = ExternalProviderOwner {
+            declaration: NominalDeclarationIdentity::new(provider_decl_id),
+            identity: provider_identity_id,
+            package: None,
+        };
+        let conformance = ExternalProviderConformance {
+            requirement: NominalDeclarationIdentity::new(service_owner_id),
+            requirement_identity: required_callable_id,
+            requirement_package: None,
+            numeric_intrinsic: None,
+            sealed_intrinsic: Some(TerminalSealedNativeIntrinsic::FixedImage(
+                FixedImageOperation::ProgramImageRetainedSuffixStart,
+            )),
+            requirement_schema: None,
+            target: Some(FixedImageOperation::TARGET.to_owned()),
+            realization,
+            realization_package: None,
+            provider: Some(owner),
+            binding: ExternalBindingIdentity::CompilerIntrinsic,
+        };
+        let header = terminal_check_tables::contracts::CallableHeader {
+            parameter_order: Vec::new(),
+            scalar_parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: TerminalMachineResult::Scalar(terminal_psi::ValueDeclaration {
+                id: semantic_vocabulary::ValueId::new(1).expect("nonzero result value id"),
+                scalar_type: ScalarType::Integer(address),
+                qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+            }),
+            proof: terminal_psi::MachineContract::empty(
+                semantic_vocabulary::ContractId::new(1).expect("nonzero contract"),
+            ),
+            crash_policy:
+                terminal_semantics::calls::callable_refinement::CallableCrashPolicy::Closed,
+        };
+        let envelope = TerminalCallableEnvelope {
+            service_reach: Vec::new(),
+            invocations: Vec::new(),
+            suspends: false,
+            blocks: false,
+            termination: TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            },
+        };
+        if !elaboration
+            .external_provider_candidates
+            .iter()
+            .any(|candidate| candidate.requirement == boundary_id)
+        {
+            elaboration.external_provider_candidates.push(
+                terminal_check_tables::contracts::ExternalProviderCandidate {
+                    source: symbols::SymbolHandle::invalid(),
+                    state: symbols::SymbolHandle::invalid(),
+                    requirement: boundary_id,
+                    required: header.clone(),
+                    supplied: header,
+                    required_envelope: envelope.clone(),
+                    supplied_envelope: envelope,
+                    conformance,
+                    completion: BoundaryCompletion::NormalReturn,
+                    native_boundary: None,
+                },
+            );
+        }
+        if !elaboration
+            .module
+            .interfaces
+            .service_schemas
+            .iter()
+            .any(|row| row.declaration == schema_decl_id && row.application == service_id.1)
+        {
+            let mut surface = service_surface::ServiceSurface::default();
+            let trait_name_text = identities.text(service_id.1).unwrap_or(service).to_owned();
+            surface.trait_name = surface.identities.intern(&trait_name_text);
+            let req_id = surface.identities.intern(&required_callable);
+            let res_text = compiler_type_identity("address");
+            let result_type_identity = surface.identities.intern(&res_text);
+            if let Ok(declared_type_signature) =
+                service_surface::declared_type_signature(std::iter::empty::<&str>(), &res_text)
+            {
+                surface.methods.push(service_surface::ServiceMethod {
+                    name: name.to_owned(),
+                    requirement_owner: service.to_owned(),
+                    requirement_identity: req_id,
+                    parameter_count: 0,
+                    has_result: true,
+                    parameter_type_identities: Vec::new(),
+                    result_type_identity,
+                    declared_type_signature,
+                    terminates_guarantee: true,
+                    ..Default::default()
+                });
+                if let Ok(surface) = native_services::complete_receiver(surface) {
+                    elaboration.module.interfaces.service_schemas.push(
+                        terminal_psi::TerminalServiceSchema {
+                            declaration: schema_decl_id,
+                            application: service_id.1,
+                            surface: std::sync::Arc::new(surface),
+                        },
+                    );
+                }
+            }
+        }
+        let selection = TerminalProviderSelection {
+            target: FixedImageOperation::TARGET.to_owned(),
+            composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
+            schema_declaration: schema_decl_id,
+            schema_application: service_id.1,
+            provider_declaration: provider_decl_id,
+            provider_identity: provider_identity_id,
+            provider_application: None,
+            provider_package: None,
+            provider_custody:
+                semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
+        };
+        if !elaboration
+            .module
+            .interfaces
+            .provider_selections
+            .contains(&selection)
+        {
+            elaboration
+                .module
+                .interfaces
+                .provider_selections
+                .push(selection);
+        }
+    }
+    elaboration.module.identities = identities.build();
 }
 
 /// Attaches Build-selected `TerminalServiceSchema`, `TerminalProviderSelection`,
@@ -1528,7 +2379,209 @@ fn attach_provider_contracts(
         }
 
         for method in selection.methods {
-            let Some(boundary_id) = method.boundary_id else {
+            let boundary_id = if let Some(boundary_id) = method.boundary_id {
+                if selection.selected
+                    && selection.trait_is_toolchain
+                    && method.requirement_name == "UefiPhysicalEntry::enter"
+                {
+                    let qualified_req = format!(
+                        "targets::{}::{}",
+                        selection.target_name, method.requirement_name
+                    );
+                    let req_identity = identities.intern(&qualified_req);
+                    if let Some(boundary) = elaboration
+                        .module
+                        .interfaces
+                        .boundary_machines
+                        .iter_mut()
+                        .find(|row| row.id == boundary_id)
+                    {
+                        boundary.identity = req_identity;
+                        if let Some(decl) = boundary.declaration.as_mut() {
+                            decl.source.callable = req_identity;
+                            decl.source.semantic_declaration = req_identity;
+                        }
+                    }
+                }
+                boundary_id
+            } else if selection.selected
+                && selection.trait_is_toolchain
+                && method.requirement_name == "UefiPhysicalEntry::enter"
+            {
+                let Some(candidate_tm) = elaboration
+                    .module
+                    .machines
+                    .iter()
+                    .find(|m| m.id == method.candidate_machine)
+                    .cloned()
+                else {
+                    continue;
+                };
+                let service_identity = identities.intern(selection.schema_name);
+                let owning_service =
+                    if let Some(existing) = elaboration
+                        .module
+                        .interfaces
+                        .services
+                        .iter()
+                        .find(|row| row.identity == service_identity)
+                    {
+                        existing.id
+                    } else {
+                        let next_svc = semantic_vocabulary::ServiceId::new(
+                            (elaboration.module.interfaces.services.len() as u64) + 1,
+                        )
+                        .expect("nonzero service id");
+                        elaboration.module.interfaces.services.push(
+                            terminal_psi::ServiceDeclaration {
+                                id: next_svc,
+                                identity: service_identity,
+                                parents: Vec::new(),
+                            },
+                        );
+                        next_svc
+                    };
+                let next_boundary_raw = elaboration
+                    .module
+                    .interfaces
+                    .boundary_machines
+                    .iter()
+                    .map(|row| row.id.get())
+                    .max()
+                    .unwrap_or(0)
+                    + 1;
+                let synth_id = semantic_vocabulary::BoundaryMachineId::new(next_boundary_raw)
+                    .expect("nonzero boundary id");
+                let qualified_req = format!(
+                    "targets::{}::{}",
+                    selection.target_name, method.requirement_name
+                );
+                let req_identity = identities.intern(&qualified_req);
+                let owner_identity = identities.intern(selection.schema_name);
+                let scalar_parameters: Vec<_> = candidate_tm
+                    .parameters
+                    .iter()
+                    .map(|p| p.scalar_type)
+                    .collect();
+                let result = match &candidate_tm.result {
+                    terminal_psi::TerminalMachineResult::Unit => {
+                        terminal_psi::BoundaryMachineResult::Unit
+                    }
+                    terminal_psi::TerminalMachineResult::Scalar(value) => {
+                        terminal_psi::BoundaryMachineResult::Scalar(
+                            semantic_vocabulary::QualifiedScalarType {
+                                scalar_type: value.scalar_type,
+                                qualifications: value.qualifications,
+                            },
+                        )
+                    }
+                    terminal_psi::TerminalMachineResult::Structural(value) => {
+                        let multiplicity = elaboration
+                            .module
+                            .structural_type(value.structural_type)
+                            .map(|ty| ty.multiplicity)
+                            .unwrap_or(terminal_psi::StructuralMultiplicity::Affine);
+                        terminal_psi::BoundaryMachineResult::Structural(
+                            terminal_psi::BoundaryStructuralResultDeclaration {
+                                structural_type: value.structural_type,
+                                multiplicity,
+                                qualifications: value.qualifications.clone(),
+                                projected_qualifications: value.projected_qualifications.clone(),
+                            },
+                        )
+                    }
+                };
+                let declaration = candidate_tm.declaration.as_ref().map(|checked| {
+                    let mut source = checked.clone();
+                    source.machine = terminal_psi::NominalDeclarationIdentity::new(owner_identity);
+                    source.state = terminal_psi::NominalDeclarationIdentity::new(req_identity);
+                    source.callable = req_identity;
+                    source.semantic_declaration = req_identity;
+                    let service_declaration = source.contract;
+                    terminal_psi::CheckedBoundaryCallable {
+                        service_declaration,
+                        execution: terminal_psi::CheckedBoundaryExecution::Provider,
+                        method_arguments: Vec::new(),
+                        source,
+                    }
+                });
+                let requires = terminal_psi::StructuralDomainRequirement::declared_roots(
+                    &candidate_tm.structural_parameters,
+                );
+                let candidate_envelope = elaboration
+                    .module
+                    .execution
+                    .callables
+                    .machine_envelope(method.candidate_machine)
+                    .cloned()
+                    .unwrap_or(terminal_psi::TerminalCallableEnvelope {
+                        service_reach: Vec::new(),
+                        invocations: Vec::new(),
+                        suspends: candidate_tm.published_may_suspend,
+                        blocks: candidate_tm.published_may_block,
+                        termination: terminal_psi::TerminalCallableTermination::NotGuaranteed,
+                    });
+                let service_reach = candidate_envelope.service_reach.clone();
+                let sync_entries: Vec<_> = candidate_envelope
+                    .invocations
+                    .iter()
+                    .filter_map(|inv| match inv {
+                        terminal_psi::TerminalCallableInvocation::Service(svc) => Some(*svc),
+                        _ => None,
+                    })
+                    .collect();
+                let unconditional_termination = matches!(
+                    candidate_envelope.termination,
+                    terminal_psi::TerminalCallableTermination::Terminates { ref premises }
+                        if premises.is_empty()
+                );
+                elaboration.module.interfaces.boundary_machines.push(
+                    terminal_psi::BoundaryMachineDeclaration {
+                        id: synth_id,
+                        owner: terminal_psi::NominalDeclarationIdentity::new(owner_identity),
+                        identity: req_identity,
+                        owning_service: Some(owning_service),
+                        kind: semantic_vocabulary::BoundaryRequirementKind::Trait,
+                        role: terminal_psi::BoundaryDeclarationRole::Callable,
+                        completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+                        attachment: None,
+                        numeric_intrinsic: None,
+                        parameter_order: candidate_tm.parameter_order.clone(),
+                        scalar_parameters,
+                        structural_parameters: candidate_tm.structural_parameters.clone(),
+                        requires: requires.collect(),
+                        normal_qualifications: Vec::new(),
+                        scalar_requires: Vec::new(),
+                        scalar_ensures: Vec::new(),
+                        scalar_domain_requirements: Vec::new(),
+                        membership_requires: Vec::new(),
+                        membership_ensures: Vec::new(),
+                        reference_outputs: Vec::new(),
+                        program_local_root_introductions: Vec::new(),
+                        content_guarantees: Vec::new(),
+                        result,
+                        result_reference_regions: Vec::new(),
+                        result_lifetimes: Some(Vec::new()),
+                        service_reach_is_installation_bound: false,
+                        fixed_service_reach: service_reach.clone(),
+                        published_service_ceiling: service_reach,
+                        published_synchronous_entries: sync_entries,
+                        crash_routes: candidate_tm.crash_routes.clone(),
+                        unconditional_termination,
+                        declaration,
+                    },
+                );
+                elaboration
+                    .module
+                    .execution
+                    .callables
+                    .boundary_envelopes
+                    .push(Some(terminal_psi::TerminalBoundaryEnvelope {
+                        boundary: synth_id,
+                        envelope: candidate_envelope,
+                    }));
+                synth_id
+            } else {
                 // A declared method can be absent from the reachable Product.
                 continue;
             };
@@ -1724,10 +2777,17 @@ fn attach_provider_contracts(
                         ),
                         provider_identity: selection.provider_name.to_owned(),
                         source_requirement: method.requirement_name.to_owned(),
-                        source_candidate: format!(
-                            "{}::{}",
-                            selection.provider_name, method.method_name
-                        ),
+                        source_candidate: elaboration
+                            .module
+                            .machines
+                            .iter()
+                            .find(|m| m.id == method.candidate_machine)
+                            .and_then(|m| m.declaration.as_ref())
+                            .and_then(|decl| identities.text(decl.callable))
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| {
+                                format!("{}::{}", selection.provider_name, method.method_name)
+                            }),
                         package: selection.package,
                     }),
                 },

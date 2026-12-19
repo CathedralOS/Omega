@@ -537,6 +537,49 @@ pub(super) fn collect_machine_refs_in_stmt(
                 }
             }
         }
+        StatementNode::AuthoredAssembly(authored_handle) => {
+            let authored = context
+                .syntax
+                .statements
+                .authored_assembly(*authored_handle);
+            let asm_source_id = authored.source_span.source_id;
+            for (_, reg_expr) in &authored.registers {
+                collect_machine_refs_in_expr(context, *reg_expr, symbols);
+            }
+            for block in &authored.blocks {
+                for instr in &block.instructions {
+                    if let syntax_trees::statement::AssemblyOperands::Expressions(ref operands) =
+                        instr.operands
+                    {
+                        for &operand in operands.as_ref() {
+                            collect_machine_refs_in_expr(context, operand, symbols);
+                            if operand.is_valid()
+                                && let syntax_trees::expression::ExpressionNode::Name {
+                                    members,
+                                    application: None,
+                                } = context.syntax.expressions.expression(operand)
+                                && let [ident] =
+                                    context.syntax.expressions.identifier_path_members(*members)
+                            {
+                                let target_name = ident.as_str(context.syntax);
+                                for &root_item in context.syntax.root_item_handles() {
+                                    if let Item::Machine(machine) =
+                                        context.syntax.items.item(root_item)
+                                        && machine.name.source_span().source_id == asm_source_id
+                                        && machine.name.as_str(context.syntax) == target_name
+                                        && let Some(sym) = context
+                                            .resolved
+                                            .item_symbol(context.dense_index, root_item)
+                                    {
+                                        symbols.push(sym.raw());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         _ => {}
     }
 }

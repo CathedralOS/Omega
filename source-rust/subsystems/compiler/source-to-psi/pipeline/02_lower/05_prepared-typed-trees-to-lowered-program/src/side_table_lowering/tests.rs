@@ -417,6 +417,7 @@ fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
                 custody: DeclarationCustody::Toolchain,
                 calling_policy: None,
                 selected: true,
+                trait_is_toolchain: false,
                 methods: &methods,
             }],
         )?;
@@ -526,6 +527,7 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
                 custody: DeclarationCustody::UnownedUser,
                 calling_policy: Some(machine),
                 selected: true,
+                trait_is_toolchain: false,
                 methods: &methods,
             },
             super::SideTableProviderSelectionInput {
@@ -538,6 +540,7 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
                 custody: DeclarationCustody::UnownedUser,
                 calling_policy: None,
                 selected: false,
+                trait_is_toolchain: false,
                 methods: &methods,
             },
         ],
@@ -7608,6 +7611,7 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
                 custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
                 calling_policy: None,
                 selected: true,
+                trait_is_toolchain: false,
                 methods: &[super::SideTableProviderMethodInput {
                     method_name: "observe_target",
                     requirement_owner: "SelectedObserveTarget",
@@ -9449,6 +9453,7 @@ fn provider_service_synchronous_invocations_sort_by_service_name_not_id() {
             custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
             calling_policy: None,
             selected: true,
+            trait_is_toolchain: false,
             methods: &[super::SideTableProviderMethodInput {
                 method_name: "step",
                 requirement_owner: "WindowSurface",

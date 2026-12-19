@@ -182,6 +182,13 @@ impl IssuedProviderDemand<()> {
             let requirement = schema.surface.identity_text(method.requirement_identity);
             // The environment calls the selected physical arrival provider before the program's
             // semantic root, so we must close it as an independent invocation root.
+            let target_prefix = format!("targets::{name}::");
+            let matches_req = |candidate_req: &str| {
+                candidate_req == requirement
+                    || requirement
+                        .strip_prefix(target_prefix.as_str())
+                        .is_some_and(|local| candidate_req == local)
+            };
             let candidates = &module.interfaces.provider_candidates;
             for choice in module
                 .interfaces
@@ -195,7 +202,7 @@ impl IssuedProviderDemand<()> {
                     .surface;
                 if !candidates.is_empty()
                     && chosen.methods.iter().any(|method| {
-                        chosen.identity_text(method.requirement_identity) == requirement
+                        matches_req(chosen.identity_text(method.requirement_identity))
                     })
                 {
                     requested_boundaries.extend(candidates.iter().filter_map(|candidate| {
@@ -205,7 +212,7 @@ impl IssuedProviderDemand<()> {
                             && module
                                 .identities
                                 .text(candidate.source_requirement_identity)
-                                == Some(requirement))
+                                .is_some_and(matches_req))
                         .then_some(candidate.boundary)
                     }));
                 }

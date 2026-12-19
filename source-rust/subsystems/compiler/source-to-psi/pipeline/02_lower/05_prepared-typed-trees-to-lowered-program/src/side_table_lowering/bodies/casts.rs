@@ -703,10 +703,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         domain,
                                     ) =>
                             {
-                                return Err(refuse(
+                                return Err(crate::reject(
                                     self.machine_id,
-                                    Construct::Machine,
-                                    Unserved::Contract("access policy permits no source issuer"),
+                                    source,
+                                    format!(
+                                        "domain `{name}` access policy permits no source issuer"
+                                    ),
                                 ));
                             }
                             // Adding a child can retain an existing ancestor.

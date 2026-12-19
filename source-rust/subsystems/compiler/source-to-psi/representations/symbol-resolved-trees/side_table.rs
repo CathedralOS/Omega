@@ -1468,6 +1468,10 @@ impl ResolvedSyntaxProgram {
             .type_lookup
             .and_then(|lookup| self.type_lookup_message(lookup))
             .or_else(|| self.duplicate_case_message(refusal))
+            .or_else(|| {
+                (refusal.kind == ResolveRefusalKind::PrivateInterface)
+                    .then(|| "cannot call a private machine of another package".to_owned())
+            })
             .unwrap_or_else(|| format!("side-table resolution refused ({:?})", refusal.kind));
         diagnostics::Diagnostic::error(message).with_source_span(refusal.span)
     }

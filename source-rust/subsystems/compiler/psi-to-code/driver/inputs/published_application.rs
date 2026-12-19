@@ -452,12 +452,73 @@ fn side_table_demand(
         }
     }
     roots.extend_from_slice(cohort_extra_roots);
+    let mut requested_boundaries = Vec::new();
+    if let Ok(contract) = module.program_entry_contract(target_name)
+        && let Ok(schema) =
+            module.service_schema(contract.schema_declaration, contract.schema_application)
+    {
+        let bound_slot = profile
+            .entry_slot_for_boundary_schema(schema.surface.identity_text(schema.surface.trait_name))
+            .unwrap_or_else(|| profile.program_entry_slot());
+        if bound_slot.schema != target::ProgramEntrySchema::UefiPhysicalImage
+            && let Some(arrival) = bound_slot.physical_arrival_requirement
+            && let Ok(method) = schema.surface.entry_requirement(arrival)
+        {
+            let requirement = schema.surface.identity_text(method.requirement_identity);
+            let target_prefix = format!("targets::{target_name}::");
+            let matches_req = |candidate_req: &str| {
+                candidate_req == requirement
+                    || requirement
+                        .strip_prefix(target_prefix.as_str())
+                        .is_some_and(|local| candidate_req == local)
+            };
+            let candidates = &module.interfaces.provider_candidates;
+            for choice in module
+                .interfaces
+                .provider_selections
+                .iter()
+                .filter(|choice| choice.target == target_name)
+            {
+                if let Ok(chosen_schema) =
+                    module.service_schema(choice.schema_declaration, choice.schema_application)
+                {
+                    let chosen = &chosen_schema.surface;
+                    if !candidates.is_empty()
+                        && chosen
+                            .methods
+                            .iter()
+                            .any(|m| matches_req(chosen.identity_text(m.requirement_identity)))
+                    {
+                        requested_boundaries.extend(candidates.iter().filter_map(|candidate| {
+                            (candidate.provider_identity == choice.provider_identity
+                                && candidate.provider_declaration.identity()
+                                    == choice.provider_declaration
+                                && module
+                                    .identities
+                                    .text(candidate.source_requirement_identity)
+                                    .is_some_and(matches_req))
+                            .then_some(candidate.boundary)
+                        }));
+                    }
+                }
+            }
+        }
+    }
+    if requested_boundaries.len() > 1 {
+        requested_boundaries.sort_unstable();
+        requested_boundaries.dedup();
+    }
     let numeric_support = profile.numeric_source_capabilities();
     let closed = psi_provider_selections::logical_reach::ProviderReach::with_identity(
         module,
         artifact.view().identity(),
     )
-    .close_roots_with_numeric_support(target_name, &roots, &[], Some(&numeric_support))?;
+    .close_roots_with_numeric_support(
+        target_name,
+        &roots,
+        &requested_boundaries,
+        Some(&numeric_support),
+    )?;
     let mut packages: Vec<semantic_vocabulary::PackageKeyIdentity> = closed
         .selection()
         .providers()

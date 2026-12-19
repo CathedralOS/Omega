@@ -359,6 +359,16 @@ impl BoundaryServiceFact {
         self.commitment
     }
 
+    pub fn with_surface(&self, surface: Arc<ServiceSurface>) -> Self {
+        let commitment = surface.declaration_commitment();
+        Self {
+            owner: self.owner,
+            signatures: self.signatures.clone(),
+            surface,
+            commitment,
+        }
+    }
+
     pub fn method(&self, requirement: BoundaryRequirement) -> Option<&ServiceMethod> {
         if requirement.owner != self.owner {
             return None;
@@ -779,9 +789,7 @@ fn collect_method_domain_memberships(
     }
 }
 
-pub(super) fn complete_receiver(
-    mut surface: ServiceSurface,
-) -> Result<ServiceSurface, &'static str> {
+pub fn complete_receiver(mut surface: ServiceSurface) -> Result<ServiceSurface, &'static str> {
     let trait_name = surface.trait_name;
     let trait_name_text = surface.identity_text(trait_name).to_owned();
     let mut requirement_identities = surface
