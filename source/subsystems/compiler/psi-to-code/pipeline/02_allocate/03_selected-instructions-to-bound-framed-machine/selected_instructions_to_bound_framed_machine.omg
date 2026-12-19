@@ -1,6 +1,12 @@
-// Unified entrypoints for all 6 direct `03_selected-instructions-to-bound-framed-machine` modules:
-// `allocate_bound_frame`, `allocate_registers`, `instruction_roster`, `invariants`,
-// `physical_facts`, and `physical_stack_demand`.
+// Stage 03 entry point for `selected_instructions_to_bound_framed_machine`.
+//
+// Directory map (`source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/`):
+// - `selected_instructions_to_bound_framed_machine.omg` (this file) — stage entry point
+// - `allocate_bound_frame.omg`, `allocate_registers.omg`, `instruction_roster.omg`,
+//   `invariants.omg`, `physical_facts.omg`, `physical_stack_demand.omg` — direct stage modules
+// - `allocate_pipeline/`, `allocation/`, `entry-planning/`, `frame_planning/`,
+//   `post_allocation/`, `traffic/` — stage subpackages
+// - `allocate_registers_test.omg` — stage tests
 
 use allocate_bound_frame.omg as abf;
 use allocate_registers.omg as ar;

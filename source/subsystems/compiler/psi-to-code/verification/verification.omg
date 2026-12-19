@@ -1,5 +1,15 @@
-// Canonical package entrypoints wiring psi_to_native_verification and all
-// checks/* verifiers through one package boundary.
+// Package entry point for `psi_to_native_verification`: wires verification
+// orchestration, installation/provider admission, and check subpackages behind
+// one package boundary.
+//
+// Directory map (`source/subsystems/compiler/psi-to-code/verification/`):
+// - `verification.omg` (this file) — package entry point
+// - `psi_to_native_verification.omg` — verification orchestration and check aggregation
+// - `checks/` — verification check dispatch helpers
+// - `installation-admission/`, `provider-admission/`, `provider-correspondence/` — installation and provider verifiers
+// - `behavior-exclusions/`, `component-description/`, `isa-conformance/`, `native-bindings/`,
+//   `numeric-intrinsics/`, `published-objects/`, `runtime-publication/`, `stage-validators/`, `target-providers/` — domain verifier packages
+// - `psi_to_native_verification_test.omg` — package tests
 
 use psi_to_native_verification.omg as ver;
 use {native_image}/verification/obj_verify.omg;

@@ -34,7 +34,7 @@ use {bound_framed_machine}/issuer.omg as bound_issuer;
 use {image_emission_structural_validation}/structural_validation.omg as struct_val;
 use emit_image.omg as emit_img;
 use frame_code_emitter.omg as frame_code;
-use stage04_emit_entrypoints.omg as s04_ep;
+use bound_framed_machine_to_image.omg as s04_ep;
 
 public trait Stage04EmitWiringTests {
     machine run()

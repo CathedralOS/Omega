@@ -4,7 +4,7 @@ use physical_facts.omg as pf;
 use physical_stack_demand.omg as psd;
 use allocate_registers.omg as ar;
 use allocate_bound_frame.omg as abf;
-use stage03_allocate_entrypoints.omg as s03e;
+use selected_instructions_to_bound_framed_machine.omg as s03e;
 use {backend_target}/target_profile.omg as tp;
 use {bound_framed_machine}/entries.omg as bfm_ent;
 use {bound_framed_machine}/bound_framed_machine.omg as bfm;

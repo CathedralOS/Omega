@@ -1,7 +1,7 @@
 use establishment_and_atomics.omg as ea;
 use loop_fusion.omg as lf;
 use loop_fusion_tail_chain.omg as lftc;
-use lowering_entrypoints.omg as le;
+use abstract_lowering.omg as le;
 
 public trait AdmitAbstractLoweringTests {
     machine run()
