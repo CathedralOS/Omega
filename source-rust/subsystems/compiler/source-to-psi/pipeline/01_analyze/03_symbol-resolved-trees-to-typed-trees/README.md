@@ -2,6 +2,8 @@
 
 This stage implements [build execution](../../../../../../../wiki/spec/build/execution.md) in Rust. Any limit on which appended cohorts (groups of declarations) work is a compiler limit, not a separate language rule.
 
+When a file supplies both Build and product declarations, the typer records the item slots of machines whose `BuildPlan` parameter is outside the product scope. Stage 04 uses these slots to exclude Build helpers from product specialization.
+
 ## Source layout
 
 Array lengths use the symbols selected by Stage 02. When `EDGES = LIMIT * 2` depends on a constant that has yet to fold, the typer retries that declaration on a later pass. A missing binding cannot supply a value from another package.

@@ -75,7 +75,10 @@ fn pe_stack_commit(image: &[u8]) -> u64 {
 }
 
 fn run_psi(directory: &Path, case: &str) {
-    let output = project::omega(directory, &["run", "--target", "windows_x86_64", "build.omg"]);
+    let output = project::omega(
+        directory,
+        &["run", "--target", "windows_x86_64", "build.omg"],
+    );
     let (ok, report) = project::status(&output);
     assert!(ok, "[{case}] Psi run failed:\n{report}");
 }
