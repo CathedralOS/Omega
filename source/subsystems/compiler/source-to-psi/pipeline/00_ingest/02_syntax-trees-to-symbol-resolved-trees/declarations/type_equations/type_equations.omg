@@ -1,5 +1,11 @@
-// Canonical facade entrypoints for the stage02_type_equations package.
-// Wires all 3 sibling modules (application_planning, solver_and_classification, type_structure_matching).
+// Package entry point for Stage 02 `declarations/type_equations`.
+//
+// Directory map:
+// - `type_equations.omg`: package entry point wiring type-equation application planning, solving, and matching.
+// - `application_planning.omg`: type-equation application planning.
+// - `solver_and_classification.omg`: equation solver and classification rules.
+// - `type_structure_matching.omg`: structural type matching helpers.
+// - `type_equations_test.omg`: Psi + native verification suite.
 
 use application_planning.omg as ap;
 use solver_and_classification.omg as sc;

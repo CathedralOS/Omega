@@ -1,3 +1,11 @@
+// Package entry point for Stage 02 `names/runtime_callables_and_predicates`.
+//
+// Directory map:
+// - `runtime_callables_and_predicates.omg`: package entry point wiring callable scope resolution and type predicates.
+// - `runtime_callable_scopes_and_types.omg`: runtime callable scope and type lookup.
+// - `type_predicates.omg`: resolved type predicate helpers.
+// - `runtime_callables_and_predicates_test.omg`: Psi + native verification suite.
+
 use runtime_callable_scopes_and_types.omg as rcst;
 use type_predicates.omg as tp;
 

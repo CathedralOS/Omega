@@ -1,3 +1,11 @@
+// Package entry point for Stage 02 `selections/authored_selection_ledger`.
+//
+// Directory map:
+// - `authored_selection_ledger.omg`: package entry point wiring selection reconciliation and statement selections.
+// - `selection_reconciliation_and_groups.omg`: authored selection reconciliation and grouping.
+// - `statement_selections.omg`: statement-level selection ledger recording.
+// - `authored_selection_ledger_test.omg`: Psi + native verification suite.
+
 use selection_reconciliation_and_groups.omg as srg;
 use statement_selections.omg as ss;
 

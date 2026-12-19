@@ -1,6 +1,6 @@
 use service_reaches.omg;
 use signature_free_requirements.omg;
-use service_reaches_and_requirements_entrypoints.omg as ep;
+use service_reaches_and_requirements.omg as ep;
 
 public trait Stage02ServiceReachesAndRequirementsTests {
     machine run()

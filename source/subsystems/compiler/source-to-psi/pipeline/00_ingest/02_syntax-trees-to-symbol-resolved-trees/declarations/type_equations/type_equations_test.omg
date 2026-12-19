@@ -1,7 +1,7 @@
 use type_structure_matching.omg as tsm;
 use solver_and_classification.omg as sc;
 use application_planning.omg as ap;
-use type_equations_entrypoints.omg as entry;
+use type_equations.omg as entry;
 
 public trait TypeEquationsTests {
     machine run()

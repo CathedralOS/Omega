@@ -1,4 +1,13 @@
-// Unified package entrypoints for stage02 call selection and inference.
+// Package entry point for Stage 02 `selections/call_selection_and_inference`.
+//
+// Directory map:
+// - `call_selection_and_inference.omg`: package entry point wiring call retargeting, inference, and signature combination.
+// - `call_identity_and_retarget.omg`: call identity and retarget resolution.
+// - `callable_inference_fast_paths.omg`: fast-path callable type inference.
+// - `static_arguments_and_inference.omg`: static argument inference.
+// - `structural_signature_combine.omg`: structural signature combination.
+// - `call_selection_and_inference_test.omg`: Psi + native verification suite.
+
 use call_identity_and_retarget.omg;
 use callable_inference_fast_paths.omg;
 use static_arguments_and_inference.omg;
