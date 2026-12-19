@@ -1443,11 +1443,25 @@ public machine start() reaches Value crashes? Trap {
         let mut failures = 0;
         // A leaf needs its own key before batch binding. A parent must also
         // keep its choice when the next Build reuses the activation workspace.
-        for (name, nested, owner, selection) in [
-            ("leaf", false, "child", Some("First")),
-            ("nested", true, "child", Some("Second")),
-            ("imported", true, "leaf", Some("First")),
-            ("missing", true, "child", None),
+        for (name, nested, owner, selection, trap) in [
+            ("leaf", false, "child", Some(("api", "First")), false),
+            ("nested", true, "child", Some(("api", "Second")), true),
+            ("imported", true, "leaf", Some(("api", "First")), false),
+            (
+                "separate",
+                false,
+                "child",
+                Some(("implementation", "First")),
+                true,
+            ),
+            (
+                "separate-imported",
+                true,
+                "leaf",
+                Some(("implementation", "First")),
+                true,
+            ),
+            ("missing", true, "child", None, false),
         ] {
             for (index, cli) in compilers.iter().enumerate() {
                 let case = dir.join(format!("child-provider-{name}-{index}"));
@@ -1519,13 +1533,29 @@ public Second satisfies Value {
 }"#,
                 )
                 .unwrap();
-                let selected = selection.map_or_else(String::new, |provider| {
-                    format!("Build::select_provider::<|api|::Value, |api|::{provider}>(builder, linux_x86_64);")
+                // Only the child Build names this implementation file. Its
+                // dependency alias is relative to the selecting package.
+                // Both files have a First provider. Only this one traps the caller.
+                let implementation = if let Some(("implementation", _)) = selection {
+                    fs::write(
+                        child.join("implementation.omg"),
+                        format!(
+                            "use {import} as api;\npublic First satisfies |api|::Value {{ machine get() -> u64 {{ 29 }} }}"
+                        ),
+                    )
+                    .unwrap();
+                    "use implementation.omg;"
+                } else {
+                    ""
+                };
+                let selected = selection.map_or_else(String::new, |(module, provider)| {
+                    format!("Build::select_provider::<|api|::Value, |{module}|::{provider}>(builder, linux_x86_64);")
                 });
                 fs::write(
                     child.join("build.omg"),
                     format!(
                         r#"use {import} as api;
+{implementation}
 use {{omega}}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Package {{ name: "child" }};
@@ -1535,10 +1565,9 @@ machine build(builder: @mutable BuildPlan) {{
                     ),
                 )
                 .unwrap();
-                if let Some(provider) = selection {
-                    let wrong = provider == "Second";
-                    failures += calls(&case, cli, "build.omg", wrong);
-                    failures += interchange(&case, "build.omg", cli, compilers, wrong);
+                if selection.is_some() {
+                    failures += calls(&case, cli, "build.omg", trap);
+                    failures += interchange(&case, "build.omg", cli, compilers, trap);
                 } else {
                     let output = run(
                         &case,
