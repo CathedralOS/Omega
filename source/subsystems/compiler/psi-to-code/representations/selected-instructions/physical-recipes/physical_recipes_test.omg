@@ -6,7 +6,7 @@ use fixed_activation.omg as fa;
 use hosted_entry.omg as he;
 use frame_and_imports.omg as fi;
 use bridges_and_entry.omg as be;
-use physical_recipes_entrypoints.omg as pre;
+use physical_recipes.omg as pre;
 
 public data Trap [copy] {}
 

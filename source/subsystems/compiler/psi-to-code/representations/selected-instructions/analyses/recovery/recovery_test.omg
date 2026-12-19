@@ -2,7 +2,7 @@ use allocation_recovery_catalog.omg as cat;
 use spill_choice.omg as sc;
 use recovery_classification.omg as rc;
 use rewriting.omg as rw;
-use recovery_entrypoints.omg as rep;
+use recovery.omg as rep;
 
 public data RecoveryTestBufs {
     selections: [u16; 4];
