@@ -4597,3 +4597,59 @@ fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violation
         })
     ));
 }
+
+#[test]
+fn only_carried_residences_must_agree_before_successor_binding() {
+    let types = reconvergence_types();
+    let type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let machine = transferring(
+        &[id(1), id(1)],
+        &[id(1)],
+        vec![StructuralArgument::whole(id(1), StructuralAccess::Owned)],
+    );
+    let mut analysis = owned_analysis(&type_index);
+    analysis.roots.resize(3, analysis.roots[0].clone());
+    analysis.unavailable_roots.resize(3, None);
+    let target = machine.blocks[1].id;
+    let source = State {
+        regions: vec![Some(Region::new(true)), Some(Region::new(true)), None],
+        active: vec![id(1), id(2)],
+        ..State::default()
+    };
+    let destination = State {
+        regions: vec![None, None, Some(Region::new(true))],
+        active: vec![id(3)],
+        ..State::default()
+    };
+    let live = [IdSet::new(), IdSet::new()];
+    let entering = [None, Some(destination.clone())];
+    let mut walk = |raw, bound_by| {
+        analysis.residences = vec![(
+            raw,
+            Residence {
+                bound_by,
+                path: vec![],
+                live: vec![(target, 0)],
+            },
+        )];
+        analysis.walk(
+            &machine,
+            machine.entry,
+            source.clone(),
+            &live,
+            false,
+            FrontierPass::CheckJoins(&entering),
+        )
+    };
+    // A capture of the destination starts after the old owners are disposed.
+    let arrivals = walk(2, Some(target)).unwrap();
+    assert_eq!(arrivals[0].outgoing.regions, destination.regions);
+    // The same live position for a predecessor home cannot excuse losing it.
+    assert!(matches!(
+        walk(1, None),
+        Err(Error::Violation {
+            detail: "arrivals that disagree on a window held by a live reference",
+            site: Some(Site::Edge(_)),
+        })
+    ));
+}
