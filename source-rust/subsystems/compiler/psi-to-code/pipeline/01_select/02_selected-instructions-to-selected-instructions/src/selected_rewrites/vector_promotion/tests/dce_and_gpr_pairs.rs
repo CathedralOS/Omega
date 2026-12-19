@@ -2541,6 +2541,57 @@ fn non_adjacent_ext_load64_pair_promotes_across_pure_simd_and_stops_at_aliasing_
                 ret_key,
             )];
             promote_and_simplify(&mut funcs, &env).unwrap();
+            if with_aliasing_store {
+                // Promotion renumbers registers. Follow the surviving ABI inputs.
+                let parameter = |index| {
+                    funcs[0].contracts.virtual_registers.iter().find(|register| {
+                        matches!(register.origin, VirtualRegisterOrigin::EntryParameter { parameter_index, .. } if parameter_index == index)
+                    }).expect("external pointer must remain live").id
+                };
+                let input = parameter(0);
+                let output = parameter(2);
+                let mut input_offsets = Vec::new();
+                let mut output_offsets = Vec::new();
+                for instruction in &funcs[0].blocks[0].instructions {
+                    let base = instruction
+                        .operands
+                        .first()
+                        .map(|operand| operand.virtual_register);
+                    let kind = instruction.kind;
+                    if base == Some(input) && kind != SelectedInstructionKind::BitwiseOrI64 {
+                        assert!(output_offsets.is_empty(), "{target:?}: late input read");
+                        if let SelectedInstructionKind::Load64 { byte_offset } = kind {
+                            input_offsets.push(byte_offset);
+                        } else {
+                            let (SelectedInstructionKind::Load64Pair { byte_offset }
+                            | SelectedInstructionKind::PackedLoad128 { byte_offset }) = kind
+                            else {
+                                panic!("{target:?}: unexpected input use {kind:?}");
+                            };
+                            input_offsets.extend([byte_offset, byte_offset + 8]);
+                        }
+                    }
+                    if base == Some(output) {
+                        if let SelectedInstructionKind::PackedStore128 { byte_offset } = kind {
+                            output_offsets.push(byte_offset);
+                        } else {
+                            let SelectedInstructionKind::PackedStore128Pair { byte_offset, .. } =
+                                kind
+                            else {
+                                panic!("{target:?}: unexpected output use {kind:?}");
+                            };
+                            output_offsets.extend([byte_offset, byte_offset + 16]);
+                        }
+                    }
+                }
+                input_offsets.sort_unstable();
+                assert_eq!(
+                    input_offsets,
+                    [0, 8],
+                    "{target:?}: snapshot both input halves"
+                );
+                assert_eq!(output_offsets, [0, 16], "{target:?}: preserve both writes");
+            }
             funcs[0].blocks[0]
                 .instructions
                 .iter()
@@ -2570,13 +2621,9 @@ fn non_adjacent_ext_load64_pair_promotes_across_pure_simd_and_stops_at_aliasing_
             "{target:?}: expected 2 PackedLoad128 (ext_other + promoted ext_in): {pure_kinds:?}"
         );
 
-        // Negative twin: intervening external PackedStore128 may alias ext_in, so
-        // ext_load8_origin must be invalidated and the pre-store Load64 pair preserved.
-        let alias_kinds = run_case(true);
-        assert!(
-            alias_kinds.contains(&SelectedInstructionKind::PackedFromGpr64Pair),
-            "{target:?}: aliasing external PackedStore128 must keep PackedFromGpr64Pair: {alias_kinds:?}"
-        );
+        // A store may alias the input. Check the actual memory order even when
+        // a later pass pairs the stores and eliminates the register assembly.
+        run_case(true);
 
         // Direct PackedFromGpr64Pair twin: Load64 pair separated by a pure op feeding
         // PackedFromGpr64Pair directly promotes to PackedLoad128.
