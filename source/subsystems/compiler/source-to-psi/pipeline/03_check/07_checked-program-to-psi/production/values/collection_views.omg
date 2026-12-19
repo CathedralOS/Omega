@@ -140,6 +140,17 @@ public machine measure(
     producer: u64,
     result: |scalar|::ScalarValue
 ) -> bool {
+    measure_with_access(input, source, |tags|::ACCESS_SHARED_BORROW, tag, producer, result)
+}
+
+public machine measure_with_access(
+    input: @mutable |codec|::CanonicalPublishInput,
+    source: |projection|::Place,
+    access: u8,
+    tag: u8,
+    producer: u64,
+    result: |scalar|::ScalarValue
+) -> bool {
     let argument: u64 = input.struct_arg_count;
     let item: u64 = input.struct_op_count;
     let target: u64 = input.op_count;
@@ -148,7 +159,7 @@ public machine measure(
         _ -> {
             input.struct_args[argument] = |codec|::PublishedStructArg {
                 place_id: source.id,
-                access: |tags|::ACCESS_SHARED_BORROW,
+                access: access,
                 first_seg: source.first_seg,
                 seg_count: source.seg_count
             };

@@ -2404,6 +2404,10 @@ machine emit_element_view(
     let read: bool = inst.op == |lowered_ir|::OP_INDEX_READ;
     let subslice: bool = inst.op == |lowered_ir|::OP_COLLECTION_WINDOW;
     let bounded: bool = subslice && inst.imm_u64 != 0;
+    let mutable_subslice: bool = subslice && |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_REFERENCE && |typed_table|::type_data_b(
+        @typed.pool,
+        inst.type_id
+    ) == |typed_table|::REF_ACCESS_MUTABLE;
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     transition {
         a == 0 || a > slot || (!subslice && inst.imm_u64 != 0) -> invalid,
@@ -2433,15 +2437,20 @@ machine emit_element_view(
                 false -> |collection_views|::length_tag(@typed.pool, ty, source, @workspace.input)
             };
             let storage: u64 = source.storage;
-            let byte: bool = (read || subslice) && tag == |structural|::OP_BYTE_SEQUENCE_LENGTH;
+            let byte: bool = (read || (subslice && !mutable_subslice)) && tag == |structural|::OP_BYTE_SEQUENCE_LENGTH;
             let projected: bool = output != slot;
             let argument: u64 = workspace.input.struct_arg_count;
             let element: u64 = match (read || subslice) && record == 0 && tag == |structural|::OP_ELEMENT_VIEW_LENGTH && storage > 0 && storage <= workspace.input.structural_types.length {
                 true -> workspace.input.structural_types[storage - 1].target_type,
                 false -> record
             };
-            let access: u8 = match read && record != 0 {
-                true -> |declaration|::ACCESS_OWNED,
+            let access: u8 = match {
+                read && record != 0 -> |declaration|::ACCESS_OWNED,
+                mutable_subslice -> |declaration|::ACCESS_MUTABLE_BORROW,
+                _ -> |declaration|::ACCESS_SHARED_BORROW
+            };
+            let measure_access: u8 = match mutable_subslice {
+                true -> |declaration|::ACCESS_MUTABLE_BORROW,
                 false -> |declaration|::ACCESS_SHARED_BORROW
             };
             let measured: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
@@ -2463,6 +2472,7 @@ machine emit_element_view(
             transition {
                 prefix != 0 && (!read || !byte || prefix > slot || limit == 0) -> invalid,
                 tag == 0 || (!length && !byte && element == 0) -> invalid,
+                mutable_subslice && source.access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
                 read && record == 0 && (|projection|::whole(source) == 0 || (verdict.index_minimum_length[slot] == 0 && limit == 0)) -> invalid,
                 read && inst.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
                 projected && (!read || record == 0 || path.root != slot || path.count == 0 || workspace.value_places[slot].storage != record || workspace.needs_value[slot]) ->
@@ -2487,7 +2497,8 @@ machine emit_element_view(
                     }
                 },
                 length -> emit_measure(slot, source, tag, state, workspace),
-                !|collection_views|::measure(@mutable workspace.input, source, tag, state.next_op_id, measured) -> block_state_error(CANONICAL_PUB_CAPACITY),
+                !|collection_views|::measure_with_access(@mutable workspace.input, source, measure_access, tag, state.next_op_id, measured) ->
+                    block_state_error(CANONICAL_PUB_CAPACITY),
                 b == 0 || b > slot || workspace.val_remap[b - 1] == 0 || !|scalar_body|::same_type(workspace.val_types[b - 1], measured.scalar_type) -> invalid,
                 (read && byte) || projected || (read && declared != 0 && record == 0) -> {
                     let index: u64 = workspace.val_remap[b - 1];
@@ -2558,10 +2569,11 @@ machine emit_element_view(
                                 true -> |evidence|::fact(verdict, inst.imm_u64 as u32, end_val, @workspace.input, @workspace.changed_homes[..], state.first_op),
                                 false -> extent
                             };
-                            let descriptor: u64 = match byte {
-                                true -> source.storage,
-                                false ->
-                                    |collection_views|::shared_descriptor(inst.type_id, element, @mutable workspace.storage_types, @mutable workspace.input)
+                            let descriptor: u64 = match {
+                                byte -> source.storage,
+                                mutable_subslice ->
+                                    |collection_views|::mutable_descriptor(inst.type_id, element, @mutable workspace.storage_types, @mutable workspace.input),
+                                _ -> |collection_views|::shared_descriptor(inst.type_id, element, @mutable workspace.storage_types, @mutable workspace.input)
                             };
                             |suffix|::view_subslice(
                                 @mutable workspace.input,
@@ -2596,6 +2608,12 @@ machine emit_element_view(
                                     false -> (slot +| 1) as u32
                                 },
                                 ..
+                            };
+                            match mutable_subslice && source.id > 0 && source.id <= workspace.changed_homes.length {
+                                true -> {
+                                    workspace.changed_homes[source.id - 1] = true;
+                                },
+                                false -> {}
                             };
                             next.next_op_id = increment_u64_clamped(next.next_op_id);
                             next.next_obligation_id = increment_u64_clamped(state.next_obligation_id);
