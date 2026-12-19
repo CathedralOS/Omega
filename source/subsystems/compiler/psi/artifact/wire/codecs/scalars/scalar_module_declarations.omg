@@ -194,13 +194,16 @@ public machine callable_header(
 machine matching_custody(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
-    package: |cursor|::TakeRangeResult
+    package: |cursor|::TakeRangeResult,
+    supplies_body: bool
 ) -> bool {
+    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
     transition {
-        // ToolchainContract (tag 5) carries no package. An absent package
-        // alone does not establish toolchain custody.
-        package.start == package.end -> byte_is(bytes, pos, 5),
-        !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 1) -> false,
+        !tag.ok -> false,
+        // Toolchain library machines can supply executable bodies.
+        // A package-free boundary still requires contract custody.
+        package.start == package.end -> tag.value == |providers|::CUSTODY_TOOLCHAIN_CONTRACT || (supplies_body && tag.value == |providers|::CUSTODY_TOOLCHAIN),
+        tag.value != |providers|::CUSTODY_PACKAGE || !byte_is(bytes, pos, 1) -> false,
         _ -> {
             let owner: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, pos, 32);
             owner.ok && same(bytes, package.start, owner.start, 32)
@@ -241,7 +244,7 @@ machine evaluation(
     pos.offset = rr.offset;
     transition {
         !display_name(bytes, name, expected, supplies_body) -> CallableHeader::OtherShape,
-        !matching_custody(bytes, pos, package) -> CallableHeader::OtherShape,
+        !matching_custody(bytes, pos, package, supplies_body) -> CallableHeader::OtherShape,
         _ -> {
             let start: u64 = pos.offset;
             mutable names: [|prefix|::IdentitySlot; 128];

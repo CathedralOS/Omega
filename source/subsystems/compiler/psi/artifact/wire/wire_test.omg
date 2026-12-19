@@ -804,6 +804,15 @@ public machine test_toolchain_callable_header()
     row[35] = 2;
     require_true(!machine_header_matches(@row[..], false, true));
     row[35] = 0;
+    row[27] = 2; // A toolchain library supplies its own machine body.
+    require_true(machine_header_matches(@row[..], false, true));
+    row[16] = 0;
+    require_true(!matches_header(@row[..], false, false, true));
+    row[27] = 5;
+    require_true(matches_header(@row[..], false, false, true));
+    row[16] = 1;
+    row[27] = 3; // UnownedUser
+    require_true(!machine_header_matches(@row[..], false, true));
     row[27] = 4; // Missing custody cannot stand in for a toolchain contract.
     require_true(!machine_header_matches(@row[..], false, true));
     row[27] = 1;
@@ -877,6 +886,9 @@ public machine test_package_callable_header()
     row[103] = 1;
     row[108] = 1;
     require_true(machine_header_matches(@row[..], false, true));
+    row[59] = 2;
+    require_true(!machine_header_matches(@row[..], false, true));
+    row[59] = 1;
     // The same declaration, now a boundary, has Rust's file-qualified
     // evaluation name but retains the original callable ID and custody.
     mutable boundary: [u8; 123];
