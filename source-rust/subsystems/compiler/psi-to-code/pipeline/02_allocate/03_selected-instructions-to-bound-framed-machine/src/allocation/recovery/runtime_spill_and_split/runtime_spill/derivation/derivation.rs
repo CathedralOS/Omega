@@ -536,8 +536,10 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
     unit_effects::preserve_or_defer_live_units(
         function_index,
         function,
+        register,
         &mut scanned.definitions,
         &mut definition_anchors,
+        &scanned.self_pass_edges,
         &scanned.use_positions,
         &checked.reload_clobbers,
         &checked.store_clobbers,

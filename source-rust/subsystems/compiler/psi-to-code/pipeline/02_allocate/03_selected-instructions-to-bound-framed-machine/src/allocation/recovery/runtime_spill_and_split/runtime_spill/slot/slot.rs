@@ -3078,7 +3078,18 @@ fn plan_same_slot_elisions(
                 victim_rebound_at_block_start,
             )
         };
-        if !dead_touches_victim && !dead_touches_protected_origin {
+        let dead_touches_other_anchor =
+            anchored
+                .block_slice(block_index)
+                .iter()
+                .any(|&(a_idx, other_def)| {
+                    other_def != def_idx
+                        && function.blocks[block_index]
+                            .instructions
+                            .get(a_idx)
+                            .is_some_and(|inst| chain.dead_ids.contains(&inst.id))
+                });
+        if !dead_touches_victim && !dead_touches_other_anchor && !dead_touches_protected_origin {
             for id in chain.dead_ids {
                 push_unique_indexed(
                     &mut assignment.elided_instructions,

@@ -323,6 +323,11 @@ pub(super) fn collect_victim_uses<'source>(
             dominance,
         )?
     };
+    let parameter_definition_count = if definition.is_none() && !entry_boundary {
+        definitions.len()
+    } else {
+        0
+    };
     let mut redefinitions: SparseBlockLists<usize> = SparseBlockLists::empty();
     let mut dedicated_tie_uses: SparseBlockLists<(usize, u16)> = SparseBlockLists::empty();
     let mut defined = definition.is_none();
@@ -843,6 +848,76 @@ pub(super) fn collect_victim_uses<'source>(
     if retained_uses.len() > 1 {
         retained_uses.sort_unstable();
         retained_uses.dedup();
+    }
+    // Predecessor stores for a `BlockParameter` victim write the *next*
+    // iteration's value into `victim`'s spill slot. They must never execute
+    // before a remaining use of the current `victim` value in the same
+    // predecessor block (including parallel edge bindings reloaded at
+    // end-of-block).
+    for parameter_definition in &mut definitions[..parameter_definition_count] {
+        let pred_block = parameter_definition.block_index;
+        if use_positions[pred_block].end_of_block
+            || structural_uses
+                .iter()
+                .any(|pending| pending.block == pred_block)
+        {
+            return Err(RuntimeSpillError::UnsupportedUse);
+        }
+        let store_after_index = match parameter_definition.position {
+            StoragePosition::BlockStart => None,
+            StoragePosition::AfterInstruction(instruction_id)
+            | StoragePosition::AfterUseDef {
+                instruction: instruction_id,
+                ..
+            } => Some(
+                function
+                    .blocks
+                    .instruction_index_in_block(pred_block, instruction_id)
+                    .ok_or(RuntimeSpillError::SourceMismatch)?,
+            ),
+        };
+        let earliest_after = store_after_index.map_or(0, |index| index + 1);
+        let min_redef_conflict = store_after_index.unwrap_or(0);
+        if redefinitions
+            .block_slice(pred_block)
+            .iter()
+            .any(|&redef_index| redef_index >= min_redef_conflict)
+        {
+            return Err(RuntimeSpillError::UnsupportedUse);
+        }
+        let positions = &use_positions[pred_block];
+        let has_use_at_or_after = positions
+            .unpinned
+            .iter()
+            .chain(&positions.pinned)
+            .chain(&positions.dedicated)
+            .any(|&use_index| use_index >= earliest_after)
+            || retained_uses.iter().any(|&(instruction_id, _)| {
+                function
+                    .blocks
+                    .instruction_index_in_block(pred_block, instruction_id)
+                    .is_some_and(|use_index| use_index >= earliest_after)
+            });
+        if has_use_at_or_after {
+            let pred_instructions = &function.blocks[pred_block].instructions;
+            let Some(last_instruction) = pred_instructions.last() else {
+                return Err(RuntimeSpillError::UnsupportedUse);
+            };
+            let arg_redefined_after = pred_instructions[earliest_after..].iter().any(|inst| {
+                inst.operands.iter().any(|operand| {
+                    operand.virtual_register == parameter_definition.register
+                        && operand.access != RegisterOperandAccess::Use
+                })
+            });
+            let last_removed_by_self_pass = self_pass_edges.iter().any(|edge| {
+                edge.block_index == pred_block
+                    && edge.removed_instructions.contains(&last_instruction.id)
+            });
+            if arg_redefined_after || last_removed_by_self_pass {
+                return Err(RuntimeSpillError::UnsupportedUse);
+            }
+            parameter_definition.position = StoragePosition::AfterInstruction(last_instruction.id);
+        }
     }
     Ok(VictimUses {
         victim,
@@ -1396,6 +1471,15 @@ fn pure_self_copy_chain(
         }
         removed.push(def_inst.id);
         if src_op.virtual_register == victim_id {
+            let victim_redefined_after = block.instructions[def_pos + 1..].iter().any(|inst| {
+                inst.operands.iter().any(|operand| {
+                    operand.virtual_register == victim_id
+                        && operand.access != RegisterOperandAccess::Use
+                })
+            });
+            if victim_redefined_after {
+                return None;
+            }
             return Some(removed);
         }
         consumer_inst = Some(def_inst.id);
@@ -1747,5 +1831,345 @@ fn case_payload_load_width(
         (4, SelectedInstructionKind::Load32 { byte_offset }) => Some((4, byte_offset)),
         (8, SelectedInstructionKind::Load64 { byte_offset }) => Some((8, byte_offset)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_model::{RegisterClassId, RegisterConstraintKey};
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlocks, SelectedFunctionContracts,
+        SelectedInstruction, SelectedOperand, SelectedSuccessor, SelectedValueBinding,
+    };
+    use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, MachineId};
+    use std::sync::Arc;
+    use target_vocabulary::ValueBinding;
+
+    #[test]
+    fn parameter_definition_ordering_defers_past_same_block_uses_and_rejects_parallel_end_of_block()
+    {
+        let environment = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let i64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+        let gpr_class = RegisterClassId(0);
+        let b0_src = BlockId::new(1).unwrap();
+        let b1_src = BlockId::new(2).unwrap();
+        let v_init = ValueId::new(1).unwrap();
+        let v_param = ValueId::new(2).unwrap();
+        let v_next = ValueId::new(3).unwrap();
+        let v_side = ValueId::new(4).unwrap();
+        let v_prev = ValueId::new(5).unwrap();
+
+        let op = |operand: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(reg),
+            class: gpr_class,
+            access,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: environment.selected_keys().copy_i64,
+                operands,
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: selected_instructions::SelectedInstructionProvenance::default(),
+            }
+        };
+
+        // r0 = entry param (v_init)
+        // r1 = block param in B1 (v_param) -- victim
+        // r2 = next value computed at inst 10 in B1 (v_next)
+        // r3 = later consumer of r1 at inst 11 in B1 (v_side)
+        // r4 = second block param in B1 (v_prev)
+        let virtual_registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                class: gpr_class,
+                scalar_type: i64_ty,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: v_init,
+                    parameter_index: 0,
+                },
+                entry_fixed_view: None,
+                definition_site: Some(ValueDefinitionSite::FunctionParameter(0)),
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                class: gpr_class,
+                scalar_type: i64_ty,
+                origin: VirtualRegisterOrigin::BlockParameter {
+                    source_value: v_param,
+                    block: SelectedBlockId(1),
+                    parameter_index: 0,
+                },
+                entry_fixed_view: None,
+                definition_site: Some(ValueDefinitionSite::BlockParameter {
+                    block: b1_src,
+                    position: 0,
+                }),
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(2),
+                class: gpr_class,
+                scalar_type: i64_ty,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(10),
+                    source_value: v_next,
+                },
+                entry_fixed_view: None,
+                definition_site: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(3),
+                class: gpr_class,
+                scalar_type: i64_ty,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(11),
+                    source_value: v_side,
+                },
+                entry_fixed_view: None,
+                definition_site: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(4),
+                class: gpr_class,
+                scalar_type: i64_ty,
+                origin: VirtualRegisterOrigin::BlockParameter {
+                    source_value: v_prev,
+                    block: SelectedBlockId(1),
+                    parameter_index: 1,
+                },
+                entry_fixed_view: None,
+                definition_site: Some(ValueDefinitionSite::BlockParameter {
+                    block: b1_src,
+                    position: 1,
+                }),
+            },
+        ];
+
+        let mk_binding = |arg_val: ValueId, param_val: ValueId, arg_reg: u32, param_reg: u32| {
+            SelectedValueBinding {
+                semantic: ValueBinding {
+                    argument: arg_val,
+                    parameter: param_val,
+                    scalar_type: i64_ty,
+                },
+                transport: SelectedValueTransport::Registers {
+                    argument: VirtualRegisterId(arg_reg),
+                    parameter: VirtualRegisterId(param_reg),
+                },
+            }
+        };
+
+        let make_fn = |back_bindings: Vec<SelectedValueBinding>| SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: virtual_registers.clone(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(b0_src),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Jump {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(1),
+                            kind: SelectedInstructionKind::Jump,
+                            constraint: RegisterConstraintKey::instruction(0),
+                            operands: Vec::new(),
+                            implicit_uses: Vec::new(),
+                            implicit_defs: Vec::new(),
+                            clobbers: Vec::new(),
+                            provenance:
+                                selected_instructions::SelectedInstructionProvenance::default(),
+                        },
+                        successor: SelectedSuccessor {
+                            role: SelectedSuccessorRole::Semantic,
+                            psi_edge: Some(EdgeId::new(1).unwrap()),
+                            source_target: b1_src,
+                            block: SelectedBlockId(1),
+                            work: Vec::new(),
+                            bindings: vec![mk_binding(v_init, v_param, 0, 1)],
+                            structural_bindings: Vec::new(),
+                            structural_case: None,
+                        },
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(b1_src),
+                    instructions: vec![
+                        // Defines r2 (v_next) BEFORE r1 (v_param) is used at inst 11.
+                        mk_inst(
+                            10,
+                            SelectedInstructionKind::CopyI64,
+                            vec![
+                                op(0, 0, RegisterOperandAccess::Use),
+                                op(1, 2, RegisterOperandAccess::Def),
+                            ],
+                        ),
+                        // Reads current iteration's r1 (v_param) AFTER inst 10.
+                        mk_inst(
+                            11,
+                            SelectedInstructionKind::CopyI64,
+                            vec![
+                                op(0, 1, RegisterOperandAccess::Use),
+                                op(1, 3, RegisterOperandAccess::Def),
+                            ],
+                        ),
+                    ],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(12),
+                            kind: SelectedInstructionKind::Jump,
+                            constraint: RegisterConstraintKey::instruction(0),
+                            operands: Vec::new(),
+                            implicit_uses: Vec::new(),
+                            implicit_defs: Vec::new(),
+                            clobbers: Vec::new(),
+                            provenance:
+                                selected_instructions::SelectedInstructionProvenance::default(),
+                        },
+                        successor: SelectedSuccessor {
+                            role: SelectedSuccessorRole::Semantic,
+                            psi_edge: Some(EdgeId::new(2).unwrap()),
+                            source_target: b1_src,
+                            block: SelectedBlockId(1),
+                            work: Vec::new(),
+                            bindings: back_bindings,
+                            structural_bindings: Vec::new(),
+                            structural_case: None,
+                        },
+                    },
+                },
+            ]),
+        };
+
+        // Case 1: `v_next` (r2) is defined at inst 10 before `v_param` (r1) is read at inst 11.
+        // The back-edge store for `v_param <- v_next` must be deferred to after inst 11.
+        let func_later_use = make_fn(vec![mk_binding(v_next, v_param, 2, 1)]);
+        let dom = BlockDominance::of_function(0, &func_later_use).unwrap();
+        let scanned =
+            collect_victim_uses(&func_later_use, VirtualRegisterId(1), &environment, &dom)
+                .expect("should defer back-edge parameter store past later same-block victim use");
+        let back_edge_def = scanned
+            .definitions
+            .iter()
+            .find(|def| def.block_index == 1)
+            .expect("back-edge definition present");
+        assert_eq!(
+            back_edge_def.position,
+            StoragePosition::AfterInstruction(SelectedInstructionId(11))
+        );
+
+        // Case 2: Parallel phi binding `v_prev <- v_param` reloads `v_param` at end-of-block.
+        // Storing `v_next` into `v_param`'s slot before end-of-block would clobber it; must reject.
+        let func_parallel_phi = make_fn(vec![
+            mk_binding(v_next, v_param, 2, 1),
+            mk_binding(v_param, v_prev, 1, 4),
+        ]);
+        let dom2 = BlockDominance::of_function(0, &func_parallel_phi).unwrap();
+        let err = collect_victim_uses(
+            &func_parallel_phi,
+            VirtualRegisterId(1),
+            &environment,
+            &dom2,
+        )
+        .err()
+        .expect("parallel end-of-block victim use must be rejected");
+        assert_eq!(err, RuntimeSpillError::UnsupportedUse);
+
+        // Case 3: `pure_self_copy_chain` must reject when `victim_id` is redefined after the copy.
+        let func_self_copy_redef = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: virtual_registers.clone(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(b0_src),
+                instructions: vec![
+                    mk_inst(
+                        20,
+                        SelectedInstructionKind::CopyI64,
+                        vec![
+                            op(0, 1, RegisterOperandAccess::Use),
+                            op(1, 2, RegisterOperandAccess::Def),
+                        ],
+                    ),
+                    mk_inst(
+                        21,
+                        SelectedInstructionKind::CopyI64,
+                        vec![
+                            op(0, 0, RegisterOperandAccess::Use),
+                            op(1, 1, RegisterOperandAccess::Def),
+                        ],
+                    ),
+                ],
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(22),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: RegisterConstraintKey::instruction(0),
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: selected_instructions::SelectedInstructionProvenance::default(),
+                    },
+                    successor: SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(EdgeId::new(3).unwrap()),
+                        source_target: b0_src,
+                        block: SelectedBlockId(0),
+                        work: Vec::new(),
+                        bindings: vec![mk_binding(v_param, v_param, 2, 1)],
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                    },
+                },
+            }]),
+        };
+        assert!(
+            pure_self_copy_chain(
+                &func_self_copy_redef,
+                0,
+                VirtualRegisterId(2),
+                VirtualRegisterId(1),
+            )
+            .is_none(),
+            "self-copy chain must not elide when victim is redefined after the copy"
+        );
     }
 }
