@@ -124,6 +124,19 @@ impl<'input> SideTableTyper<'input> {
         destination: Destination,
     ) -> Option<TypeId> {
         if expected == actual {
+            if !self.receiving.machine.is_empty()
+                && matches!(destination, Destination::Field { .. })
+                && self.is_boundary_slot_expression(expression, actual, 0)
+            {
+                self.record_diagnostic(
+                    TypeRefusalKind::ContractMismatch,
+                    self.ast.expressions.source_span(expression),
+                    Some(expected),
+                    Some(actual),
+                    "boundary slot view cannot be materialized in a runtime record; wrap it in an ordinary proxy conformance instead".into(),
+                );
+                return None;
+            }
             return Some(expected);
         }
         let expression_slot = self.dense_index.expression_slot(expression);
@@ -569,6 +582,23 @@ impl<'input> SideTableTyper<'input> {
             && exp_row.kind == TypeKind::Int
             && exp_row.data_first == signed
         {
+            return Some(expected);
+        }
+
+        if self.trait_application_satisfies(actual, expected) {
+            if !self.receiving.machine.is_empty()
+                && matches!(destination, Destination::Field { .. })
+                && self.is_boundary_slot_expression(expression, actual, 0)
+            {
+                self.record_diagnostic(
+                    TypeRefusalKind::ContractMismatch,
+                    self.ast.expressions.source_span(expression),
+                    Some(expected),
+                    Some(actual),
+                    "boundary slot view cannot be materialized in a runtime record; wrap it in an ordinary proxy conformance instead".into(),
+                );
+                return None;
+            }
             return Some(expected);
         }
 

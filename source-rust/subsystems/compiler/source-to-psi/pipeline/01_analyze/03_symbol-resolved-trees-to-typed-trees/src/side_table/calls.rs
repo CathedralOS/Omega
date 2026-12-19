@@ -1565,6 +1565,18 @@ impl<'input> SideTableTyper<'input> {
                         }
                         return Some(sig);
                     }
+                    if let Some(sig) = self.operation_field(owner.raw(), callee_name, None) {
+                        if !receiver_type_args.is_empty() {
+                            let raw_args: Vec<u32> =
+                                receiver_type_args.iter().map(|ty| ty.raw()).collect();
+                            trait_call_bindings = generic_bindings_for_owner(
+                                &self.generic_params,
+                                owner.raw(),
+                                &raw_args,
+                            );
+                        }
+                        return Some(sig);
+                    }
                     let const_param_ty = self
                         .generic_params
                         .iter()
@@ -1576,11 +1588,6 @@ impl<'input> SideTableTyper<'input> {
                         return None;
                     }
                     let trait_sym = trait_row.data_first;
-                    let method = self.lookup_trait_method_by_symbol(trait_sym, callee_name)?;
-                    selected_trait_method = Some(method.id);
-                    let sig = method.signature_type;
-                    let method_gen_owner = method.method_generic_owner;
-                    trait_method_generic_owner = Some(method_gen_owner);
                     if trait_row.kind == TypeKind::GenericInstance {
                         let raw_args = self
                             .typed
@@ -1590,7 +1597,15 @@ impl<'input> SideTableTyper<'input> {
                         trait_call_bindings =
                             generic_bindings_for_owner(&self.generic_params, trait_sym, &raw_args);
                     }
-                    Some(sig)
+                    if let Some(method) = self.lookup_trait_method_by_symbol(trait_sym, callee_name)
+                    {
+                        selected_trait_method = Some(method.id);
+                        let sig = method.signature_type;
+                        let method_gen_owner = method.method_generic_owner;
+                        trait_method_generic_owner = Some(method_gen_owner);
+                        return Some(sig);
+                    }
+                    self.operation_field(trait_sym, callee_name, None)
                 })
         } else if call.target_is_static
             && let Some(owner) = owner_symbol
@@ -1609,18 +1624,25 @@ impl<'input> SideTableTyper<'input> {
                     sig
                 })
                 .or_else(|| {
-                    let method = self.lookup_trait_method_by_symbol(owner.raw(), callee_name)?;
-                    selected_trait_method = Some(method.id);
-                    let trait_sym = method.id.trait_symbol;
-                    let sig = method.signature_type;
-                    trait_method_generic_owner = Some(method.method_generic_owner);
-                    if !receiver_type_args.is_empty() {
-                        let raw_args: Vec<u32> =
-                            receiver_type_args.iter().map(|ty| ty.raw()).collect();
-                        trait_call_bindings =
-                            generic_bindings_for_owner(&self.generic_params, trait_sym, &raw_args);
+                    if let Some(method) =
+                        self.lookup_trait_method_by_symbol(owner.raw(), callee_name)
+                    {
+                        selected_trait_method = Some(method.id);
+                        let trait_sym = method.id.trait_symbol;
+                        let sig = method.signature_type;
+                        trait_method_generic_owner = Some(method.method_generic_owner);
+                        if !receiver_type_args.is_empty() {
+                            let raw_args: Vec<u32> =
+                                receiver_type_args.iter().map(|ty| ty.raw()).collect();
+                            trait_call_bindings = generic_bindings_for_owner(
+                                &self.generic_params,
+                                trait_sym,
+                                &raw_args,
+                            );
+                        }
+                        return Some(sig);
                     }
-                    Some(sig)
+                    self.operation_field(owner.raw(), callee_name, None)
                 })
         } else if call.callee.is_valid() {
             self.type_expression(call.callee, None)

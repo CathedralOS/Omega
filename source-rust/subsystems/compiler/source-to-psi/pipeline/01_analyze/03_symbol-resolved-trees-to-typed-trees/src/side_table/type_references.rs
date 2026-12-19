@@ -435,7 +435,7 @@ impl<'input> SideTableTyper<'input> {
                                     Some(expected),
                                     Some(actual),
                                     format!(
-                                        "const argument for `{param}` of `{owner}` must be a `{exp_desc}`, found a call that returns a `{act_desc}`"
+                                        "const argument for `{param}` of `{owner}` must be a `{exp_desc}`, found a call that returns a `{act_desc}` (another scalar carrier)"
                                     ),
                                 );
                             } else {
