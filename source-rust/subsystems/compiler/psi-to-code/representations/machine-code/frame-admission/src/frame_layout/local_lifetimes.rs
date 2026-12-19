@@ -92,12 +92,16 @@ impl Lifetime {
         if self.pinned || self.accesses.is_empty() {
             return;
         }
+        // Order reads (`write == false`) strictly before writes (`write == true`)
+        // at the same `(block, point)` so a read-modify-write instruction (or
+        // two confined addresses reading and writing the same slot at one site)
+        // preserves backward liveness for the read before killing at the write.
         if !self
             .accesses
-            .is_sorted_by_key(|access| (access.block, access.point))
+            .is_sorted_by_key(|access| (access.block, access.point, access.write))
         {
             self.accesses
-                .sort_by_key(|access| (access.block, access.point));
+                .sort_by_key(|access| (access.block, access.point, access.write));
         }
         // Split at access boundaries. All bytes in one segment have the same
         // transfer function, including partially overlapping loads and stores.
@@ -937,5 +941,26 @@ mod tests {
         assert!(!mixed.pinned);
         assert_eq!(mixed.occupied, vec![(12, 53)]);
         assert!(!scratch.block_state.is_empty());
+    }
+
+    #[test]
+    fn same_point_read_and_write_preserves_backward_liveness() {
+        // Block 0 writes at point 1; block 1 both writes and reads at the same
+        // instruction point 2 (with the write pushed first), then reads at 5.
+        // Backward liveness from the read at (1, 2) must stay live back to (0, 1).
+        let cfg = [vec![], vec![0]];
+        let a = span(
+            &[
+                (0, 1, 0, 8, true),
+                (1, 2, 0, 8, true),
+                (1, 2, 0, 8, false),
+                (1, 5, 0, 8, false),
+            ],
+            &cfg,
+        );
+        let intervening = span(&[(0, 5, 0, 8, true)], &cfg);
+        assert!(!a.pinned);
+        assert_eq!(a.occupied, vec![(1, 13)]);
+        assert!(!a.disjoint(&intervening));
     }
 }
