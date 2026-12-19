@@ -2129,16 +2129,22 @@ machine establish_reference(
     let result: u64 = produced.prefix.slot_id;
     let record: bool = result != 0 && result <= locals.slots.length && locals.slots[result - 1].record_loan;
     let scalar: bool = !record && source.path.len == 0;
+    let local: bool = scalar && place >(layout.parameters.span.count as u64) && place <= locals.slots.length && locals.slots[place - 1].primitive
+        && locals.slots[place - 1].producer != 0 && |local_records|::stable_record(locals, place) && source.access == |tags|::ACCESS_MUTABLE_BORROW;
     mutable input: |inputs|::Input = |inputs|::Input { place: place, access: source.access, .. };
     transition {
         status != |err|::CODEC_OK || place == 0 || place > locals.slots.length || result == 0 || result > locals.slots.length -> false,
-        scalar && !|local_records|::permits_loan(locals, place, source.access) -> false,
+        scalar && !local && !|local_records|::permits_loan(locals, place, source.access) -> false,
         scalar && locals.slots[place - 1].requirements.end != 0 && |inputs|::writable(source.access) -> false,
         !pass_argument(locals, @source, @mutable input) -> false,
         _ -> {
             let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
             let position: u64 = input.projection.position;
-            match home.record_loan {
+            let projected: ScalarType = match locals.slots[place - 1].element.tag != 0 {
+                true -> admitted_type(input.primitive),
+                false -> local_field_type(layout, place, position -| 1)
+            };
+            match home.record_loan || local {
                 true -> {
                     input.storage = home.referent;
                     input.count = home.count;
@@ -2148,10 +2154,9 @@ machine establish_reference(
             transition {
                 !home.live || home.referent == 0 || source.access != home.access -> false,
                 position == 0 && home.referent != locals.slots[place - 1].storage -> false,
-                position != 0 && (home.count != 1 || !same_qualified_type(local_field_type(layout, place, position - 1), local_field_type(layout, result, 0))) ->
-                    false,
+                position != 0 && (home.count != 1 || !same_qualified_type(projected, local_field_type(layout, result, 0))) -> false,
                 home.record_loan && (position != 0 || home.count != locals.slots[place - 1].count) -> false,
-                !scalar && !|inputs|::append(records, @mutable op.record_arguments, input) -> false,
+                (!scalar || local) && !|inputs|::append(records, @mutable op.record_arguments, input) -> false,
                 _ -> {
                     op.left = result;
                     op.right = place;
@@ -2888,7 +2893,22 @@ machine edge_arguments(
     span: @mutable |inputs|::Span
 ) -> bool {
     let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
-    n.ok && n.value <= 64 && read_record_arguments(bytes, pos, records, span, locals, n.value as u64, |inputs|::Uses { .. }) && span.loans == 0
+    transition {
+        !n.ok || n.value > 64 -> false,
+        locals.open_reference != 0 && n.value != 0 -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            mutable argument: |operands|::StructuralArgument;
+            let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable argument);
+            pos.offset = reader.offset;
+            mutable value: |inputs|::Input;
+            n.value == 1 && status == |err|::CODEC_OK && |local_records|::move_reference_to_edge(locals, @argument, @mutable value) && |inputs|::append(
+                records,
+                span,
+                value
+            )
+        },
+        _ -> read_record_arguments(bytes, pos, records, span, locals, n.value as u64, |inputs|::Uses { .. }) && span.loans == 0
+    }
 }
 
 machine read_arguments(
@@ -4945,7 +4965,9 @@ machine check_array_reads(
             let operation: ScalarOperation = ops[index];
             let place: u64 = operation.left;
             let args: |inputs|::Span = operation.record_arguments;
-            let call: bool = direct_call(operation.kind) && args.count != 0;
+            // A local whose address is taken on only one branch still
+            // needs its storage established before the split.
+            let takes_address: bool = (direct_call(operation.kind) || operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE) && args.count != 0;
             let measure: bool = operation.kind == INTEGER_CONSTANT && place != 0;
             let observation: bool = storage_observation(operation.kind) && place > 0 && place <= body.layout.array_elements.length && body.layout.array_elements[place - 1].tag != 0;
             let view: bool = operation.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW;
@@ -4958,7 +4980,7 @@ machine check_array_reads(
             let result: bool = output > 0 && output <= body.layout.array_elements.length && body.layout.array_elements[output - 1].tag != 0;
             let construct: bool = scalar_array_constructor(@operation) || result;
             let rows: bool = operation.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY;
-            let slot: u64 = match read || construct || call || rows {
+            let slot: u64 = match read || construct || takes_address || rows {
                 true -> operation_block(table, body, index, body.block_count),
                 false -> 0
             };
@@ -4966,7 +4988,7 @@ machine check_array_reads(
             let ok: bool = match {
                 slot >= MAX_BLOCKS -> false,
                 rows && !array_rows(table, body, definitions, slot, place, operation.constant) -> false,
-                call && !storage_arguments(table, body, definitions, slot, args.first as u64, args.count as u64) -> false,
+                takes_address && !storage_arguments(table, body, definitions, slot, args.first as u64, args.count as u64) -> false,
                 operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && operation.right > 0 && operation.right <= body.layout.array_elements.length && body.layout.array_elements[operation.right - 1].tag != 0 && !array_use(table, body, definitions, slot, operation.right, register_array(@body.layout, operation.right)) ->
                     false,
                 construct -> {

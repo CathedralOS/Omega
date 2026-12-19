@@ -3417,3 +3417,71 @@ public machine test_array_element_loan_uses_the_materialized_home(
         @mutable values[..]
     ));
 }
+
+public machine test_reference_edges_bind_the_selected_pointer(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    locals.next_register = 9;
+    locals.layout.first[1] = 1;
+    locals.layout.first[2] = 2;
+    locals.layout.fields[0] = |scalar_body|::signed_type(32);
+    locals.layout.fields[1] = locals.layout.fields[0];
+    locals.layout.fields[2] = locals.layout.fields[0];
+    mutable blocks: [|inputs|::BlockInputs; 3];
+    mutable row: |inputs|::Input = |inputs|::Input {
+        storage: 7,
+        place: 1,
+        count: 1,
+        access: |selectors|::ACCESS_OWNED,
+        multiplicity: |selectors|::MULTIPLICITY_AFFINE,
+        reference: true,
+        ..
+    };
+    bufs.publish_input.blocks.records.count = 0;
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable blocks[0].parameters, row));
+    row.place = 2;
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable blocks[1].parameters, row));
+    row.place = 3;
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable blocks[2].parameters, row));
+    require_ok(|places|::bind_parameters(@mutable locals, @bufs.publish_input.blocks.records, @blocks[..]));
+    mutable operations: [|abstract_ir|::AdmittedOpInput; 1];
+    mutable cursor: u64 = 0;
+    mutable bindings: |abstract_ir|::ScalarBindings;
+    require_ok(|places|::edge_bindings(
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        blocks[0].parameters,
+        blocks[2].parameters,
+        @mutable operations[..],
+        @mutable cursor,
+        @mutable bindings
+    ));
+    require_ok(bindings.count == 1 && bindings.rows[0].parameter == 11 && bindings.rows[0].argument == 9);
+    require_ok(bindings.rows[0].scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
+    bindings.count = 0;
+    require_ok(|places|::edge_bindings(
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        blocks[1].parameters,
+        blocks[2].parameters,
+        @mutable operations[..],
+        @mutable cursor,
+        @mutable bindings
+    ));
+    require_ok(bindings.count == 1 && bindings.rows[0].parameter == 11 && bindings.rows[0].argument == 10 && cursor == 0);
+    bufs.publish_input.blocks.records.rows[1].reference = false;
+    require_ok(!|places|::edge_bindings(
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        blocks[1].parameters,
+        blocks[2].parameters,
+        @mutable operations[..],
+        @mutable cursor,
+        @mutable bindings
+    ));
+    require_ok(bindings.count == 1);
+}

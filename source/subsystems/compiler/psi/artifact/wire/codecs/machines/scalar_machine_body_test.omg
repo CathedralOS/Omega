@@ -6865,3 +6865,59 @@ public machine test_shared_field_sum_requires_the_declared_sources()
     ops[2].constant = 1;
     require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
 }
+
+public machine test_reference_edge_moves_one_local_loan_without_exporting_its_origin()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 3;
+    locals.closed = true;
+    locals.copies = |sets|::single(1);
+    locals.roots = |sets|::single(2);
+    locals.open_reference = 2;
+    locals.slots[0] = |homes|::Place {
+        producer: 8,
+        count: 1,
+        storage: 4,
+        live: true,
+        primitive: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        storage: 7,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        referent: 4,
+        origin: 1,
+        live: true,
+        ..
+    };
+    locals.slots[2].block = 9;
+    mutable actual: |inputs|::Input;
+    mutable argument: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_SHARED_BORROW, .. };
+    require_true(!|homes|::move_reference_to_edge(@mutable locals, @argument, @mutable actual));
+    argument.access = |tags|::ACCESS_OWNED;
+    locals.slots[0].requirements.end = 1;
+    require_true(!|homes|::move_reference_to_edge(@mutable locals, @argument, @mutable actual));
+    locals.slots[0].requirements.end = 0;
+    require_true(!|homes|::finish_reference(@mutable locals, 2, true));
+    require_true(|homes|::move_reference_to_edge(@mutable locals, @argument, @mutable actual));
+    require_true(|inputs|::valid_reference(actual) && actual.place == 2 && actual.storage == 7);
+    require_true(locals.open_reference == 0 && |sets|::empty(locals.roots));
+    require_true(!|homes|::move_reference_to_edge(@mutable locals, @argument, @mutable actual));
+    mutable formal: |inputs|::Input = |inputs|::Input {
+        place: 3,
+        storage: 7,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    require_true(|homes|::block_parameter(@mutable locals, 9, 0, @mutable formal));
+    require_true(|inputs|::valid_reference(formal) && locals.open_reference == 3 && locals.slots[2].origin == 0);
+    require_true(!|homes|::finish_reference(@mutable locals, 3, true));
+    require_true(|homes|::finish_reference(@mutable locals, 3, false));
+    require_true(!|homes|::finish_reference(@mutable locals, 3, false));
+}
