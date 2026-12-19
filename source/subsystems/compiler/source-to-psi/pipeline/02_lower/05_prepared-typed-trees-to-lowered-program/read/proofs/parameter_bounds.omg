@@ -12,6 +12,7 @@ use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/float_spelling.omg as fspell;
@@ -856,7 +857,9 @@ machine collect(
                     let value: |exprs|::TableCallExpression = payload;
                     match target {
                         Target::Machine { machine_index,.. } if machine_index < (program.machine_count as u64) && machine_index < program.machines.length ->
-                            |integer_carrier|::established(tables, resolved, typed, prepared, program.machines[machine_index], id - 1, value),
+                            |integer_carrier|::established(tables, resolved, typed, prepared, program.machines[machine_index], id - 1, value)
+                                || expand_predicate_call(tables, resolved, typed, prepared, target, id - 1, value, true, program),
+                        Target::Domain { .. } -> expand_predicate_call(tables, resolved, typed, prepared, target, id - 1, value, true, program),
                         _ -> false
                     }
                 },
@@ -928,6 +931,18 @@ machine collect(
                                                 program.machines[machine_index],
                                                 machine_index,
                                                 generation,
+                                                expression.operator,
+                                                expression.left,
+                                                expression.right,
+                                                program
+                                            ) || retain_ensures_parameters(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                program.machines[machine_index],
+                                                machine_index,
+                                                generation,
+                                                typed.expr_types[lhs],
                                                 expression.operator,
                                                 expression.left,
                                                 expression.right,
@@ -2685,7 +2700,16 @@ machine compare(
                 _ -> false
             },
         receiver == 0 && operator in |exprs|::BinaryOperator::Equal && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member && prepared.expr_const[constant].kind != |pside|::CONST_UINT ->
-            result_field_identity(tables, resolved, typed, prepared, target, variable, constant, program),
+            result_field_identity(tables, resolved, typed, prepared, target, variable, constant, program) || retain_ensures_field_bound_param(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                target,
+                variable,
+                constant,
+                program
+            ),
         sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::Equal && tables.expressions.nodes[constant] in |exprs|::ExpressionNode::Binary && retain_result_binary(tables, resolved, typed, target, variable, constant, program) ->
             true,
         receiver == 0 && operator in |exprs|::BinaryOperator::Equal && prepared.expr_const[constant].kind == |pside|::CONST_NONE && retain_result_param_equality(tables, resolved, typed, target, variable, constant, program) ->
@@ -2695,17 +2719,22 @@ machine compare(
             let is_ne: bool = operator in |exprs|::BinaryOperator::NotEqual;
             transition (is_eq || is_ne) && receiver == 0 {
                 false -> false,
-                true ->
-                    match target {
-                        Target::Machine { machine_index, postcondition } -> {
-                            let expected: bool = match is_eq {
-                                true -> prepared.expr_const[constant].bool_val,
-                                false -> !prepared.expr_const[constant].bool_val
-                            };
-                            narrow_bool_subject(tables, resolved, typed, machine_index, postcondition, variable, expected, program)
-                        },
-                        _ -> false
+                true -> {
+                    let expected: bool = match is_eq {
+                        true -> prepared.expr_const[constant].bool_val,
+                        false -> !prepared.expr_const[constant].bool_val
+                    };
+                    match tables.expressions.nodes[variable] {
+                        |exprs|::ExpressionNode::Call { value } ->
+                            expand_predicate_call(tables, resolved, typed, prepared, target, variable, value, expected, program),
+                        _ ->
+                            match target {
+                                Target::Machine { machine_index, postcondition } ->
+                                    narrow_bool_subject(tables, resolved, typed, machine_index, postcondition, variable, expected, program),
+                                _ -> false
+                            }
                     }
+                }
             }
         },
         prepared.expr_const[constant].kind != |pside|::CONST_UINT && prepared.expr_const[constant].kind != |pside|::CONST_INT ->
@@ -2793,6 +2822,21 @@ machine compare(
                                         false -> false
                                     }
                                 },
+                                !scalar_ne && symbol > 0 && (symbol as u64) <= program.domain_bounds.length && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed ->
+                                    retain_domain_element_bound(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        symbol,
+                                        subject,
+                                        variable,
+                                        lower,
+                                        upper,
+                                        strict,
+                                        endpoint,
+                                        program
+                                    ),
                                 _ -> false
                             }
                         },
@@ -2892,11 +2936,12 @@ machine compare(
                                         false -> {
                                             transition !scalar_ne && postcondition && receiver == 0 && machine_index < (program.machine_count as u64)
                                                     && machine_index < program.machines.length && prepared.expr_const[constant].kind == |pside|::CONST_UINT
-                                                    && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member {
+                                                    && (tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) {
                                                 false -> false,
                                                 true -> {
                                                     let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
-                                                    transition |tside|::type_kind(@typed.pool, machine_row.return_type) == |tside|::TY_KIND_DATA {
+                                                    let record_entailed: bool = match tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member
+                                                            && |tside|::type_kind(@typed.pool, machine_row.return_type) == |tside|::TY_KIND_DATA {
                                                         false -> false,
                                                         true -> {
                                                             let owner_sym: u32 = |tside|::type_data_a(@typed.pool, machine_row.return_type);
@@ -2909,7 +2954,7 @@ machine compare(
                                                                 endpoint: prepared.expr_const[constant].u64_val,
                                                                 ..
                                                             };
-                                                            let entailed: bool = |data_bounds|::result_projection(
+                                                            |data_bounds|::result_projection(
                                                                 tables,
                                                                 resolved,
                                                                 typed,
@@ -2917,16 +2962,30 @@ machine compare(
                                                                 variable,
                                                                 machine_row.sym_id,
                                                                 @mutable probe
-                                                            ) && record_entails_field_bound(program, probe);
-                                                            match entailed && machine_index < program.guarantees.length {
-                                                                true -> {
-                                                                    program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
-                                                                },
-                                                                false -> {}
-                                                            };
-                                                            entailed
+                                                            ) && record_entails_field_bound(program, probe)
                                                         }
-                                                    }
+                                                    };
+                                                    let retained: bool = record_entailed || retain_ensures_field_bound_const(
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        machine_row,
+                                                        machine_index,
+                                                        variable,
+                                                        lower,
+                                                        upper,
+                                                        strict,
+                                                        prepared.expr_const[constant].u64_val,
+                                                        program
+                                                    );
+                                                    match retained && machine_index < program.guarantees.length {
+                                                        true -> {
+                                                            program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    retained
                                                 }
                                             }
                                         }
@@ -4399,5 +4458,1008 @@ machine retain_case_type_equations(
             true -> |ir|::record_case_type_equation(program, owner, case_symbol, resolved.symbol_decl_index[slot], required_type),
             false -> {}
         }
+    }
+}
+
+// Summarize pure single-parameter boolean predicate machines so `requires`,
+// `ensures`, and `domain ... requires` clauses can expand them without
+// weakening soundness. Any non-trivial body leaves no summary (fail-closed).
+public machine record_predicate_summary(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    program: @mutable |ir|::LoweredProgram
+) {
+    let generation: u32 = tables.text.sources[0].generation;
+    let stmt_first: u64 = declaration.statements.start.arena_index as u64;
+    let param_first: u32 = declaration.parameters.start.arena_index -| 1u32;
+    transition {
+        machine_sym == 0u32 || declaration.bodyless || declaration.generics.type_parameters.count != 0u32 || declaration.generics.lifetime_parameters.count != 0u32 -> {},
+        declaration.parameters.count != 1u32 || declaration.parameters.start.arena_index == 0u32 || declaration.clauses.count != 0u32 -> {},
+        declaration.statements.count != 1u32 || stmt_first == 0u64 || declaration.statements.start.generation != generation -> {},
+        stmt_first >(tables.statements.handle_count as u64) || stmt_first > tables.statements.handles.length -> {},
+        program.predicate_summary_count >= |ir|::MAX_PREDICATE_SUMMARIES -> {},
+        _ -> {
+            let stmt_handle: |rel|::PageHandle = tables.statements.handles[stmt_first - 1u64];
+            let stmt_idx: u64 = stmt_handle.arena_index as u64;
+            let param_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, machine_sym, param_first, |rside|::KIND_PARAMETER);
+            transition param_sym != 0u32 && stmt_handle.generation == generation && stmt_idx > 0u64 && stmt_idx <= (tables.statements.count as u64)
+                    && stmt_idx <= tables.statements.statements.length {
+                false -> {},
+                true ->
+                    match tables.statements.statements[stmt_idx - 1u64] {
+                        |flow|::StatementNode::Expression { expression } -> {
+                            let expr_idx: u64 = expression.arena_index as u64;
+                            transition expression.generation == generation && expr_idx > 0u64 {
+                                false -> {},
+                                true -> {
+                                    let expr_slot: u64 = expr_idx - 1u64;
+                                    transition expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length && expr_slot < typed.expr_types.length
+                                            && expr_slot < prepared.expr_const.length {
+                                        false -> {},
+                                        true ->
+                                            match typed.expr_types[expr_slot] == |tside|::TYPE_BOOL {
+                                                true ->
+                                                    classify_predicate_body(
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        machine_sym,
+                                                        param_sym,
+                                                        expr_slot,
+                                                        generation,
+                                                        program
+                                                    ),
+                                                false -> {}
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {}
+                    }
+            }
+        }
+    }
+
+    machine append_summary(
+        program: @mutable |ir|::LoweredProgram,
+        summary: |ir|::PredicateSummary
+    ) {
+        let slot: u64 = program.predicate_summary_count;
+        match slot < |ir|::MAX_PREDICATE_SUMMARIES {
+            true -> {
+                program.predicate_summaries[slot] = summary;
+                program.predicate_summary_count = slot + 1u64;
+            },
+            false -> {}
+        }
+    }
+
+    machine classify_predicate_body(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        machine_sym: u32,
+        param_sym: u32,
+        expr_slot: u64,
+        generation: u32,
+        program: @mutable |ir|::LoweredProgram
+    )
+        requires expr_slot < tables.expressions.nodes.length
+    {
+        transition expr_slot < prepared.expr_const.length && prepared.expr_const[expr_slot].kind == |pside|::CONST_BOOL {
+            true -> {
+                let kind: u8 = match prepared.expr_const[expr_slot].bool_val {
+                    true -> |ir|::PRED_KIND_ALWAYS_TRUE,
+                    false -> |ir|::PRED_KIND_ALWAYS_FALSE
+                };
+                append_summary(program, |ir|::PredicateSummary { machine_symbol: machine_sym, kind: kind,.. })
+            },
+            false ->
+                match tables.expressions.nodes[expr_slot] {
+                    |exprs|::ExpressionNode::Name { members, application,.. } ->
+                        match expr_slot < resolved.expr_syms.length {
+                            false -> {},
+                            true ->
+                                match members.count <= 1u32 && !|exprs|::has_application(application) && application.member.arena_index == 0u32
+                                        && resolved.expr_syms[expr_slot] == param_sym {
+                                    true ->
+                                        append_summary(
+                                            program,
+                                            |ir|::PredicateSummary {
+                                                machine_symbol: machine_sym,
+                                                kind: |ir|::PRED_KIND_BOOL_PARAM,
+                                                expected_bool: true,
+                                                ..
+                                            }
+                                        ),
+                                    false -> {}
+                                }
+                        },
+                    |exprs|::ExpressionNode::Unary { expression } -> {
+                        let op_idx: u64 = expression.operand.arena_index as u64;
+                        match expression.operator in |exprs|::UnaryOperator::LogicalNot && expression.operand.generation == generation && op_idx > 0u64
+                                && op_idx <= tables.expressions.nodes.length && op_idx <= resolved.expr_syms.length {
+                            false -> {},
+                            true ->
+                                match resolved.expr_syms[op_idx - 1u64] == param_sym && tables.expressions.nodes[op_idx - 1u64] in |exprs|::ExpressionNode::Name {
+                                    true ->
+                                        append_summary(
+                                            program,
+                                            |ir|::PredicateSummary {
+                                                machine_symbol: machine_sym,
+                                                kind: |ir|::PRED_KIND_BOOL_PARAM,
+                                                expected_bool: false,
+                                                ..
+                                            }
+                                        ),
+                                    false -> {}
+                                }
+                        }
+                    },
+                    |exprs|::ExpressionNode::Binary { .. } -> {
+                        let start: u64 = program.predicate_conjunct_count;
+                        mutable stack: [u64; 16];
+                        stack[0] = expr_slot;
+                        let ok: bool = collect_elem_conjuncts(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            param_sym,
+                            generation,
+                            @mutable stack[..],
+                            1u64,
+                            32u64,
+                            program
+                        );
+                        let added: u64 = program.predicate_conjunct_count -| start;
+                        match ok && added > 0u64 && start <= 4294967295u64 && added <= 4294967295u64 {
+                            true ->
+                                append_summary(
+                                    program,
+                                    |ir|::PredicateSummary {
+                                        machine_symbol: machine_sym,
+                                        kind: |ir|::PRED_KIND_ELEMENT_BOUNDS,
+                                        expected_bool: true,
+                                        conjunct_start: start as u32,
+                                        conjunct_count: added as u32
+                                    }
+                                ),
+                            false -> {
+                                program.predicate_conjunct_count = start;
+                            }
+                        }
+                    },
+                    _ -> {}
+                }
+        }
+    }
+
+    machine match_elem_cmp(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        param_sym: u32,
+        generation: u32,
+        operator: |exprs|::BinaryOperator,
+        indexed_slot: u64,
+        const_slot: u64,
+        reversed: bool,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool {
+        let equal: bool = operator in |exprs|::BinaryOperator::Equal;
+        let less: bool = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::LessOrEqual);
+        let greater: bool = (operator in |exprs|::BinaryOperator::Greater) || (operator in |exprs|::BinaryOperator::GreaterOrEqual);
+        let strict: bool = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::Greater);
+        let lower: bool = equal || greater != reversed;
+        let upper: bool = equal || less != reversed;
+        transition {
+            !(equal || less || greater) || indexed_slot >= tables.expressions.nodes.length || const_slot >= prepared.expr_const.length -> false,
+            prepared.expr_const[const_slot].kind != |pside|::CONST_UINT -> false,
+            program.predicate_conjunct_count >= |ir|::MAX_PREDICATE_CONJUNCTS -> false,
+            _ ->
+                match tables.expressions.nodes[indexed_slot] {
+                    |exprs|::ExpressionNode::Indexed { expression } -> {
+                        let col_idx: u64 = expression.collection.arena_index as u64;
+                        let idx_idx: u64 = expression.index.arena_index as u64;
+                        transition expression.collection.generation == generation && expression.index.generation == generation && col_idx > 0u64
+                                && col_idx <= indexed_slot && idx_idx > 0u64 && idx_idx <= indexed_slot && col_idx <= resolved.expr_syms.length
+                                && col_idx <= tables.expressions.nodes.length && idx_idx <= prepared.expr_const.length && resolved.expr_syms[col_idx - 1u64] == param_sym
+                                && tables.expressions.nodes[col_idx - 1u64] in |exprs|::ExpressionNode::Name && prepared.expr_const[idx_idx - 1u64].kind == |pside|::CONST_UINT {
+                            false -> false,
+                            true -> {
+                                let out_slot: u64 = program.predicate_conjunct_count;
+                                program.predicate_conjuncts[out_slot] = |ir|::PredicateElementConjunct {
+                                    element_index: prepared.expr_const[idx_idx - 1u64].u64_val,
+                                    lower: lower,
+                                    upper: upper,
+                                    strict: strict,
+                                    endpoint: prepared.expr_const[const_slot].u64_val
+                                };
+                                program.predicate_conjunct_count = out_slot + 1u64;
+                                true
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+        }
+    }
+
+    machine collect_elem_conjuncts(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        param_sym: u32,
+        generation: u32,
+        stack: @mutable [u64],
+        len: u64,
+        fuel: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool
+        requires len <= stack.length
+        terminates by fuel
+    {
+        transition {
+            len == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let slot: u64 = stack[len - 1u64];
+                let next_len: u64 = len - 1u64;
+                transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count {
+                    true -> false,
+                    false ->
+                        match tables.expressions.nodes[slot] {
+                            |exprs|::ExpressionNode::Binary { expression } -> {
+                                let left_idx: u64 = expression.left.arena_index as u64;
+                                let right_idx: u64 = expression.right.arena_index as u64;
+                                transition {
+                                    expression.negation || expression.left.generation != generation || expression.right.generation != generation || left_idx == 0u64 || right_idx == 0u64 || left_idx > slot || right_idx > slot ->
+                                        false,
+                                    expression.operator in |exprs|::BinaryOperator::And ->
+                                        match stack.length >= 2u64 && next_len <= stack.length - 2u64 {
+                                            false -> false,
+                                            true -> {
+                                                stack[next_len] = right_idx - 1u64;
+                                                stack[next_len + 1u64] = left_idx - 1u64;
+                                                collect_elem_conjuncts(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    param_sym,
+                                                    generation,
+                                                    stack,
+                                                    next_len + 2u64,
+                                                    fuel - 1u64,
+                                                    program
+                                                )
+                                            }
+                                        },
+                                    _ -> {
+                                        let matched: bool = match_elem_cmp(
+                                            tables,
+                                            resolved,
+                                            prepared,
+                                            param_sym,
+                                            generation,
+                                            expression.operator,
+                                            left_idx - 1u64,
+                                            right_idx - 1u64,
+                                            false,
+                                            program
+                                        ) || match_elem_cmp(
+                                            tables,
+                                            resolved,
+                                            prepared,
+                                            param_sym,
+                                            generation,
+                                            expression.operator,
+                                            right_idx - 1u64,
+                                            left_idx - 1u64,
+                                            true,
+                                            program
+                                        );
+                                        transition matched {
+                                            true ->
+                                                collect_elem_conjuncts(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    param_sym,
+                                                    generation,
+                                                    stack,
+                                                    next_len,
+                                                    fuel - 1u64,
+                                                    program
+                                                ),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> false
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Expand a direct call to a summarized pure predicate machine inside a
+// `domain ... requires`, `requires`, or `ensures` clause.
+machine expand_predicate_call(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: Target,
+    call_slot: u64,
+    call: |exprs|::TableCallExpression,
+    expected_true: bool,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let generation: u32 = tables.text.sources[0].generation;
+    let first_arg: u64 = call.arguments.start.arena_index as u64;
+    transition {
+        !expected_true || call.receiver.arena_index != 0u32 || call.arguments.count != 1u32 || call.machine_arguments.count != 0u32 || call.lifetime_arguments.count != 0u32 || call.evidence_arguments.count != 0u32 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
+            false,
+        call.arguments.start.generation != generation || first_arg == 0u64 || first_arg >(tables.expressions.handle_count as u64) || first_arg > tables.expressions.expression_handles.length ->
+            false,
+        call_slot >= typed.call_targets.length || call_slot >= resolved.expr_syms.length -> false,
+        typed.call_targets[call_slot] == 0u32 || typed.call_targets[call_slot] != resolved.expr_syms[call_slot] -> false,
+        _ -> {
+            let summary: |ir|::PredicateSummary = |ir|::find_predicate_summary(program, typed.call_targets[call_slot]);
+            let arg_handle: |rel|::PageHandle = tables.expressions.expression_handles[first_arg - 1u64];
+            let arg_idx: u64 = arg_handle.arena_index as u64;
+            transition {
+                summary.kind == |ir|::PRED_KIND_NONE || arg_handle.generation != generation || arg_idx == 0u64 || arg_idx > call_slot || arg_idx > tables.expressions.nodes.length || arg_idx > resolved.expr_syms.length ->
+                    false,
+                _ -> {
+                    let arg_slot: u64 = arg_idx - 1u64;
+                    match target {
+                        Target::Domain { symbol, subject } -> {
+                            transition symbol > 0u32 && (symbol as u64) <= program.domain_bounds.length && tables.expressions.nodes[arg_slot] in |exprs|::ExpressionNode::Name
+                                    && resolved.expr_syms[arg_slot] == subject {
+                                false -> false,
+                                true -> {
+                                    let row: u64 = (symbol - 1u32) as u64;
+                                    match {
+                                        summary.kind == |ir|::PRED_KIND_ALWAYS_TRUE -> true,
+                                        summary.kind == |ir|::PRED_KIND_ALWAYS_FALSE -> false,
+                                        summary.kind == |ir|::PRED_KIND_BOOL_PARAM -> {
+                                            let endpoint: i128 = match summary.expected_bool {
+                                                true -> 1i128,
+                                                false -> 0i128
+                                            };
+                                            let prior: |ir|::DomainBounds = program.domain_bounds[row];
+                                            let range: |ir|::EntryRange = intersect(typed, prior.carrier, prior.interval, true, true, false, endpoint);
+                                            program.domain_bounds[row].interval = range;
+                                            range in |ir|::EntryRange::Bounded
+                                        },
+                                        summary.kind == |ir|::PRED_KIND_ELEMENT_BOUNDS ->
+                                            emit_domain_elem_conjuncts(program, symbol, summary.conjunct_start as u64, summary.conjunct_count as u64),
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        },
+                        Target::Machine { machine_index, postcondition } -> {
+                            transition summary.kind == |ir|::PRED_KIND_ELEMENT_BOUNDS && machine_index < (program.machine_count as u64) && machine_index < program.machines.length {
+                                false -> false,
+                                true -> {
+                                    // Unwrap shared borrow `@arg` passed to `values: @[T; N]`.
+                                    let unwrapped_slot: u64 = match tables.expressions.nodes[arg_slot] {
+                                        |exprs|::ExpressionNode::Borrow { expression } ->
+                                            match expression.access == 0u8 && expression.target.generation == generation && expression.target.arena_index > 0u32
+                                                    && (expression.target.arena_index as u64) <= arg_slot {
+                                                true -> (expression.target.arena_index - 1u32) as u64,
+                                                false -> arg_slot
+                                            },
+                                        _ -> arg_slot
+                                    };
+                                    let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
+                                    match postcondition {
+                                        false -> {
+                                            mutable prefix: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound { owner: machine_index, .. };
+                                            let resolved_ok: bool = resolve_param_or_member_prefix(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                unwrapped_slot,
+                                                machine_row,
+                                                program,
+                                                @mutable prefix
+                                            );
+                                            transition resolved_ok {
+                                                true ->
+                                                    emit_requires_elem_conjuncts(program, prefix, summary.conjunct_start as u64, summary.conjunct_count as u64),
+                                                false -> false
+                                            }
+                                        },
+                                        true -> {
+                                            mutable template: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { owner: machine_index, .. };
+                                            let resolved_ok: bool = extract_ensures_array_root(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                unwrapped_slot,
+                                                machine_row,
+                                                program,
+                                                @mutable template
+                                            );
+                                            let emitted: bool = resolved_ok && emit_ensures_elem_conjuncts(
+                                                program,
+                                                template,
+                                                machine_row.sym_id,
+                                                summary.conjunct_start as u64,
+                                                summary.conjunct_count as u64
+                                            );
+                                            match emitted && machine_index < program.guarantees.length {
+                                                true -> {
+                                                    program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                                                },
+                                                false -> {}
+                                            };
+                                            emitted
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+
+    machine resolve_param_or_member_prefix(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        slot: u64,
+        machine_row: |ir|::LoweredMachine,
+        program: @|ir|::LoweredProgram,
+        prefix: @mutable |ir|::ParameterFieldBound
+    ) -> bool {
+        transition slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length {
+            true -> false,
+            false ->
+                match tables.expressions.nodes[slot] {
+                    |exprs|::ExpressionNode::Name { .. } -> {
+                        let local_id: u32 = |ir|::find_local_by_sym(program, machine_row.param_start, machine_row.param_count, resolved.expr_syms[slot]);
+                        match local_id != 0u32 {
+                            true -> {
+                                prefix.param_local = local_id;
+                                prefix.depth = 0u64;
+                                true
+                            },
+                            false -> false
+                        }
+                    },
+                    |exprs|::ExpressionNode::Member { .. } ->
+                        |data_bounds|::param_projection(tables, resolved, typed, prepared, slot, machine_row, program, prefix),
+                    _ -> false
+                }
+        }
+    }
+
+    machine emit_domain_elem_conjuncts(
+        program: @mutable |ir|::LoweredProgram,
+        domain_sym: u32,
+        index: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> true,
+            index >= program.predicate_conjunct_count || index >= |ir|::MAX_PREDICATE_CONJUNCTS -> false,
+            _ -> {
+                let conjunct: |ir|::PredicateElementConjunct = program.predicate_conjuncts[index];
+                let ok: bool = |ir|::append_domain_element_bound(
+                    program,
+                    |ir|::DomainElementBound {
+                        domain_symbol: domain_sym,
+                        element_index: conjunct.element_index,
+                        lower: conjunct.lower,
+                        upper: conjunct.upper,
+                        strict: conjunct.strict,
+                        endpoint: conjunct.endpoint as i128
+                    }
+                );
+                match ok {
+                    true -> emit_domain_elem_conjuncts(program, domain_sym, index + 1u64, remaining - 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine emit_requires_elem_conjuncts(
+        program: @mutable |ir|::LoweredProgram,
+        prefix: |ir|::ParameterFieldBound,
+        index: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> true,
+            index >= program.predicate_conjunct_count || index >= |ir|::MAX_PREDICATE_CONJUNCTS -> false,
+            _ -> {
+                let conjunct: |ir|::PredicateElementConjunct = program.predicate_conjuncts[index];
+                mutable row: |ir|::ParameterFieldBound = prefix;
+                row.has_index = true;
+                row.index_param = 0u32;
+                row.index_const = conjunct.element_index;
+                row.lower = conjunct.lower;
+                row.upper = conjunct.upper;
+                row.strict = conjunct.strict;
+                row.endpoint = conjunct.endpoint;
+                |data_bounds|::retain_param_field(program, row);
+                emit_requires_elem_conjuncts(program, prefix, index + 1u64, remaining - 1u64)
+            }
+        }
+    }
+
+    machine emit_ensures_elem_conjuncts(
+        program: @mutable |ir|::LoweredProgram,
+        template: |ir|::EnsuresFieldBound,
+        related_sym: u32,
+        index: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> true,
+            index >= program.predicate_conjunct_count || index >= |ir|::MAX_PREDICATE_CONJUNCTS -> false,
+            _ -> {
+                let conjunct: |ir|::PredicateElementConjunct = program.predicate_conjuncts[index];
+                mutable row: |ir|::EnsuresFieldBound = template;
+                row.has_index = true;
+                row.index_const = conjunct.element_index;
+                row.value_param = 0u32;
+                row.lower = conjunct.lower;
+                row.upper = conjunct.upper;
+                row.strict = conjunct.strict;
+                row.endpoint = conjunct.endpoint;
+                match |ir|::append_ensures_field_bound(program, row, related_sym) {
+                    true -> emit_ensures_elem_conjuncts(program, template, related_sym, index + 1u64, remaining - 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+// Lower postcondition parameter comparisons (`ensures a < c`) over immutable
+// parameters into `program.ensures_comparisons`.
+machine retain_ensures_parameters(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    target: |ir|::LoweredMachine,
+    owner: u64,
+    generation: u32,
+    carrier: u32,
+    operator: |exprs|::BinaryOperator,
+    lhs: |rel|::PageHandle,
+    rhs: |rel|::PageHandle,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
+    let left: u32 = immutable_param(tables, resolved, typed, target, carrier, generation, lhs, program);
+    let right: u32 = immutable_param(tables, resolved, typed, target, carrier, generation, rhs, program);
+    let reverse: bool = operator in |exprs|::BinaryOperator::Greater || operator in |exprs|::BinaryOperator::GreaterOrEqual;
+    let strict: bool = operator in |exprs|::BinaryOperator::Less || operator in |exprs|::BinaryOperator::Greater;
+    let equal: bool = operator in |exprs|::BinaryOperator::Equal;
+    transition {
+        |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0u32 || width == 0u32 || width > 64u32 ->
+            false,
+        left == |ir|::LOCAL_NONE || right == |ir|::LOCAL_NONE -> false,
+        !equal && !strict && !reverse && !(operator in |exprs|::BinaryOperator::LessOrEqual) -> false,
+        _ -> {
+            let appended: bool = |ir|::append_ensures_comparison(
+                program,
+                |ir|::ParameterComparison {
+                    owner: owner,
+                    carrier: carrier,
+                    left: match reverse {
+                        true -> right,
+                        false -> left
+                    },
+                    right: match reverse {
+                        true -> left,
+                        false -> right
+                    },
+                    left_length: false,
+                    right_length: false,
+                    relation: match {
+                        equal -> |ir|::ParameterRelation::Equal,
+                        strict -> |ir|::ParameterRelation::Less,
+                        _ -> |ir|::ParameterRelation::LessOrEqual
+                    }
+                },
+                target.sym_id
+            );
+            match appended && owner < program.guarantees.length {
+                true -> {
+                    program.guarantees[owner] = |ir|::ScalarGuarantee::Other;
+                },
+                false -> {}
+            };
+            appended
+        }
+    }
+
+    machine immutable_param(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        target: |ir|::LoweredMachine,
+        carrier: u32,
+        generation: u32,
+        handle: |rel|::PageHandle,
+        program: @|ir|::LoweredProgram
+    ) -> u32 {
+        let index: u64 = handle.arena_index as u64;
+        transition {
+            handle.generation != generation || index == 0u64 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > resolved.result_owner.length || index > typed.expr_types.length || typed.expr_types[index - 1u64] != carrier || resolved.result_owner[index - 1u64] != 0u32 ->
+                |ir|::LOCAL_NONE,
+            _ -> {
+                let plain: bool = match tables.expressions.nodes[index - 1u64] {
+                    |exprs|::ExpressionNode::Name { members, application,.. } ->
+                        members.count == 1u32 && application.member.arena_index == 0u32 && !|exprs|::has_application(application),
+                    _ -> false
+                };
+                let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, resolved.expr_syms[index - 1u64]);
+                let id: u64 = local as u64;
+                transition plain && id > 0u64 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1u64].is_param
+                        && !program.locals[id - 1u64].is_mutable && program.locals[id - 1u64].type_id == carrier {
+                    true -> local,
+                    false -> |ir|::LOCAL_NONE
+                }
+            }
+        }
+    }
+}
+
+// Lower fixed-array domain element bounds (`domain [u16; 4]::ZeroTail requires self[3] == 0`).
+machine retain_domain_element_bound(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    domain_sym: u32,
+    subject: u32,
+    variable: u64,
+    lower: bool,
+    upper: bool,
+    strict: bool,
+    endpoint: i128,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let row: u64 = (domain_sym as u64) -| 1u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    transition {
+        domain_sym == 0u32 || row >= program.domain_bounds.length || variable >= tables.expressions.nodes.length -> false,
+        _ -> {
+            let carrier: u32 = program.domain_bounds[row].carrier;
+            let elem_ty: u32 = |tside|::type_data_a(@typed.pool, carrier);
+            let elem_kind: u8 = |tside|::type_kind(@typed.pool, elem_ty);
+            let elem_width: u32 = |tside|::type_data_b(@typed.pool, elem_ty);
+            let elem_ok: bool = (elem_kind == |tside|::TY_KIND_INT && elem_width > 0u32 && elem_width <= 64u32) || elem_kind == |tside|::TY_KIND_BOOL;
+            transition |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_ARRAY && elem_ok {
+                false -> false,
+                true ->
+                    match |tside|::array_length(@typed.pool, carrier) {
+                        |tside|::FixedArrayLength::Literal { value as array_len } ->
+                            match tables.expressions.nodes[variable] {
+                                |exprs|::ExpressionNode::Indexed { expression } -> {
+                                    let col_idx: u64 = expression.collection.arena_index as u64;
+                                    let idx_idx: u64 = expression.index.arena_index as u64;
+                                    transition expression.collection.generation == generation && expression.index.generation == generation && col_idx > 0u64
+                                            && col_idx <= variable && idx_idx > 0u64 && idx_idx <= variable && col_idx <= resolved.expr_syms.length
+                                            && col_idx <= tables.expressions.nodes.length && idx_idx <= prepared.expr_const.length && resolved.expr_syms[col_idx - 1u64] == subject
+                                            && tables.expressions.nodes[col_idx - 1u64] in |exprs|::ExpressionNode::Name && prepared.expr_const[idx_idx - 1u64].kind == |pside|::CONST_UINT
+                                            && prepared.expr_const[idx_idx - 1u64].u64_val < array_len {
+                                        false -> false,
+                                        true ->
+                                            |ir|::append_domain_element_bound(
+                                                program,
+                                                |ir|::DomainElementBound {
+                                                    domain_symbol: domain_sym,
+                                                    element_index: prepared.expr_const[idx_idx - 1u64].u64_val,
+                                                    lower: lower,
+                                                    upper: upper,
+                                                    strict: strict,
+                                                    endpoint: endpoint
+                                                }
+                                            )
+                                    }
+                                },
+                                _ -> false
+                            },
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+// Reverse a leaf-to-root offset array of length `depth` into root-to-leaf order.
+machine reverse_offsets_8(
+    src: @[u32; 8],
+    dst: @mutable [u32; 8],
+    index: u64,
+    depth: u64
+)
+    requires index <= depth && depth <= 8u64
+    terminates by depth - index
+{
+    transition index >= depth {
+        true -> {},
+        false -> {
+            dst[index] = src[depth - 1u64 - index];
+            reverse_offsets_8(src, dst, index + 1u64, depth)
+        }
+    }
+}
+
+// Extract a root-to-leaf field path ending at an array (`holder.items` or `result.items`)
+// into `out.param_local`, `out.prefix_offsets`, `out.prefix_depth`.
+machine extract_ensures_array_root(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    slot: u64,
+    machine_row: |ir|::LoweredMachine,
+    program: @|ir|::LoweredProgram,
+    out: @mutable |ir|::EnsuresFieldBound
+) -> bool {
+    mutable rev_prefix: [u32; 8];
+    let ok: bool = walk_prefix(tables, resolved, typed, prepared, slot, machine_row, program, @mutable rev_prefix, 0u64, out);
+    transition ok {
+        false -> false,
+        true -> {
+            let depth: u64 = out.prefix_depth;
+            transition depth <= 8u64 {
+                true -> {
+                    reverse_offsets_8(@rev_prefix, @mutable out.prefix_offsets, 0u64, depth);
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+
+    machine walk_prefix(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        slot: u64,
+        machine_row: |ir|::LoweredMachine,
+        program: @|ir|::LoweredProgram,
+        rev_prefix: @mutable [u32; 8],
+        depth: u64,
+        out: @mutable |ir|::EnsuresFieldBound
+    ) -> bool
+        terminates by slot
+    {
+        transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= resolved.expr_syms.length || slot >= resolved.result_owner.length
+                || slot >= typed.member_fields.length {
+            true -> false,
+            false ->
+                match tables.expressions.nodes[slot] {
+                    |exprs|::ExpressionNode::Name { .. } ->
+                        match {
+                            machine_row.sym_id != 0u32 && resolved.result_owner[slot] == machine_row.sym_id -> {
+                                out.param_local = 0u32;
+                                out.prefix_depth = depth;
+                                true
+                            },
+                            _ -> {
+                                let local_id: u32 = |ir|::find_local_by_sym(program, machine_row.param_start, machine_row.param_count, resolved.expr_syms[slot]);
+                                let lid: u64 = local_id as u64;
+                                match lid > 0u64 && lid <= program.locals.length && program.locals[lid - 1u64].is_param && |tside|::type_kind(
+                                        @typed.pool,
+                                        program.locals[lid - 1u64].type_id
+                                    ) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, program.locals[lid - 1u64].type_id) == |tside|::REF_ACCESS_MUTABLE {
+                                    true -> {
+                                        out.param_local = local_id;
+                                        out.prefix_depth = depth;
+                                        true
+                                    },
+                                    false -> false
+                                }
+                            }
+                        },
+                    |exprs|::ExpressionNode::Member { value } -> {
+                        let recv: u64 = value.receiver.arena_index as u64;
+                        let field_sym: u32 = typed.member_fields[slot];
+                        let fslot: u64 = (field_sym as u64) -| 1u64;
+                        transition depth < 8u64 && recv > 0u64 && recv <= slot && value.receiver.generation == tables.text.sources[0].generation
+                                && field_sym > 0u32 && fslot < resolved.symbol_kind.length && resolved.symbol_kind[fslot] == |rside|::KIND_FIELD
+                                && fslot < prepared.sym_field_offset.length {
+                            false -> false,
+                            true -> {
+                                rev_prefix[depth] = |pside|::get_sym_field_offset(prepared, field_sym);
+                                walk_prefix(tables, resolved, typed, prepared, recv - 1u64, machine_row, program, rev_prefix, depth + 1u64, out)
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+        }
+    }
+}
+
+// Extract a postcondition path such as `result.items[0].code` or `holder.items[0]`.
+machine extract_ensures_field_path(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    slot: u64,
+    machine_row: |ir|::LoweredMachine,
+    program: @|ir|::LoweredProgram,
+    out: @mutable |ir|::EnsuresFieldBound
+) -> bool {
+    mutable rev_suffix: [u32; 8];
+    let ok: bool = walk_suffix(tables, resolved, typed, prepared, slot, machine_row, program, @mutable rev_suffix, 0u64, out);
+    transition ok {
+        false -> false,
+        true -> {
+            let depth: u64 = out.suffix_depth;
+            transition depth <= 8u64 && (out.has_index || out.prefix_depth > 0u64) {
+                true -> {
+                    reverse_offsets_8(@rev_suffix, @mutable out.suffix_offsets, 0u64, depth);
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+
+    machine walk_suffix(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        slot: u64,
+        machine_row: |ir|::LoweredMachine,
+        program: @|ir|::LoweredProgram,
+        rev_suffix: @mutable [u32; 8],
+        depth: u64,
+        out: @mutable |ir|::EnsuresFieldBound
+    ) -> bool
+        terminates by slot
+    {
+        let generation: u32 = tables.text.sources[0].generation;
+        transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= typed.member_fields.length {
+            true -> false,
+            false ->
+                match tables.expressions.nodes[slot] {
+                    |exprs|::ExpressionNode::Indexed { expression } -> {
+                        let col_idx: u64 = expression.collection.arena_index as u64;
+                        let idx_idx: u64 = expression.index.arena_index as u64;
+                        transition expression.collection.generation == generation && expression.index.generation == generation && col_idx > 0u64
+                                && col_idx <= slot && idx_idx > 0u64 && idx_idx <= slot && idx_idx <= prepared.expr_const.length && prepared.expr_const[idx_idx - 1u64].kind == |pside|::CONST_UINT {
+                            false -> false,
+                            true -> {
+                                out.has_index = true;
+                                out.index_const = prepared.expr_const[idx_idx - 1u64].u64_val;
+                                out.suffix_depth = depth;
+                                extract_ensures_array_root(tables, resolved, typed, prepared, col_idx - 1u64, machine_row, program, out)
+                            }
+                        }
+                    },
+                    |exprs|::ExpressionNode::Member { value } -> {
+                        let recv: u64 = value.receiver.arena_index as u64;
+                        let field_sym: u32 = typed.member_fields[slot];
+                        let fslot: u64 = (field_sym as u64) -| 1u64;
+                        transition depth < 8u64 && recv > 0u64 && recv <= slot && value.receiver.generation == generation && field_sym > 0u32
+                                && fslot < resolved.symbol_kind.length && resolved.symbol_kind[fslot] == |rside|::KIND_FIELD && fslot < prepared.sym_field_offset.length {
+                            false -> false,
+                            true -> {
+                                rev_suffix[depth] = |pside|::get_sym_field_offset(prepared, field_sym);
+                                walk_suffix(tables, resolved, typed, prepared, recv - 1u64, machine_row, program, rev_suffix, depth + 1u64, out)
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+        }
+    }
+}
+
+machine retain_ensures_field_bound_const(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_row: |ir|::LoweredMachine,
+    machine_index: u64,
+    variable: u64,
+    lower: bool,
+    upper: bool,
+    strict: bool,
+    endpoint: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    mutable bound: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound {
+        owner: machine_index,
+        lower: lower,
+        upper: upper,
+        strict: strict,
+        endpoint: endpoint,
+        ..
+    };
+    transition extract_ensures_field_path(tables, resolved, typed, prepared, variable, machine_row, program, @mutable bound) {
+        true -> |ir|::append_ensures_field_bound(program, bound, machine_row.sym_id),
+        false -> false
+    }
+}
+
+machine retain_ensures_field_bound_param(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: Target,
+    variable: u64,
+    input: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    transition target {
+        Target::Machine { machine_index, postcondition } -> {
+            transition !postcondition || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || variable >= typed.expr_types.length
+                    || input >= tables.expressions.nodes.length || input >= resolved.expr_syms.length || input >= resolved.result_owner.length
+                    || resolved.result_owner[input] != 0u32 || !(tables.expressions.nodes[input] in |exprs|::ExpressionNode::Name) {
+                true -> false,
+                false -> {
+                    let row: |ir|::LoweredMachine = program.machines[machine_index];
+                    let param_local: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[input]);
+                    let pid: u64 = param_local as u64;
+                    transition pid == 0u64 || pid > program.locals.length || pid >(program.local_count as u64) || !program.locals[pid - 1u64].is_param
+                            || program.locals[pid - 1u64].is_mutable || program.locals[pid - 1u64].type_id != typed.expr_types[variable] || |tside|::type_kind(
+                            @typed.pool,
+                            typed.expr_types[variable]
+                        ) != |tside|::TY_KIND_INT {
+                        true -> false,
+                        false -> {
+                            mutable bound: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { owner: machine_index, value_param: param_local, .. };
+                            let appended: bool = extract_ensures_field_path(tables, resolved, typed, prepared, variable, row, program, @mutable bound)
+                                && |ir|::append_ensures_field_bound(program, bound, row.sym_id);
+                            match appended && machine_index < program.guarantees.length {
+                                true -> {
+                                    program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                                },
+                                false -> {}
+                            };
+                            appended
+                        }
+                    }
+                }
+            }
+        },
+        _ -> false
     }
 }

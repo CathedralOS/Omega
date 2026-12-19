@@ -196,6 +196,7 @@ public data ParameterRelation [copy] {
 // The owner is the zero-based machine slot. Both subjects are
 // one-based parameter local IDs in that machine.
 public const MAX_PARAMETER_COMPARISONS: u64 = 640;
+public const MAX_ENSURES_COMPARISONS: u64 = 128;
 public data ParameterComparison [copy] {
     relation: ParameterRelation;
     owner: u64;
@@ -556,6 +557,66 @@ public data DomainBounds [copy] {
     interval: EntryRange;
 }
 
+// Element-level bounds on fixed-array domains (`domain [u16; 4]::ZeroTail requires self[3] == 0`).
+public const MAX_DOMAIN_ELEMENT_BOUNDS: u64 = 64u64;
+public data DomainElementBound [copy] {
+    domain_symbol: u32;
+    element_index: u64;
+    lower: bool;
+    upper: bool;
+    strict: bool;
+    endpoint: i128;
+}
+
+// Postcondition bounds on a @mutable parameter field/element or a returned record's
+// field/element path (`ensures holder.items[0] == 7`, `ensures result.items[1].code == code`).
+public const MAX_ENSURES_FIELD_BOUNDS: u64 = 128u64;
+public data EnsuresFieldBound [copy] {
+    owner: u64;
+    // 0 means `result`; nonzero is a one-based @mutable parameter local ID.
+    param_local: u32;
+    // Root-to-array (or root-to-leaf if !has_index) field offsets.
+    prefix_offsets: [u32; 8];
+    prefix_depth: u64;
+    has_index: bool;
+    index_const: u64;
+    // Field offsets after the array index (e.g. `.code` in `result.items[0].code`).
+    suffix_offsets: [u32; 8];
+    suffix_depth: u64;
+    // Nonzero immutable parameter local ID for `== param`; 0 for constant bound.
+    value_param: u32;
+    lower: bool;
+    upper: bool;
+    strict: bool;
+    endpoint: u64;
+}
+
+// Pure single-parameter boolean predicate machine summaries used to expand
+// predicate calls in `requires`, `ensures`, and `domain ... requires` clauses.
+public const MAX_PREDICATE_SUMMARIES: u64 = 64u64;
+public const MAX_PREDICATE_CONJUNCTS: u64 = 128u64;
+public const PRED_KIND_NONE: u8 = 0u8;
+public const PRED_KIND_ALWAYS_TRUE: u8 = 1u8;
+public const PRED_KIND_ALWAYS_FALSE: u8 = 2u8;
+public const PRED_KIND_BOOL_PARAM: u8 = 3u8;
+public const PRED_KIND_ELEMENT_BOUNDS: u8 = 4u8;
+
+public data PredicateSummary [copy] {
+    machine_symbol: u32;
+    kind: u8;
+    expected_bool: bool;
+    conjunct_start: u32;
+    conjunct_count: u32;
+}
+
+public data PredicateElementConjunct [copy] {
+    element_index: u64;
+    lower: bool;
+    upper: bool;
+    strict: bool;
+    endpoint: u64;
+}
+
 // A complete scalar contract belongs to the signature scope, not the
 // structural machine type shared by aliases with different clauses.
 public data CallableBound [copy] {
@@ -666,6 +727,16 @@ public data LoweredProgram {
     guard_max_machine_id: u32;
     comparisons: [ParameterComparison; MAX_PARAMETER_COMPARISONS];
     comparison_count: u64;
+    ensures_comparisons: [ParameterComparison; MAX_ENSURES_COMPARISONS];
+    ensures_comparison_count: u64;
+    domain_element_bounds: [DomainElementBound; MAX_DOMAIN_ELEMENT_BOUNDS];
+    domain_element_bound_count: u64;
+    ensures_field_bounds: [EnsuresFieldBound; MAX_ENSURES_FIELD_BOUNDS];
+    ensures_field_bound_count: u64;
+    predicate_summaries: [PredicateSummary; MAX_PREDICATE_SUMMARIES];
+    predicate_summary_count: u64;
+    predicate_conjuncts: [PredicateElementConjunct; MAX_PREDICATE_CONJUNCTS];
+    predicate_conjunct_count: u64;
     // Epoch-stamped FIFO per-machine comparison chain (`(epoch << 16) | (slot + 1)`).
     comparison_first: [u32; MAX_LOWERED_MACHINES];
     comparison_last: [u32; MAX_LOWERED_MACHINES];
@@ -1115,6 +1186,11 @@ public machine init_lowered_program(
     program.guard_indexed_count = 0u64;
     program.guard_max_machine_id = 0u32;
     program.comparison_count = 0;
+    program.ensures_comparison_count = 0u64;
+    program.domain_element_bound_count = 0u64;
+    program.ensures_field_bound_count = 0u64;
+    program.predicate_summary_count = 0u64;
+    program.predicate_conjunct_count = 0u64;
     bump_comparison_epoch(program);
     program.comparison_indexed_count = 0u64;
     program.comparison_max_owner = 0u64;
@@ -1324,6 +1400,94 @@ public machine append_comparison(
             program.comparison_count = slot + 1u64;
             index_appended_comparison(program, slot, row.owner);
             true
+        }
+    }
+}
+
+public machine append_ensures_comparison(
+    program: @mutable LoweredProgram,
+    row: ParameterComparison,
+    related_symbol: u32
+) -> bool {
+    let slot: u64 = program.ensures_comparison_count;
+    transition slot < MAX_ENSURES_COMPARISONS {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
+            false
+        },
+        true -> {
+            program.ensures_comparisons[slot] = row;
+            program.ensures_comparison_count = slot + 1u64;
+            true
+        }
+    }
+}
+
+public machine append_domain_element_bound(
+    program: @mutable LoweredProgram,
+    row: DomainElementBound
+) -> bool {
+    let slot: u64 = program.domain_element_bound_count;
+    transition slot < MAX_DOMAIN_ELEMENT_BOUNDS {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, row.domain_symbol);
+            false
+        },
+        true -> {
+            program.domain_element_bounds[slot] = row;
+            program.domain_element_bound_count = slot + 1u64;
+            true
+        }
+    }
+}
+
+public machine append_ensures_field_bound(
+    program: @mutable LoweredProgram,
+    row: EnsuresFieldBound,
+    related_symbol: u32
+) -> bool {
+    let slot: u64 = program.ensures_field_bound_count;
+    transition slot < MAX_ENSURES_FIELD_BOUNDS {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
+            false
+        },
+        true -> {
+            program.ensures_field_bounds[slot] = row;
+            program.ensures_field_bound_count = slot + 1u64;
+            true
+        }
+    }
+}
+
+public machine find_predicate_summary(
+    program: @LoweredProgram,
+    machine_symbol: u32
+) -> PredicateSummary {
+    let limit: u64 = match program.predicate_summary_count <= MAX_PREDICATE_SUMMARIES {
+        true -> program.predicate_summary_count,
+        false -> MAX_PREDICATE_SUMMARIES
+    };
+    scan(program, machine_symbol, 0u64, limit)
+
+    machine scan(
+        program: @LoweredProgram,
+        target_sym: u32,
+        index: u64,
+        limit: u64
+    ) -> PredicateSummary
+        requires index <= limit && limit <= MAX_PREDICATE_SUMMARIES
+        terminates by limit - index
+    {
+        transition index >= limit || target_sym == 0u32 {
+            true -> PredicateSummary { .. },
+            false -> {
+                let row: PredicateSummary = program.predicate_summaries[index];
+                transition row.machine_symbol == target_sym {
+                    true -> row,
+                    false -> scan(program, target_sym, index + 1u64, limit)
+                }
+            }
         }
     }
 }

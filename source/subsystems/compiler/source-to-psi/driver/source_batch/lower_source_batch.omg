@@ -110,6 +110,36 @@ data Pass [copy] {
     case Machines;
 }
 
+machine collect_predicate_summaries(
+    roots: @|parser|::ParsedRootItems,
+    symbols: @[u32],
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram,
+    index: u64
+)
+    requires index <= roots.count && roots.count <= roots.items.length
+    terminates by roots.count - index
+{
+    transition index < roots.count && |lpir|::is_ok(program) {
+        false -> {},
+        true -> {
+            match roots.items[index] {
+                |parser|::Root::Machine { declaration } -> {
+                    let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
+                    match symbol != |rside|::SYMBOL_NONE {
+                        true -> |parameter_bounds|::record_predicate_summary(@roots.tables, resolved, typed, prepared, declaration, symbol, program),
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+            collect_predicate_summaries(roots, symbols, resolved, typed, prepared, program, index + 1u64)
+        }
+    }
+}
+
 machine emit(
     pass: Pass,
     source: @[u8],
@@ -125,6 +155,10 @@ machine emit(
     requires index <= roots.count && roots.count <= roots.items.length
     terminates by roots.count - index
 {
+    match index == 0 && pass in Pass::Records && |lpir|::is_ok(program) {
+        true -> collect_predicate_summaries(roots, symbols, resolved, typed, prepared, program, 0u64),
+        false -> {}
+    };
     match index == 0 && pass in Pass::Machines && program.record_candidate_count > 0 && |lpir|::is_ok(program) {
         true -> |record_storage|::close_records(typed, program),
         false -> {}
@@ -212,8 +246,9 @@ machine emit(
                                 },
                                 false -> {}
                             };
-                            match (carrier_kind == |tside|::TY_KIND_INT || carrier_kind == |tside|::TY_KIND_DATA || carrier_kind == |tside|::TY_KIND_GENERIC_INSTANCE)
-                                    && predicate.indices.count == 0 && declaration.requires_facts.count > 0 && predicate.subject != 0 {
+                            match (carrier_kind == |tside|::TY_KIND_INT || carrier_kind == |tside|::TY_KIND_BOOL || carrier_kind == |tside|::TY_KIND_ARRAY
+                                    || carrier_kind == |tside|::TY_KIND_DATA || carrier_kind == |tside|::TY_KIND_GENERIC_INSTANCE) && predicate.indices.count == 0
+                                    && declaration.requires_facts.count > 0 && predicate.subject != 0 {
                                 true -> {
                                     program.domain_bounds[slot] = |lpir|::DomainBounds {
                                         carrier: carrier,

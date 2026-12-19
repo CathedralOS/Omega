@@ -2763,10 +2763,9 @@ machine finish_lower_expr(
                                                 dom_sym,
                                                 instance
                                             );
-                                            let obligation: u32 = match !policy && (predicate.facts.count > 0 || arity > 0) && |tside|::type_kind(
-                                                    @typed.pool,
-                                                    expr_ty
-                                                ) == |tside|::TY_KIND_INT {
+                                            let expr_kind: u8 = |tside|::type_kind(@typed.pool, expr_ty);
+                                            let obligation: u32 = match !policy && (predicate.facts.count > 0 || arity > 0) && (expr_kind == |tside|::TY_KIND_INT
+                                                    || expr_kind == |tside|::TY_KIND_BOOL || expr_kind == |tside|::TY_KIND_ARRAY) {
                                                 true -> dom_sym,
                                                 false -> 0
                                             };

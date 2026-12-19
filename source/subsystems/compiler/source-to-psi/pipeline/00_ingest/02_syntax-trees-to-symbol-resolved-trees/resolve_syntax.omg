@@ -4956,18 +4956,11 @@ machine drain_worklist(
                     |exprs|::ExpressionNode::Name { members, application,.. } ->
                         members.count <= 1 && !|exprs|::has_application(application) && application.member.arena_index == 0,
                     |exprs|::ExpressionNode::Member { .. } -> true,
-                    |exprs|::ExpressionNode::Call { value } -> {
-                        // Only admit the proof builtin. A local machine or mathematical
-                        // declaration called embed must keep its own contract semantics.
-                        let symbol: u32 = find_direct_child_in_namespace(
-                            resolved,
-                            ROOT_SYMBOL,
-                            lookup_name_id(@resolved.names, "embed"),
-                            |rside|::NS_BUILTIN_FUNCTION
-                        );
-                        symbol != SYMBOL_NONE && value.arguments.count == 1 && value.receiver.arena_index == 0 && value.machine_arguments.count == 0
-                            && direct_call_group(source, tables, value, scope, resolved).symbol == symbol
-                    },
+                    |exprs|::ExpressionNode::Indexed { .. } -> true,
+                    |exprs|::ExpressionNode::Borrow { expression } -> expression.access == 0u8,
+                    |exprs|::ExpressionNode::Call { value } ->
+                        value.arguments.count == 1 && value.receiver.arena_index == 0 && value.machine_arguments.count == 0 && value.lifetime_arguments.count == 0
+                            && value.evidence_arguments.count == 0 && direct_call_group(source, tables, value, scope, resolved).symbol != SYMBOL_NONE,
                     |exprs|::ExpressionNode::Cast { expression } ->
                         |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_REMOVE,
                     |exprs|::ExpressionNode::Unary { expression } -> expression.operator in |exprs|::UnaryOperator::LogicalNot,
