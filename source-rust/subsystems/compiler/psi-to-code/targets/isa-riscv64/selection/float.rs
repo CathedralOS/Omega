@@ -31,7 +31,24 @@ const fn float_predicate_mask(operation: IeeeFloatArithmeticOperation) -> Option
         IeeeFloatArithmeticOperation::IsFinite => Some(0x07e),
         IeeeFloatArithmeticOperation::IsNormal => Some(0x042),
         IeeeFloatArithmeticOperation::IsSubnormal => Some(0x024),
-        _ => None,
+        IeeeFloatArithmeticOperation::DirectedBinary { .. }
+        | IeeeFloatArithmeticOperation::DirectedSquareRoot { .. }
+        | IeeeFloatArithmeticOperation::DirectedFusedMultiplyAdd { .. }
+        | IeeeFloatArithmeticOperation::Add
+        | IeeeFloatArithmeticOperation::Subtract
+        | IeeeFloatArithmeticOperation::Multiply
+        | IeeeFloatArithmeticOperation::Divide
+        | IeeeFloatArithmeticOperation::Minimum
+        | IeeeFloatArithmeticOperation::Maximum
+        | IeeeFloatArithmeticOperation::Negate
+        | IeeeFloatArithmeticOperation::SquareRoot
+        | IeeeFloatArithmeticOperation::ConvertFormat
+        | IeeeFloatArithmeticOperation::FromInteger(_)
+        | IeeeFloatArithmeticOperation::TruncateToInteger { .. }
+        | IeeeFloatArithmeticOperation::MultiplyThenAdd
+        | IeeeFloatArithmeticOperation::FusedMultiplyAdd
+        | IeeeFloatArithmeticOperation::Classify
+        | IeeeFloatArithmeticOperation::Compare(_) => None,
     }
 }
 
@@ -373,7 +390,25 @@ impl Selector<'_> {
                     IeeeFloatArithmeticOperation::Subtract => FloatBinaryOp::Sub,
                     IeeeFloatArithmeticOperation::Multiply => FloatBinaryOp::Mul,
                     IeeeFloatArithmeticOperation::Divide => FloatBinaryOp::Div,
-                    _ => unreachable!(),
+                    IeeeFloatArithmeticOperation::DirectedBinary { .. }
+                    | IeeeFloatArithmeticOperation::DirectedSquareRoot { .. }
+                    | IeeeFloatArithmeticOperation::DirectedFusedMultiplyAdd { .. }
+                    | IeeeFloatArithmeticOperation::Minimum
+                    | IeeeFloatArithmeticOperation::Maximum
+                    | IeeeFloatArithmeticOperation::Negate
+                    | IeeeFloatArithmeticOperation::SquareRoot
+                    | IeeeFloatArithmeticOperation::ConvertFormat
+                    | IeeeFloatArithmeticOperation::FromInteger(_)
+                    | IeeeFloatArithmeticOperation::TruncateToInteger { .. }
+                    | IeeeFloatArithmeticOperation::MultiplyThenAdd
+                    | IeeeFloatArithmeticOperation::FusedMultiplyAdd
+                    | IeeeFloatArithmeticOperation::IsNan
+                    | IeeeFloatArithmeticOperation::IsInfinite
+                    | IeeeFloatArithmeticOperation::IsFinite
+                    | IeeeFloatArithmeticOperation::IsNormal
+                    | IeeeFloatArithmeticOperation::IsSubnormal
+                    | IeeeFloatArithmeticOperation::Classify
+                    | IeeeFloatArithmeticOperation::Compare(_) => unreachable!(),
                 };
                 self.emit(
                     Operation::FloatBinary(prec, op, RoundingMode::NearestEven),
@@ -891,7 +926,7 @@ mod tests {
                 Register::Fixed(n) => n as usize,
                 Register::FixedFloat(n) => 100 + n as usize,
                 Register::Value(id) => 200 + id.get() as usize,
-                _ => panic!("unexpected reg {r:?}"),
+                Register::FixedVector(_) | Register::Parameter(_) => panic!("unexpected reg {r:?}"),
             }
         };
         for &(r, v) in init_ints {
@@ -985,7 +1020,18 @@ mod tests {
                         Alu::Sub => a.wrapping_sub(b),
                         Alu::And => a & b,
                         Alu::Or => a | b,
-                        _ => panic!("unhandled alu {alu:?}"),
+                        Alu::Add
+                        | Alu::Mul
+                        | Alu::Mulh
+                        | Alu::Mulhu
+                        | Alu::Div
+                        | Alu::Divu
+                        | Alu::Rem
+                        | Alu::Remu
+                        | Alu::Xor
+                        | Alu::Sll
+                        | Alu::Srl
+                        | Alu::Sra => panic!("unhandled alu {alu:?}"),
                     };
                     if inst.destination != NONE {
                         ints.insert(key(inst.destination), v);
@@ -1081,17 +1127,62 @@ mod tests {
                             let f = f64::from_bits(bits);
                             if f.is_nan() { u64::MAX } else { f as u64 }
                         }
-                        _ => panic!("unhandled convert {op:?}"),
+                        FloatConvertOp::SingleFromDouble
+                        | FloatConvertOp::DoubleFromSingle
+                        | FloatConvertOp::WordFromSingle
+                        | FloatConvertOp::UnsignedWordFromSingle
+                        | FloatConvertOp::WordFromDouble
+                        | FloatConvertOp::UnsignedWordFromDouble
+                        | FloatConvertOp::SingleFromWord
+                        | FloatConvertOp::SingleFromUnsignedWord
+                        | FloatConvertOp::SingleFromLong
+                        | FloatConvertOp::SingleFromUnsignedLong
+                        | FloatConvertOp::DoubleFromWord
+                        | FloatConvertOp::DoubleFromUnsignedWord
+                        | FloatConvertOp::DoubleFromLong
+                        | FloatConvertOp::DoubleFromUnsignedLong => {
+                            panic!("unhandled convert {op:?}")
+                        }
                     };
                     ints.insert(key(inst.destination), out);
                     pc += 1;
                 }
-                other => panic!("unhandled op {other:?}"),
+                other @ Operation::Enter
+                | other @ Operation::Leave
+                | other @ Operation::Return
+                | other @ Operation::XorImmediate(_)
+                | other @ Operation::Load(..)
+                | other @ Operation::Store(..)
+                | other @ Operation::FloatLoad(..)
+                | other @ Operation::FloatStore(..)
+                | other @ Operation::FloatBinary(..)
+                | other @ Operation::FloatSqrt(..)
+                | other @ Operation::FloatFma(..)
+                | other @ Operation::FloatConvert(..)
+                | other @ Operation::VectorSetLength(..)
+                | other @ Operation::VectorLoad(_)
+                | other @ Operation::VectorStore(_)
+                | other @ Operation::VectorBroadcastInt
+                | other @ Operation::VectorBroadcastFloat
+                | other @ Operation::VectorMoveFromScalar
+                | other @ Operation::VectorMoveToScalar
+                | other @ Operation::VectorBinary(_)
+                | other @ Operation::LoadLocal(_)
+                | other @ Operation::StoreLocal(_)
+                | other @ Operation::LoadFloatLocal(_)
+                | other @ Operation::StoreFloatLocal(_)
+                | other @ Operation::AddressLocal(_)
+                | other @ Operation::AddressData(_)
+                | other @ Operation::Call(_)
+                | other @ Operation::Ecall => panic!("unhandled op {other:?}"),
             }
         }
         Ok(match out_reg {
             Register::FixedFloat(_) => read_float(&floats, out_reg),
-            _ => {
+            Register::Fixed(_)
+            | Register::FixedVector(_)
+            | Register::Value(_)
+            | Register::Parameter(_) => {
                 if floats.contains_key(&key(out_reg)) && !ints.contains_key(&key(out_reg)) {
                     read_float(&floats, out_reg)
                 } else {

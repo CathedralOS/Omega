@@ -547,7 +547,7 @@ pub fn emit_fixed_activation_call(
                 },
             );
         }
-        _ => {
+        FixedActivationAction::Step { .. } | FixedActivationAction::ParkLease { .. } => {
             // Handle any additional FixedActivationAction variants (e.g., StepFixed / ParkShared / ParkMutable)
             emit_with_capacity_check(
                 buf_len_local,

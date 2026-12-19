@@ -281,7 +281,7 @@ impl WasmLayouts {
                 let (elem_size, elem_align) = self.resolve_size_align(*element, by_id, visiting);
                 let count = match length {
                     ArrayExtent::Literal(n) => *n,
-                    _ => 0,
+                    ArrayExtent::Application(_) | ArrayExtent::Parameter { .. } => 0,
                 };
                 let eff_align = elem_align.max(1);
                 let stride = align_up(elem_size, eff_align);

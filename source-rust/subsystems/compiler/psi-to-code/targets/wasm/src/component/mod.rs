@@ -452,7 +452,19 @@ fn uses_list_u8(ty: &WitType) -> bool {
     match ty {
         WitType::ListU8 => true,
         WitType::Record { fields, .. } => fields.iter().any(|f| uses_list_u8(&f.ty)),
-        _ => false,
+        WitType::Bool
+        | WitType::S8
+        | WitType::U8
+        | WitType::S16
+        | WitType::U16
+        | WitType::S32
+        | WitType::U32
+        | WitType::S64
+        | WitType::U64
+        | WitType::F32
+        | WitType::F64
+        | WitType::Char
+        | WitType::String => false,
     }
 }
 
@@ -462,7 +474,20 @@ fn record_deps_satisfied(ty: &WitType, defined: &FlatMap<String, u32>) -> bool {
             defined.contains_key(name)
                 && fields.iter().all(|f| record_deps_satisfied(&f.ty, defined))
         }
-        _ => true,
+        WitType::Bool
+        | WitType::S8
+        | WitType::U8
+        | WitType::S16
+        | WitType::U16
+        | WitType::S32
+        | WitType::U32
+        | WitType::S64
+        | WitType::U64
+        | WitType::F32
+        | WitType::F64
+        | WitType::Char
+        | WitType::String
+        | WitType::ListU8 => true,
     }
 }
 

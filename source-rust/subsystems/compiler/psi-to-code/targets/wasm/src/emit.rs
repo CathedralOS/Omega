@@ -516,7 +516,15 @@ fn emit_entry_call_with_materialized_params(
                     terminal_psi::StructuralFieldType::RefinedScalar(r) => {
                         matches!(r.carrier(), ScalarType::Integer(it) if it.is_address())
                     }
-                    _ => false,
+                    terminal_psi::StructuralFieldType::Scalar(_)
+                    | terminal_psi::StructuralFieldType::Atomic(_)
+                    | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+                    | terminal_psi::StructuralFieldType::BoundedInteger(_)
+                    | terminal_psi::StructuralFieldType::IeeeFloat(_)
+                    | terminal_psi::StructuralFieldType::ByteSequence(_)
+                    | terminal_psi::StructuralFieldType::PredicateByteSequence { .. }
+                    | terminal_psi::StructuralFieldType::Structural(_)
+                    | terminal_psi::StructuralFieldType::Erased { .. } => false,
                 });
                 fields.len() == 2
                     && fields[0].offset == 0
@@ -524,7 +532,13 @@ fn emit_entry_call_with_materialized_params(
                     && fields[1].offset == 8
                     && fields[1].size == 8
             }
-            _ => false,
+            WasmTypeLayoutKind::Empty
+            | WasmTypeLayoutKind::Scalar(_)
+            | WasmTypeLayoutKind::PointerSized
+            | WasmTypeLayoutKind::FatDescriptor
+            | WasmTypeLayoutKind::Reference(_)
+            | WasmTypeLayoutKind::FixedBytes { .. }
+            | WasmTypeLayoutKind::Sum { .. } => false,
         });
         slots.push(MaterializedSlot {
             offset: cursor,
@@ -640,7 +654,7 @@ fn emit_component_run_epilogue(result_vt: Option<ValType>, body: &mut Vec<Instru
                 body.push(Instruction::I64Const(0));
                 body.push(Instruction::I64Ne);
             }
-            _ => {
+            ValType::F32 | ValType::F64 | ValType::V128 | ValType::FuncRef | ValType::ExternRef => {
                 body.push(Instruction::Drop);
                 body.push(Instruction::I32Const(0));
             }
@@ -675,7 +689,11 @@ fn emit_core_start_epilogue(
                     body.push(Instruction::Unreachable);
                     body.push(Instruction::End);
                 }
-                _ => body.push(Instruction::Drop),
+                ValType::F32
+                | ValType::F64
+                | ValType::V128
+                | ValType::FuncRef
+                | ValType::ExternRef => body.push(Instruction::Drop),
             }
         }
     }
@@ -687,7 +705,7 @@ fn zero_value_instruction(param_ty: ValType) -> Instruction {
         ValType::I64 => Instruction::I64Const(0),
         ValType::F32 => Instruction::F32Const(0),
         ValType::F64 => Instruction::F64Const(0),
-        _ => Instruction::I32Const(0),
+        ValType::V128 | ValType::FuncRef | ValType::ExternRef => Instruction::I32Const(0),
     }
 }
 

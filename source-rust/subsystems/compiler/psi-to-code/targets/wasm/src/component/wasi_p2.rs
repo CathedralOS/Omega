@@ -447,7 +447,9 @@ fn core_val_to_comp(vt: ValType) -> ComponentValType {
         ValType::I64 => ComponentValType::Primitive(ComponentPrimType::S64),
         ValType::F32 => ComponentValType::Primitive(ComponentPrimType::F32),
         ValType::F64 => ComponentValType::Primitive(ComponentPrimType::F64),
-        _ => ComponentValType::Primitive(ComponentPrimType::S32),
+        ValType::V128 | ValType::FuncRef | ValType::ExternRef => {
+            ComponentValType::Primitive(ComponentPrimType::S32)
+        }
     }
 }
 

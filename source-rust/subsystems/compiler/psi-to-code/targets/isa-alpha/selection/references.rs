@@ -107,7 +107,17 @@ impl Selector<'_> {
                         | StructuralTypeShape::ElementView { element, .. } => {
                             current_type = element;
                         }
-                        _ => return false,
+                        StructuralTypeShape::Opaque
+                        | StructuralTypeShape::BorrowingOpaque { .. }
+                        | StructuralTypeShape::Reference { .. }
+                        | StructuralTypeShape::PrimitiveScalar(_)
+                        | StructuralTypeShape::ByteSequence(_)
+                        | StructuralTypeShape::Record { .. }
+                        | StructuralTypeShape::Sum { .. }
+                        | StructuralTypeShape::Mixed { .. }
+                        | StructuralTypeShape::TargetSum { .. }
+                        | StructuralTypeShape::AtomicCell(_)
+                        | StructuralTypeShape::TypeParameter => return false,
                     }
                 }
                 StructuralPathSegment::Referent => {
@@ -122,7 +132,9 @@ impl Selector<'_> {
                     };
                     current_type = referent;
                 }
-                _ => return false,
+                StructuralPathSegment::AllElements
+                | StructuralPathSegment::FixedRange { .. }
+                | StructuralPathSegment::RepresentationView { .. } => return false,
             }
         }
         active_case.is_none() && self.type_is_scalar_reference(current_type)
@@ -360,7 +372,20 @@ impl Selector<'_> {
                 .map_err(|err| format!("unknown Alpha storage reference type: {err:?}"))?;
             match decl.shape {
                 StructuralTypeShape::Reference { access, referent } => (access, referent),
-                _ => return Err("Alpha storage reference result is not a reference type".into()),
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => {
+                    return Err("Alpha storage reference result is not a reference type".into());
+                }
             }
         };
         if matches!(
@@ -424,7 +449,19 @@ impl Selector<'_> {
                 {
                     logical
                 }
-                _ => stored,
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => stored,
             };
             let closed = ClosedScalarType::try_from(effective)
                 .map_err(|_| "Alpha storage reference scalar type is not closed")?;
@@ -464,7 +501,20 @@ impl Selector<'_> {
                 .map_err(|err| format!("unknown Alpha access reference type: {err:?}"))?;
             match decl.shape {
                 StructuralTypeShape::Reference { access, referent } => (access, referent),
-                _ => return Err("Alpha access reference result is not a reference type".into()),
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => {
+                    return Err("Alpha access reference result is not a reference type".into());
+                }
             }
         };
         if matches!(

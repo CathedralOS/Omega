@@ -699,7 +699,9 @@ impl<'a> FnLowerCtx<'a> {
                     cur_scalar = rsc;
                     cur_case = None;
                 }
-                _ => {}
+                StructuralPathSegment::AllElements
+                | StructuralPathSegment::FixedRange { .. }
+                | StructuralPathSegment::RepresentationView { .. } => {}
             }
         }
         (offset_acc, cur_ty, cur_scalar)
@@ -724,7 +726,13 @@ impl<'a> FnLowerCtx<'a> {
         if let terminal_psi::StructuralTypeShape::Reference { referent, .. } = &decl.shape {
             let scalar = self.layouts.get(*referent).and_then(|l| match l.kind {
                 crate::wasm::memory::WasmTypeLayoutKind::Scalar(sc) => Some(sc),
-                _ => None,
+                crate::wasm::memory::WasmTypeLayoutKind::Empty
+                | crate::wasm::memory::WasmTypeLayoutKind::PointerSized
+                | crate::wasm::memory::WasmTypeLayoutKind::FatDescriptor
+                | crate::wasm::memory::WasmTypeLayoutKind::Reference(_)
+                | crate::wasm::memory::WasmTypeLayoutKind::FixedBytes { .. }
+                | crate::wasm::memory::WasmTypeLayoutKind::Record { .. }
+                | crate::wasm::memory::WasmTypeLayoutKind::Sum { .. } => None,
             });
             (Some(*referent), scalar)
         } else {
@@ -750,7 +758,13 @@ impl<'a> FnLowerCtx<'a> {
                     let s = crate::wasm::memory::align_up(l.size.max(1), l.align.max(1));
                     let sc = match l.kind {
                         crate::wasm::memory::WasmTypeLayoutKind::Scalar(sc) => Some(sc),
-                        _ => None,
+                        crate::wasm::memory::WasmTypeLayoutKind::Empty
+                        | crate::wasm::memory::WasmTypeLayoutKind::PointerSized
+                        | crate::wasm::memory::WasmTypeLayoutKind::FatDescriptor
+                        | crate::wasm::memory::WasmTypeLayoutKind::Reference(_)
+                        | crate::wasm::memory::WasmTypeLayoutKind::FixedBytes { .. }
+                        | crate::wasm::memory::WasmTypeLayoutKind::Record { .. }
+                        | crate::wasm::memory::WasmTypeLayoutKind::Sum { .. } => None,
                     };
                     (s, sc)
                 });
@@ -761,7 +775,13 @@ impl<'a> FnLowerCtx<'a> {
                     let s = crate::wasm::memory::align_up(l.size.max(1), l.align.max(1));
                     let sc = match l.kind {
                         crate::wasm::memory::WasmTypeLayoutKind::Scalar(sc) => Some(sc),
-                        _ => None,
+                        crate::wasm::memory::WasmTypeLayoutKind::Empty
+                        | crate::wasm::memory::WasmTypeLayoutKind::PointerSized
+                        | crate::wasm::memory::WasmTypeLayoutKind::FatDescriptor
+                        | crate::wasm::memory::WasmTypeLayoutKind::Reference(_)
+                        | crate::wasm::memory::WasmTypeLayoutKind::FixedBytes { .. }
+                        | crate::wasm::memory::WasmTypeLayoutKind::Record { .. }
+                        | crate::wasm::memory::WasmTypeLayoutKind::Sum { .. } => None,
                     };
                     (s, sc)
                 });
@@ -776,7 +796,16 @@ impl<'a> FnLowerCtx<'a> {
                     Some((1, None, None, true, 0))
                 }
             },
-            _ => None,
+            terminal_psi::StructuralTypeShape::Opaque
+            | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+            | terminal_psi::StructuralTypeShape::Reference { .. }
+            | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+            | terminal_psi::StructuralTypeShape::Record { .. }
+            | terminal_psi::StructuralTypeShape::Sum { .. }
+            | terminal_psi::StructuralTypeShape::Mixed { .. }
+            | terminal_psi::StructuralTypeShape::TargetSum { .. }
+            | terminal_psi::StructuralTypeShape::AtomicCell(_)
+            | terminal_psi::StructuralTypeShape::TypeParameter => None,
         }
     }
 
@@ -1519,7 +1548,99 @@ pub(super) fn try_lower_terminator_op(
             term_ops.push(Instruction::Unreachable);
             Ok(Some(CfgTerminator::Terminal(term_ops)))
         }
-        _ => Ok(None),
+        AbstractOperation::EstablishActivationClaim { .. }
+        | AbstractOperation::ReleaseActivationClaim { .. }
+        | AbstractOperation::SplitActivationClaim { .. }
+        | AbstractOperation::MergeActivationClaim { .. }
+        | AbstractOperation::EstablishNativeCodeLayout { .. }
+        | AbstractOperation::MachineAddress { .. }
+        | AbstractOperation::ActivateTaskRegister { .. }
+        | AbstractOperation::ReloadSegmentDescriptors { .. }
+        | AbstractOperation::ReadSegmentSelector { .. }
+        | AbstractOperation::ReadTaskRegister { .. }
+        | AbstractOperation::GlobalDescriptorTable { .. }
+        | AbstractOperation::FxState { .. }
+        | AbstractOperation::ObserveStorageLocation { .. }
+        | AbstractOperation::EstablishScalarArray { .. }
+        | AbstractOperation::EstablishStructuralArray { .. }
+        | AbstractOperation::EstablishPrimitiveLocal { .. }
+        | AbstractOperation::PrimitiveLocalStore { .. }
+        | AbstractOperation::PrimitiveScalarRead { .. }
+        | AbstractOperation::StructuralCaseMembership { .. }
+        | AbstractOperation::ByteSequenceSubslice { .. }
+        | AbstractOperation::ByteSequenceRead { .. }
+        | AbstractOperation::ByteSequencePredicate { .. }
+        | AbstractOperation::ByteSequenceEqual { .. }
+        | AbstractOperation::ByteSequenceWrite { .. }
+        | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
+        | AbstractOperation::ByteSequenceStore { .. }
+        | AbstractOperation::StructuralByteSequenceFieldStore { .. }
+        | AbstractOperation::StructuralByteViewFieldStore { .. }
+        | AbstractOperation::StructuralByteSequenceFieldRead { .. }
+        | AbstractOperation::StructuralByteSequenceFieldLength { .. }
+        | AbstractOperation::ByteSequenceLength { .. }
+        | AbstractOperation::EstablishElementView { .. }
+        | AbstractOperation::ElementViewLength { .. }
+        | AbstractOperation::ElementViewRead { .. }
+        | AbstractOperation::ElementViewWrite { .. }
+        | AbstractOperation::ElementViewSubslice { .. }
+        | AbstractOperation::ElementViewFixedArray { .. }
+        | AbstractOperation::WriteOnlyPrimitiveStore { .. }
+        | AbstractOperation::StructuralScalarFieldStore { .. }
+        | AbstractOperation::MoveStructuralField { .. }
+        | AbstractOperation::MoveStructuralValue { .. }
+        | AbstractOperation::DecomposeStructuralValue { .. }
+        | AbstractOperation::TransformContent { .. }
+        | AbstractOperation::PackedIntegerUnary { .. }
+        | AbstractOperation::PackedIntegerBinary { .. }
+        | AbstractOperation::PackedFloatUnary { .. }
+        | AbstractOperation::PackedFloatBinary { .. }
+        | AbstractOperation::PackedIntegerTernary { .. }
+        | AbstractOperation::PackedFloatTernary { .. }
+        | AbstractOperation::StructuralLeafCopy { .. }
+        | AbstractOperation::StoreStructuralField { .. }
+        | AbstractOperation::AtomicEvent { .. }
+        | AbstractOperation::EstablishCase { .. }
+        | AbstractOperation::EstablishByteSequenceConcatenation { .. }
+        | AbstractOperation::EstablishByteSequenceLiteral { .. }
+        | AbstractOperation::EstablishTrivialAffineLocal { .. }
+        | AbstractOperation::EstablishZeroedStructural { .. }
+        | AbstractOperation::EstablishStructuralLocal { .. }
+        | AbstractOperation::EstablishRecord { .. }
+        | AbstractOperation::CallStructural { .. }
+        | AbstractOperation::SelectMachine { .. }
+        | AbstractOperation::BoundaryCall { .. }
+        | AbstractOperation::PortWrite { .. }
+        | AbstractOperation::RegisterAccess { .. }
+        | AbstractOperation::Call { .. }
+        | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::IeeeFloatConstant { .. }
+        | AbstractOperation::FloatResultPolicy { .. }
+        | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | AbstractOperation::IeeeFloatCompare { .. }
+        | AbstractOperation::BooleanConstant { .. }
+        | AbstractOperation::StructuralScalarFieldRead { .. }
+        | AbstractOperation::BooleanNot { .. }
+        | AbstractOperation::BooleanEqual { .. }
+        | AbstractOperation::IntegerEqual { .. }
+        | AbstractOperation::IntegerLessThan { .. }
+        | AbstractOperation::IntegerLessOrEqual { .. }
+        | AbstractOperation::IntegerBitwiseNot { .. }
+        | AbstractOperation::IntegerBitOp { .. }
+        | AbstractOperation::IntegerWiden { .. }
+        | AbstractOperation::IntegerExactCast { .. }
+        | AbstractOperation::ScalarRepresentationView { .. }
+        | AbstractOperation::IntegerBitwiseAnd { .. }
+        | AbstractOperation::IntegerBitwiseOr { .. }
+        | AbstractOperation::IntegerBitwiseXor { .. }
+        | AbstractOperation::IntegerShift { .. }
+        | AbstractOperation::IntegerArithmetic { .. }
+        | AbstractOperation::TrappingInteger { .. }
+        | AbstractOperation::EstablishAccessReference { .. }
+        | AbstractOperation::BorrowAt { .. }
+        | AbstractOperation::UpgradeMutability { .. }
+        | AbstractOperation::EstablishReference { .. }
+        | AbstractOperation::ReleaseReference { .. } => Ok(None),
     }
 }
 

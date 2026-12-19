@@ -760,7 +760,7 @@ impl ComponentBuilder {
                 self.next_core_instance += 1;
                 i
             }
-            _ => 0,
+            ComponentSort::Core(_) | ComponentSort::Value | ComponentSort::Component => 0,
         };
         if let Some(ComponentSection::Alias(list)) = self.sections.last_mut() {
             list.push(alias);
@@ -835,7 +835,7 @@ impl ComponentBuilder {
                 self.next_type += 1;
                 i
             }
-            _ => 0,
+            ComponentSort::Core(_) | ComponentSort::Value | ComponentSort::Component => 0,
         };
         if let Some(ComponentSection::Export(list)) = self.sections.last_mut() {
             list.push(exp);
@@ -859,7 +859,14 @@ impl ComponentBuilder {
             .map(|section| match section {
                 ComponentSection::CoreModule(bytes) => bytes.len() + 8,
                 ComponentSection::Custom { name, payload } => name.len() + payload.len() + 16,
-                _ => 64,
+                ComponentSection::CoreInstance(_)
+                | ComponentSection::CoreType(_)
+                | ComponentSection::ComponentInstance(_)
+                | ComponentSection::Alias(_)
+                | ComponentSection::ComponentType(_)
+                | ComponentSection::Canonical(_)
+                | ComponentSection::Import(_)
+                | ComponentSection::Export(_) => 64,
             })
             .sum();
         let mut out = Vec::with_capacity(estimated_payload.max(4096));

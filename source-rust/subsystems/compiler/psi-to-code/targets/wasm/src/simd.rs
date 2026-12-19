@@ -2315,7 +2315,27 @@ pub fn emit_packed_float_binary(
                 PackedFloatBinaryOperation::MaxF32x4 => (SUBOP_F32X4_MAX, SUBOP_F32X4_EQ),
                 PackedFloatBinaryOperation::MinF64x2 => (SUBOP_F64X2_MIN, SUBOP_F64X2_EQ),
                 PackedFloatBinaryOperation::MaxF64x2 => (SUBOP_F64X2_MAX, SUBOP_F64X2_EQ),
-                _ => unreachable!(),
+                PackedFloatBinaryOperation::AddF32x4
+                | PackedFloatBinaryOperation::SubF32x4
+                | PackedFloatBinaryOperation::MulF32x4
+                | PackedFloatBinaryOperation::AddF32x8
+                | PackedFloatBinaryOperation::AddF32x16
+                | PackedFloatBinaryOperation::SubF32x8
+                | PackedFloatBinaryOperation::MulF32x8
+                | PackedFloatBinaryOperation::MulF32x16
+                | PackedFloatBinaryOperation::DivF32x4
+                | PackedFloatBinaryOperation::AddF64x2
+                | PackedFloatBinaryOperation::SubF64x2
+                | PackedFloatBinaryOperation::MulF64x2
+                | PackedFloatBinaryOperation::DivF64x2
+                | PackedFloatBinaryOperation::CmpEqF32x4
+                | PackedFloatBinaryOperation::CmpLtF32x4
+                | PackedFloatBinaryOperation::CmpLeF32x4
+                | PackedFloatBinaryOperation::CmpEqF64x2
+                | PackedFloatBinaryOperation::CmpLtF64x2
+                | PackedFloatBinaryOperation::CmpLeF64x2
+                | PackedFloatBinaryOperation::MinF32x8
+                | PackedFloatBinaryOperation::MaxF32x8 => unreachable!(),
             };
             let a = alloc.alloc_local(ValType::V128);
             let b = alloc.alloc_local(ValType::V128);
@@ -3003,7 +3023,75 @@ fn emit_reduce_int_wasm(
         U::ReduceMaxI32x4 => (&[8, 4], SUBOP_I32X4_MAX_S, SUBOP_I32X4_EXTRACT_LANE, None),
         U::ReduceMinU32x4 => (&[8, 4], SUBOP_I32X4_MIN_U, SUBOP_I32X4_EXTRACT_LANE, None),
         U::ReduceMaxU32x4 => (&[8, 4], SUBOP_I32X4_MAX_U, SUBOP_I32X4_EXTRACT_LANE, None),
-        _ => unreachable!(),
+        U::ShiftRightArithmeticI16x8 { .. }
+        | U::WidenU8x8ToI16x8
+        | U::NarrowI16x8ToU8x8Saturating
+        | U::LoadI16x4ZeroExtend
+        | U::WidenU8x4ToI16x8
+        | U::NarrowI16x8ToU8x4Saturating
+        | U::AbsI16x8
+        | U::ShiftRightArithmeticI32x4 { .. }
+        | U::WidenI16x4ToI32x4
+        | U::NarrowI32x4ToI16x4Saturating
+        | U::Deinterleave3U8x16
+        | U::Interleave3U8x16
+        | U::Deinterleave4U8x16
+        | U::Interleave4U8x16
+        | U::Interleave4U8x8
+        | U::WidenDupU8x4ToI16x8
+        | U::RoundingShiftRightArithmeticI32x4 { .. }
+        | U::WidenLowI16x8ToI32x4
+        | U::WidenHighI16x8ToI32x4
+        | U::MovemaskU8x16
+        | U::MovemaskU32x4
+        | U::MovemaskU64x2
+        | U::ShiftLeftU32x4 { .. }
+        | U::ShiftRightLogicalU32x4 { .. }
+        | U::LoadLeU32x4
+        | U::ShiftLeftI16x8 { .. }
+        | U::ShiftRightLogicalI16x8 { .. }
+        | U::ShiftLeftU64x2 { .. }
+        | U::ShiftRightLogicalU64x2 { .. }
+        | U::AbsI8x16
+        | U::AbsI32x4
+        | U::ShiftLeftBytesU8x16 { .. }
+        | U::ShiftRightBytesU8x16 { .. }
+        | U::ShuffleU32x4 { .. }
+        | U::ShiftLeftI32x4 { .. }
+        | U::ShiftRightLogicalI32x4 { .. }
+        | U::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. }
+        | U::ShiftRightArithmeticI16x16 { .. }
+        | U::ShiftRightArithmeticI32x8 { .. }
+        | U::WidenU8x16ToI16x16
+        | U::WidenI16x8ToI32x8
+        | U::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { .. }
+        | U::LoadLeI16x8
+        | U::StoreLeI16x8
+        | U::LoadLeU16x8
+        | U::StoreLeU16x8
+        | U::LoadLeI32x4
+        | U::StoreLeI32x4
+        | U::StoreLeU32x4
+        | U::CastU16x8ToI16x8
+        | U::CastI16x8ToU16x8
+        | U::CastU32x4ToI32x4
+        | U::CastI32x4ToU32x4
+        | U::WidenLowInLanesU8x32ToI16x16
+        | U::WidenHighInLanesU8x32ToI16x16
+        | U::LowHalfU8x32
+        | U::HighHalfU8x32
+        | U::LowHalfI16x16
+        | U::HighHalfI16x16
+        | U::LowHalfI32x8
+        | U::HighHalfI32x8
+        | U::WidenU8x8ToI32x8
+        | U::ShiftRightLogicalI32x8 { .. }
+        | U::BitcastI32x8ToU8x32
+        | U::ShiftLeftI16x16 { .. }
+        | U::BitcastI16x16ToU8x32
+        | U::LoadLeI32x8
+        | U::CastU64x2ToU8x16
+        | U::CastU8x16ToU64x2 => unreachable!(),
     };
     for &shift in shifts {
         let shuf: [u8; 16] = std::array::from_fn(|i| ((i as u8) + shift) & 15);
@@ -3132,7 +3220,27 @@ fn emit_reduce_float_wasm(
             emit_minmax_pair(a, b, mm, SUBOP_F64X2_EQ, out);
             out.push(v128_store64_lane(0, 0));
         }
-        _ => unreachable!(),
+        F::SplatF32x8
+        | F::HsumF32x8
+        | F::SqrtF32x4
+        | F::SqrtF64x2
+        | F::ConvertI32x4ToF32x4
+        | F::ConvertF16x4ToF32x4
+        | F::ConvertF16x8ToF32x8
+        | F::ConvertF32x4ToF16x4
+        | F::ConvertF32x8ToF16x8
+        | F::ConvertF32x4ToI32x4Saturating
+        | F::NegF32x4
+        | F::ShuffleF32x4 { .. }
+        | F::AbsF32x4
+        | F::AbsF64x2
+        | F::NegF64x2
+        | F::LoadLeF32x4
+        | F::StoreLeF32x4
+        | F::LoadLeF64x2
+        | F::StoreLeF64x2
+        | F::ConvertF32x8ToI32x8Saturating
+        | F::ConvertI32x8ToF32x8 => unreachable!(),
     }
 }
 

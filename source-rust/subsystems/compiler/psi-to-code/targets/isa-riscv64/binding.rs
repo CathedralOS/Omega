@@ -370,7 +370,35 @@ impl Binder<'_> {
                 };
                 self.emit(operation, destination, base, right, ZERO);
             }
-            other => self.emit(other, destination, left, right, third),
+            other @ Operation::Label(_)
+            | other @ Operation::Return
+            | other @ Operation::Constant(_)
+            | other @ Operation::XorImmediate(_)
+            | other @ Operation::AndImmediate(_)
+            | other @ Operation::ShiftLeft(_)
+            | other @ Operation::ShiftRight(..)
+            | other @ Operation::Binary(_)
+            | other @ Operation::FloatBinary(..)
+            | other @ Operation::FloatSqrt(..)
+            | other @ Operation::FloatFma(..)
+            | other @ Operation::FloatCompare(..)
+            | other @ Operation::FloatClassify(_)
+            | other @ Operation::FloatConvert(..)
+            | other @ Operation::FloatMove(_)
+            | other @ Operation::VectorSetLength(..)
+            | other @ Operation::VectorLoad(_)
+            | other @ Operation::VectorStore(_)
+            | other @ Operation::VectorBroadcastInt
+            | other @ Operation::VectorBroadcastFloat
+            | other @ Operation::VectorMoveFromScalar
+            | other @ Operation::VectorMoveToScalar
+            | other @ Operation::VectorBinary(_)
+            | other @ Operation::AddressData(_)
+            | other @ Operation::Jump(_)
+            | other @ Operation::Call(_)
+            | other @ Operation::Branch(..)
+            | other @ Operation::Ecall
+            | other @ Operation::Trap => self.emit(other, destination, left, right, third),
         }
         match home {
             Location::IntSpill(index) => {

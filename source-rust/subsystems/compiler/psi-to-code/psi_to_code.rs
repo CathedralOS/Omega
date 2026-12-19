@@ -12,6 +12,7 @@
 // already-authorized Psi artifact and reviewed provider plans. Source checking,
 // package resolution, and Psi interpretation live outside this crate.
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[path = "driver/driver.rs"]
 mod driver;

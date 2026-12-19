@@ -397,7 +397,16 @@ pub(super) fn resolve_record_field(
                 {
                     Some(ty)
                 }
-                _ => None,
+                StructuralFieldType::Scalar(_)
+                | StructuralFieldType::Atomic(_)
+                | StructuralFieldType::AtomicBoundedInteger(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
+                | StructuralFieldType::IeeeFloat(_)
+                | StructuralFieldType::ByteSequence(_)
+                | StructuralFieldType::PredicateByteSequence { .. }
+                | StructuralFieldType::Structural(_)
+                | StructuralFieldType::Erased { .. } => None,
             };
             let byte_carrier = match field.field_type {
                 StructuralFieldType::ByteSequence(carrier)
@@ -406,7 +415,16 @@ pub(super) fn resolve_record_field(
                 {
                     Some(carrier)
                 }
-                _ => None,
+                StructuralFieldType::Scalar(_)
+                | StructuralFieldType::Atomic(_)
+                | StructuralFieldType::AtomicBoundedInteger(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
+                | StructuralFieldType::IeeeFloat(_)
+                | StructuralFieldType::ByteSequence(_)
+                | StructuralFieldType::PredicateByteSequence { .. }
+                | StructuralFieldType::Structural(_)
+                | StructuralFieldType::Erased { .. } => None,
             };
             if scalar_type.is_none() && structural_type.is_none() && byte_carrier.is_none() {
                 return Err(format!("unsupported Alpha record field {:?}", field.id));
@@ -475,7 +493,16 @@ pub(super) fn resolve_sum_field(
                 .filter(|_| matches!(packed.shape.byte_size, 1 | 2 | 4 | 8 | 16));
             let structural_type = match field.field_type {
                 StructuralFieldType::Structural(ty) if field.storage.is_none() => Some(ty),
-                _ => None,
+                StructuralFieldType::Scalar(_)
+                | StructuralFieldType::Atomic(_)
+                | StructuralFieldType::AtomicBoundedInteger(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
+                | StructuralFieldType::IeeeFloat(_)
+                | StructuralFieldType::ByteSequence(_)
+                | StructuralFieldType::PredicateByteSequence { .. }
+                | StructuralFieldType::Structural(_)
+                | StructuralFieldType::Erased { .. } => None,
             };
             let byte_carrier = match field.field_type {
                 StructuralFieldType::ByteSequence(carrier)
@@ -484,7 +511,16 @@ pub(super) fn resolve_sum_field(
                 {
                     Some(carrier)
                 }
-                _ => None,
+                StructuralFieldType::Scalar(_)
+                | StructuralFieldType::Atomic(_)
+                | StructuralFieldType::AtomicBoundedInteger(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
+                | StructuralFieldType::IeeeFloat(_)
+                | StructuralFieldType::ByteSequence(_)
+                | StructuralFieldType::PredicateByteSequence { .. }
+                | StructuralFieldType::Structural(_)
+                | StructuralFieldType::Erased { .. } => None,
             };
             if scalar_type.is_none() && structural_type.is_none() && byte_carrier.is_none() {
                 return Err(format!("unsupported Alpha sum field {:?}", field.id));
@@ -563,7 +599,16 @@ pub(super) fn register_local_structural_metadata(
                         },
                     ));
                 }
-                _ => {}
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => {}
             }
         }
     }
@@ -580,7 +625,12 @@ pub(super) fn byte_sequence_access_width(scalar_type: ClosedScalarType) -> Resul
                 bits => Err(format!("unsupported Alpha byte sequence width {bits}")),
             }
         }
-        other => Err(format!("unsupported Alpha byte sequence scalar {other:?}")),
+        other @ ClosedScalarType::Boolean
+        | other @ ClosedScalarType::Integer(_)
+        | other @ ClosedScalarType::IeeeFloat(_)
+        | other @ ClosedScalarType::Callable(_) => {
+            Err(format!("unsupported Alpha byte sequence scalar {other:?}"))
+        }
     }
 }
 

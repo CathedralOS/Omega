@@ -146,7 +146,82 @@ impl Selector<'_> {
                 ]);
                 Ok(())
             }
-            _ => Err(format!(
+            UnaryOp::ShiftRightArithmeticI16x8 { .. }
+            | UnaryOp::WidenU8x8ToI16x8
+            | UnaryOp::NarrowI16x8ToU8x8Saturating
+            | UnaryOp::LoadI16x4ZeroExtend
+            | UnaryOp::WidenU8x4ToI16x8
+            | UnaryOp::NarrowI16x8ToU8x4Saturating
+            | UnaryOp::AbsI16x8
+            | UnaryOp::ShiftRightArithmeticI32x4 { .. }
+            | UnaryOp::WidenI16x4ToI32x4
+            | UnaryOp::NarrowI32x4ToI16x4Saturating
+            | UnaryOp::Deinterleave3U8x16
+            | UnaryOp::Interleave3U8x16
+            | UnaryOp::Deinterleave4U8x16
+            | UnaryOp::Interleave4U8x16
+            | UnaryOp::Interleave4U8x8
+            | UnaryOp::WidenDupU8x4ToI16x8
+            | UnaryOp::RoundingShiftRightArithmeticI32x4 { .. }
+            | UnaryOp::WidenLowI16x8ToI32x4
+            | UnaryOp::WidenHighI16x8ToI32x4
+            | UnaryOp::MovemaskU32x4
+            | UnaryOp::MovemaskU64x2
+            | UnaryOp::ShiftLeftU32x4 { .. }
+            | UnaryOp::ShiftRightLogicalU32x4 { .. }
+            | UnaryOp::LoadLeU32x4
+            | UnaryOp::ShiftLeftI16x8 { .. }
+            | UnaryOp::ShiftLeftU64x2 { .. }
+            | UnaryOp::ShiftRightLogicalU64x2 { .. }
+            | UnaryOp::AbsI8x16
+            | UnaryOp::AbsI32x4
+            | UnaryOp::ShiftLeftBytesU8x16 { .. }
+            | UnaryOp::ShiftRightBytesU8x16 { .. }
+            | UnaryOp::ShuffleU32x4 { .. }
+            | UnaryOp::ShiftLeftI32x4 { .. }
+            | UnaryOp::ShiftRightLogicalI32x4 { .. }
+            | UnaryOp::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. }
+            | UnaryOp::ShiftRightArithmeticI16x16 { .. }
+            | UnaryOp::ShiftRightArithmeticI32x8 { .. }
+            | UnaryOp::WidenU8x16ToI16x16
+            | UnaryOp::WidenI16x8ToI32x8
+            | UnaryOp::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { .. }
+            | UnaryOp::ReduceAddU8x16
+            | UnaryOp::ReduceMinU8x16
+            | UnaryOp::ReduceMaxU8x16
+            | UnaryOp::ReduceAddI16x8
+            | UnaryOp::ReduceMinI16x8
+            | UnaryOp::ReduceMaxI16x8
+            | UnaryOp::ReduceMinU16x8
+            | UnaryOp::ReduceMaxU16x8
+            | UnaryOp::ReduceAddI32x4
+            | UnaryOp::ReduceMinI32x4
+            | UnaryOp::ReduceMaxI32x4
+            | UnaryOp::ReduceMinU32x4
+            | UnaryOp::ReduceMaxU32x4
+            | UnaryOp::LoadLeI16x8
+            | UnaryOp::StoreLeI16x8
+            | UnaryOp::LoadLeI32x4
+            | UnaryOp::StoreLeI32x4
+            | UnaryOp::StoreLeU32x4
+            | UnaryOp::CastU32x4ToI32x4
+            | UnaryOp::CastI32x4ToU32x4
+            | UnaryOp::WidenLowInLanesU8x32ToI16x16
+            | UnaryOp::WidenHighInLanesU8x32ToI16x16
+            | UnaryOp::LowHalfU8x32
+            | UnaryOp::HighHalfU8x32
+            | UnaryOp::LowHalfI16x16
+            | UnaryOp::HighHalfI16x16
+            | UnaryOp::LowHalfI32x8
+            | UnaryOp::HighHalfI32x8
+            | UnaryOp::WidenU8x8ToI32x8
+            | UnaryOp::ShiftRightLogicalI32x8 { .. }
+            | UnaryOp::BitcastI32x8ToU8x32
+            | UnaryOp::ShiftLeftI16x16 { .. }
+            | UnaryOp::BitcastI16x16ToU8x32
+            | UnaryOp::LoadLeI32x8
+            | UnaryOp::CastU64x2ToU8x16
+            | UnaryOp::CastU8x16ToU64x2 => Err(format!(
                 "unsupported Alpha PackedIntegerUnary operation {operation:?}"
             )),
         }
@@ -191,7 +266,161 @@ impl Selector<'_> {
                         ]);
                         BitwiseOp::And
                     }
-                    _ => unreachable!(),
+                    BinaryOp::WrappingAddI16x8
+                    | BinaryOp::WrappingSubI16x8
+                    | BinaryOp::ShuffleI16x8 { .. }
+                    | BinaryOp::WrappingAddU8x16
+                    | BinaryOp::MinI16x8
+                    | BinaryOp::CmpGtI16x8
+                    | BinaryOp::BitAndI16x8
+                    | BinaryOp::BitAndNotI16x8
+                    | BinaryOp::WrappingAddU32x4
+                    | BinaryOp::UdotU8x16ToU32x4
+                    | BinaryOp::BitXorU64x2
+                    | BinaryOp::ClmulStepU64x2
+                    | BinaryOp::AbsDiffI16x8
+                    | BinaryOp::WrappingMulI16x8
+                    | BinaryOp::ShuffleBytesU8x16
+                    | BinaryOp::WrappingAddI32x4
+                    | BinaryOp::WrappingMulI32x4
+                    | BinaryOp::WrappingSubI32x4
+                    | BinaryOp::PackI32x4PairToI16x8Saturating
+                    | BinaryOp::ConcatU8x8
+                    | BinaryOp::NarrowPairI16x8ToU8x16Saturating
+                    | BinaryOp::CmpEqU8x16
+                    | BinaryOp::CmpGtI8x16
+                    | BinaryOp::BitAndU32x4
+                    | BinaryOp::BitAndNotU32x4
+                    | BinaryOp::BitXorU32x4
+                    | BinaryOp::BitOrU32x4
+                    | BinaryOp::UnpackLowDoublewordsU32x4
+                    | BinaryOp::UnpackHighDoublewordsU32x4
+                    | BinaryOp::UnpackLowQuadwordsU32x4
+                    | BinaryOp::UnpackHighQuadwordsU32x4
+                    | BinaryOp::WrappingSubU8x16
+                    | BinaryOp::MinU8x16
+                    | BinaryOp::MaxU8x16
+                    | BinaryOp::CmpEqU32x4
+                    | BinaryOp::CmpGtI32x4
+                    | BinaryOp::MulHighI16x8
+                    | BinaryOp::MulHighRoundScaleI16x8
+                    | BinaryOp::WrappingAddU64x2
+                    | BinaryOp::WrappingSubU64x2
+                    | BinaryOp::MaxI16x8
+                    | BinaryOp::CmpEqI16x8
+                    | BinaryOp::WrappingSubU32x4
+                    | BinaryOp::SaturatingAddU8x16
+                    | BinaryOp::SaturatingSubU8x16
+                    | BinaryOp::SaturatingAddI8x16
+                    | BinaryOp::SaturatingSubI8x16
+                    | BinaryOp::SaturatingAddI16x8
+                    | BinaryOp::SaturatingSubI16x8
+                    | BinaryOp::SaturatingAddU16x8
+                    | BinaryOp::SaturatingSubU16x8
+                    | BinaryOp::MinI8x16
+                    | BinaryOp::MaxI8x16
+                    | BinaryOp::MinU16x8
+                    | BinaryOp::MaxU16x8
+                    | BinaryOp::MinI32x4
+                    | BinaryOp::MaxI32x4
+                    | BinaryOp::MinU32x4
+                    | BinaryOp::MaxU32x4
+                    | BinaryOp::AvgU8x16
+                    | BinaryOp::AvgU8x8
+                    | BinaryOp::AvgU16x8
+                    | BinaryOp::MulHighU16x8
+                    | BinaryOp::MulAddWordsToI32x4
+                    | BinaryOp::CmpEqU64x2
+                    | BinaryOp::CmpGtI64x2
+                    | BinaryOp::AlignRightBytesU8x16 { .. }
+                    | BinaryOp::UnpackLowDoublewordsI32x4
+                    | BinaryOp::UnpackHighDoublewordsI32x4
+                    | BinaryOp::UnpackLowQuadwordsI32x4
+                    | BinaryOp::UnpackHighQuadwordsI32x4
+                    | BinaryOp::BitAndI32x4
+                    | BinaryOp::BitAndNotI32x4
+                    | BinaryOp::BitOrI32x4
+                    | BinaryOp::BitXorI32x4
+                    | BinaryOp::BitOrI16x8
+                    | BinaryOp::BitXorI16x8
+                    | BinaryOp::BitAndU16x8
+                    | BinaryOp::BitAndNotU16x8
+                    | BinaryOp::BitOrU16x8
+                    | BinaryOp::BitXorU16x8
+                    | BinaryOp::BitAndI8x16
+                    | BinaryOp::BitAndNotI8x16
+                    | BinaryOp::BitOrI8x16
+                    | BinaryOp::BitXorI8x16
+                    | BinaryOp::WidenAddU8x8ToI16x8
+                    | BinaryOp::WidenAddLowU8x16ToI16x8
+                    | BinaryOp::WidenAddHighU8x16ToI16x8
+                    | BinaryOp::WidenMulU8x8ToU16x8
+                    | BinaryOp::WrappingAddI16x16
+                    | BinaryOp::WrappingSubI16x16
+                    | BinaryOp::MulAddWordsI16x16ToI32x8
+                    | BinaryOp::WrappingAddI32x8
+                    | BinaryOp::WrappingSubI32x8
+                    | BinaryOp::WrappingMulI32x8
+                    | BinaryOp::PackI32x8PairToI16x16Saturating
+                    | BinaryOp::NarrowPairI16x16ToU8x32Saturating
+                    | BinaryOp::WrappingAddU8x32
+                    | BinaryOp::WrappingSubU8x32
+                    | BinaryOp::BitXorU8x32
+                    | BinaryOp::BitAndU8x32
+                    | BinaryOp::BitOrU8x32
+                    | BinaryOp::MinU8x32
+                    | BinaryOp::ShuffleBytesU8x32
+                    | BinaryOp::MaxU8x32
+                    | BinaryOp::EqualU8x32
+                    | BinaryOp::UnpackLowWordsInLanesI16x16
+                    | BinaryOp::UnpackHighWordsInLanesI16x16
+                    | BinaryOp::PackI32x8PairInLanesToI16x16Saturating
+                    | BinaryOp::UnpackLowDoublewordsInLanesI16x16
+                    | BinaryOp::UnpackHighDoublewordsInLanesI16x16
+                    | BinaryOp::UnpackLowQuadwordsInLanesI16x16
+                    | BinaryOp::UnpackHighQuadwordsInLanesI16x16
+                    | BinaryOp::NarrowPairInLanesI16x16ToU8x32Saturating
+                    | BinaryOp::BroadcastPairI16x4ToI16x16
+                    | BinaryOp::ConcatPairU8x16ToU8x32
+                    | BinaryOp::CmpGeU16x8
+                    | BinaryOp::CmpGtU16x8
+                    | BinaryOp::SubHalvingU16x8
+                    | BinaryOp::ShiftLanesI16x8
+                    | BinaryOp::ShiftLanesU16x8
+                    | BinaryOp::WrappingMulI16x16
+                    | BinaryOp::MulHighRoundScaleI16x16
+                    | BinaryOp::UnpackLowDwordsInLanesI32x8
+                    | BinaryOp::UnpackHighDwordsInLanesI32x8
+                    | BinaryOp::UnpackLowBytesInLanesU8x32
+                    | BinaryOp::UnpackHighBytesInLanesU8x32
+                    | BinaryOp::UnpackLowWordsInLanesU8x32
+                    | BinaryOp::UnpackHighWordsInLanesU8x32
+                    | BinaryOp::MinI32x8
+                    | BinaryOp::MaxI32x8
+                    | BinaryOp::BitAndI32x8
+                    | BinaryOp::BitOrI32x8
+                    | BinaryOp::PermuteVarI32x8
+                    | BinaryOp::MinI16x16
+                    | BinaryOp::MaxI16x16
+                    | BinaryOp::BitOrI16x16
+                    | BinaryOp::CmpGtI16x16
+                    | BinaryOp::BitAndI16x16
+                    | BinaryOp::BitAndNotI16x16
+                    | BinaryOp::AbsDiffI16x16
+                    | BinaryOp::ConcatPairI16x8ToI16x16
+                    | BinaryOp::MulHighI16x16
+                    | BinaryOp::MulAddBytesU8x16I8x16SaturatingToI16x8
+                    | BinaryOp::MulAddBytesU8x32I8x32SaturatingToI16x16
+                    | BinaryOp::AlignRightBytesU8x32 { .. }
+                    | BinaryOp::Permute2x128I16x16 { .. }
+                    | BinaryOp::UnpackLowBytesU8x16
+                    | BinaryOp::UnpackHighBytesU8x16
+                    | BinaryOp::UnpackLowWordsU8x16
+                    | BinaryOp::UnpackHighWordsU8x16
+                    | BinaryOp::UnpackLowDoublewordsU8x16
+                    | BinaryOp::UnpackHighDoublewordsU8x16
+                    | BinaryOp::UnpackLowQuadwordsU8x16
+                    | BinaryOp::UnpackHighQuadwordsU8x16 => unreachable!(),
                 };
                 self.bitwise_regs(bit_op, P4, P0, P2);
                 self.bitwise_regs(bit_op, P5, P1, P3);
@@ -331,7 +560,156 @@ impl Selector<'_> {
                 ]);
                 Ok(())
             }
-            _ => Err(format!(
+            BinaryOp::WrappingAddI16x8
+            | BinaryOp::WrappingSubI16x8
+            | BinaryOp::ShuffleI16x8 { .. }
+            | BinaryOp::MinI16x8
+            | BinaryOp::CmpGtI16x8
+            | BinaryOp::BitAndI16x8
+            | BinaryOp::BitAndNotI16x8
+            | BinaryOp::WrappingAddU32x4
+            | BinaryOp::UdotU8x16ToU32x4
+            | BinaryOp::BitXorU64x2
+            | BinaryOp::ClmulStepU64x2
+            | BinaryOp::AbsDiffI16x8
+            | BinaryOp::WrappingMulI16x8
+            | BinaryOp::WrappingAddI32x4
+            | BinaryOp::WrappingMulI32x4
+            | BinaryOp::WrappingSubI32x4
+            | BinaryOp::PackI32x4PairToI16x8Saturating
+            | BinaryOp::ConcatU8x8
+            | BinaryOp::NarrowPairI16x8ToU8x16Saturating
+            | BinaryOp::CmpGtI8x16
+            | BinaryOp::BitAndU32x4
+            | BinaryOp::BitAndNotU32x4
+            | BinaryOp::BitXorU32x4
+            | BinaryOp::BitOrU32x4
+            | BinaryOp::UnpackLowDoublewordsU32x4
+            | BinaryOp::UnpackHighDoublewordsU32x4
+            | BinaryOp::UnpackLowQuadwordsU32x4
+            | BinaryOp::UnpackHighQuadwordsU32x4
+            | BinaryOp::WrappingSubU8x16
+            | BinaryOp::MinU8x16
+            | BinaryOp::MaxU8x16
+            | BinaryOp::CmpEqU32x4
+            | BinaryOp::CmpGtI32x4
+            | BinaryOp::MulHighI16x8
+            | BinaryOp::MulHighRoundScaleI16x8
+            | BinaryOp::WrappingAddU64x2
+            | BinaryOp::WrappingSubU64x2
+            | BinaryOp::MaxI16x8
+            | BinaryOp::CmpEqI16x8
+            | BinaryOp::WrappingSubU32x4
+            | BinaryOp::SaturatingAddU8x16
+            | BinaryOp::SaturatingSubU8x16
+            | BinaryOp::SaturatingAddI8x16
+            | BinaryOp::SaturatingSubI8x16
+            | BinaryOp::SaturatingAddI16x8
+            | BinaryOp::SaturatingSubI16x8
+            | BinaryOp::SaturatingAddU16x8
+            | BinaryOp::SaturatingSubU16x8
+            | BinaryOp::MinI8x16
+            | BinaryOp::MaxI8x16
+            | BinaryOp::MinU16x8
+            | BinaryOp::MaxU16x8
+            | BinaryOp::MinI32x4
+            | BinaryOp::MaxI32x4
+            | BinaryOp::MinU32x4
+            | BinaryOp::MaxU32x4
+            | BinaryOp::AvgU8x16
+            | BinaryOp::AvgU8x8
+            | BinaryOp::AvgU16x8
+            | BinaryOp::MulHighU16x8
+            | BinaryOp::MulAddWordsToI32x4
+            | BinaryOp::CmpEqU64x2
+            | BinaryOp::CmpGtI64x2
+            | BinaryOp::AlignRightBytesU8x16 { .. }
+            | BinaryOp::UnpackLowDoublewordsI32x4
+            | BinaryOp::UnpackHighDoublewordsI32x4
+            | BinaryOp::UnpackLowQuadwordsI32x4
+            | BinaryOp::UnpackHighQuadwordsI32x4
+            | BinaryOp::BitAndI32x4
+            | BinaryOp::BitAndNotI32x4
+            | BinaryOp::BitOrI32x4
+            | BinaryOp::BitXorI32x4
+            | BinaryOp::BitOrI16x8
+            | BinaryOp::BitXorI16x8
+            | BinaryOp::BitAndU16x8
+            | BinaryOp::BitAndNotU16x8
+            | BinaryOp::BitOrU16x8
+            | BinaryOp::BitXorU16x8
+            | BinaryOp::BitAndI8x16
+            | BinaryOp::BitAndNotI8x16
+            | BinaryOp::BitOrI8x16
+            | BinaryOp::BitXorI8x16
+            | BinaryOp::WidenAddU8x8ToI16x8
+            | BinaryOp::WidenAddLowU8x16ToI16x8
+            | BinaryOp::WidenAddHighU8x16ToI16x8
+            | BinaryOp::WidenMulU8x8ToU16x8
+            | BinaryOp::WrappingAddI16x16
+            | BinaryOp::WrappingSubI16x16
+            | BinaryOp::MulAddWordsI16x16ToI32x8
+            | BinaryOp::WrappingAddI32x8
+            | BinaryOp::WrappingSubI32x8
+            | BinaryOp::WrappingMulI32x8
+            | BinaryOp::PackI32x8PairToI16x16Saturating
+            | BinaryOp::NarrowPairI16x16ToU8x32Saturating
+            | BinaryOp::WrappingAddU8x32
+            | BinaryOp::WrappingSubU8x32
+            | BinaryOp::BitXorU8x32
+            | BinaryOp::BitAndU8x32
+            | BinaryOp::BitOrU8x32
+            | BinaryOp::MinU8x32
+            | BinaryOp::ShuffleBytesU8x32
+            | BinaryOp::MaxU8x32
+            | BinaryOp::EqualU8x32
+            | BinaryOp::UnpackLowWordsInLanesI16x16
+            | BinaryOp::UnpackHighWordsInLanesI16x16
+            | BinaryOp::PackI32x8PairInLanesToI16x16Saturating
+            | BinaryOp::UnpackLowDoublewordsInLanesI16x16
+            | BinaryOp::UnpackHighDoublewordsInLanesI16x16
+            | BinaryOp::UnpackLowQuadwordsInLanesI16x16
+            | BinaryOp::UnpackHighQuadwordsInLanesI16x16
+            | BinaryOp::NarrowPairInLanesI16x16ToU8x32Saturating
+            | BinaryOp::BroadcastPairI16x4ToI16x16
+            | BinaryOp::ConcatPairU8x16ToU8x32
+            | BinaryOp::CmpGeU16x8
+            | BinaryOp::CmpGtU16x8
+            | BinaryOp::SubHalvingU16x8
+            | BinaryOp::ShiftLanesI16x8
+            | BinaryOp::ShiftLanesU16x8
+            | BinaryOp::WrappingMulI16x16
+            | BinaryOp::MulHighRoundScaleI16x16
+            | BinaryOp::UnpackLowDwordsInLanesI32x8
+            | BinaryOp::UnpackHighDwordsInLanesI32x8
+            | BinaryOp::UnpackLowBytesInLanesU8x32
+            | BinaryOp::UnpackHighBytesInLanesU8x32
+            | BinaryOp::UnpackLowWordsInLanesU8x32
+            | BinaryOp::UnpackHighWordsInLanesU8x32
+            | BinaryOp::MinI32x8
+            | BinaryOp::MaxI32x8
+            | BinaryOp::BitAndI32x8
+            | BinaryOp::BitOrI32x8
+            | BinaryOp::PermuteVarI32x8
+            | BinaryOp::MinI16x16
+            | BinaryOp::MaxI16x16
+            | BinaryOp::BitOrI16x16
+            | BinaryOp::CmpGtI16x16
+            | BinaryOp::BitAndI16x16
+            | BinaryOp::BitAndNotI16x16
+            | BinaryOp::AbsDiffI16x16
+            | BinaryOp::ConcatPairI16x8ToI16x16
+            | BinaryOp::MulHighI16x16
+            | BinaryOp::MulAddBytesU8x16I8x16SaturatingToI16x8
+            | BinaryOp::MulAddBytesU8x32I8x32SaturatingToI16x16
+            | BinaryOp::AlignRightBytesU8x32 { .. }
+            | BinaryOp::Permute2x128I16x16 { .. }
+            | BinaryOp::UnpackLowBytesU8x16
+            | BinaryOp::UnpackHighBytesU8x16
+            | BinaryOp::UnpackLowWordsU8x16
+            | BinaryOp::UnpackHighWordsU8x16
+            | BinaryOp::UnpackLowDoublewordsU8x16
+            | BinaryOp::UnpackHighDoublewordsU8x16 => Err(format!(
                 "unsupported Alpha PackedIntegerBinary operation {operation:?}"
             )),
         }

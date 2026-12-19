@@ -108,7 +108,10 @@ impl OptimizedVerifiedPhysicalPipelineError {
             Self::SelectedOptimization(error) => error.unimplemented_optimization(),
             Self::RegisterAllocation(error) => error.unimplemented_optimization(),
             Self::Layout(error) => error.unimplemented_optimization(),
-            _ => None,
+            Self::RegisterEnvironment(_)
+            | Self::Selection(_)
+            | Self::Encoding(_)
+            | Self::FunctionRelativeRealization(_) => None,
         }
     }
 }
@@ -252,19 +255,17 @@ pub(crate) fn prepare_physical_body(
         ])
     };
 
-    let ((allocation, selection_replay), target_operations) =
-        prepare_register_body(
-            target,
-            observation,
-            body_error,
-            |plan| {
-                let selected = instruction_selection::select_instructions(
-                    instruction_selection::SelectionInput {
-                        body: plan,
-                        entry_execution,
-                        stack: requirements,
-                    },
-                )
+    let ((allocation, selection_replay), target_operations) = prepare_register_body(
+        target,
+        observation,
+        body_error,
+        |plan| {
+            let selected =
+                instruction_selection::select_instructions(instruction_selection::SelectionInput {
+                    body: plan,
+                    entry_execution,
+                    stack: requirements,
+                })
                 .map_err(|error| match error {
                     OptimizedSelectionPipelineError::RegisterEnvironment(reason) => {
                         OptimizedVerifiedPhysicalPipelineError::RegisterEnvironment(reason).into()
@@ -273,45 +274,69 @@ pub(crate) fn prepare_physical_body(
                     OptimizedSelectionPipelineError::Installation(reason) => {
                         BodyEmissionError::Installation(reason)
                     }
-                    other => OptimizedVerifiedPhysicalPipelineError::Selection(other).into(),
+                    other @ OptimizedSelectionPipelineError::Binding(_)
+                    | other @ OptimizedSelectionPipelineError::Selection(_) => {
+                        OptimizedVerifiedPhysicalPipelineError::Selection(other).into()
+                    }
                 })?;
 
-                let count = instruction_count(observation, || selected.instruction_count());
-                Ok((selected, count))
-            },
-            |selected| {
-                let optimized = selected_rewrites::optimize_selected_instructions(selected)
-                    .map_err(OptimizedVerifiedPhysicalPipelineError::SelectedOptimization)?;
-                let count =
-                    instruction_count(observation, || optimized.program.instruction_count());
-                Ok((optimized, count))
-            },
-            |optimized| {
-                let allocation =
-                    allocation::stage_register_allocation(optimized.program).map_err(|error| {
-                        match error {
-            allocation::RegisterAllocationError::Frame(frame_error) => match frame_error {
-                allocation::PhysicalFrameError::CalleeSaveStorage(error) => {
-                    BodyEmissionError::from(
-                        FunctionRelativeOptimizationRealizationError::CalleeSaveStorage(error),
-                    )
-                }
-                allocation::PhysicalFrameError::FrameLayout(error) => BodyEmissionError::from(
-                    FunctionRelativeOptimizationRealizationError::FrameLayout(error),
-                ),
-                allocation::PhysicalFrameError::FrameProtocol(error) => BodyEmissionError::from(
-                    FunctionRelativeOptimizationRealizationError::FrameProtocol(error),
-                ),
-            },
-            other => OptimizedVerifiedPhysicalPipelineError::RegisterAllocation(other).into(),
-        }
-                    })?;
+            let count = instruction_count(observation, || selected.instruction_count());
+            Ok((selected, count))
+        },
+        |selected| {
+            let optimized = selected_rewrites::optimize_selected_instructions(selected)
+                .map_err(OptimizedVerifiedPhysicalPipelineError::SelectedOptimization)?;
+            let count = instruction_count(observation, || optimized.program.instruction_count());
+            Ok((optimized, count))
+        },
+        |optimized| {
+            let allocation =
+                allocation::stage_register_allocation(optimized.program).map_err(|error| {
+                    match error {
+                        allocation::RegisterAllocationError::Frame(frame_error) => match frame_error
+                        {
+                            allocation::PhysicalFrameError::CalleeSaveStorage(error) => {
+                                BodyEmissionError::from(
+                                    FunctionRelativeOptimizationRealizationError::CalleeSaveStorage(
+                                        error,
+                                    ),
+                                )
+                            }
+                            allocation::PhysicalFrameError::FrameLayout(error) => {
+                                BodyEmissionError::from(
+                                    FunctionRelativeOptimizationRealizationError::FrameLayout(
+                                        error,
+                                    ),
+                                )
+                            }
+                            allocation::PhysicalFrameError::FrameProtocol(error) => {
+                                BodyEmissionError::from(
+                                    FunctionRelativeOptimizationRealizationError::FrameProtocol(
+                                        error,
+                                    ),
+                                )
+                            }
+                        },
+                        other @ allocation::RegisterAllocationError::RecoveryCatalog(_)
+                        | other @ allocation::RegisterAllocationError::FixedSegments(_)
+                        | other @ allocation::RegisterAllocationError::FixedViewCopies(_)
+                        | other @ allocation::RegisterAllocationError::FixedViewHomes(_)
+                        | other @ allocation::RegisterAllocationError::Reanalysis(_)
+                        | other @ allocation::RegisterAllocationError::Rematerialization(_)
+                        | other @ allocation::RegisterAllocationError::RuntimeSpill(_)
+                        | other @ allocation::RegisterAllocationError::Legality(_)
+                        | other @ allocation::RegisterAllocationError::Homes(_)
+                        | other @ allocation::RegisterAllocationError::Admission(_)
+                        | other @ allocation::RegisterAllocationError::PostAllocationMachine(_) => {
+                            OptimizedVerifiedPhysicalPipelineError::RegisterAllocation(other).into()
+                        }
+                    }
+                })?;
 
-                let count =
-                    instruction_count(observation, || allocation.program.instruction_count());
-                Ok(((allocation, optimized.replay), count))
-            },
-        )?;
+            let count = instruction_count(observation, || allocation.program.instruction_count());
+            Ok(((allocation, optimized.replay), count))
+        },
+    )?;
     let originals = match (
         target_operations,
         selection_replay,
@@ -468,10 +493,15 @@ pub(crate) fn publish_encoded_body(
                 BodyEmissionError::from(error)
             }
             placement::FunctionTextLayoutError::Object(error) => object_publication_error(error),
-            error => BodyEmissionError::Object(vec![
-                diagnostics::Diagnostic::error(error.to_string())
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
-            ]),
+            error @ placement::FunctionTextLayoutError::Fragment(_)
+            | error @ placement::FunctionTextLayoutError::Frame(_)
+            | error @ placement::FunctionTextLayoutError::Placement(_) => {
+                BodyEmissionError::Object(vec![
+                    diagnostics::Diagnostic::error(error.to_string()).with_refusal_kind(
+                        diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed,
+                    ),
+                ])
+            }
         })?;
     #[cfg(feature = "graph-probes")]
     if let Some(total) = &observation.timings.occupied {
