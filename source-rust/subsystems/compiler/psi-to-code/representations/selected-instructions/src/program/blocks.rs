@@ -509,7 +509,7 @@ impl BlockEntry {
                     materialize_definition_bits.set_register(operand.virtual_register);
                 }
                 for operand in &instruction.operands {
-                    if operand.access == Use
+                    if matches!(operand.access, Use | UseDef)
                         && !virtual_kills_bits.test_register(operand.virtual_register)
                     {
                         upward_virtual_uses_bits.set_register(operand.virtual_register);
@@ -533,7 +533,10 @@ impl BlockEntry {
                     }
                 }
                 for operand in &instruction.operands {
-                    if operand.access == register_model::RegisterOperandAccess::Def {
+                    if matches!(
+                        operand.access,
+                        register_model::RegisterOperandAccess::Def | UseDef
+                    ) {
                         virtual_kills_bits.set_register(operand.virtual_register);
                     }
                 }
@@ -560,7 +563,7 @@ impl BlockEntry {
                 }
             }
             for operand in &terminator.operands {
-                if operand.access == Use
+                if matches!(operand.access, Use | UseDef)
                     && !virtual_kills_bits.test_register(operand.virtual_register)
                 {
                     upward_virtual_uses_bits.set_register(operand.virtual_register);
@@ -575,10 +578,16 @@ impl BlockEntry {
                     } else {
                         fixed_views.push(view);
                     }
+                    if operand.access != Use {
+                        fixed_definition_bits.set_register(operand.virtual_register);
+                    }
                 }
             }
             for operand in &terminator.operands {
-                if operand.access == register_model::RegisterOperandAccess::Def {
+                if matches!(
+                    operand.access,
+                    register_model::RegisterOperandAccess::Def | UseDef
+                ) {
                     virtual_kills_bits.set_register(operand.virtual_register);
                 }
             }
@@ -870,8 +879,13 @@ impl BlockEntry {
                     }
                 }
                 if let Some(case) = &successor.structural_case {
-                    if let Some(case_slot) = case.source.local_slot() {
-                        slot_summary.invalidate(case_slot);
+                    match case.source {
+                        crate::SelectedCaseDispatchSource::Local { slot } => {
+                            slot_summary.invalidate(slot);
+                        }
+                        crate::SelectedCaseDispatchSource::Borrowed { pointer, .. } => {
+                            non_load_register_bits.set_register(pointer);
+                        }
                     }
                     for payload in &case.payloads {
                         if let crate::SelectedCasePayloadTransport::Registers { argument, .. } =
@@ -1647,5 +1661,105 @@ mod span_tests {
                 (6, 42, 43),
             ]
         );
+    }
+
+    #[test]
+    fn slot_summary_tracks_borrowed_case_pointer_and_lookup_tracks_usedef_and_terminator_fixed_defs()
+     {
+        let op =
+            |index: u16,
+             reg: u32,
+             access: RegisterOperandAccess,
+             fixed_view: Option<register_model::RegisterViewId>| SelectedOperand {
+                operand: index,
+                virtual_register: VirtualRegisterId(reg),
+                access,
+                class: RegisterClassId(0),
+                fixed_view,
+                tied_to: None,
+                early_clobber: false,
+            };
+        let inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: RegisterConstraintKey::instruction(1),
+                operands,
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+        let borrowed_ptr = VirtualRegisterId(5);
+        let usedef_reg = VirtualRegisterId(9);
+        let term_fixed_def = VirtualRegisterId(12);
+        let blocks: SelectedBlocks = vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![inst(
+                0,
+                SelectedInstructionKind::CopyI64,
+                vec![op(0, usedef_reg.0, RegisterOperandAccess::UseDef, None)],
+            )],
+            terminator: SelectedTerminator::Jump {
+                instruction: inst(
+                    1,
+                    SelectedInstructionKind::Jump,
+                    vec![op(
+                        0,
+                        term_fixed_def.0,
+                        RegisterOperandAccess::Def,
+                        Some(register_model::RegisterViewId(2)),
+                    )],
+                ),
+                successor: crate::SelectedSuccessor {
+                    role: crate::SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(EdgeId::new(1).unwrap()),
+                    block: SelectedBlockId(0),
+                    source_target: BlockId::new(1).unwrap(),
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    structural_case: Some(crate::SelectedStructuralCaseEdge {
+                        source: crate::SelectedCaseDispatchSource::Borrowed {
+                            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                            pointer: borrowed_ptr,
+                            byte_size: 8,
+                        },
+                        case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+                        case_tag: 0,
+                        payloads: vec![],
+                        cleanup_actions: vec![],
+                    }),
+                    work: vec![],
+                },
+            },
+        }]
+        .into();
+
+        // Borrowed structural-case dispatch pointer must be recorded as a non-load register use.
+        let summary = blocks.block_slot_summary(0).unwrap();
+        let has_borrowed_ptr = summary
+            .non_load_register_words()
+            .iter()
+            .any(|&(word, mask)| {
+                word as usize == (borrowed_ptr.0 as usize) / 64
+                    && (mask & (1u64 << (borrowed_ptr.0 % 64))) != 0
+            });
+        assert!(has_borrowed_ptr);
+
+        // Terminator fixed-view definitions must appear in `has_fixed_definition`.
+        assert!(blocks.has_fixed_definition(term_fixed_def));
+        assert!(!blocks.has_fixed_definition(usedef_reg));
+
+        // UseDef operands are both upward-exposed uses (when unkilled) and kills.
+        let (uses, kills) = blocks.block_virtual_transfer(0).unwrap();
+        let test_reg = |words: &[(u32, u64)], reg: VirtualRegisterId| {
+            words.iter().any(|&(word, mask)| {
+                word as usize == (reg.0 as usize) / 64 && (mask & (1u64 << (reg.0 % 64))) != 0
+            })
+        };
+        assert!(test_reg(uses, usedef_reg));
+        assert!(test_reg(kills, usedef_reg));
     }
 }

@@ -326,12 +326,19 @@ impl<'a> SpillValues<'a> {
                                 .instructions
                                 .get(index)
                                 .ok_or("spill store is outside its block")?;
-                            if row
-                                .operands
-                                .iter()
-                                .filter(|operand| operand.operand == 0)
-                                .count()
-                                != 1
+                            if row.kind
+                                != (Kind::Store64 {
+                                    slot: selected_instructions::FrameStorageSlotId::Local(
+                                        LocalStorageSlotId::Spill { register },
+                                    ),
+                                    byte_offset: 0,
+                                })
+                                || row
+                                    .operands
+                                    .iter()
+                                    .filter(|operand| operand.operand == 0)
+                                    .count()
+                                    != 1
                                 || row.operands.iter().any(|operand| {
                                     operand.access
                                         != if operand.operand == 0 {
@@ -357,7 +364,14 @@ impl<'a> SpillValues<'a> {
                                 .instructions
                                 .get(index)
                                 .ok_or("spill reload is outside its function")?;
-                            if row.operands.len() != 1
+                            if row.kind
+                                != (Kind::Load64Frame {
+                                    slot: selected_instructions::FrameStorageSlotId::Local(
+                                        LocalStorageSlotId::Spill { register },
+                                    ),
+                                    byte_offset: 0,
+                                })
+                                || row.operands.len() != 1
                                 || row.operands[0].operand != 0
                                 || row.operands[0].access
                                     != register_model::RegisterOperandAccess::Def
@@ -401,7 +415,22 @@ impl<'a> SpillValues<'a> {
         }
         for (register, owner) in address_slots.into_iter().enumerate() {
             let Some(slot) = owner else { continue };
+            let external_supply =
+                function
+                    .virtual_registers
+                    .get(register)
+                    .is_some_and(|vreg| {
+                        matches!(
+                        vreg.origin,
+                        selected_instructions::VirtualRegisterOrigin::EntryParameter { .. }
+                            | selected_instructions::VirtualRegisterOrigin::BlockParameter { .. }
+                            | selected_instructions::VirtualRegisterOrigin::StructuralParameter {
+                                ..
+                            }
+                    )
+                    });
             if definition_counts[register] != 1
+                || external_supply
                 || non_load_bits
                     .get(register / 64)
                     .is_some_and(|bits| bits & (1u64 << (register % 64)) != 0)
@@ -518,5 +547,277 @@ fn invalidate(slots: &mut [Option<Slot>], home: LocalStorageSlotId) {
         && let Some(slot) = slots.get_mut(register.0 as usize).and_then(Option::as_mut)
     {
         slot.valid = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_model::{
+        RegisterClassId, RegisterConstraintFamily, RegisterConstraintKey, RegisterOperandAccess,
+    };
+    use selected_instructions::{
+        FrameStorageSlotId, SelectedBlock, SelectedBlockId, SelectedBlockOrigin,
+        SelectedCaseDispatchSource, SelectedLocalStorageSlot, SelectedOperand,
+        SelectedStructuralCaseEdge, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+        VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, MachineId, PlaceId, StructuralCaseId, ValueId};
+
+    fn vreg(id: u32, origin: VirtualRegisterOrigin) -> VirtualRegister {
+        VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: RegisterClassId(0),
+            origin,
+            scalar_type: semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    64,
+                )
+                .unwrap(),
+            ),
+            entry_fixed_view: None,
+            definition_site: None,
+        }
+    }
+
+    fn operand(index: u16, reg: u32, access: RegisterOperandAccess) -> SelectedOperand {
+        SelectedOperand {
+            operand: index,
+            virtual_register: VirtualRegisterId(reg),
+            access,
+            class: RegisterClassId(0),
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        }
+    }
+
+    fn inst(id: u32, kind: Kind, operands: Vec<SelectedOperand>) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: RegisterConstraintKey {
+                family: RegisterConstraintFamily::Instruction,
+                variant: 0,
+            },
+            operands,
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: selected_instructions::SelectedInstructionProvenance::default(),
+        }
+    }
+
+    fn make_function(
+        spill_reg: VirtualRegisterId,
+        vregs: Vec<VirtualRegister>,
+        instructions: Vec<SelectedInstruction>,
+        terminator: SelectedTerminator,
+    ) -> SelectedFunction {
+        SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: vec![SelectedLocalStorageSlot {
+                    id: LocalStorageSlotId::Spill {
+                        register: spill_reg,
+                    },
+                    byte_size: 8,
+                    alignment: 8,
+                }],
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vregs,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions,
+                terminator,
+            }]
+            .into(),
+        }
+    }
+
+    #[test]
+    fn rejects_float_frame_store_as_integer_spill_writer() {
+        let spill_reg = VirtualRegisterId(0);
+        let slot = LocalStorageSlotId::Spill {
+            register: spill_reg,
+        };
+        let frame_slot = FrameStorageSlotId::Local(slot);
+        let ret = SelectedTerminator::Return {
+            instruction: inst(9, Kind::ReturnUnit, Vec::new()),
+            psi_return_edge: EdgeId::new(1).unwrap(),
+        };
+        let vregs = vec![
+            vreg(
+                0,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 0,
+                    source_value: ValueId::new(1).unwrap(),
+                },
+            ),
+            vreg(
+                1,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(2),
+                    source_value: ValueId::new(2).unwrap(),
+                },
+            ),
+        ];
+
+        // Control: integer Store64 followed by Load64Frame resolves cleanly.
+        let int_func = make_function(
+            spill_reg,
+            vregs.clone(),
+            vec![
+                inst(
+                    1,
+                    Kind::Store64 {
+                        slot: frame_slot,
+                        byte_offset: 0,
+                    },
+                    vec![operand(0, 0, RegisterOperandAccess::Use)],
+                ),
+                inst(
+                    2,
+                    Kind::Load64Frame {
+                        slot: frame_slot,
+                        byte_offset: 0,
+                    },
+                    vec![operand(0, 1, RegisterOperandAccess::Def)],
+                ),
+            ],
+            ret.clone(),
+        );
+        let mut spills = SpillValues::new(&int_func).unwrap();
+        assert_eq!(
+            spills.writer(SelectedInstructionId(2), slot).unwrap().id,
+            SelectedInstructionId(1)
+        );
+
+        // Negative: StoreFloat64Frame to the same 8-byte spill slot must invalidate it.
+        let float_func = make_function(
+            spill_reg,
+            vregs,
+            vec![
+                inst(
+                    1,
+                    Kind::StoreFloat64Frame {
+                        slot: frame_slot,
+                        byte_offset: 0,
+                    },
+                    vec![operand(0, 0, RegisterOperandAccess::Use)],
+                ),
+                inst(
+                    2,
+                    Kind::Load64Frame {
+                        slot: frame_slot,
+                        byte_offset: 0,
+                    },
+                    vec![operand(0, 1, RegisterOperandAccess::Def)],
+                ),
+            ],
+            ret,
+        );
+        let mut float_spills = SpillValues::new(&float_func).unwrap();
+        assert!(float_spills.writer(SelectedInstructionId(2), slot).is_err());
+    }
+
+    #[test]
+    fn rejects_spill_whose_frame_address_escapes_via_borrowed_case_dispatch() {
+        let spill_reg = VirtualRegisterId(0);
+        let slot = LocalStorageSlotId::Spill {
+            register: spill_reg,
+        };
+        let frame_slot = FrameStorageSlotId::Local(slot);
+        let vregs = vec![
+            vreg(
+                0,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 0,
+                    source_value: ValueId::new(1).unwrap(),
+                },
+            ),
+            vreg(
+                1,
+                VirtualRegisterOrigin::SpillAddress {
+                    register: spill_reg,
+                    instruction: SelectedInstructionId(2),
+                },
+            ),
+            vreg(
+                2,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(3),
+                    source_value: ValueId::new(2).unwrap(),
+                },
+            ),
+        ];
+        let jump_with_borrowed_case = SelectedTerminator::Jump {
+            instruction: inst(9, Kind::Jump, Vec::new()),
+            successor: SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                psi_edge: Some(EdgeId::new(1).unwrap()),
+                block: SelectedBlockId(0),
+                source_target: BlockId::new(1).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_case: Some(SelectedStructuralCaseEdge {
+                    source: SelectedCaseDispatchSource::Borrowed {
+                        place: PlaceId::new(1).unwrap(),
+                        pointer: VirtualRegisterId(1),
+                        byte_size: 8,
+                    },
+                    case: StructuralCaseId::new(1).unwrap(),
+                    case_tag: 0,
+                    payloads: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                }),
+                work: Vec::new(),
+            },
+        };
+        let escaped = make_function(
+            spill_reg,
+            vregs,
+            vec![
+                inst(
+                    1,
+                    Kind::Store64 {
+                        slot: frame_slot,
+                        byte_offset: 0,
+                    },
+                    vec![operand(0, 0, RegisterOperandAccess::Use)],
+                ),
+                inst(
+                    2,
+                    Kind::FrameAddress {
+                        slot: frame_slot,
+                        byte_offset: 0,
+                    },
+                    vec![operand(0, 1, RegisterOperandAccess::Def)],
+                ),
+                inst(
+                    3,
+                    Kind::Load64 { byte_offset: 0 },
+                    vec![
+                        operand(0, 1, RegisterOperandAccess::Use),
+                        operand(1, 2, RegisterOperandAccess::Def),
+                    ],
+                ),
+            ],
+            jump_with_borrowed_case,
+        );
+        let mut spills = SpillValues::new(&escaped).unwrap();
+        assert!(spills.writer(SelectedInstructionId(3), slot).is_err());
     }
 }
