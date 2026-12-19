@@ -43,6 +43,7 @@ public data EnvelopeSummary [copy] {
     end: u64;
     service_reach_start: u64;
     service_reach_count: u64;
+    invocations_start: u64;
     invocation_count: u64;
     suspends: bool;
     blocks: bool;
@@ -58,6 +59,7 @@ public data CallableContractRow [copy] {
     has_requirement: bool;
     requirement: u32;
     scalar_parameters_start: u64;
+    parameter_order_start: u64;
     scalar_parameter_count: u64;
     parameter_order_count: u64;
     structural_parameter_count: u64;
@@ -234,6 +236,7 @@ public machine zero_envelope_summary(
         end: 0u64,
         service_reach_start: 0u64,
         service_reach_count: 0u64,
+        invocations_start: 0,
         invocation_count: 0u64,
         suspends: false,
         blocks: false,
@@ -1124,18 +1127,25 @@ public machine decode_value_declarations_list(
 machine decode_parameter_order_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    remaining_kinds: u64
+    remaining_kinds: u64,
+    scalars: u64
 ) -> u8
     terminates by remaining_kinds
 {
     match remaining_kinds == 0u64 {
-        true -> |codec|::CODEC_OK,
+        true ->
+            match scalars == 0 {
+                true -> |codec|::CODEC_OK,
+                false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+            },
         false -> {
             let kind_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
             transition {
                 kind_result.status != |codec|::CODEC_OK -> kind_result.status,
                 kind_result.value != PARAMETER_KIND_SCALAR && kind_result.value != PARAMETER_KIND_STRUCTURAL -> |codec|::CODEC_ERR_INVALID_TAG,
-                _ -> decode_parameter_order_loop(reader, bytes, remaining_kinds - 1u64)
+                kind_result.value == PARAMETER_KIND_STRUCTURAL -> decode_parameter_order_loop(reader, bytes, remaining_kinds - 1, scalars),
+                scalars == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                _ -> decode_parameter_order_loop(reader, bytes, remaining_kinds - 1, scalars - 1)
             }
         }
     }
@@ -1143,18 +1153,37 @@ machine decode_parameter_order_loop(
 
 machine decode_parameter_order_list(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    scalars: u64
 ) -> |wire|::ReadU64Result {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
     match count_result.status != |codec|::CODEC_OK {
         true -> |wire|::ReadU64Result { status: count_result.status, value: 0u64 },
         false -> {
-            let status: u8 = decode_parameter_order_loop(reader, bytes, count_result.value);
+            let status: u8 = decode_parameter_order_loop(reader, bytes, count_result.value, scalars);
             match status != |codec|::CODEC_OK {
                 true -> |wire|::ReadU64Result { status: status, value: 0u64 },
                 false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: count_result.value }
             }
         }
+    }
+}
+
+// Once the scalar positions have been exhausted, every remaining
+// position must be backed by exactly one structural declaration.
+machine ordered_structures(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    minimum: u64,
+    canonical: bool,
+    expected: u64
+) -> |wire|::ReadU64Result
+    requires minimum >= 1
+{
+    let result: |wire|::ReadU64Result = decode_structural_parameters_list(reader, bytes, minimum, canonical);
+    match result.status == |codec|::CODEC_OK && result.value != expected {
+        true -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0 },
+        false -> result
     }
 }
 
@@ -2992,13 +3021,13 @@ machine decode_machine_contract_head(
                             // 5. parameter_order: List<ParameterKind>
                             out_contract.parameter_order_start = reader.offset;
                             let order_result: |wire|::ReadU64Result = match parameters_result.status == |codec|::CODEC_OK {
-                                true -> decode_parameter_order_list(reader, bytes),
+                                true -> decode_parameter_order_list(reader, bytes, parameters_result.value),
                                 false -> |wire|::ReadU64Result { status: parameters_result.status, value: 0u64 }
                             };
                             // 6. structural_parameters: List<StructuralParameter>
                             out_contract.structural_parameters_start = reader.offset;
                             let structural_result: |wire|::ReadU64Result = match order_result.status == |codec|::CODEC_OK {
-                                true -> decode_structural_parameters_list(reader, bytes, 1u64, true),
+                                true -> ordered_structures(reader, bytes, 1u64, true, order_result.value -| parameters_result.value),
                                 false -> |wire|::ReadU64Result { status: order_result.status, value: 0u64 }
                             };
                             // 7. result: MachineResult
@@ -3377,46 +3406,70 @@ machine decode_invocation_path_segments(
     }
 }
 
-machine decode_callable_invocation_entry(
+// The parameter is a zero-based position in the ordered signature.
+// Services use their own nonzero catalog ID namespace.
+public data Invocation [copy] {
+    status: u8;
+    tag: u8;
+    operand: u64;
+}
+
+public machine read_invocation(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
-) -> u8 {
-    let invocation_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+) -> Invocation {
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
-        invocation_tag.status != |codec|::CODEC_OK -> invocation_tag.status,
-        invocation_tag.value == CALLABLE_INVOCATION_PARAMETER -> |wire|::read_u32(reader, bytes).status,
-        invocation_tag.value == CALLABLE_INVOCATION_SERVICE -> |wire|::read_id(reader, bytes).status,
-        invocation_tag.value == CALLABLE_INVOCATION_PROJECTED_PARAMETER -> {
-            let parameter_result: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-            match parameter_result.status != |codec|::CODEC_OK {
-                true -> parameter_result.status,
-                false -> {
-                    let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                    match segment_count.status != |codec|::CODEC_OK {
-                        true -> segment_count.status,
-                        false -> decode_invocation_path_segments(reader, bytes, segment_count.value)
-                    }
-                }
+        tag.status != |codec|::CODEC_OK -> Invocation { status: tag.status, .. },
+        tag.value == CALLABLE_INVOCATION_SERVICE -> {
+            let service: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            Invocation {
+                status: service.status,
+                tag: tag.value,
+                operand: service.value
             }
         },
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
+        tag.value == CALLABLE_INVOCATION_PARAMETER || tag.value == CALLABLE_INVOCATION_PROJECTED_PARAMETER -> {
+            let parameter: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            let status: u8 = match {
+                parameter.status != |codec|::CODEC_OK || tag.value == CALLABLE_INVOCATION_PARAMETER -> parameter.status,
+                _ -> {
+                    let segments: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
+                    match segments.status == |codec|::CODEC_OK {
+                        true -> decode_invocation_path_segments(reader, bytes, segments.value),
+                        false -> segments.status
+                    }
+                }
+            };
+            Invocation {
+                status: status,
+                tag: tag.value,
+                operand: parameter.value as u64
+            }
+        },
+        _ -> Invocation { status: |codec|::CODEC_ERR_INVALID_TAG, .. }
     }
 }
 
 machine decode_callable_invocations_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    remaining_invocations: u64
+    remaining: u64,
+    prior: Invocation
 ) -> u8
-    terminates by remaining_invocations
+    terminates by remaining
 {
-    match remaining_invocations == 0u64 {
+    transition remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let invocation_status: u8 = decode_callable_invocation_entry(reader, bytes);
-            match invocation_status != |codec|::CODEC_OK {
-                true -> invocation_status,
-                false -> decode_callable_invocations_loop(reader, bytes, remaining_invocations - 1u64)
+            let row: Invocation = read_invocation(reader, bytes);
+            transition {
+                row.status != |codec|::CODEC_OK -> row.status,
+                prior.tag > row.tag -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                // Different projections can have the same parameter root.
+                prior.tag == row.tag && (prior.operand > row.operand || (prior.operand == row.operand && row.tag != CALLABLE_INVOCATION_PROJECTED_PARAMETER)) ->
+                    |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                _ -> decode_callable_invocations_loop(reader, bytes, remaining - 1, row)
             }
         }
     }
@@ -3457,7 +3510,7 @@ public machine decode_callable_envelope(
     let start_offset: u64 = reader.offset;
     $out_envelope = zero_envelope_summary();
     let service_reach_start: u64 = reader.offset;
-    let service_reach: |wire|::ReadU64Result = decode_ids_list(reader, bytes, false);
+    let service_reach: |wire|::ReadU64Result = decode_ids_list(reader, bytes, true);
     match service_reach.status != |codec|::CODEC_OK {
         true -> {
             reader.offset = start_offset;
@@ -3465,8 +3518,9 @@ public machine decode_callable_envelope(
         },
         false -> {
             let invocation_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 5u64);
+            let invocations_start: u64 = reader.offset;
             let invocations_status: u8 = match invocation_count.status == |codec|::CODEC_OK {
-                true -> decode_callable_invocations_loop(reader, bytes, invocation_count.value),
+                true -> decode_callable_invocations_loop(reader, bytes, invocation_count.value, Invocation { .. }),
                 false -> invocation_count.status
             };
             let suspends_result: |wire|::ReadBoolResult = match invocations_status == |codec|::CODEC_OK {
@@ -3491,6 +3545,7 @@ public machine decode_callable_envelope(
                     out_envelope.end = reader.offset;
                     out_envelope.service_reach_start = service_reach_start;
                     out_envelope.service_reach_count = service_reach.value;
+                    out_envelope.invocations_start = invocations_start;
                     out_envelope.invocation_count = invocation_count.value;
                     out_envelope.suspends = suspends_result.value;
                     out_envelope.blocks = blocks_result.value;
@@ -3514,6 +3569,7 @@ public machine decode_callable_envelope(
                             out_envelope.end = reader.offset;
                             out_envelope.service_reach_start = service_reach_start;
                             out_envelope.service_reach_count = service_reach.value;
+                            out_envelope.invocations_start = invocations_start;
                             out_envelope.invocation_count = invocation_count.value;
                             out_envelope.suspends = suspends_result.value;
                             out_envelope.blocks = blocks_result.value;
@@ -3995,12 +4051,13 @@ machine decode_callable_contract_row(
         true -> decode_value_declarations_list(reader, bytes, 17u64),
         false -> |wire|::ReadU64Result { status: requirement_result.status, value: 0u64 }
     };
+    let order_start: u64 = reader.offset;
     let parameter_order: |wire|::ReadU64Result = match scalar_parameters.status == |codec|::CODEC_OK {
-        true -> decode_parameter_order_list(reader, bytes),
+        true -> decode_parameter_order_list(reader, bytes, scalar_parameters.value),
         false -> |wire|::ReadU64Result { status: scalar_parameters.status, value: 0u64 }
     };
     let structural_parameters: |wire|::ReadU64Result = match parameter_order.status == |codec|::CODEC_OK {
-        true -> decode_structural_parameters_list(reader, bytes, 34u64, false),
+        true -> ordered_structures(reader, bytes, 34u64, false, parameter_order.value -| scalar_parameters.value),
         false -> |wire|::ReadU64Result { status: parameter_order.status, value: 0u64 }
     };
     let result_start: u64 = reader.offset;
@@ -4057,6 +4114,7 @@ machine decode_callable_contract_row(
             out_row.has_requirement = requirement_result.present;
             out_row.requirement = requirement_result.value;
             out_row.scalar_parameters_start = parameters_start +| 4;
+            out_row.parameter_order_start = order_start +| 4;
             out_row.result_start = result_start;
             out_row.result_end = result_end;
             out_row.requires_count = proof_contract.requires_count;

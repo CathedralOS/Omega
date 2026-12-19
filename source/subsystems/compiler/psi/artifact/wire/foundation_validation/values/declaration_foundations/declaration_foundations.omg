@@ -209,7 +209,7 @@ machine has_structural_type(
     contains_u64(known_types, type_id, 0u64)
 }
 
-machine has_service(
+public machine has_service(
     services: @[|svc|::ServiceDeclarationRow],
     service_id: u64,
     idx: u64
