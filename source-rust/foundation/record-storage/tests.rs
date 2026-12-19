@@ -860,3 +860,148 @@ fn reused_bytes_start_with_fresh_limits_and_shared_identities() {
     assert!(short.push(8).is_err());
     assert_eq!(short.finish(), [7]);
 }
+
+#[test]
+fn insufficient_shared_slice_layout_budget_refuses_before_reading_elements() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static SLICE_ELEMENT_READS: AtomicUsize = AtomicUsize::new(0);
+
+    #[repr(align(4096))]
+    #[derive(Clone)]
+    struct AlignedEmptySliceElement;
+    impl Record for AlignedEmptySliceElement {
+        fn write(&self, _: &mut crate::RecordWriter) -> Result<(), crate::RecordError> {
+            Ok(())
+        }
+        fn read<Context>(
+            _: &mut crate::RecordReader<'_, Context>,
+        ) -> Result<Self, crate::RecordError> {
+            SLICE_ELEMENT_READS.fetch_add(1, Ordering::Relaxed);
+            Ok(Self)
+        }
+    }
+
+    let value: Arc<[AlignedEmptySliceElement]> = Arc::from(vec![AlignedEmptySliceElement; 3]);
+    let bytes = encode(&value, RecordLimits::default()).unwrap();
+    let insufficient_allocation = std::mem::size_of::<Option<Box<dyn std::any::Any>>>()
+        + crate::shared_allocation_bytes(
+            std::alloc::Layout::array::<AlignedEmptySliceElement>(3).unwrap(),
+        )
+        .unwrap()
+        - 1;
+    assert!(
+        decode::<Arc<[AlignedEmptySliceElement]>>(
+            &bytes,
+            RecordLimits {
+                allocation: insufficient_allocation,
+                ..RecordLimits::default()
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(SLICE_ELEMENT_READS.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn zero_sized_and_truncated_hashed_collections_reject_without_large_preallocation() {
+    use std::collections::{HashMap, HashSet};
+
+    // Varint encoding of 1_000_000 (`0xc0 0x84 0x3d`) with zero trailing payload bytes.
+    let mut oversized_length = Vec::new();
+    let mut writer = crate::RecordWriter::new(RecordLimits::default());
+    writer.write_var_u64(1_000_000).unwrap();
+    oversized_length.extend_from_slice(&writer.finish());
+
+    let tight_limits = RecordLimits {
+        allocation: 0,
+        elements: 1_000_000,
+        ..RecordLimits::default()
+    };
+    assert!(decode::<HashSet<()>>(&oversized_length, tight_limits).is_err());
+    assert!(decode::<HashMap<(), ()>>(&oversized_length, tight_limits).is_err());
+
+    let truncated_limits = RecordLimits::default();
+    assert!(decode::<HashMap<u64, u64>>(&oversized_length, truncated_limits).is_err());
+    assert!(decode::<HashSet<u64>>(&oversized_length, truncated_limits).is_err());
+}
+
+#[test]
+fn os_string_and_path_encode_and_decode_use_symmetric_depth() {
+    let os_value = std::ffi::OsString::from("relative/module.omg");
+    let path_value = std::path::PathBuf::from("relative/module.omg");
+
+    let zero_depth = RecordLimits {
+        depth: 0,
+        ..RecordLimits::default()
+    };
+    assert!(encode(&os_value, zero_depth).is_err());
+    assert!(encode(&path_value, zero_depth).is_err());
+
+    let one_depth = RecordLimits {
+        depth: 1,
+        ..RecordLimits::default()
+    };
+    let encoded_os = encode(&os_value, one_depth).unwrap();
+    let encoded_path = encode(&path_value, one_depth).unwrap();
+    assert!(decode::<std::ffi::OsString>(&encoded_os, zero_depth).is_err());
+    assert!(decode::<std::path::PathBuf>(&encoded_path, zero_depth).is_err());
+    assert_eq!(
+        decode::<std::ffi::OsString>(&encoded_os, one_depth).unwrap(),
+        os_value
+    );
+    assert_eq!(
+        decode::<std::path::PathBuf>(&encoded_path, one_depth).unwrap(),
+        path_value
+    );
+}
+
+#[test]
+fn encode_beside_canonical_map_keys_preserve_external_identity_without_serializing_payload() {
+    use crate::{decode_beside, encode_beside};
+    use std::collections::HashMap;
+
+    #[derive(Debug, PartialEq, Eq, Hash)]
+    struct NeverSerializedExternal(u64);
+
+    impl Record for NeverSerializedExternal {
+        fn write(&self, _: &mut crate::RecordWriter) -> Result<(), crate::RecordError> {
+            panic!("external value must never be serialized inline, even inside canonical map keys")
+        }
+        fn read<Context>(
+            _: &mut crate::RecordReader<'_, Context>,
+        ) -> Result<Self, crate::RecordError> {
+            panic!("external value must never be decoded inline")
+        }
+    }
+
+    let limits = RecordLimits::default();
+    let external = Arc::new(NeverSerializedExternal(7));
+    let map_a: HashMap<(Arc<NeverSerializedExternal>, u32), u32> = HashMap::from([
+        ((Arc::clone(&external), 2), 20),
+        ((Arc::clone(&external), 1), 10),
+        ((Arc::clone(&external), 3), 30),
+    ]);
+    let map_b: HashMap<(Arc<NeverSerializedExternal>, u32), u32> = HashMap::from([
+        ((Arc::clone(&external), 3), 30),
+        ((Arc::clone(&external), 1), 10),
+        ((Arc::clone(&external), 2), 20),
+    ]);
+
+    let encoded_a = encode_beside(&map_a, &external, limits).unwrap();
+    let encoded_b = encode_beside(&map_b, &external, limits).unwrap();
+    assert_eq!(encoded_a, encoded_b);
+
+    let restored: HashMap<(Arc<NeverSerializedExternal>, u32), u32> =
+        decode_beside(&encoded_a, Arc::clone(&external), limits).unwrap();
+    assert_eq!(restored, map_a);
+    for (shared, _) in restored.keys() {
+        assert!(Arc::ptr_eq(shared, &external));
+    }
+
+    // A second distinct allocation of the external type inside a map key must fail closed.
+    let rogue_map: HashMap<(Arc<NeverSerializedExternal>, u32), u32> = HashMap::from([
+        ((Arc::clone(&external), 1), 10),
+        ((Arc::new(NeverSerializedExternal(7)), 2), 20),
+    ]);
+    assert!(encode_beside(&rogue_map, &external, limits).is_err());
+}

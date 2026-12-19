@@ -217,6 +217,11 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
     }
 
     #[inline]
+    pub(crate) fn remaining_bytes(&self) -> usize {
+        self.bytes.len() - self.position
+    }
+
+    #[inline]
     pub(crate) fn error_at(
         &self,
         position: usize,

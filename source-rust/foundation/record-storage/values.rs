@@ -500,13 +500,13 @@ impl<T: Record + 'static> Record for Arc<[T]> {
         input.begin_shared(identity)?;
         let values = input.record(|input| {
             let length = input.sequence::<T>()?;
+            let allocation = std::alloc::Layout::array::<T>(length)
+                .ok()
+                .and_then(crate::shared_allocation_bytes)
+                .ok_or_else(|| input.error("shared slice allocation layout overflow"))?;
+            input.allocate(allocation)?;
             T::read_arc_slice(length, input)
         })?;
-        let allocation = std::alloc::Layout::array::<T>(values.len())
-            .ok()
-            .and_then(crate::shared_allocation_bytes)
-            .ok_or_else(|| input.error("shared slice allocation layout overflow"))?;
-        input.allocate(allocation)?;
         input.finish_shared(identity, values)
     }
 }
@@ -647,7 +647,12 @@ impl<K: Record + Hash + Eq, V: Record, S: BuildHasher + Default> Record for Hash
     }
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
         let length = input.sequence::<(K, V)>()?;
-        let mut values = Self::with_capacity_and_hasher(length, S::default());
+        let initial_capacity = if std::mem::size_of::<K>() == 0 {
+            length.min(1)
+        } else {
+            length.min(input.remaining_bytes())
+        };
+        let mut values = Self::with_capacity_and_hasher(initial_capacity, S::default());
         for _ in 0..length {
             let key = K::read(input)?;
             let value = V::read(input)?;
@@ -676,7 +681,12 @@ impl<T: Record + Hash + Eq, S: BuildHasher + Default> Record for HashSet<T, S> {
     }
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
         let length = input.sequence::<T>()?;
-        let mut values = Self::with_capacity_and_hasher(length, S::default());
+        let initial_capacity = if std::mem::size_of::<T>() == 0 {
+            length.min(1)
+        } else {
+            length.min(input.remaining_bytes())
+        };
+        let mut values = Self::with_capacity_and_hasher(initial_capacity, S::default());
         for _ in 0..length {
             if !values.insert(T::read(input)?) {
                 return Err(input.error("duplicate set entry"));
@@ -718,9 +728,11 @@ fn write_os_str(os_str: &std::ffi::OsStr, output: &mut RecordWriter) -> Result<(
     {
         use std::os::unix::ffi::OsStrExt;
         0u8.write(output)?;
-        let bytes = os_str.as_bytes();
-        output.sequence(bytes.len())?;
-        output.extend(bytes)
+        output.record(|output| {
+            let bytes = os_str.as_bytes();
+            output.sequence(bytes.len())?;
+            output.extend(bytes)
+        })
     }
     #[cfg(windows)]
     {

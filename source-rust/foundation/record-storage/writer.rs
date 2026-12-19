@@ -263,10 +263,20 @@ impl RecordWriter {
 
     // A writer for one value's bytes on their own, such as a key whose
     // encoding orders a collection. It writes numbers under this writer's
-    // renumberings, so the order it gives matches what is written.
+    // renumberings, preserves any external `Arc` binding, and respects the
+    // caller's remaining nesting depth so the order it gives matches what is
+    // written without serializing an external payload.
     pub fn scratch(&self) -> Self {
-        let mut scratch = Self::new(self.limits);
+        let mut scratch_limits = self.limits;
+        scratch_limits.depth = self.remaining_depth;
+        let mut scratch = Self::new(scratch_limits);
         scratch.renumberings = self.renumberings.clone();
+        scratch.external = self.external;
+        if let Some((external_type, external_address)) = self.external {
+            scratch
+                .shared_values
+                .insert_external((external_type, external_address, 0));
+        }
         scratch
     }
 
@@ -275,7 +285,10 @@ impl RecordWriter {
         self.remaining_elements = self.limits.elements;
         self.remaining_depth = self.limits.depth;
         self.shared_values.clear();
-        self.external = None;
+        if let Some((external_type, external_address)) = self.external {
+            self.shared_values
+                .insert_external((external_type, external_address, 0));
+        }
     }
 
     pub(crate) fn encoded_record_bytes(&self) -> &[u8] {
