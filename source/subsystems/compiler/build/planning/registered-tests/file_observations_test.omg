@@ -717,6 +717,15 @@ public machine test_binding_inventory_receipt_and_canonical_order()
     require_true(empty_ok.status == |bi|::INVENTORY_OK && empty_ok.count == 0u64 && empty_ok.is_none);
 }
 
+public machine test_registered_tests_use_the_per_test_psi_allowance()
+    satisfies FileObservationsTests::run
+    crashes? Trap
+{
+    require_true(|es|::resolve_test_work_budget(false, 0u64) == 100000000u64);
+    require_true(|es|::resolve_test_work_budget(true, 1u64) == 1u64);
+    require_true(|es|::resolve_test_work_budget(true, 1500000000u64) == 1500000000u64);
+}
+
 public machine test_execution_scheduling_capture_and_psi_adapters()
     satisfies FileObservationsTests::run
     crashes? Trap
