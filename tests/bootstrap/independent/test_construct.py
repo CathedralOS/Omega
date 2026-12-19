@@ -140,6 +140,53 @@ class ConstructionInputTests(unittest.TestCase):
             self.assertFalse(missing_import(message, path, 'psi'))
             self.assertFalse(missing_import(message, 'default_integer_layouts.omg', 'compiler_psi'))
 
+    def test_prepared_alpha_capture_stays_pinned_through_publication(self):
+        revision = 'b' * 40
+        wire = b'approved'
+        manifest = {'units': [{'path': 'app/alpha_main.omg'}], 'entry_unit': 0, 'source_bytes': 8,
+                    'input_sha256': construct.digest(wire), 'source_revision': revision}
+        with tempfile.TemporaryDirectory() as temp:
+            packet = Path(temp) / 'product.bin'
+            metadata = packet.with_suffix('.json')
+            result = packet.with_suffix('.result.json')
+            producer = Path(temp) / 'constructor'
+            tape = Path(temp) / 'omega.tape'
+            producer.write_bytes(b'constructor')
+            args = ['construct.py', '--prepared-revision', revision, '--input', str(packet),
+                    '--epsilon-compiler', str(producer), '--output', str(tape)]
+            captured = json.dumps(manifest, indent=2) + '\n'
+            success = subprocess.CompletedProcess([], 0, b'\0' * 5 + b'tape', b'')
+
+            def change_input(*args, **kwargs):
+                self.assertEqual(kwargs['input'], wire)
+                packet.write_bytes(b'changed')
+                return success
+
+            with patch('sys.argv', args), patch.object(construct, 'compiler_input', return_value=(wire, manifest)) as capture, \
+                    patch('subprocess.run', side_effect=change_input) as run, patch('sys.stdout'), patch('sys.stderr'):
+                for data, info in [(wire[:-1], captured), (wire, '{}')]:
+                    packet.write_bytes(data)
+                    metadata.write_text(info)
+                    with self.assertRaises(SystemExit):
+                        construct.main()
+                    self.assertEqual((packet.read_bytes(), metadata.read_text()), (data, info))
+                    run.assert_not_called()
+                metadata.write_text(captured)
+                self.assertEqual(construct.main(), 1)
+                self.assertFalse(json.loads(result.read_text())['inputs_unchanged'])
+                self.assertFalse(tape.exists())
+                packet.write_bytes(wire)
+                run.side_effect = None
+                run.return_value = subprocess.CompletedProcess([], 0, success.stdout, b'unexpected diagnostic')
+                self.assertEqual(construct.main(), 1)
+                self.assertFalse(json.loads(result.read_text())['published'])
+                self.assertFalse(tape.exists())
+                run.return_value = success
+                self.assertEqual(construct.main(), 0)
+                capture.assert_called_with(with_build_sources=True, revision=revision, target='alpha_bootstrap')
+                self.assertEqual(json.loads(result.read_text())['source_revision'], revision)
+                self.assertEqual(tape.read_bytes(), b'tape')
+
     def test_guest_refusal_locations_include_builds_and_shared_product_boundaries(self):
         wire, manifest = construct.compiler_input(with_build_sources=True)
 

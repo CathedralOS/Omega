@@ -653,17 +653,43 @@ of its application are separate checks.
 
 The Alpha deployment at `8717d8478c4` occupies 177,996,957 bytes. It exceeds
 both the 128 MiB construction adapter and the Linux executable's 131 MiB
-stdin buffer. To publish an application for this input, use the seed-built
-Gamma directory (the route's `cold/` directory) and the checked application's
-generated Gamma source.
+stdin buffer. Keep the approved packet from the original capture. A fresh
+capture from a later checkout can change the input while the constructor
+still expects every byte from the original revision.
+
+Run from the repository root with the [native route prerequisites](README.md#probe-compiler-package-closures).
+Use a fresh work directory. The two links give the deployment tools the
+same seed-built executables under their offline stage names.
 
 ```sh
+set -e
 tools=tests/bootstrap/independent
-python3 "$tools/native/linux_image_compiler.py" "$work/cold" "$work/image" --check-input-bounds
+revision=$(git rev-parse HEAD)
+run=$(mktemp -d)
+work="$run/deployment"
+python3 tests/bootstrap/route.py "$run/route" --gamma native --delta native --epsilon native \
+  --case omega-byte-classes --profile construction --live-pairs --seconds 600
+mkdir "$run/compiled"
+ln -s "$run/route/cold/gamma-compiler" "$run/compiled/gamma-compiler"
+ln -s "$run/route/delta-compiler.elf" "$run/compiled/program"
+python3 "$tools/whole_request.py" "$work" --deployment-revision "$revision" --pack-spaces
+python3 "$tools/epsilon/deployment_compiler.py" "$run/compiled" "$work/epsilon" \
+  --compact-ropes --source "$work/whole.epsilon"
+python3 "$tools/whole_request.py" "$work" --frame-result "$work/epsilon/module.out"
+python3 "$tools/delta/delta_literal_compiler.py" "$run/compiled" "$work/packed" \
+  --full-deployment --compact-ropes --controls --request "$work/omega.dcreq"
+python3 "$tools/native/linux_image_compiler.py" "$run/route/cold" "$work/image" --check-input-bounds
 python3 "$tools/epsilon/deployment_compiler.py" "$work/image" "$work/full" \
   --application "$work/packed/product.gamma" --full-input
-"$work/full/deployed" < "$work/product.bin" > "$work/constructed.out"
+python3 "$tools/construct.py" --prepared-revision "$revision" --input "$work/product.bin" \
+  --epsilon-compiler "$work/full/deployed" --output "$work/omega0_compiler_bytecode.tape"
 ```
+
+The last command reconstructs the Alpha packet and manifest from Git and
+checks both files before invoking the constructor. It checks them again
+before publishing any tape. A refusal returns a nonzero status. Inspect
+`product.result.json` for the guest exit and any reported source locations.
+The tape still needs to run on Alpha and rebuild the compiler.
 
 The packed constructor for that packet produced 177,278,106 bytes of Gamma.
 The Linux builder gives the deployment compiler 192 MiB to read that source.
