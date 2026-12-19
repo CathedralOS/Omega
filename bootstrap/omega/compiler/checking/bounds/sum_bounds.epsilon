@@ -1398,7 +1398,8 @@ machine OmegaScalarCompiler::guard_sum_ceiling_at(@mutable self, left: i32, left
     }
     machine difference(row: OmegaBinaryExpressionSyntax) {
         return (self.guard_expr_below_word_ceiling(row.left, low, high, strict, scope, scope_truth, use_active, stable_only) == 1) &&
-            (self.same_sum_places_at(left, left_offset, left_field, right, right_offset, right_field, subject, row.right) == 1);
+            ((self.same_sum_places_at(left, left_offset, left_field, right, right_offset, right_field, subject, row.right) == 1) ||
+             (self.same_sum_places_eq_in_scope(left, left_offset, left_field, right, right_offset, right_field, subject, row.right, scope, scope_truth) == 1));
     }
     machine operator() {
         let sum: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[subject].payload0];
@@ -1409,7 +1410,72 @@ machine OmegaScalarCompiler::guard_sum_ceiling_at(@mutable self, left: i32, left
     }
     machine operands(sum: OmegaBinaryExpressionSyntax) {
         return (self.guard_expr_below_word_ceiling(other, low, high, strict, scope, scope_truth, use_active, stable_only) == 1) &&
-            (self.same_sum_places_at(left, left_offset, left_field, right, right_offset, right_field, sum.left, sum.right) == 1);
+            ((self.same_sum_places_at(left, left_offset, left_field, right, right_offset, right_field, sum.left, sum.right) == 1) ||
+             (self.same_sum_places_eq_in_scope(left, left_offset, left_field, right, right_offset, right_field, sum.left, sum.right, scope, scope_truth) == 1));
+    }
+}
+
+machine OmegaScalarCompiler::same_sum_places_eq_in_scope(
+    @mutable self, left: i32, left_offset: i32, left_field: i32,
+    right: i32, right_offset: i32, right_field: i32,
+    first: i32, second: i32, scope: i32, scope_truth: i32
+) -> i32 {
+    return ((self.same_sum_place_or_scope_eq(first, left, left_offset, left_field, scope, scope_truth) == 1) &&
+            (self.same_sum_place_or_scope_eq(second, right, right_offset, right_field, scope, scope_truth) == 1)) ||
+        ((self.same_sum_place_or_scope_eq(first, right, right_offset, right_field, scope, scope_truth) == 1) &&
+         (self.same_sum_place_or_scope_eq(second, left, left_offset, left_field, scope, scope_truth) == 1));
+}
+
+machine OmegaScalarCompiler::same_sum_place_or_scope_eq(
+    @mutable self, expr: i32, expected: i32, offset: i32, field: i32,
+    scope: i32, scope_truth: i32
+) -> i32 {
+    transition self.same_sum_place_at(expr, expected, offset, field) {
+        1 -> 1
+        _ -> self.scope_implies_sum_eq(expr, expected, offset, field, scope, scope_truth, 12)
+    }
+}
+
+machine OmegaScalarCompiler::scope_implies_sum_eq(
+    @mutable self, expr: i32, expected: i32, offset: i32, field: i32,
+    cond: i32, want: i32, depth: i32
+) -> i32 {
+    transition (cond >= 0) && (depth > 0) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[cond] {
+            OmegaCheckedValueKind::LogicalNot -> self.scope_implies_sum_eq(expr, expected, offset, field,
+                self.parser.unary_expressions[self.parser.expressions[cond].payload0].operand, 1 - want, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> bin(
+                self.parser.binary_expressions[self.parser.expressions[cond].payload0])
+            _ -> 0
+        }
+    }
+    machine bin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> (want == 1) &&
+                ((self.scope_implies_sum_eq(expr, expected, offset, field, row.left, 1, depth - 1) == 1) ||
+                 (self.scope_implies_sum_eq(expr, expected, offset, field, row.right, 1, depth - 1) == 1))
+            OmegaBinaryOperatorKind::Or -> (want == 0) &&
+                ((self.scope_implies_sum_eq(expr, expected, offset, field, row.left, 0, depth - 1) == 1) ||
+                 (self.scope_implies_sum_eq(expr, expected, offset, field, row.right, 0, depth - 1) == 1))
+            OmegaBinaryOperatorKind::Equal -> eq_if(want == 1, row.left, row.right)
+            OmegaBinaryOperatorKind::NotEqual -> eq_if(want == 0, row.left, row.right)
+            _ -> 0
+        }
+    }
+    machine eq_if(ok: i32, a: i32, b: i32) {
+        transition ok == 1 {
+            true -> eq_pair(a, b)
+            _ -> 0
+        }
+    }
+    machine eq_pair(a: i32, b: i32) {
+        return (self.pure_value(a) == 1) && (self.pure_value(b) == 1) &&
+            (((self.same_sum_place_at(a, expr, 0, -1) == 1) && (self.same_sum_place_at(b, expected, offset, field) == 1)) ||
+             ((self.same_sum_place_at(b, expr, 0, -1) == 1) && (self.same_sum_place_at(a, expected, offset, field) == 1)));
     }
 }
 
@@ -1974,7 +2040,7 @@ machine OmegaScalarCompiler::prove_sum_ceiling_at(@mutable self, source: @[u8], 
     machine walk_match_arms(mrow: OmegaExpressionSyntax, other: i32, retry: i32, idx: i32) {
         transition idx >= 0 {
             true -> check_match_arm(mrow, other, retry, self.parser.match_arms[idx])
-            _ -> check_match_fallback(mrow.payload1, other, retry)
+            _ -> check_match_fallback(mrow, other, retry)
         }
     }
     machine check_match_arm(mrow: OmegaExpressionSyntax, other: i32, retry: i32, arm: OmegaValueMatchArm) {
@@ -1984,9 +2050,20 @@ machine OmegaScalarCompiler::prove_sum_ceiling_at(@mutable self, source: @[u8], 
             _ -> next_joined_side(retry)
         }
     }
-    machine check_match_fallback(fallback: i32, other: i32, retry: i32) {
-        transition (fallback >= 0) &&
-            ((self.stable_predicate(state, fallback) == 1) || (self.immutable_integer_place(state, fallback) == 1)) &&
+    machine check_match_fallback(mrow: OmegaExpressionSyntax, other: i32, retry: i32) {
+        transition mrow.payload1 < 0 {
+            true -> check_match_exhaustive(mrow, retry)
+            _ -> check_match_fallback_val(mrow.payload1, other, retry)
+        }
+    }
+    machine check_match_exhaustive(mrow: OmegaExpressionSyntax, retry: i32) {
+        transition mrow.payload0 >= 0 {
+            true -> 1
+            _ -> next_joined_side(retry)
+        }
+    }
+    machine check_match_fallback_val(fallback: i32, other: i32, retry: i32) {
+        transition ((self.stable_predicate(state, fallback) == 1) || (self.immutable_integer_place(state, fallback) == 1)) &&
             (self.prove_sum_match_arm(source, state, before, fallback, other, maximum, cap_high, guard, truth) == 1) {
             true -> 1
             _ -> next_joined_side(retry)

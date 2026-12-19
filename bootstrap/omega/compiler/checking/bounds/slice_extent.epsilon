@@ -1292,9 +1292,11 @@ machine OmegaScalarCompiler::slice_term_proves_order(@mutable self, source: @[u8
     }
     machine endpoint_match(value: i32, index: i32, descriptor: i32, desc_offset: i32, term: i32, order: OmegaSumRelation) {
         transition (slot == descriptor) && (slot_offset == desc_offset) &&
-            (slot_offset == 8) && (strict == 1) && (self.interval_literal(expression) == 0) &&
+            (slot_offset == 8) &&
+            (((strict == 1) && (self.interval_literal(expression) == 0)) ||
+             ((strict == 0) && (self.interval_literal(expression) == 1))) &&
             (self.derived_order_depth < 3) &&
-            (self.equation_term_proves_positive(source, state, before, term, expression, 6) == 1) {
+            (self.equation_term_proves_positive(source, state, before, term, expression, strict, 6) == 1) {
             true -> 1
             _ -> endpoint_match_std(value, index, descriptor, desc_offset, term, order)
         }
@@ -2284,9 +2286,10 @@ machine OmegaScalarCompiler::monotone_term_arg_offset(@mutable self, state: i32,
 
 
 // Prove an equation term is strictly positive (>= 1), used when checking `0 < slot.length`
-// against a `SliceExtent` bound such as `slot.length >= blocks.length * 4u64` where `blocks.length >= 1`.
+// or `1 <= slot.length` against a `SliceExtent` bound such as `slot.length >= blocks.length * 4u64`
+// where `blocks.length >= 1`.
 machine OmegaScalarCompiler::equation_term_proves_positive(
-    @mutable self, source: @[u8], state: i32, before: i32, term: i32, zero_expr: i32, depth: i32
+    @mutable self, source: @[u8], state: i32, before: i32, term: i32, pos_expr: i32, pos_strict: i32, depth: i32
 ) -> i32 {
     transition (term >= 0) && (depth > 0) {
         true -> node(self.equation_terms[term])
@@ -2296,11 +2299,11 @@ machine OmegaScalarCompiler::equation_term_proves_positive(
         transition row {
             OmegaEquationTerm::Constant{value} -> value >= 1
             OmegaEquationTerm::Addition{a, b} ->
-                (self.equation_term_proves_positive(source, state, before, a, zero_expr, depth - 1) == 1) ||
-                (self.equation_term_proves_positive(source, state, before, b, zero_expr, depth - 1) == 1)
+                (self.equation_term_proves_positive(source, state, before, a, pos_expr, pos_strict, depth - 1) == 1) ||
+                (self.equation_term_proves_positive(source, state, before, b, pos_expr, pos_strict, depth - 1) == 1)
             OmegaEquationTerm::Product{a, b} ->
-                (self.equation_term_proves_positive(source, state, before, a, zero_expr, depth - 1) == 1) &&
-                (self.equation_term_proves_positive(source, state, before, b, zero_expr, depth - 1) == 1)
+                (self.equation_term_proves_positive(source, state, before, a, pos_expr, pos_strict, depth - 1) == 1) &&
+                (self.equation_term_proves_positive(source, state, before, b, pos_expr, pos_strict, depth - 1) == 1)
             OmegaEquationTerm::SliceLength{slot} -> check_slice(slot)
             OmegaEquationTerm::Parameter{slot} ->
                 (slot >= 0) && (self.preserve_entry_place(state, before, slot, 0) == 1) &&
@@ -2312,8 +2315,8 @@ machine OmegaScalarCompiler::equation_term_proves_positive(
     machine check_slice(other: i32) {
         self.derived_order_depth = self.derived_order_depth + 1;
         let ok: i32 = (other >= 0) && (self.preserve_entry_place(state, before, other, 8) == 1) &&
-            (self.prove_index_at_length(source, state, before, zero_expr, other,
-                self.value_guard.condition, self.value_guard.truth, 1) == 1);
+            (self.prove_index_at_length(source, state, before, pos_expr, other,
+                self.value_guard.condition, self.value_guard.truth, pos_strict) == 1);
         self.derived_order_depth = self.derived_order_depth - 1;
         return ok;
     }

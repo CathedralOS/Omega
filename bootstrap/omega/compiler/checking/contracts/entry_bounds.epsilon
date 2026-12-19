@@ -5112,6 +5112,7 @@ machine OmegaScalarCompiler::prove_offset_order(
     machine left_sum(lcell: i32, lval: i32) {
         transition self.value_kinds[lval] {
             OmegaCheckedValueKind::ExactAddition -> add_check(lcell, lval, self.parser.binary_expressions[self.value_payloads[lval]])
+            OmegaCheckedValueKind::ExactSubtraction -> sub_check(lcell, lval, self.parser.binary_expressions[self.value_payloads[lval]])
             OmegaCheckedValueKind::ExactWordArithmetic -> word_check(lcell, lval, self.parser.binary_expressions[self.parser.expressions[lval].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> word_check(lcell, lval, self.parser.binary_expressions[self.parser.expressions[lval].payload0])
             OmegaCheckedValueKind::MatchExpr -> match_left(self.parser.expressions[lval])
@@ -5140,6 +5141,24 @@ machine OmegaScalarCompiler::prove_offset_order(
     machine word_check(lcell: i32, lval: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> add_check(lcell, lval, row)
+            OmegaBinaryOperatorKind::Subtract -> sub_check(lcell, lval, row)
+            _ -> step_check(lcell, lval, self.shifted_order_base(right_arg))
+        }
+    }
+    machine sub_check(lcell: i32, lval: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (omega_unsigned_width(self.cell_types[98304 + lval]) > 0) &&
+            (self.derived_order_depth < 4) &&
+            ((lval == left_arg) || (self.stable_predicate(state_index, row.left) == 1)) {
+            true -> sub_recurse(lcell, lval, row.left)
+            _ -> step_check(lcell, lval, self.shifted_order_base(right_arg))
+        }
+    }
+    machine sub_recurse(lcell: i32, lval: i32, base: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_offset_order(source, state_index, before, base, right_arg, shift, guard, truth);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
             _ -> step_check(lcell, lval, self.shifted_order_base(right_arg))
         }
     }
