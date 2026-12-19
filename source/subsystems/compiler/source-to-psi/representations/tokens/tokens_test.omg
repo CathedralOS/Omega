@@ -6,7 +6,7 @@ use punctuation.omg as punct;
 use compact.omg as tokens;
 use delimiters.omg as delim;
 use token_stream.omg as ts;
-use tokens_entrypoints.omg as tep;
+use tokens.omg as tep;
 
 public data TokensTestBufs {
     stream_a: |tokens|::CompactTokenStream;

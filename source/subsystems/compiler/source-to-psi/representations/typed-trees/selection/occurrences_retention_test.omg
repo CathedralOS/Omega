@@ -2,7 +2,7 @@
 
 use type_records/type_occurrences.omg as to;
 use selection/live_application_retention.omg as lr;
-use typed_trees_entrypoints.omg as entry;
+use typed_trees.omg as entry;
 
 public data OccurrencesRetentionTestBufs {
     occ_graph: |to|::OccurrenceGraph;

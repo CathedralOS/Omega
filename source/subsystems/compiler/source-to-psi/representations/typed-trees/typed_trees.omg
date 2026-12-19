@@ -1,6 +1,9 @@
-// Unified entrypoints for all 12 direct `typed-trees` modules across
-// callables, definitions, expressions, package openings, proofs, selection,
-// services, storage, and type records.
+// Typed-trees representation entry point (`typed_trees`).
+//
+// Directory map:
+// - Root: `typed_trees.omg` (entry facade), `typed_trees_envelope.omg` (cross-subpackage envelope),
+//   `package_openings.omg`, `plan_laid_schema.omg`
+// - `callables/`, `definitions/`, `expressions/`, `proofs/`, `selection/`, `services/`, `storage/`, `type_records/`
 
 use callables/calling_vocabulary.omg as cv;
 use definitions/domains/domain_aliases.omg as da;
