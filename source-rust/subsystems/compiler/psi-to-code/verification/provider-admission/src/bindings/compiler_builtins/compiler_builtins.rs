@@ -524,7 +524,25 @@ impl<'a> ResolvedBuiltin<'a> {
             | Intrinsic::StaticInterrupt(_)
             | Intrinsic::AlphaConsoleReadByte
             | Intrinsic::AlphaConsoleWriteByte => None,
-            _ => SettledCompilerBuiltin::from_identity(
+            Intrinsic::HostedExitProcessI32
+            | Intrinsic::TaskRegisterActivate
+            | Intrinsic::TaskRegisterRead
+            | Intrinsic::SegmentReload(_)
+            | Intrinsic::SegmentRead(_)
+            | Intrinsic::HostedWriteByteI32
+            | Intrinsic::ProgramImageRetainedSuffixStart
+            | Intrinsic::WasmMemoryGrow
+            | Intrinsic::WasmAtomicWait32
+            | Intrinsic::WasmAtomicWait64
+            | Intrinsic::WasmAtomicNotify
+            | Intrinsic::ProgramStorageEntry
+            | Intrinsic::ZeroedRun
+            | Intrinsic::AccessorScalarAccess { .. }
+            | Intrinsic::BuiltinFunction(_)
+            | Intrinsic::PrimitiveFloatBinary { .. }
+            | Intrinsic::PrimitiveIntegerComparison { .. }
+            | Intrinsic::NamedFloatNegation(_)
+            | Intrinsic::NamedFloatConversion { .. } => SettledCompilerBuiltin::from_identity(
                 mechanism,
                 provider.boundary(),
                 provider.format(),
@@ -740,7 +758,7 @@ fn validate_access_schema(
     let borrow = match demand.access {
         StructuralAccess::SharedBorrow => "ref",
         StructuralAccess::MutableBorrow => "ref-mut",
-        _ => return Err(invalid()),
+        StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => return Err(invalid()),
     };
     let value = match demand.value {
         terminal_psi::AccessorValue::Structural(ty) => module

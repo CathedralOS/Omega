@@ -775,7 +775,10 @@ pub(crate) fn settle<'execution>(
                     return Err(fail("installation changed its admitted boundary"));
                 }
             }
-            _ => {
+            StaticInterruptOperation::Context
+            | StaticInterruptOperation::BeginCompletion
+            | StaticInterruptOperation::FinishCompletion
+            | StaticInterruptOperation::ArrivalFrame => {
                 let admitted_kind = helpers
                     .get((machine, *psi_operation))
                     .ok_or_else(|| fail("reached helper has no admitted arrival association"))?;

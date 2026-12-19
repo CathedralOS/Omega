@@ -124,7 +124,8 @@ impl ReleaseKind {
                             .result
                             .scalar()
                             .is_some_and(|r| is_integer(&r, Some(IntegerSign::Signed), &[32])))
-                    && admits_foreign_plan(declaration, raw, settlement, darwin_abi(target))
+                    && darwin_abi(target)
+                        .is_some_and(|abi| admits_foreign_plan(declaration, raw, settlement, abi))
             }
             Self::WindowsCloseHandle { target, raw } => {
                 is_integer(handle_ty, None, &[64])
@@ -133,7 +134,8 @@ impl ReleaseKind {
                             .result
                             .scalar()
                             .is_some_and(|r| is_integer(&r, None, &[32])))
-                    && admits_foreign_plan(declaration, raw, settlement, windows_abi(target))
+                    && windows_abi(target)
+                        .is_some_and(|abi| admits_foreign_plan(declaration, raw, settlement, abi))
             }
         }
     }
@@ -149,19 +151,45 @@ fn is_integer(ty: &ScalarType, sign: Option<IntegerSign>, widths: &[u16]) -> boo
     )
 }
 
-const fn darwin_abi(target: TargetProfile) -> CallingPolicy {
+const fn darwin_abi(target: TargetProfile) -> Option<CallingPolicy> {
     match target {
-        TargetProfile::MacosArm64 => CallingPolicy::DarwinAapcs64,
-        TargetProfile::MacosX64 => CallingPolicy::SystemVAMD64,
-        _ => CallingPolicy::DarwinAapcs64,
+        TargetProfile::MacosArm64 => Some(CallingPolicy::DarwinAapcs64),
+        TargetProfile::MacosX64 => Some(CallingPolicy::SystemVAMD64),
+        TargetProfile::LinuxArm64
+        | TargetProfile::LinuxX64
+        | TargetProfile::WindowsX64
+        | TargetProfile::WindowsArm64
+        | TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => None,
     }
 }
 
-const fn windows_abi(target: TargetProfile) -> CallingPolicy {
+const fn windows_abi(target: TargetProfile) -> Option<CallingPolicy> {
     match target {
-        TargetProfile::WindowsX64 => CallingPolicy::MicrosoftX64,
-        TargetProfile::WindowsArm64 => CallingPolicy::Aapcs64,
-        _ => CallingPolicy::MicrosoftX64,
+        TargetProfile::WindowsX64 => Some(CallingPolicy::MicrosoftX64),
+        TargetProfile::WindowsArm64 => Some(CallingPolicy::Aapcs64),
+        TargetProfile::LinuxArm64
+        | TargetProfile::LinuxX64
+        | TargetProfile::MacosArm64
+        | TargetProfile::MacosX64
+        | TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => None,
     }
 }
 
@@ -264,10 +292,23 @@ fn release_kind(mechanism: TerminalMechanismIdentity) -> Option<ReleaseKind> {
                         None
                     }
                 }
-                _ => None,
+                TargetProfile::LinuxArm64
+                | TargetProfile::LinuxX64
+                | TargetProfile::UefiX64
+                | TargetProfile::CrossPlatformCli
+                | TargetProfile::LocalUnchecked
+                | TargetProfile::AlphaBootstrap
+                | TargetProfile::Wasm32Wasi
+                | TargetProfile::Wasm32Freestanding
+                | TargetProfile::Wasm32WasiP2
+                | TargetProfile::Wasm64Wasi
+                | TargetProfile::Wasm64Freestanding
+                | TargetProfile::LinuxRiscv64 => None,
             }
         }
-        _ => None,
+        TerminalMechanismIdentity::CompilerIntrinsic(_)
+        | TerminalMechanismIdentity::CheckedPhysical(_)
+        | TerminalMechanismIdentity::Table { .. } => None,
     }
 }
 
@@ -1016,8 +1057,8 @@ impl BlockState {
 
 fn scalar_bit_width(ty: ScalarType) -> Option<u16> {
     match ty {
-        ScalarType::Integer(i) if !i.is_address() => i.bits(),
-        _ => None,
+        ScalarType::Integer(i) => (!i.is_address()).then(|| i.bits()).flatten(),
+        ScalarType::Boolean | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
     }
 }
 
@@ -1048,6 +1089,121 @@ fn is_minus_one_constant(ty: ScalarType, val: IntegerValue) -> bool {
         },
         _ => false,
     }
+}
+
+macro_rules! non_handle_analysis_operation_pattern {
+    () => {
+        OperationKind::CpuSupports { .. }
+            | OperationKind::ActivateTaskRegister { .. }
+            | OperationKind::PackedIntegerUnary { .. }
+            | OperationKind::PackedIntegerBinary { .. }
+            | OperationKind::PackedIntegerTernary { .. }
+            | OperationKind::PackedFloatUnary { .. }
+            | OperationKind::PackedFloatBinary { .. }
+            | OperationKind::PackedFloatTernary { .. }
+            | OperationKind::ReadTaskRegister { .. }
+            | OperationKind::ReloadSegmentDescriptors { .. }
+            | OperationKind::ReadSegmentSelector { .. }
+            | OperationKind::ReadScalarApplication { .. }
+            | OperationKind::EstablishNativeCodeLayout { .. }
+            | OperationKind::MachineAddress { .. }
+            | OperationKind::BorrowAt { .. }
+            | OperationKind::UpgradeMutability { .. }
+            | OperationKind::StorageAddress { .. }
+            | OperationKind::StorageAlignment { .. }
+            | OperationKind::FixedArrayLength { .. }
+            | OperationKind::GlobalDescriptorTable { .. }
+            | OperationKind::FxState { .. }
+            | OperationKind::EstablishAccessReference { .. }
+            | OperationKind::EstablishReference { .. }
+            | OperationKind::ReleaseReference { .. }
+            | OperationKind::EstablishScalarArray { .. }
+            | OperationKind::EstablishActivationClaim { .. }
+            | OperationKind::ReleaseActivationClaim { .. }
+            | OperationKind::SplitActivationClaim { .. }
+            | OperationKind::MergeActivationClaim { .. }
+            | OperationKind::EstablishStructuralArray { .. }
+            | OperationKind::EstablishZeroedStructural { .. }
+            | OperationKind::EstablishStructuralLocal { .. }
+            | OperationKind::EstablishPrimitiveLocal { .. }
+            | OperationKind::PrimitiveScalarRead { .. }
+            | OperationKind::StructuralByteSequenceFieldLength { .. }
+            | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+            | OperationKind::WriteOnlyPrimitiveStore { .. }
+            | OperationKind::ByteSequenceStore { .. }
+            | OperationKind::StructuralByteSequenceFieldStore { .. }
+            | OperationKind::StructuralByteViewFieldStore { .. }
+            | OperationKind::StructuralByteSequenceFieldRead { .. }
+            | OperationKind::StructuralScalarFieldStore { .. }
+            | OperationKind::MoveStructuralField { .. }
+            | OperationKind::StoreStructuralField { .. }
+            | OperationKind::EstablishScalarCase { .. }
+            | OperationKind::EstablishStructuralCase { .. }
+            | OperationKind::StructuralCaseMembership { .. }
+            | OperationKind::MoveStructuralValue { .. }
+            | OperationKind::DecomposeStructuralValue { .. }
+            | OperationKind::TransformContent { .. }
+            | OperationKind::StructuralLeafCopy { .. }
+            | OperationKind::StructuralCaseLeafCopy { .. }
+            | OperationKind::EstablishByteSequenceConcatenation { .. }
+            | OperationKind::EstablishByteSequenceLiteral { .. }
+            | OperationKind::ByteSequenceLength { .. }
+            | OperationKind::ByteSequenceRead { .. }
+            | OperationKind::ByteSequenceWrite { .. }
+            | OperationKind::ByteSequenceSubslice { .. }
+            | OperationKind::ByteSequencePredicate { .. }
+            | OperationKind::ByteSequenceEqual { .. }
+            | OperationKind::EstablishElementView { .. }
+            | OperationKind::EstablishMutableElementView { .. }
+            | OperationKind::ElementViewLength { .. }
+            | OperationKind::ElementViewRead { .. }
+            | OperationKind::ElementViewSubslice { .. }
+            | OperationKind::ElementViewFixedArray { .. }
+            | OperationKind::ElementViewWrite { .. }
+            | OperationKind::EstablishTrivialAffineLocal { .. }
+            | OperationKind::EstablishRecord { .. }
+            | OperationKind::SelectMachine { .. }
+            | OperationKind::CallMachine { .. }
+            | OperationKind::CallStructural { .. }
+            | OperationKind::BoundaryCall { .. }
+            | OperationKind::PortWrite { .. }
+            | OperationKind::RegisterAccess { .. }
+            | OperationKind::IntegerConstant { .. }
+            | OperationKind::BooleanConstant { .. }
+            | OperationKind::IeeeFloatConstant { .. }
+            | OperationKind::FloatResultPolicy { .. }
+            | OperationKind::IeeeFloatCompare { .. }
+            | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | OperationKind::BooleanStructuralField { .. }
+            | OperationKind::ScalarStructuralField { .. }
+            | OperationKind::IntegerBitwiseNot { .. }
+            | OperationKind::IntegerBitOp { .. }
+            | OperationKind::IntegerWiden { .. }
+            | OperationKind::IntegerExactCast { .. }
+            | OperationKind::IntegerBitwiseXor { .. }
+            | OperationKind::WrappingIntegerShiftLeft { .. }
+            | OperationKind::WrappingIntegerShiftRight { .. }
+            | OperationKind::ExactIntegerShiftLeft { .. }
+            | OperationKind::ExactIntegerShiftRight { .. }
+            | OperationKind::ExactIntegerAdd { .. }
+            | OperationKind::ExactIntegerSubtract { .. }
+            | OperationKind::ExactIntegerMultiply { .. }
+            | OperationKind::ExactIntegerDivide { .. }
+            | OperationKind::ExactIntegerRemainder { .. }
+            | OperationKind::WrappingIntegerDivide { .. }
+            | OperationKind::WrappingIntegerRemainder { .. }
+            | OperationKind::SaturatingIntegerDivide { .. }
+            | OperationKind::SaturatingIntegerRemainder { .. }
+            | OperationKind::WrappingIntegerAdd { .. }
+            | OperationKind::SaturatingIntegerAdd { .. }
+            | OperationKind::WrappingIntegerSubtract { .. }
+            | OperationKind::SaturatingIntegerSubtract { .. }
+            | OperationKind::WrappingIntegerMultiply { .. }
+            | OperationKind::SaturatingIntegerMultiply { .. }
+            | OperationKind::TrappingInteger { .. }
+            | OperationKind::AtomicAccess { .. }
+            | OperationKind::AtomicFence { .. }
+    };
 }
 
 struct MachineIndex<'m> {
@@ -1116,7 +1272,16 @@ impl<'m> MachineIndex<'m> {
             OperationKind::ScalarRepresentationView { operand, .. } => {
                 self.proves_bit_clear(*operand, bit, state, depth + 1)
             }
-            _ => false,
+            OperationKind::BooleanNot { .. }
+            | OperationKind::BooleanEqual { .. }
+            | OperationKind::IntegerEqual { .. }
+            | OperationKind::IntegerLessThan { .. }
+            | OperationKind::IntegerLessOrEqual { .. }
+            | OperationKind::Call { .. }
+            | OperationKind::CallUnit { .. }
+            | OperationKind::CallStructuralScalar { .. }
+            | OperationKind::CallStructuralWithScalarArguments { .. }
+            | non_handle_analysis_operation_pattern!() => false,
         }
     }
 
@@ -1167,14 +1332,24 @@ impl<'m> MachineIndex<'m> {
             OperationKind::IntegerLessOrEqual { left, right } => {
                 self.refine_handle_le(*left, *right, truth, state, acq_kinds);
             }
-            _ => {}
+            OperationKind::IntegerBitwiseAnd { .. }
+            | OperationKind::IntegerBitwiseOr { .. }
+            | OperationKind::ScalarRepresentationView { .. }
+            | OperationKind::Call { .. }
+            | OperationKind::CallUnit { .. }
+            | OperationKind::CallStructuralScalar { .. }
+            | OperationKind::CallStructuralWithScalarArguments { .. }
+            | non_handle_analysis_operation_pattern!() => {}
         }
     }
 
     fn const_bool(&self, id: ValueId) -> Option<bool> {
-        self.def(id).and_then(|op| match op.kind {
-            OperationKind::BooleanConstant { value } => Some(value),
-            _ => None,
+        self.def(id).and_then(|op| {
+            if let OperationKind::BooleanConstant { value } = op.kind {
+                Some(value)
+            } else {
+                None
+            }
         })
     }
 
@@ -1405,7 +1580,15 @@ fn direct_call_parts(kind: &OperationKind) -> Option<(MachineId, &[ValueId])> {
         | OperationKind::CallStructuralWithScalarArguments {
             callee, arguments, ..
         } => Some((*callee, arguments.as_slice())),
-        _ => None,
+        OperationKind::IntegerBitwiseAnd { .. }
+        | OperationKind::IntegerBitwiseOr { .. }
+        | OperationKind::ScalarRepresentationView { .. }
+        | OperationKind::BooleanNot { .. }
+        | OperationKind::BooleanEqual { .. }
+        | OperationKind::IntegerEqual { .. }
+        | OperationKind::IntegerLessThan { .. }
+        | OperationKind::IntegerLessOrEqual { .. }
+        | non_handle_analysis_operation_pattern!() => None,
     }
 }
 
@@ -1481,7 +1664,15 @@ fn classify_thin_acquire_wrapper(
                 push_edge_bindings(when_true.target, &when_true.arguments);
                 push_edge_bindings(when_false.target, &when_false.arguments);
             }
-            _ => {}
+            Terminator::EliminateEmpty { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::StructuralCase { .. }
+            | Terminator::Return { .. }
+            | Terminator::ReturnUnit { .. }
+            | Terminator::ReturnStructural { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. } => {}
         }
     }
     let aliases = collect_handle_aliases_worklist(acq_val, &mut alias_edges);
@@ -1498,7 +1689,15 @@ fn classify_thin_acquire_wrapper(
                 | OperationKind::IntegerEqual { .. }
                 | OperationKind::IntegerLessThan { .. }
                 | OperationKind::IntegerLessOrEqual { .. } => {}
-                _ => return None,
+                OperationKind::IntegerBitwiseAnd { .. }
+                | OperationKind::IntegerBitwiseOr { .. }
+                | OperationKind::BooleanNot { .. }
+                | OperationKind::BooleanEqual { .. }
+                | OperationKind::Call { .. }
+                | OperationKind::CallUnit { .. }
+                | OperationKind::CallStructuralScalar { .. }
+                | OperationKind::CallStructuralWithScalarArguments { .. }
+                | non_handle_analysis_operation_pattern!() => return None,
             }
         }
         match &block.terminator {
@@ -1517,12 +1716,17 @@ fn classify_thin_acquire_wrapper(
             }
             Terminator::ReturnUnit { .. } | Terminator::ReturnStructural { .. } => return None,
             Terminator::InvokeNoNormal { arguments, .. }
-            | Terminator::ExternalCompletion { arguments, .. }
-                if arguments.iter().any(|a| aliases.contains(*a)) =>
-            {
-                return None;
+            | Terminator::ExternalCompletion { arguments, .. } => {
+                if arguments.iter().any(|a| aliases.contains(*a)) {
+                    return None;
+                }
             }
-            _ => {}
+            Terminator::EliminateEmpty { .. }
+            | Terminator::Jump { .. }
+            | Terminator::Conditional { .. }
+            | Terminator::StructuralCase { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. } => {}
         }
     }
     Some(info)
@@ -1699,7 +1903,9 @@ fn match_thin_release_wrapper(
                         break;
                     }
                 }
-                _ => {
+                Terminator::Jump { .. }
+                | Terminator::Conditional { .. }
+                | Terminator::StructuralCase { .. } => {
                     propagate_successors(
                         machine,
                         block,
@@ -1934,7 +2140,14 @@ fn propagate_successors(
                 );
             }
         }
-        _ => {}
+        Terminator::EliminateEmpty { .. }
+        | Terminator::InvokeNoNormal { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::Return { .. }
+        | Terminator::ReturnUnit { .. }
+        | Terminator::ReturnStructural { .. }
+        | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. } => {}
     }
 }
 
@@ -2044,12 +2257,13 @@ fn verify_machine_bounded_releases(
             }
 
             // 2. Check if this op is a reviewed acquisition site (direct or thin wrapper).
-            let acquired_info = match &op.kind {
-                OperationKind::BoundaryCall {
-                    boundary,
-                    arguments,
-                    ..
-                } => target_mechs.acquisition(*boundary).and_then(|info| {
+            let acquired_info = if let OperationKind::BoundaryCall {
+                boundary,
+                arguments,
+                ..
+            } = &op.kind
+            {
+                target_mechs.acquisition(*boundary).and_then(|info| {
                     if let Some(flags_idx) = info.flags_scalar_index {
                         let &flags_val = arguments.get(flags_idx)?;
                         if !index.proves_bit_clear(flags_val, FILE_FLAG_DELETE_ON_CLOSE, &state, 0)
@@ -2058,10 +2272,11 @@ fn verify_machine_bounded_releases(
                         }
                     }
                     Some(info.clone())
-                }),
-                kind => direct_call_parts(kind).and_then(|(callee, _)| {
+                })
+            } else {
+                direct_call_parts(&op.kind).and_then(|(callee, _)| {
                     classify_thin_acquire_wrapper(module, callee, target_mechs)
-                }),
+                })
             };
 
             if let Some(info) = acquired_info
@@ -2119,7 +2334,10 @@ fn verify_machine_bounded_releases(
                         | HandleState::Failed { aliases } => {
                             aliases.insert(res.id);
                         }
-                        _ => *handle_state = HandleState::Invalid,
+                        HandleState::Unacquired
+                        | HandleState::Released { .. }
+                        | HandleState::Done { .. }
+                        | HandleState::Invalid => *handle_state = HandleState::Invalid,
                     }
                 }
                 if touched {
@@ -2173,7 +2391,10 @@ fn verify_machine_bounded_releases(
                         }
                         HandleState::Released { .. } | HandleState::Done { .. } => return false,
                         // Querying before proving successful acquisition violates Obligation 1/3.
-                        _ => *handle_state = HandleState::Invalid,
+                        HandleState::Unacquired
+                        | HandleState::PendingCheck { .. }
+                        | HandleState::Failed { .. }
+                        | HandleState::Invalid => *handle_state = HandleState::Invalid,
                     }
                 }
                 if any_handle {
@@ -2230,7 +2451,9 @@ fn verify_machine_bounded_releases(
             Terminator::Crash { .. }
             | Terminator::PrivilegeExit { .. }
             | Terminator::EliminateEmpty { .. } => {}
-            _ => {
+            Terminator::Jump { .. }
+            | Terminator::Conditional { .. }
+            | Terminator::StructuralCase { .. } => {
                 propagate_successors(
                     machine,
                     block,
@@ -2275,18 +2498,8 @@ fn selected_boundary_call(
     operation: &abstract_operations::AbstractOperation,
     required: BoundaryMachineId,
 ) -> Option<InvocationSite> {
-    use abstract_operations::AbstractOperation;
-    match operation {
-        AbstractOperation::BoundaryCall {
-            boundary,
-            psi_operation,
-            ..
-        } if *boundary == required => Some(InvocationSite::Operation(*psi_operation)),
-        AbstractOperation::ExternalCompletion {
-            boundary, psi_edge, ..
-        } if *boundary == required => Some(InvocationSite::ExternalCompletion(*psi_edge)),
-        _ => None,
-    }
+    let (boundary, site, _) = crate::abstract_boundary_invocation(operation)?;
+    (boundary == required).then_some(site)
 }
 
 fn collect_selected_machines(module: &TerminalModule) -> Vec<MachineId> {

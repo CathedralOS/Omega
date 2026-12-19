@@ -694,7 +694,15 @@ impl<'a> ExecutionOrder<'a> {
                 terminal_psi::Terminator::ExternalCompletion { edge, .. } => {
                     Some(InvocationSite::ExternalCompletion(edge))
                 }
-                _ => None,
+                terminal_psi::Terminator::EliminateEmpty { .. }
+                | terminal_psi::Terminator::Jump { .. }
+                | terminal_psi::Terminator::Conditional { .. }
+                | terminal_psi::Terminator::StructuralCase { .. }
+                | terminal_psi::Terminator::Return { .. }
+                | terminal_psi::Terminator::ReturnUnit { .. }
+                | terminal_psi::Terminator::ReturnStructural { .. }
+                | terminal_psi::Terminator::Crash { .. }
+                | terminal_psi::Terminator::PrivilegeExit { .. } => None,
             };
             if let Some(site) = site {
                 positions.push((site, (block.id, block.operations.len())));
@@ -1031,27 +1039,26 @@ impl<'a> Calls<'a> {
                     });
                 }
                 for operation in &block.operations {
-                    let (callees, arguments, crash_free) = match &operation.kind {
-                        OperationKind::BoundaryCall {
-                            boundary,
-                            structural_arguments,
-                            ..
-                        } => {
-                            if operation_kind(module, &operation.kind).is_some() {
-                                continue;
-                            }
-                            (
-                                graph.boundary_callee(*boundary)?.into_iter().collect(),
-                                structural_arguments.as_slice(),
-                                module
-                                    .boundary_machine(*boundary)
-                                    .ok_or("arrival boundary invocation lost its declaration")?
-                                    .crash_routes
-                                    .is_empty(),
-                            )
-                        }
-                        _ => continue,
+                    let OperationKind::BoundaryCall {
+                        boundary,
+                        structural_arguments,
+                        ..
+                    } = &operation.kind
+                    else {
+                        continue;
                     };
+                    if operation_kind(module, &operation.kind).is_some() {
+                        continue;
+                    }
+                    let (callees, arguments, crash_free) = (
+                        graph.boundary_callee(*boundary)?.into_iter().collect(),
+                        structural_arguments.as_slice(),
+                        module
+                            .boundary_machine(*boundary)
+                            .ok_or("arrival boundary invocation lost its declaration")?
+                            .crash_routes
+                            .is_empty(),
+                    );
                     calls.push(Call {
                         site: Some(InvocationSite::Operation(operation.id)),
                         callees,

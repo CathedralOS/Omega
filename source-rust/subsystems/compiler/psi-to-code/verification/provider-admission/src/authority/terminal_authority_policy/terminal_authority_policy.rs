@@ -369,18 +369,20 @@ pub(crate) fn reviewed_host_operation(
     mechanism: TerminalMechanismIdentity,
 ) -> Option<TerminalAuthorityPolicyRow> {
     match mechanism {
-        TerminalMechanismIdentity::NormalizedForeign(import)
-            if import.target().imports_through_pe() =>
-        {
-            windows_imports::mechanism_row(import)
+        TerminalMechanismIdentity::NormalizedForeign(import) => {
+            if import.target().imports_through_pe() {
+                windows_imports::mechanism_row(import)
+            } else if posix_imports::Contract::for_import(import).is_some() {
+                // These imports require a checked contract at every selected occurrence.
+                None
+            } else {
+                posix_operations::mechanism_row(mechanism)
+            }
         }
-        // These imports require a checked contract at every selected occurrence.
-        TerminalMechanismIdentity::NormalizedForeign(import)
-            if posix_imports::Contract::for_import(import).is_some() =>
-        {
-            None
-        }
-        _ => posix_operations::mechanism_row(mechanism),
+        TerminalMechanismIdentity::Syscall(_)
+        | TerminalMechanismIdentity::CompilerIntrinsic(_)
+        | TerminalMechanismIdentity::CheckedPhysical(_)
+        | TerminalMechanismIdentity::Table { .. } => posix_operations::mechanism_row(mechanism),
     }
 }
 
@@ -405,29 +407,23 @@ fn classify_parameterized_intrinsic(
         CompilerIntrinsicExecutionIdentity::PrimitiveIntegerComparison {
             operation,
             integer_type,
-        } if (NumericIntrinsic::IntegerComparison {
+        } => (NumericIntrinsic::IntegerComparison {
             operation,
             integer_type,
         })
         .signature()
-        .is_some() =>
-        {
-            Some(TerminalAuthorityDisposition::from_classes([]))
-        }
+        .map(|_| TerminalAuthorityDisposition::from_classes([])),
         CompilerIntrinsicExecutionIdentity::NamedFloatConversion {
             source,
             target,
             domain,
-        } if (NumericIntrinsic::Conversion {
+        } => (NumericIntrinsic::Conversion {
             source,
             target,
             domain,
         })
         .signature()
-        .is_some() =>
-        {
-            Some(TerminalAuthorityDisposition::from_classes([]))
-        }
+        .map(|_| TerminalAuthorityDisposition::from_classes([])),
         CompilerIntrinsicExecutionIdentity::AccessorScalarAccess {
             contract,
             placement_commitment,
@@ -437,10 +433,33 @@ fn classify_parameterized_intrinsic(
                 | CompilerAccessorScalarOperation::Write
                 | CompilerAccessorScalarOperation::Swap,
             ..
-        } if contract != [0; 32] && placement_commitment != [0; 32] => {
-            Some(TerminalAuthorityDisposition::from_classes([]))
-        }
-        _ => None,
+        } => (contract != [0; 32] && placement_commitment != [0; 32])
+            .then(|| TerminalAuthorityDisposition::from_classes([])),
+        CompilerIntrinsicExecutionIdentity::FixedActivation(_)
+        | CompilerIntrinsicExecutionIdentity::StaticInterrupt(_)
+        | CompilerIntrinsicExecutionIdentity::HostedExitProcessI32
+        | CompilerIntrinsicExecutionIdentity::TaskRegisterActivate
+        | CompilerIntrinsicExecutionIdentity::TaskRegisterRead
+        | CompilerIntrinsicExecutionIdentity::SegmentReload(_)
+        | CompilerIntrinsicExecutionIdentity::SegmentRead(_)
+        | CompilerIntrinsicExecutionIdentity::HostedWriteByteI32
+        | CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart
+        | CompilerIntrinsicExecutionIdentity::WasmMemoryGrow
+        | CompilerIntrinsicExecutionIdentity::WasmAtomicWait32
+        | CompilerIntrinsicExecutionIdentity::WasmAtomicWait64
+        | CompilerIntrinsicExecutionIdentity::WasmAtomicNotify
+        | CompilerIntrinsicExecutionIdentity::AlphaConsoleReadByte
+        | CompilerIntrinsicExecutionIdentity::AlphaConsoleWriteByte
+        | CompilerIntrinsicExecutionIdentity::ProgramStorageEntry
+        | CompilerIntrinsicExecutionIdentity::AccessLifecycle(_)
+        | CompilerIntrinsicExecutionIdentity::EmptyRunRelease
+        | CompilerIntrinsicExecutionIdentity::RunPartition(_)
+        | CompilerIntrinsicExecutionIdentity::RunSlice(_)
+        | CompilerIntrinsicExecutionIdentity::ByteRun(_)
+        | CompilerIntrinsicExecutionIdentity::ZeroedRun
+        | CompilerIntrinsicExecutionIdentity::BuiltinFunction(_)
+        | CompilerIntrinsicExecutionIdentity::PrimitiveFloatBinary { .. }
+        | CompilerIntrinsicExecutionIdentity::NamedFloatNegation(_) => None,
     }
 }
 

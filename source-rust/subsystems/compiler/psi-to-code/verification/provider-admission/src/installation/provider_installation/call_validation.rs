@@ -179,17 +179,16 @@ pub(super) fn validate_installed_provider_calls(
                 let declaration = boundary_by_id.get(*boundary).ok_or_else(malformed)?;
                 let candidate = module.machine(provider.candidate).ok_or_else(malformed)?;
                 let source = module.machine(caller.machine).ok_or_else(malformed)?;
-                let mut edges = source
-                    .blocks
-                    .iter()
-                    .filter_map(|block| match &block.terminator {
-                        terminal_psi::Terminator::ExternalCompletion { edge, .. }
-                            if edge == psi_edge =>
-                        {
-                            Some(&block.terminator)
-                        }
-                        _ => None,
-                    });
+                let mut edges = source.blocks.iter().filter_map(|block| {
+                    if let terminal_psi::Terminator::ExternalCompletion { edge, .. } =
+                        &block.terminator
+                        && edge == psi_edge
+                    {
+                        Some(&block.terminator)
+                    } else {
+                        None
+                    }
+                });
                 external_completion_provider_result(
                     declaration.completion,
                     &declaration.result,
@@ -323,15 +322,16 @@ pub(super) fn validate_installed_provider_calls(
             if let terminal_psi::OperationResult::Structural(result) = &terminal_operation.result
                 && !terminal_semantics::result_claim_bindings_match_returns(
                     &result.claims,
-                    terminal_candidate
-                        .blocks
-                        .iter()
-                        .filter_map(|block| match &block.terminator {
-                            terminal_psi::Terminator::ReturnStructural {
-                                returned_claims, ..
-                            } => Some(returned_claims.as_slice()),
-                            _ => None,
-                        }),
+                    terminal_candidate.blocks.iter().filter_map(|block| {
+                        if let terminal_psi::Terminator::ReturnStructural {
+                            returned_claims, ..
+                        } = &block.terminator
+                        {
+                            Some(returned_claims.as_slice())
+                        } else {
+                            None
+                        }
+                    }),
                 )
             {
                 return Err(malformed());

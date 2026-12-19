@@ -97,7 +97,26 @@ pub(crate) fn private_linux_syscall_classes(
             Op::Pread64 => &[Class::FilesystemContentRead],
             Op::Pwrite64 => &[Class::FilesystemContentWrite],
             // These have host-independent classifications in the ordinary policy.
-            other => linux_filesystem_classes(other)?,
+            other @ (Op::Dup
+            | Op::Lseek
+            | Op::Mkdirat
+            | Op::Unlinkat
+            | Op::Newfstatat
+            | Op::Fstat
+            | Op::Getdents64
+            | Op::Readlinkat
+            | Op::Fchmodat
+            | Op::Fchmod
+            | Op::Renameat
+            | Op::Linkat
+            | Op::Symlinkat
+            | Op::Ftruncate
+            | Op::Utimensat
+            | Op::Fsync
+            | Op::Fdatasync
+            | Op::Flock
+            | Op::Fchownat
+            | Op::Fchown) => linux_filesystem_classes(other)?,
         })
     }
 }
@@ -233,10 +252,15 @@ pub(crate) fn mechanism_row(
 ) -> Option<TerminalAuthorityPolicyRow> {
     let classes = match mechanism {
         TerminalMechanismIdentity::NormalizedForeign(import) => reviewed_import(import)?,
-        TerminalMechanismIdentity::Syscall(call) if !call.checked_argument_contract().is_zero() => {
+        TerminalMechanismIdentity::Syscall(call) => {
+            if call.checked_argument_contract().is_zero() {
+                return None;
+            }
             linux_operation(call.target(), call.number())?
         }
-        _ => return None,
+        TerminalMechanismIdentity::CompilerIntrinsic(_)
+        | TerminalMechanismIdentity::CheckedPhysical(_)
+        | TerminalMechanismIdentity::Table { .. } => return None,
     };
     Some(TerminalAuthorityPolicyRow::new(
         mechanism,

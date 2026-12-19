@@ -26,6 +26,7 @@
 // entry compile.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[path = "../admit_providers.rs"]
 mod admission;
@@ -38,6 +39,140 @@ mod model;
 
 pub use entries::installed_interrupt_helpers;
 pub use installation::provider_installation;
+
+pub(crate) fn abstract_boundary_invocation(
+    operation: &abstract_operations::AbstractOperation,
+) -> Option<(
+    semantic_vocabulary::BoundaryMachineId,
+    semantic_vocabulary::InvocationSite,
+    &[semantic_vocabulary::ValueId],
+)> {
+    use abstract_operations::AbstractOperation;
+    match operation {
+        AbstractOperation::BoundaryCall {
+            boundary,
+            psi_operation,
+            arguments,
+            ..
+        } => Some((
+            *boundary,
+            semantic_vocabulary::InvocationSite::Operation(*psi_operation),
+            arguments.as_slice(),
+        )),
+        AbstractOperation::ExternalCompletion {
+            boundary,
+            psi_edge,
+            arguments,
+            ..
+        } => Some((
+            *boundary,
+            semantic_vocabulary::InvocationSite::ExternalCompletion(*psi_edge),
+            arguments.as_slice(),
+        )),
+        AbstractOperation::EstablishActivationClaim { .. }
+        | AbstractOperation::ReleaseActivationClaim { .. }
+        | AbstractOperation::SplitActivationClaim { .. }
+        | AbstractOperation::MergeActivationClaim { .. }
+        | AbstractOperation::EstablishNativeCodeLayout { .. }
+        | AbstractOperation::MachineAddress { .. }
+        | AbstractOperation::ActivateTaskRegister { .. }
+        | AbstractOperation::ReloadSegmentDescriptors { .. }
+        | AbstractOperation::ReadSegmentSelector { .. }
+        | AbstractOperation::ReadTaskRegister { .. }
+        | AbstractOperation::GlobalDescriptorTable { .. }
+        | AbstractOperation::FxState { .. }
+        | AbstractOperation::ObserveStorageLocation { .. }
+        | AbstractOperation::EstablishScalarArray { .. }
+        | AbstractOperation::EstablishStructuralArray { .. }
+        | AbstractOperation::EstablishPrimitiveLocal { .. }
+        | AbstractOperation::PrimitiveLocalStore { .. }
+        | AbstractOperation::PrimitiveScalarRead { .. }
+        | AbstractOperation::StructuralCaseMembership { .. }
+        | AbstractOperation::ByteSequenceSubslice { .. }
+        | AbstractOperation::ByteSequenceRead { .. }
+        | AbstractOperation::ByteSequencePredicate { .. }
+        | AbstractOperation::ByteSequenceEqual { .. }
+        | AbstractOperation::ByteSequenceWrite { .. }
+        | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
+        | AbstractOperation::ByteSequenceStore { .. }
+        | AbstractOperation::StructuralByteSequenceFieldStore { .. }
+        | AbstractOperation::StructuralByteViewFieldStore { .. }
+        | AbstractOperation::StructuralByteSequenceFieldRead { .. }
+        | AbstractOperation::StructuralByteSequenceFieldLength { .. }
+        | AbstractOperation::ByteSequenceLength { .. }
+        | AbstractOperation::EstablishElementView { .. }
+        | AbstractOperation::ElementViewLength { .. }
+        | AbstractOperation::ElementViewRead { .. }
+        | AbstractOperation::ElementViewWrite { .. }
+        | AbstractOperation::ElementViewSubslice { .. }
+        | AbstractOperation::ElementViewFixedArray { .. }
+        | AbstractOperation::WriteOnlyPrimitiveStore { .. }
+        | AbstractOperation::StructuralScalarFieldStore { .. }
+        | AbstractOperation::MoveStructuralField { .. }
+        | AbstractOperation::MoveStructuralValue { .. }
+        | AbstractOperation::DecomposeStructuralValue { .. }
+        | AbstractOperation::TransformContent { .. }
+        | AbstractOperation::PackedIntegerUnary { .. }
+        | AbstractOperation::PackedIntegerBinary { .. }
+        | AbstractOperation::PackedFloatUnary { .. }
+        | AbstractOperation::PackedFloatBinary { .. }
+        | AbstractOperation::PackedIntegerTernary { .. }
+        | AbstractOperation::PackedFloatTernary { .. }
+        | AbstractOperation::StructuralLeafCopy { .. }
+        | AbstractOperation::StoreStructuralField { .. }
+        | AbstractOperation::AtomicEvent { .. }
+        | AbstractOperation::EstablishCase { .. }
+        | AbstractOperation::EstablishByteSequenceConcatenation { .. }
+        | AbstractOperation::EstablishByteSequenceLiteral { .. }
+        | AbstractOperation::EstablishTrivialAffineLocal { .. }
+        | AbstractOperation::EstablishZeroedStructural { .. }
+        | AbstractOperation::EstablishStructuralLocal { .. }
+        | AbstractOperation::EstablishRecord { .. }
+        | AbstractOperation::CallStructural { .. }
+        | AbstractOperation::SelectMachine { .. }
+        | AbstractOperation::PortWrite { .. }
+        | AbstractOperation::RegisterAccess { .. }
+        | AbstractOperation::Call { .. }
+        | AbstractOperation::IntegerConstant { .. }
+        | AbstractOperation::IeeeFloatConstant { .. }
+        | AbstractOperation::FloatResultPolicy { .. }
+        | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | AbstractOperation::IeeeFloatCompare { .. }
+        | AbstractOperation::BooleanConstant { .. }
+        | AbstractOperation::StructuralScalarFieldRead { .. }
+        | AbstractOperation::BooleanNot { .. }
+        | AbstractOperation::BooleanEqual { .. }
+        | AbstractOperation::IntegerEqual { .. }
+        | AbstractOperation::IntegerLessThan { .. }
+        | AbstractOperation::IntegerLessOrEqual { .. }
+        | AbstractOperation::IntegerBitwiseNot { .. }
+        | AbstractOperation::IntegerBitOp { .. }
+        | AbstractOperation::IntegerWiden { .. }
+        | AbstractOperation::IntegerExactCast { .. }
+        | AbstractOperation::ScalarRepresentationView { .. }
+        | AbstractOperation::IntegerBitwiseAnd { .. }
+        | AbstractOperation::IntegerBitwiseOr { .. }
+        | AbstractOperation::IntegerBitwiseXor { .. }
+        | AbstractOperation::IntegerShift { .. }
+        | AbstractOperation::IntegerArithmetic { .. }
+        | AbstractOperation::TrappingInteger { .. }
+        | AbstractOperation::Jump { .. }
+        | AbstractOperation::Conditional { .. }
+        | AbstractOperation::StructuralCase { .. }
+        | AbstractOperation::Return { .. }
+        | AbstractOperation::ReturnUnit { .. }
+        | AbstractOperation::ReturnStructural { .. }
+        | AbstractOperation::EstablishAccessReference { .. }
+        | AbstractOperation::BorrowAt { .. }
+        | AbstractOperation::UpgradeMutability { .. }
+        | AbstractOperation::EstablishReference { .. }
+        | AbstractOperation::ReleaseReference { .. }
+        | AbstractOperation::EliminateEmpty { .. }
+        | AbstractOperation::InvokeNoNormal { .. }
+        | AbstractOperation::Crash { .. }
+        | AbstractOperation::PrivilegeExit { .. } => None,
+    }
+}
 
 pub(crate) use authority::{
     isolated_execution, terminal_authority_permission_policy, terminal_authority_policy,
