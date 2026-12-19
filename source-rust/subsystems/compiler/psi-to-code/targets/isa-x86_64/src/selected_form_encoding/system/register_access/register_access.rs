@@ -544,6 +544,7 @@ pub(crate) fn footprint(op: Operation, operands: &[RegisterViewId]) -> X86_64Sel
                 | Operation::PrivilegeExit(_)
                 | Operation::TaskRegisterActivate
                 | Operation::SegmentReload(_)
+                | Operation::CpuFeatureProbe(_)
         ),
         encoded: effects(op),
     }
@@ -573,4 +574,20 @@ pub(crate) fn validate(
         bytes: bytes.to_vec(),
         footprint: footprint(op, operands),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpu_feature_probe_footprint_reports_rflags_write() {
+        let physical = crate::validated_x86_64_physical_register_model();
+        let rax = physical.model().view_named("rax").unwrap().id;
+        for feature in target::X86TargetFeature::ALL {
+            let op = Operation::CpuFeatureProbe(target::CpuFeature::X86_64(feature));
+            let fp = footprint(op, &[rax]);
+            assert!(fp.writes_rflags, "{feature:?} must report writes_rflags");
+        }
+    }
 }

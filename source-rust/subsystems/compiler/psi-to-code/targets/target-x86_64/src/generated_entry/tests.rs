@@ -124,3 +124,28 @@ fn local_prefix_call_and_body_relocation_have_distinct_exact_custody() {
     assert!(decode_x86_64_generated_entry(&bytes, None).is_err());
     assert!(decode_x86_64_generated_entry(&bytes, Some(7)).is_err());
 }
+
+#[test]
+fn indexed_sib_with_rex_x_records_r12_read_and_locked_mov_is_rejected() {
+    // `mov rax, [rsp + r12 + 0]` (`4a 8b 84 24 00 00 00 00`) must record both `rsp` and `r12` reads.
+    let evidence =
+        decode_x86_64_generated_entry(&[0x4a, 0x8b, 0x84, 0x24, 0, 0, 0, 0, 0xc3], None).unwrap();
+    assert!(
+        evidence
+            .effects
+            .registers_read()
+            .as_slice()
+            .contains(&Register::X86R12)
+    );
+    assert!(
+        evidence
+            .effects
+            .registers_read()
+            .as_slice()
+            .contains(&Register::X86Rsp)
+    );
+    // `lock mov rax, [rax + 0]` is architecturally `#UD` and must be rejected.
+    assert!(
+        decode_x86_64_generated_entry(&[0xf0, 0x48, 0x8b, 0x80, 0, 0, 0, 0, 0xc3], None).is_err()
+    );
+}

@@ -599,7 +599,7 @@ pub fn decode_one(bytes: &[u8]) -> Result<(DecodedInstruction, usize), Malformed
             }
             0xf7 if reg == 6 && rex_x == 0 => DecodedInstruction::UnsignedDivide { divisor: rm },
             0xf7 if reg == 7 && rex_x == 0 => DecodedInstruction::SignedDivide { divisor: rm },
-            0xf7 if (modrm >> 3) & 7 == 3 => DecodedInstruction::Negate { destination: rm },
+            0xf7 if reg == 3 && rex_x == 0 => DecodedInstruction::Negate { destination: rm },
             0xd3 if reg == 4 => DecodedInstruction::ShiftLeftByCl { destination: rm },
             0xd3 if reg == 5 => DecodedInstruction::ShiftRightLogicalByCl { destination: rm },
             0xd3 if reg == 7 => DecodedInstruction::ShiftRightArithmeticByCl { destination: rm },
@@ -677,18 +677,27 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
     if locked {
         cursor += 1;
     }
-    let rex = match bytes.get(cursor) {
+    let (has_rex, rex) = match bytes.get(cursor) {
         Some(&byte) if (0x40..=0x4f).contains(&byte) => {
             cursor += 1;
-            byte
+            (true, byte)
         }
-        _ => 0x40,
+        _ => (false, 0x40),
     };
+    // SIB index scaling (`REX.X`) is never used by base-only `[base + 0]` atomic forms;
+    // accepting `REX.X = 1` with SIB `0x24` would silently drop the `r12` index register read.
+    if rex & 2 != 0 {
+        return None;
+    }
+    let wide = rex & 8 != 0;
+    if operand_sized && wide {
+        return None;
+    }
     let opcode = *bytes.get(cursor)?;
     if opcode == 0x0f {
         let second = *bytes.get(cursor + 1)?;
         if second == 0xae {
-            return (bytes.get(cursor + 2) == Some(&0xf0))
+            return (!operand_sized && !locked && !has_rex && bytes.get(cursor + 2) == Some(&0xf0))
                 .then_some((DecodedInstruction::MemoryFence, cursor + 3));
         }
         cursor += 2;
@@ -710,7 +719,6 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
             return None;
         }
         cursor += 4;
-        let wide = rex & 8 != 0;
         let bits = |eight: bool| -> u16 {
             if eight {
                 8
@@ -723,21 +731,23 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
             }
         };
         let instruction = match second {
-            0xb6 if !locked => DecodedInstruction::AtomicLoad {
+            0xb6 if !locked && !operand_sized => DecodedInstruction::AtomicLoad {
                 destination: register,
                 base,
                 bits: 8,
             },
-            0xb7 if !locked => DecodedInstruction::AtomicLoad {
+            0xb7 if !locked && !operand_sized => DecodedInstruction::AtomicLoad {
                 destination: register,
                 base,
                 bits: 16,
             },
-            0xb0 if locked => DecodedInstruction::AtomicLockedCompareExchange {
-                register,
-                base,
-                bits: 8,
-            },
+            0xb0 if locked && !operand_sized && (has_rex || register < 4) => {
+                DecodedInstruction::AtomicLockedCompareExchange {
+                    register,
+                    base,
+                    bits: 8,
+                }
+            }
             0xb1 if locked => DecodedInstruction::AtomicLockedCompareExchange {
                 register,
                 base,
@@ -746,11 +756,13 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
             0xc7 if locked && wide && !operand_sized && register == 1 => {
                 DecodedInstruction::AtomicLockedCompareExchangeWide { base }
             }
-            0xc0 if locked => DecodedInstruction::AtomicLockedAdd {
-                register,
-                base,
-                bits: 8,
-            },
+            0xc0 if locked && !operand_sized && (has_rex || register < 4) => {
+                DecodedInstruction::AtomicLockedAdd {
+                    register,
+                    base,
+                    bits: 8,
+                }
+            }
             0xc1 if locked => DecodedInstruction::AtomicLockedAdd {
                 register,
                 base,
@@ -769,15 +781,21 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
                 0x30 => AtomicOperation::FetchXor,
                 _ => unreachable!(),
             };
-            if rex & 8 != 0 && opcode & 1 != 0 && !operand_sized {
+            let is_8bit = opcode & 1 == 0;
+            if (is_8bit && operand_sized) || (wide && !is_8bit && !operand_sized) {
+                return None;
+            }
+            let source = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
+            let destination = (modrm & 7) | ((rex & 1) << 3);
+            if is_8bit && !has_rex && (source >= 4 || destination >= 4) {
                 return None;
             }
             Some((
                 DecodedInstruction::AtomicBitwise {
                     operation,
-                    source: ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3),
-                    destination: (modrm & 7) | ((rex & 1) << 3),
-                    bits: if opcode & 1 == 0 {
+                    source,
+                    destination,
+                    bits: if is_8bit {
                         8
                     } else if operand_sized {
                         16
@@ -788,7 +806,7 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
                 cursor + 2,
             ))
         }
-        0x8b | 0x88 | 0x89 | 0x86 | 0x87 if modrm >> 6 == 2 => {
+        0x8b | 0x88 | 0x89 | 0x86 | 0x87 if !locked && modrm >> 6 == 2 => {
             let register = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
             let base = (modrm & 7) | ((rex & 1) << 3);
             let mut length = cursor + 2;
@@ -802,7 +820,6 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
                 return None;
             }
             length += 4;
-            let wide = rex & 8 != 0;
             let bits = |eight: bool| -> u16 {
                 if eight {
                     8
@@ -815,40 +832,106 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
                 }
             };
             let instruction = match opcode {
-                0x8b => DecodedInstruction::AtomicLoad {
+                0x8b if !operand_sized => DecodedInstruction::AtomicLoad {
                     destination: register,
                     base,
                     bits: if wide { 64 } else { 32 },
                 },
-                0x88 => DecodedInstruction::AtomicStore {
-                    source: register,
-                    base,
-                    bits: 8,
-                },
+                0x88 if !operand_sized && (has_rex || register < 4) => {
+                    DecodedInstruction::AtomicStore {
+                        source: register,
+                        base,
+                        bits: 8,
+                    }
+                }
                 0x89 => DecodedInstruction::AtomicStore {
                     source: register,
                     base,
                     bits: bits(false),
                 },
-                0x86 => DecodedInstruction::AtomicExchange {
-                    register,
-                    base,
-                    bits: 8,
-                },
-                _ => DecodedInstruction::AtomicExchange {
+                0x86 if !operand_sized && (has_rex || register < 4) => {
+                    DecodedInstruction::AtomicExchange {
+                        register,
+                        base,
+                        bits: 8,
+                    }
+                }
+                0x87 => DecodedInstruction::AtomicExchange {
                     register,
                     base,
                     bits: bits(false),
                 },
+                _ => return None,
             };
             Some((instruction, length))
         }
-        0xf6 | 0xf7 if modrm >> 6 == 3 && (modrm >> 3) & 7 == 3 => Some((
-            DecodedInstruction::Negate {
-                destination: (modrm & 7) | ((rex & 1) << 3),
-            },
-            cursor + 2,
-        )),
+        0xf6 | 0xf7
+            if !locked
+                && (rex & 4) == 0
+                && modrm >> 6 == 3
+                && (modrm >> 3) & 7 == 3
+                && (opcode != 0xf6 || !operand_sized) =>
+        {
+            let destination = (modrm & 7) | ((rex & 1) << 3);
+            if opcode == 0xf6 && !has_rex && destination >= 4 {
+                return None;
+            }
+            Some((DecodedInstruction::Negate { destination }, cursor + 2))
+        }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_atomic_rejects_rex_x_illegal_lock_operand_size_and_high_byte_regs() {
+        for invalid in [
+            // `REX.X = 1` with SIB `0x24` actually indexes `r12` (`[rsp + r12 + 0]`), not `[rsp + 0]`.
+            &[0x4a, 0x8b, 0x84, 0x24, 0, 0, 0, 0][..],
+            &[0x42, 0x0f, 0xb6, 0x84, 0x24, 0, 0, 0, 0],
+            // `LOCK` is `#UD` on `mov`, `mfence`, and register-direct `neg`.
+            &[0xf0, 0x48, 0x8b, 0x80, 0, 0, 0, 0],
+            &[0xf0, 0x48, 0x89, 0x80, 0, 0, 0, 0],
+            &[0xf0, 0x0f, 0xae, 0xf0],
+            &[0xf0, 0x48, 0xf7, 0xd8],
+            // `0x66` is invalid/partial on `mfence`, `mov r, [m]` (0x8b), `movzx`, and 8-bit ops.
+            &[0x66, 0x0f, 0xae, 0xf0],
+            &[0x66, 0x8b, 0x80, 0, 0, 0, 0],
+            &[0x66, 0x0f, 0xb6, 0x80, 0, 0, 0, 0],
+            &[0x66, 0x48, 0x89, 0x80, 0, 0, 0, 0],
+            // 8-bit ops without REX and register code >= 4 address `ah`/`ch`/`dh`/`bh`, not `spl`..`dil`.
+            &[0x88, 0xa0, 0, 0, 0, 0],
+            &[0x86, 0xa0, 0, 0, 0, 0],
+            &[0xf0, 0x0f, 0xb0, 0xa0, 0, 0, 0, 0],
+            &[0xf0, 0x0f, 0xc0, 0xa0, 0, 0, 0, 0],
+            &[0x20, 0xe0],
+            &[0xf6, 0xdc],
+        ] {
+            assert_eq!(
+                decode_one(invalid),
+                Err(MalformedInstruction),
+                "{invalid:02x?}"
+            );
+        }
+
+        // Canonical 8-bit store with explicit bare REX (`0x40`) for `spl` still decodes cleanly.
+        assert_eq!(
+            decode_one(&[0x40, 0x88, 0xa0, 0, 0, 0, 0]),
+            Ok((
+                DecodedInstruction::AtomicStore {
+                    source: 4,
+                    base: 0,
+                    bits: 8,
+                },
+                7,
+            ))
+        );
+        assert_eq!(
+            decode_one(&[0x0f, 0xae, 0xf0]),
+            Ok((DecodedInstruction::MemoryFence, 3))
+        );
     }
 }
