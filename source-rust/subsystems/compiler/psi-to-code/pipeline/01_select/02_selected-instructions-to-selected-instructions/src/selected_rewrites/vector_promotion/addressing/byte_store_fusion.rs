@@ -263,17 +263,19 @@ impl Facts<'_> {
                 return None;
             }
             if !byte_store(row.kind) {
-                if !matches!(
-                    row.kind,
-                    Kind::ExtractBitsU64 { .. }
-                        | Kind::ShiftRightU64Immediate { .. }
-                        | Kind::ZeroExtendU8
-                        | Kind::BitwiseAndI64Mask { .. }
-                        | Kind::BitwiseAndI64Immediate { .. }
-                        | Kind::ExactAddI64Immediate { .. }
-                        | Kind::WrappingAddI64Immediate { .. }
-                        | Kind::AddressOffset { .. }
-                ) && Some(row.kind) != descriptor
+                if row.provenance.has_any_obligations()
+                    || row.kind.effect().may_trap
+                    || (!matches!(
+                        row.kind,
+                        Kind::ExtractBitsU64 { .. }
+                            | Kind::ShiftRightU64Immediate { .. }
+                            | Kind::ZeroExtendU8
+                            | Kind::BitwiseAndI64Mask { .. }
+                            | Kind::BitwiseAndI64Immediate { .. }
+                            | Kind::ExactAddI64Immediate { .. }
+                            | Kind::WrappingAddI64Immediate { .. }
+                            | Kind::AddressOffset { .. }
+                    ) && Some(row.kind) != descriptor)
                 {
                     return None;
                 }
@@ -298,6 +300,28 @@ impl Facts<'_> {
             stores[usize::from(lane)] = position;
             lane += 1;
             if lane == width {
+                let last_idx = stores[usize::from(width) - 1];
+                let mut merged_prov = rows[last_idx].provenance.clone();
+                for &store_idx in &stores[..usize::from(width) - 1] {
+                    if !rows[store_idx].provenance.work.is_empty()
+                        && (store_idx + 1..last_idx).any(|k| {
+                            !stores[..usize::from(width)].contains(&k)
+                                && (!rows[k].provenance.work.is_empty()
+                                    || rows[k].provenance.has_any_obligations()
+                                    || rows[k].kind.is_call_or_barrier()
+                                    || rows[k].kind.effect().may_trap)
+                        })
+                    {
+                        return None;
+                    }
+                    cleanup::merge_provenance_into(
+                        &mut merged_prov,
+                        rows[store_idx].provenance.clone(),
+                    );
+                }
+                if !merged_prov.work_settles_only_claimed_sites() {
+                    return None;
+                }
                 return Some(WordStore {
                     word,
                     width,
@@ -361,18 +385,25 @@ pub(super) fn fuse(
     if plans.is_empty() {
         return false;
     }
+    let mut next_vreg_id = function
+        .virtual_registers
+        .iter()
+        .map(|v| v.id.0)
+        .max()
+        .map_or(0, |max_id| max_id.saturating_add(1));
     let mut remap = selected_instructions::scratch::StampMap::new();
     for (block_index, plan) in plans {
         let stores = &plan.stores[..usize::from(plan.width)];
         let first = stores[0];
         let last = stores[stores.len() - 1];
-        let Ok(register) = u32::try_from(function.virtual_registers.len()) else {
+        let Some(next_after) = next_vreg_id.checked_add(1) else {
             continue;
         };
         let Ok(integer) = IntegerType::new(IntegerSign::Unsigned, u16::from(plan.width) * 8) else {
             continue;
         };
-        let result = VirtualRegisterId(register);
+        let result = VirtualRegisterId(next_vreg_id);
+        next_vreg_id = next_after;
         let mut store = function.blocks[block_index].instructions[first].clone();
         let reverse_id = store.id;
         let (Kind::Store { byte_size, .. } | Kind::StoreIndexed { byte_size, .. }) =
