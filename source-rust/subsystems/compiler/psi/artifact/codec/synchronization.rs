@@ -1072,11 +1072,17 @@ pub fn visit_at(
         }
         for block in &machine.blocks {
             for op in &block.operations {
-                let row = match operation(&op.kind) {
-                    Other(77) if borrow_reach_matches(module, machine, op) => AddressBorrow,
-                    Other(78) if borrow_reach_matches(module, machine, op) => MutabilityUpgrade,
-                    row => row,
-                };
+                let row = operation(&op.kind);
+                let row =
+                    if matches!(row, Other(77 | 78)) && borrow_reach_matches(module, machine, op) {
+                        if row == Other(77) {
+                            AddressBorrow
+                        } else {
+                            MutabilityUpgrade
+                        }
+                    } else {
+                        row
+                    };
                 emit(if matches!(row, Other(125 | 126)) && *transfer {
                     CallerTransfer
                 } else if row == CatalogCall && !*local {
