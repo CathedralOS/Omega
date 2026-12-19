@@ -249,6 +249,25 @@ machine next_extent_child(
 }
 
 // Each step either descends into a new catalog row or finishes one.
+machine record_extent_application(
+    applications: @mutable [u32],
+    count: u64,
+    emit: bool,
+    application_id: u32
+) -> u64
+    requires count <= applications.length
+    requires !emit || count < applications.length
+    ensures result <= applications.length
+{
+    transition emit {
+        false -> count,
+        true -> {
+            applications[count] = application_id;
+            count + 1u64
+        }
+    }
+}
+
 // Siblings share the parent's frame even when a field repeats a completed type.
 machine walk_extents(
     types: @[CallingTypeRow],
@@ -283,13 +302,7 @@ machine walk_extents(
                         child.status != CS_OK -> ExtentDepsResult { status: child.status, count: count },
                         emit && count == applications.length -> capacity,
                         _ -> {
-                            let next_count: u64 = match emit {
-                                true -> {
-                                    applications[count] = row.extent_app_id;
-                                    count + 1u64
-                                },
-                                false -> count
-                            };
+                            let next_count: u64 = record_extent_application(applications, count, emit, row.extent_app_id);
                             transition {
                                 child.next_field == 0u64 -> {
                                     marks[slot] = CALLING_MARK_COMPLETE;
