@@ -1761,6 +1761,11 @@ pub(crate) fn publish(elaboration: &mut Elaboration) -> Checked<()> {
         terminal_semantics::provider_candidates::conservation::verify(module, candidate)
             .map_err(|reason| fault(candidate.candidate, reason))?;
     }
+    for export in &module.interfaces.provider_exports {
+        export
+            .check_members(module)
+            .map_err(|reason| fault(RefusalSite::Program, reason))?;
+    }
     external_completion_providers(module)
 }
 

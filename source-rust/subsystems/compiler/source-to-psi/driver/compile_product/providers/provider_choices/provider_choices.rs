@@ -121,6 +121,12 @@ pub fn prepare_export_from_side_tables(
     let mut selections: Vec<SideTableProviderSelection> = Vec::with_capacity(exports.len());
     let mut declaration_roots: Vec<SymbolId> = Vec::new();
     for export in exports {
+        if export.subject.application.is_some() || export.provider.application.is_some() {
+            return Err(diagnostic(
+                DriverRefusalKind::ProviderSelectionInvalid,
+                "an applied generic provider export needs its exact closed application in Psi",
+            ));
+        }
         if export.target.is_some() {
             return Err(diagnostic(
                 DriverRefusalKind::ProviderSelectionInvalid,
@@ -437,8 +443,35 @@ impl<'a> SeenTargetSet<'a> {
 #[cfg(test)]
 mod slot_matching_tests {
     use super::{
-        SeenTargetSet, Slot, expand_slots, shares_source_receiver, slot_matches_declaration,
+        SeenTargetSet, Slot, expand_slots, prepare_export_from_side_tables, shares_source_receiver,
+        slot_matches_declaration,
     };
+    use crate::compile_product::provider_declarations::{
+        SideTableProviderSelection, SideTableProviderSelectionIdentity,
+    };
+    use source_text::{SourceId, SourceSpan, Span};
+    use symbol_resolved_trees::side_table::SymbolId;
+
+    #[test]
+    fn exported_generic_application_requires_exact_psi_identity() {
+        let export = SideTableProviderSelection {
+            subject: SideTableProviderSelectionIdentity {
+                symbol: SymbolId::new(2).unwrap(),
+                path: "Output<u32>".to_owned(),
+                application: Some("Output<u32>".to_owned()),
+            },
+            provider: SideTableProviderSelectionIdentity {
+                symbol: SymbolId::new(3).unwrap(),
+                path: "Writer".to_owned(),
+                application: None,
+            },
+            target: None,
+            composition_mode: Default::default(),
+            source_span: SourceSpan::new(SourceId(0), Span::new(0, 1)),
+        };
+        let refusal = prepare_export_from_side_tables(&[export]).unwrap_err();
+        assert!(refusal[0].message.contains("exact closed application"));
+    }
 
     #[test]
     fn matches_slot_agrees_with_slots_contains_for_applied_and_bare_declarations() {
