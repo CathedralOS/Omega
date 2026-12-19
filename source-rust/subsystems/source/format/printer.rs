@@ -872,7 +872,13 @@ impl<'a> Printer<'a> {
                 TokenKind::Punctuation(PunctuationKind::RightBrace) => {
                     brace_depth = brace_depth.saturating_sub(1)
                 }
-                _ => {}
+                TokenKind::Identifier
+                | TokenKind::NumericLiteral(_)
+                | TokenKind::StringLiteral
+                | TokenKind::Keyword(_)
+                | TokenKind::Punctuation(_)
+                | TokenKind::Whitespace
+                | TokenKind::Comment(_) => {}
             }
             self.emit_token_in_expression(
                 token_index,
@@ -1604,7 +1610,13 @@ impl<'a> Printer<'a> {
                 TokenKind::Punctuation(PunctuationKind::RightBrace) => {
                     brace_depth = brace_depth.saturating_sub(1)
                 }
-                _ => {}
+                TokenKind::Identifier
+                | TokenKind::NumericLiteral(_)
+                | TokenKind::StringLiteral
+                | TokenKind::Keyword(_)
+                | TokenKind::Punctuation(_)
+                | TokenKind::Whitespace
+                | TokenKind::Comment(_) => {}
             }
             scan_token_index += 1;
         }
@@ -2209,7 +2221,12 @@ impl<'a> Printer<'a> {
                     | PunctuationKind::RightBracket
                     | PunctuationKind::Greater,
                 ) => true,
-                _ => false,
+                TokenKind::NumericLiteral(_)
+                | TokenKind::StringLiteral
+                | TokenKind::Keyword(_)
+                | TokenKind::Punctuation(_)
+                | TokenKind::Whitespace
+                | TokenKind::Comment(_) => false,
             };
             if attaches_without_space {
                 return false;
@@ -2225,7 +2242,12 @@ impl<'a> Printer<'a> {
                 TokenKind::Punctuation(
                     PunctuationKind::RightParen | PunctuationKind::RightBracket,
                 ) => true,
-                _ => false,
+                TokenKind::NumericLiteral(_)
+                | TokenKind::StringLiteral
+                | TokenKind::Keyword(_)
+                | TokenKind::Punctuation(_)
+                | TokenKind::Whitespace
+                | TokenKind::Comment(_) => false,
             };
             if attaches_without_space {
                 return false;
@@ -2362,7 +2384,13 @@ impl<'a> Printer<'a> {
                 TokenKind::Punctuation(PunctuationKind::RightBrace) => {
                     brace_depth = brace_depth.saturating_sub(1)
                 }
-                _ => {}
+                TokenKind::Identifier
+                | TokenKind::NumericLiteral(_)
+                | TokenKind::StringLiteral
+                | TokenKind::Keyword(_)
+                | TokenKind::Punctuation(_)
+                | TokenKind::Whitespace
+                | TokenKind::Comment(_) => {}
             }
             scan_token_index += 1;
         }
@@ -2417,7 +2445,13 @@ impl<'a> Printer<'a> {
                 TokenKind::Punctuation(PunctuationKind::RightBrace) => {
                     brace_depth = brace_depth.saturating_sub(1)
                 }
-                _ => {}
+                TokenKind::Identifier
+                | TokenKind::NumericLiteral(_)
+                | TokenKind::StringLiteral
+                | TokenKind::Keyword(_)
+                | TokenKind::Punctuation(_)
+                | TokenKind::Whitespace
+                | TokenKind::Comment(_) => {}
             }
             scan_token_index += 1;
         }
@@ -2472,7 +2506,13 @@ impl<'a> Printer<'a> {
                 TokenKind::Punctuation(PunctuationKind::RightBrace) => {
                     brace_depth = brace_depth.saturating_sub(1)
                 }
-                _ => {}
+                TokenKind::Identifier
+                | TokenKind::NumericLiteral(_)
+                | TokenKind::StringLiteral
+                | TokenKind::Keyword(_)
+                | TokenKind::Punctuation(_)
+                | TokenKind::Whitespace
+                | TokenKind::Comment(_) => {}
             }
             scan_token_index += 1;
         }
@@ -2507,7 +2547,13 @@ impl<'a> Printer<'a> {
                 {
                     break;
                 }
-                _ => scan_token_index += 1,
+                TokenKind::Identifier
+                | TokenKind::NumericLiteral(_)
+                | TokenKind::StringLiteral
+                | TokenKind::Keyword(_)
+                | TokenKind::Punctuation(_)
+                | TokenKind::Whitespace
+                | TokenKind::Comment(_) => scan_token_index += 1,
             }
         }
         scan_token_index
@@ -2554,7 +2600,13 @@ impl<'a> Printer<'a> {
                 {
                     generic_bracket_depth = generic_bracket_depth.saturating_sub(1)
                 }
-                _ => {}
+                TokenKind::Identifier
+                | TokenKind::NumericLiteral(_)
+                | TokenKind::StringLiteral
+                | TokenKind::Keyword(_)
+                | TokenKind::Punctuation(_)
+                | TokenKind::Whitespace
+                | TokenKind::Comment(_) => {}
             }
         }
         header_token_limit_index
@@ -2622,7 +2674,13 @@ impl<'a> Printer<'a> {
                 {
                     generic_bracket_depth = generic_bracket_depth.saturating_sub(1)
                 }
-                _ => {}
+                TokenKind::Identifier
+                | TokenKind::NumericLiteral(_)
+                | TokenKind::StringLiteral
+                | TokenKind::Keyword(_)
+                | TokenKind::Punctuation(_)
+                | TokenKind::Whitespace
+                | TokenKind::Comment(_) => {}
             }
         }
         if clause_start_token_index < header_token_limit_index {
@@ -2671,7 +2729,13 @@ impl<'a> Printer<'a> {
                 {
                     generic_depth = generic_depth.saturating_sub(1)
                 }
-                _ => {}
+                TokenKind::Identifier
+                | TokenKind::NumericLiteral(_)
+                | TokenKind::StringLiteral
+                | TokenKind::Keyword(_)
+                | TokenKind::Punctuation(_)
+                | TokenKind::Whitespace
+                | TokenKind::Comment(_) => {}
             }
         }
         header_limit_index
@@ -2723,7 +2787,13 @@ impl<'a> Printer<'a> {
                 {
                     generic_bracket_depth = generic_bracket_depth.saturating_sub(1)
                 }
-                _ => {}
+                TokenKind::Identifier
+                | TokenKind::NumericLiteral(_)
+                | TokenKind::StringLiteral
+                | TokenKind::Keyword(_)
+                | TokenKind::Punctuation(_)
+                | TokenKind::Whitespace
+                | TokenKind::Comment(_) => {}
             }
         }
         if clause_start_token_index < header_token_limit_index {
@@ -2809,7 +2879,13 @@ impl<'a> Printer<'a> {
                 {
                     generic_depth = generic_depth.saturating_sub(1)
                 }
-                _ => {}
+                TokenKind::Identifier
+                | TokenKind::NumericLiteral(_)
+                | TokenKind::StringLiteral
+                | TokenKind::Keyword(_)
+                | TokenKind::Punctuation(_)
+                | TokenKind::Whitespace
+                | TokenKind::Comment(_) => {}
             }
             scan_token_index += 1;
         }
@@ -3012,7 +3088,54 @@ fn punctuation_tokens_would_join(
         | PunctuationKind::Greater => current_punctuation_first_byte == b'=',
         PunctuationKind::Ampersand => current_punctuation_first_byte == b'&',
         PunctuationKind::Pipe => current_punctuation_first_byte == b'|',
-        _ => false,
+        PunctuationKind::PlusWrapping
+        | PunctuationKind::PlusSaturating
+        | PunctuationKind::PlusTrapping
+        | PunctuationKind::PlusEqual
+        | PunctuationKind::MinusWrapping
+        | PunctuationKind::MinusSaturating
+        | PunctuationKind::MinusTrapping
+        | PunctuationKind::Arrow
+        | PunctuationKind::MinusEqual
+        | PunctuationKind::AsteriskWrapping
+        | PunctuationKind::AsteriskSaturating
+        | PunctuationKind::AsteriskTrapping
+        | PunctuationKind::AsteriskEqual
+        | PunctuationKind::SlashWrapping
+        | PunctuationKind::SlashSaturating
+        | PunctuationKind::SlashTrapping
+        | PunctuationKind::SlashEqual
+        | PunctuationKind::PercentWrapping
+        | PunctuationKind::PercentSaturating
+        | PunctuationKind::PercentTrapping
+        | PunctuationKind::PercentEqual
+        | PunctuationKind::LessLessWrapping
+        | PunctuationKind::LessLessSaturating
+        | PunctuationKind::LessLessTrapping
+        | PunctuationKind::LessEqual
+        | PunctuationKind::ColonColon
+        | PunctuationKind::DotDotEqual
+        | PunctuationKind::EqualEqual
+        | PunctuationKind::ExclamationEqual
+        | PunctuationKind::GreaterEqual
+        | PunctuationKind::Backslash
+        | PunctuationKind::Dollar
+        | PunctuationKind::At
+        | PunctuationKind::AndAnd
+        | PunctuationKind::PipePipe
+        | PunctuationKind::Apostrophe
+        | PunctuationKind::Caret
+        | PunctuationKind::Comma
+        | PunctuationKind::Hash
+        | PunctuationKind::LeftBrace
+        | PunctuationKind::LeftBracket
+        | PunctuationKind::LeftParen
+        | PunctuationKind::RightBrace
+        | PunctuationKind::RightBracket
+        | PunctuationKind::RightParen
+        | PunctuationKind::Semicolon
+        | PunctuationKind::Question
+        | PunctuationKind::Tilde => false,
     }
 }
 
@@ -3111,7 +3234,13 @@ fn compute_matching_delimiter_indexes(tokens: &[CodeToken<'_>]) -> (Vec<u32>, Ve
             {
                 candidate_generic_less_indexes.push(token_index as u32);
             }
-            _ => {}
+            TokenKind::Identifier
+            | TokenKind::NumericLiteral(_)
+            | TokenKind::StringLiteral
+            | TokenKind::Keyword(_)
+            | TokenKind::Punctuation(_)
+            | TokenKind::Whitespace
+            | TokenKind::Comment(_) => {}
         }
     }
     (delimiter_partner_indexes, candidate_generic_less_indexes)
@@ -3254,7 +3383,13 @@ fn find_generic_closing_angle_bracket(
                     };
                 }
             }
-            _ => {}
+            TokenKind::Identifier
+            | TokenKind::NumericLiteral(_)
+            | TokenKind::StringLiteral
+            | TokenKind::Keyword(_)
+            | TokenKind::Punctuation(_)
+            | TokenKind::Whitespace
+            | TokenKind::Comment(_) => {}
         }
         token_index += 1;
     }
@@ -3307,6 +3442,11 @@ fn has_valid_token_after_generic_close(
                 .first()
                 .is_some_and(u8::is_ascii_uppercase)
         }
-        _ => false,
+        TokenKind::NumericLiteral(_)
+        | TokenKind::StringLiteral
+        | TokenKind::Keyword(_)
+        | TokenKind::Punctuation(_)
+        | TokenKind::Whitespace
+        | TokenKind::Comment(_) => false,
     }
 }

@@ -47,7 +47,11 @@ pub(crate) fn verify_tokens_and_comments_preserved(
                 }
                 comment_index += 1;
             }
-            formatted_kind => {
+            formatted_kind @ TokenKind::Identifier
+            | formatted_kind @ TokenKind::NumericLiteral(_)
+            | formatted_kind @ TokenKind::StringLiteral
+            | formatted_kind @ TokenKind::Keyword(_)
+            | formatted_kind @ TokenKind::Punctuation(_) => {
                 let formatted_text =
                     &formatted_source[formatted_token.span.start..formatted_token.span.end];
                 loop {
@@ -178,7 +182,13 @@ fn index_after_redundant_import_alias(
                 return has_statement_boundary.then_some(as_keyword_index + 2);
             }
             TokenKind::Punctuation(PunctuationKind::Semicolon) => return None,
-            _ => {
+            TokenKind::Identifier
+            | TokenKind::NumericLiteral(_)
+            | TokenKind::StringLiteral
+            | TokenKind::Keyword(_)
+            | TokenKind::Punctuation(_)
+            | TokenKind::Whitespace
+            | TokenKind::Comment(_) => {
                 if import_prefix_index == 0 {
                     return None;
                 }

@@ -505,7 +505,13 @@ fn resolve_terminates_opt_out(tokens: &[CodeTok<'_>], machine_span: Span) -> Res
             TokenKind::Punctuation(PunctuationKind::RightBracket) => {
                 bracket_depth = bracket_depth.saturating_sub(1)
             }
-            _ => {}
+            TokenKind::Identifier
+            | TokenKind::NumericLiteral(_)
+            | TokenKind::StringLiteral
+            | TokenKind::Keyword(_)
+            | TokenKind::Punctuation(_)
+            | TokenKind::Whitespace
+            | TokenKind::Comment(_) => {}
         }
         if parenthesis_depth == 0
             && bracket_depth == 0
@@ -679,7 +685,13 @@ fn find_machine_header_end(tokens: &[CodeTok<'_>], header_start_index: usize) ->
             TokenKind::Punctuation(PunctuationKind::RightBrace) => {
                 brace_depth = brace_depth.saturating_sub(1)
             }
-            _ => {}
+            TokenKind::Identifier
+            | TokenKind::NumericLiteral(_)
+            | TokenKind::StringLiteral
+            | TokenKind::Keyword(_)
+            | TokenKind::Punctuation(_)
+            | TokenKind::Whitespace
+            | TokenKind::Comment(_) => {}
         }
     }
     tokens.len()
@@ -720,7 +732,13 @@ fn scan_header_clause_end(tokens: &[CodeTok<'_>], payload_start_index: usize) ->
             TokenKind::Punctuation(PunctuationKind::Greater) => {
                 angle_bracket_depth = angle_bracket_depth.saturating_sub(1)
             }
-            _ => {}
+            TokenKind::Identifier
+            | TokenKind::NumericLiteral(_)
+            | TokenKind::StringLiteral
+            | TokenKind::Keyword(_)
+            | TokenKind::Punctuation(_)
+            | TokenKind::Whitespace
+            | TokenKind::Comment(_) => {}
         }
     }
     tokens.len()
