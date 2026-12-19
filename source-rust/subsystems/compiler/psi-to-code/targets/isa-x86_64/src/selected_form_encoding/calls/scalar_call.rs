@@ -449,6 +449,8 @@ pub fn encode_x86_64_selected_dynamic_call_template(
         .call_target()
         .and_then(|t| t.indirect_code_offset())
         .ok_or(X86_64ScalarCallTemplateError::InstructionKindMismatch)?;
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let family = match kind {
         SelectedInstructionKind::CallUnit { .. } => MachineAlternativeFamily::CallUnit,
         SelectedInstructionKind::CallScalar { .. } => MachineAlternativeFamily::CallScalar,

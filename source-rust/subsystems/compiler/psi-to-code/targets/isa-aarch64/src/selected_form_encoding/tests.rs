@@ -576,7 +576,12 @@ fn atomic_forms_match_golden_vectors_and_reject_bit_flips() {
             AtomicOperation::Load | AtomicOperation::Store => vs(p, &["x1", "x2"]),
             AtomicOperation::CompareExchange => vs(p, &["x9", "x10", "x11", "x12"]),
             AtomicOperation::CompareExchangeOnce => vs(p, &["x1", "x2", "x3", "x4", "x5"]),
-            _ => vs(p, &["x9", "x10", "x11"]),
+            AtomicOperation::FetchAdd
+            | AtomicOperation::FetchSub
+            | AtomicOperation::FetchAnd
+            | AtomicOperation::FetchOr
+            | AtomicOperation::FetchXor
+            | AtomicOperation::Swap => vs(p, &["x9", "x10", "x11"]),
         };
         let encoded =
             encode_aarch64_selected_form(p, kind, key(Fam::AtomicAccess(form)), &ops).unwrap();
@@ -6107,7 +6112,12 @@ fn aarch64_atomic_ordering_instructions_emit_acquire_release_and_full_barriers()
             AtomicOperation::Load | AtomicOperation::Store => vs(physical, &["x1", "x2"]),
             AtomicOperation::CompareExchange => vs(physical, &["x9", "x10", "x11", "x12"]),
             AtomicOperation::CompareExchangeOnce => vs(physical, &["x1", "x2", "x3", "x4", "x5"]),
-            _ => vs(physical, &["x9", "x10", "x11"]),
+            AtomicOperation::FetchAdd
+            | AtomicOperation::FetchSub
+            | AtomicOperation::FetchAnd
+            | AtomicOperation::FetchOr
+            | AtomicOperation::FetchXor
+            | AtomicOperation::Swap => vs(physical, &["x9", "x10", "x11"]),
         };
         let encoded = encode_aarch64_selected_form(
             physical,
@@ -6164,7 +6174,14 @@ fn aarch64_atomic_ordering_instructions_emit_acquire_release_and_full_barriers()
                     "128-bit CAS must emit STLXP"
                 );
             }
-            _ => {
+            AtomicOperation::FetchAdd
+            | AtomicOperation::FetchSub
+            | AtomicOperation::FetchAnd
+            | AtomicOperation::FetchOr
+            | AtomicOperation::FetchXor
+            | AtomicOperation::Swap
+            | AtomicOperation::CompareExchange
+            | AtomicOperation::CompareExchangeOnce => {
                 let expected_size = u32::from(form.width.ordinal()) << 30;
                 assert_eq!(
                     words.first().copied(),
@@ -6420,7 +6437,24 @@ fn compact_ieee_float_predicates_and_compares_execute_exact_semantics() {
                             IeeeFloatArithmeticOperation::IsNormal => val.is_normal(),
                             IeeeFloatArithmeticOperation::IsInfinite => val.is_infinite(),
                             IeeeFloatArithmeticOperation::IsSubnormal => val.is_subnormal(),
-                            _ => unreachable!(),
+                            IeeeFloatArithmeticOperation::DirectedBinary { .. }
+                            | IeeeFloatArithmeticOperation::DirectedSquareRoot { .. }
+                            | IeeeFloatArithmeticOperation::DirectedFusedMultiplyAdd { .. }
+                            | IeeeFloatArithmeticOperation::Add
+                            | IeeeFloatArithmeticOperation::Subtract
+                            | IeeeFloatArithmeticOperation::Multiply
+                            | IeeeFloatArithmeticOperation::Divide
+                            | IeeeFloatArithmeticOperation::Minimum
+                            | IeeeFloatArithmeticOperation::Maximum
+                            | IeeeFloatArithmeticOperation::Negate
+                            | IeeeFloatArithmeticOperation::SquareRoot
+                            | IeeeFloatArithmeticOperation::ConvertFormat
+                            | IeeeFloatArithmeticOperation::FromInteger(_)
+                            | IeeeFloatArithmeticOperation::TruncateToInteger { .. }
+                            | IeeeFloatArithmeticOperation::MultiplyThenAdd
+                            | IeeeFloatArithmeticOperation::FusedMultiplyAdd
+                            | IeeeFloatArithmeticOperation::Classify
+                            | IeeeFloatArithmeticOperation::Compare(_) => unreachable!(),
                         };
                         let got =
                             run_a64_float_seq(encoded.bytes(), &[(src_r, val.to_bits())], dst_r);
@@ -6438,7 +6472,24 @@ fn compact_ieee_float_predicates_and_compares_execute_exact_semantics() {
                             IeeeFloatArithmeticOperation::IsNormal => val.is_normal(),
                             IeeeFloatArithmeticOperation::IsInfinite => val.is_infinite(),
                             IeeeFloatArithmeticOperation::IsSubnormal => val.is_subnormal(),
-                            _ => unreachable!(),
+                            IeeeFloatArithmeticOperation::DirectedBinary { .. }
+                            | IeeeFloatArithmeticOperation::DirectedSquareRoot { .. }
+                            | IeeeFloatArithmeticOperation::DirectedFusedMultiplyAdd { .. }
+                            | IeeeFloatArithmeticOperation::Add
+                            | IeeeFloatArithmeticOperation::Subtract
+                            | IeeeFloatArithmeticOperation::Multiply
+                            | IeeeFloatArithmeticOperation::Divide
+                            | IeeeFloatArithmeticOperation::Minimum
+                            | IeeeFloatArithmeticOperation::Maximum
+                            | IeeeFloatArithmeticOperation::Negate
+                            | IeeeFloatArithmeticOperation::SquareRoot
+                            | IeeeFloatArithmeticOperation::ConvertFormat
+                            | IeeeFloatArithmeticOperation::FromInteger(_)
+                            | IeeeFloatArithmeticOperation::TruncateToInteger { .. }
+                            | IeeeFloatArithmeticOperation::MultiplyThenAdd
+                            | IeeeFloatArithmeticOperation::FusedMultiplyAdd
+                            | IeeeFloatArithmeticOperation::Classify
+                            | IeeeFloatArithmeticOperation::Compare(_) => unreachable!(),
                         };
                         // Populate dirty upper 32 bits to verify f32 ignores bits [63:32].
                         let dirty = 0xdead_beef_0000_0000u64 | u64::from(val.to_bits());

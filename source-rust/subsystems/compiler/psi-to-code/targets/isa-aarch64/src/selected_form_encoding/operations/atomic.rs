@@ -107,14 +107,21 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
                 enc::DMB_ISH,
             ]);
         }
-        op => {
+        op @ Op::FetchAdd
+        | op @ Op::FetchSub
+        | op @ Op::FetchAnd
+        | op @ Op::FetchOr
+        | op @ Op::FetchXor
+        | op @ Op::Swap => {
             let alu = match op {
                 Op::FetchAdd => 0x0b00_0000_u32,
                 Op::FetchSub => 0x4b00_0000,
                 Op::Swap | Op::FetchOr => 0x2a00_0000,
                 Op::FetchAnd => 0x0a00_0000,
                 Op::FetchXor => 0x4a00_0000,
-                _ => return Err(Error::EncodedFormMismatch),
+                Op::Load | Op::Store | Op::CompareExchange | Op::CompareExchangeOnce => {
+                    return Err(Error::EncodedFormMismatch);
+                }
             };
             let wide = u32::from(form.width == W::Bits64) << 31;
             let left = if op == Op::Swap { 31 } else { 11 };

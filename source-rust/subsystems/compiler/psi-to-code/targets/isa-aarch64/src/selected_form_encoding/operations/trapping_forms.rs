@@ -71,7 +71,12 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
             let op = match form.operation {
                 Op::Add => 0x8b00_0000,
                 Op::Subtract => 0xcb00_0000,
-                _ => 0x9b00_7c00,
+                Op::Multiply
+                | Op::Divide
+                | Op::Remainder
+                | Op::ShiftLeft
+                | Op::ShiftRight
+                | Op::Convert { .. } => 0x9b00_7c00,
             };
             w.push(enc::rrr(op, result_register, left, right));
             narrow_check(w, result_register);

@@ -31,6 +31,9 @@
 // register allocation, branch relaxation, and binary emission keeps register
 // reads, clobbers, flags, memory footprints, and traps in agreement end to end.
 
+#![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
+
 #[path = "../../x86_64-encoding/src/lib.rs"]
 pub mod x86_64_encoding;
 

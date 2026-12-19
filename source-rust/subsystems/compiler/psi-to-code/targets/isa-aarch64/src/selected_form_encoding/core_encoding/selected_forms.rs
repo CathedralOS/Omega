@@ -276,6 +276,8 @@ const fn aarch64_select_cond(condition: selected_instructions::SelectI64Conditio
 #[rustfmt::skip]
 fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
     use SimpleForm as S;
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     Some(match kind {
         Kind::AtomicFence => (Fam::AtomicFence, S::Fixed(enc::DMB_ISH)),
         Kind::RegisterAccess { operation: RegisterOperation::CpuPause } => {
@@ -440,6 +442,8 @@ fn family_and_operand_count(kind: Kind) -> Result<(Fam, usize), Error> {
     if let Some((family, form)) = simple_form(kind) {
         return Ok((family, form.operands()));
     }
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     Ok(match kind {
         Kind::PrivilegedCrash
         | Kind::InstalledInterruptCpuCheck { .. }
@@ -488,6 +492,8 @@ fn family_and_operand_count(kind: Kind) -> Result<(Fam, usize), Error> {
         | Kind::SaturatingDivide { carrier, .. }
         | Kind::SaturatingRemainder { carrier, .. }
         | Kind::SaturatingMultiply { carrier } => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let family = match kind {
                 Kind::SaturatingAdd { .. } => Fam::SaturatingAdd(carrier),
                 Kind::SaturatingSubtract { .. } => Fam::SaturatingSubtract(carrier),
@@ -624,6 +630,8 @@ fn encode_words(kind: Kind, r: &[u8]) -> Result<Vec<u8>, Error> {
         form.emit(&mut w, r)?;
         return Ok(w.into_bytes());
     }
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::AccessorScalarAccess { .. } => return Err(Error::EncodedFormMismatch),
         Kind::AtomicAccess { form } => return super::super::atomic::encode(form, r),
@@ -660,6 +668,8 @@ fn encode_words(kind: Kind, r: &[u8]) -> Result<Vec<u8>, Error> {
         _ => {}
     }
     let mut w = enc::WordBuf::<16>::new();
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::TrappingInteger { form } => {
             let s = form.source_count();
@@ -849,6 +859,8 @@ fn append_saturating(w: &mut enc::WordBuf<16>, kind: Kind, r: &[u8]) -> Result<(
 }
 
 pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::AtomicAccess { form } => return super::super::atomic::footprint(form, operands),
         Kind::NearestIeeeFloatArithmetic { form } => {
@@ -863,6 +875,8 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
     {
         form.io()
     } else {
+        // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+        #[allow(clippy::wildcard_enum_match_arm)]
         let (r, w, z) = match kind {
             Kind::AccessorScalarAccess { form, .. } => {
                 if form.write {
@@ -948,6 +962,8 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
             nzcv_and_pc,
         }
     });
+    // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let encoded = match kind {
         Kind::RegisterAccess {
             operation: RegisterOperation::PrefetchRead { .. },

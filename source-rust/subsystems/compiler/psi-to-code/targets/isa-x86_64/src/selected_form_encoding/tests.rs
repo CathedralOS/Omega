@@ -896,7 +896,9 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
                     &["r12", "r13", "r15"]
                 }
                 SaturatingOperation::Subtract if !carrier.is_signed() => &["r12", "r13", "r15"],
-                _ => &["r12", "r13", "r14", "r15"],
+                SaturatingOperation::Add
+                | SaturatingOperation::Subtract
+                | SaturatingOperation::Multiply => &["r12", "r13", "r14", "r15"],
             };
             let ops = views(p, names);
             let key = Key { family, variant: 0 };
@@ -952,7 +954,12 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
             AtomicOperation::Load | AtomicOperation::Store => &["r12", "r15"],
             AtomicOperation::CompareExchange => &["r12", "rax", "r13", "r15"],
             AtomicOperation::CompareExchangeOnce => &["r12", "rax", "r13", "r14", "r15"],
-            _ => &["r12", "r13", "r15"],
+            AtomicOperation::FetchAdd
+            | AtomicOperation::FetchSub
+            | AtomicOperation::FetchAnd
+            | AtomicOperation::FetchOr
+            | AtomicOperation::FetchXor
+            | AtomicOperation::Swap => &["r12", "r13", "r15"],
         };
         let ops = views(p, names);
         let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
@@ -4869,7 +4876,24 @@ fn compact_ieee_float_predicates_execute_exact_semantics() {
                     Op::IsFinite => val.is_finite(),
                     Op::IsNormal => val.is_normal(),
                     Op::IsSubnormal => val.is_subnormal(),
-                    _ => unreachable!(),
+                    Op::DirectedBinary { .. }
+                    | Op::DirectedSquareRoot { .. }
+                    | Op::DirectedFusedMultiplyAdd { .. }
+                    | Op::Add
+                    | Op::Subtract
+                    | Op::Multiply
+                    | Op::Divide
+                    | Op::Minimum
+                    | Op::Maximum
+                    | Op::Negate
+                    | Op::SquareRoot
+                    | Op::ConvertFormat
+                    | Op::FromInteger(_)
+                    | Op::TruncateToInteger { .. }
+                    | Op::MultiplyThenAdd
+                    | Op::FusedMultiplyAdd
+                    | Op::Classify
+                    | Op::Compare(_) => unreachable!(),
                 });
                 // Dirty upper 32 bits must be ignored for binary32 predicates.
                 let actual = run_x64_predicate(
@@ -4905,7 +4929,24 @@ fn compact_ieee_float_predicates_execute_exact_semantics() {
                     Op::IsFinite => val.is_finite(),
                     Op::IsNormal => val.is_normal(),
                     Op::IsSubnormal => val.is_subnormal(),
-                    _ => unreachable!(),
+                    Op::DirectedBinary { .. }
+                    | Op::DirectedSquareRoot { .. }
+                    | Op::DirectedFusedMultiplyAdd { .. }
+                    | Op::Add
+                    | Op::Subtract
+                    | Op::Multiply
+                    | Op::Divide
+                    | Op::Minimum
+                    | Op::Maximum
+                    | Op::Negate
+                    | Op::SquareRoot
+                    | Op::ConvertFormat
+                    | Op::FromInteger(_)
+                    | Op::TruncateToInteger { .. }
+                    | Op::MultiplyThenAdd
+                    | Op::FusedMultiplyAdd
+                    | Op::Classify
+                    | Op::Compare(_) => unreachable!(),
                 });
                 let actual = run_x64_predicate(f64_enc.bytes(), src_id, bits, dst_id);
                 assert_eq!(

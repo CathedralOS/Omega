@@ -410,6 +410,8 @@ fn spec(
     const XMM01: &[MachineRegister] = &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)];
     use super::request_validation::byte_loop_registers as loop_regs;
 
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::PackedConcatU8x8
         | Kind::PackedWidenAddU8x8ToI16x8
@@ -495,6 +497,8 @@ fn spec(
         | Kind::PackedCmpLeF64x2
         | Kind::PackedAddU32x4
         | Kind::PackedAlignRightBytesU8x16 { .. } => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, op) = match kind {
                 Kind::PackedAddI16x8 => (
                     Family::PackedAddI16x8,
@@ -1078,6 +1082,8 @@ fn spec(
         | Kind::PackedSha256Message1
         | Kind::PackedSha256Message2 => {
             use crate::x86_64_encoding::crypto::{CryptoInstruction, CryptoOperation};
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, operation) = match kind {
                 Kind::PackedAesEncryptRound => (
                     Family::PackedAesEncryptRound,
@@ -1791,6 +1797,8 @@ fn spec(
             ))
         }
         Kind::PackedMovemaskU8x16 | Kind::PackedMovemaskU32x4 | Kind::PackedMovemaskU64x2 => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let family = match kind {
                 Kind::PackedMovemaskU8x16 => Family::PackedMovemaskU8x16,
                 Kind::PackedMovemaskU32x4 => Family::PackedMovemaskU32x4,
@@ -1798,6 +1806,8 @@ fn spec(
                 _ => unreachable!(),
             };
             let [src, dst, scratch] = loop_regs::<3>(physical, alternative, family, operands, 2)?;
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let movemask_insn = match kind {
                 Kind::PackedMovemaskU8x16 => Insn::Vpmovmskb {
                     destination_gpr: scratch,
@@ -1912,6 +1922,8 @@ fn spec(
                 c_pointer_operand: 2,
                 destination_pointer_operand: 3,
             };
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, fma_insn) = match kind {
                 Kind::PackedFmaF32x4 => (
                     Family::PackedFmaF32x4,
@@ -2056,6 +2068,8 @@ fn spec(
         | Kind::PackedShiftRightLogicalU64x2 { count }
         | Kind::PackedShiftLeftBytesU8x16 { count }
         | Kind::PackedShiftRightBytesU8x16 { count } => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let max_count = match kind {
                 Kind::PackedShiftRightArithmeticI16x8 { .. }
                 | Kind::PackedShiftLeftI16x8 { .. }
@@ -2068,6 +2082,8 @@ fn spec(
             if count >= max_count {
                 return Err(Error::EncodedFormMismatch);
             }
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, shift_insn) = match kind {
                 Kind::PackedShiftRightArithmeticI16x8 { .. } => (
                     Family::PackedShiftRightArithmeticI16x8,
@@ -2214,6 +2230,8 @@ fn spec(
         | Kind::PackedLoadI16x4ZeroExtend
         | Kind::PackedWidenU8x4ToI16x8
         | Kind::PackedNarrowI16x8ToU8x4Saturating => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, clobbers, memory) = match kind {
                 Kind::PackedAbsI16x8 => (Family::PackedAbsI16x8, XMM0, UNARY_16_16),
                 Kind::PackedAbsI8x16 => (Family::PackedAbsI8x16, XMM0, UNARY_16_16),
@@ -2276,6 +2294,8 @@ fn spec(
                 ),
             };
             let [src, dst] = loop_regs::<2>(physical, alternative, family, operands, 2)?;
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let insns = match kind {
                 Kind::PackedAbsI16x8 => vec![
                     Insn::VmovdquLoad {
@@ -2604,6 +2624,8 @@ struct VectorTransfer {
 
 impl VectorTransfer {
     fn for_kind(kind: Kind) -> Result<Option<Self>, Error> {
+        // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+        #[allow(clippy::wildcard_enum_match_arm)]
         let (family, is_load, byte_count, index_scale, byte_offset) = match kind {
             Kind::PackedLoad128 { byte_offset } | Kind::PackedStore128 { byte_offset } => {
                 let is_load = matches!(kind, Kind::PackedLoad128 { .. });

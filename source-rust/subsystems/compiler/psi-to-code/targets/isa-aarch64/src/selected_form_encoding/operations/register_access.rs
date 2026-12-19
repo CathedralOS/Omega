@@ -23,7 +23,7 @@ pub(crate) fn encode_fence(kind: MemoryFenceKind) -> Option<Vec<u8>> {
         MemoryFenceKind::Aarch64Load => 0xd,
         MemoryFenceKind::Aarch64Store => 0xe,
         MemoryFenceKind::Aarch64Full => 0xf,
-        _ => return None,
+        MemoryFenceKind::Load | MemoryFenceKind::Store | MemoryFenceKind::Full => return None,
     };
     Some((0xd503_30bf_u32 | (option << 8)).to_le_bytes().to_vec())
 }
@@ -38,7 +38,31 @@ pub(crate) fn encode(operation: RegisterOperation, regs: &[u8]) -> Result<Vec<u8
     let (base, reg) = match operation {
         RegisterOperation::SystemRead(r) => (0xd520_0000_u32, r),
         RegisterOperation::SystemWrite(r) => (0xd500_0000_u32, r),
-        _ => return Err(Error::AlternativeMismatch),
+        RegisterOperation::CpuPause
+        | RegisterOperation::PrefetchRead { .. }
+        | RegisterOperation::ProcessorHalt
+        | RegisterOperation::SwapGsBase
+        | RegisterOperation::InterruptControl(_)
+        | RegisterOperation::MemoryFence(_)
+        | RegisterOperation::PortRead
+        | RegisterOperation::PortWrite
+        | RegisterOperation::PortRead16
+        | RegisterOperation::PortWrite16
+        | RegisterOperation::PortRead32
+        | RegisterOperation::PortWrite32
+        | RegisterOperation::ModelSpecificRead
+        | RegisterOperation::ModelSpecificWrite
+        | RegisterOperation::ModelSpecificEntryWrite
+        | RegisterOperation::TimeStampCounterRead
+        | RegisterOperation::CpuFeatureProbe(_)
+        | RegisterOperation::GlobalDescriptorTable(_)
+        | RegisterOperation::TaskRegisterActivate
+        | RegisterOperation::TaskRegisterRead
+        | RegisterOperation::SegmentReload(_)
+        | RegisterOperation::SegmentRead(_)
+        | RegisterOperation::PrivilegeExit(_)
+        | RegisterOperation::FxState(_)
+        | RegisterOperation::SoftwareInterrupt(_) => return Err(Error::AlternativeMismatch),
     };
     let sel = SYSREG_TABLE
         .iter()

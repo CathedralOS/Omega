@@ -426,6 +426,8 @@ pub fn encode_aarch64_selected_dynamic_call_template(
     let Some(offset) = kind.call_target().and_then(|t| t.indirect_code_offset()) else {
         return Err(Aarch64ScalarCallTemplateError::InstructionKindMismatch);
     };
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let family = match kind {
         Kind::CallUnit { .. } => Fam::CallUnit,
         Kind::CallScalar { .. } => Fam::CallScalar,

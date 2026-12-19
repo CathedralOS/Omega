@@ -113,6 +113,8 @@ fn canonical_bytes(
     operands: &[RegisterViewId],
 ) -> Result<(Vec<u8>, X86_64SelectedFormFootprint), Error> {
     guard_canonical(physical)?;
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::CopyFloat64 => {
             if alternative
@@ -166,7 +168,23 @@ fn canonical_bytes(
                 FloatOp::Minimum => 0x5d,
                 FloatOp::Divide => 0x5e,
                 FloatOp::Maximum => 0x5f,
-                _ => return Err(Error::EncodedFormMismatch),
+                FloatOp::DirectedBinary { .. }
+                | FloatOp::DirectedSquareRoot { .. }
+                | FloatOp::DirectedFusedMultiplyAdd { .. }
+                | FloatOp::Negate
+                | FloatOp::SquareRoot
+                | FloatOp::ConvertFormat
+                | FloatOp::FromInteger(_)
+                | FloatOp::TruncateToInteger { .. }
+                | FloatOp::MultiplyThenAdd
+                | FloatOp::FusedMultiplyAdd
+                | FloatOp::IsNan
+                | FloatOp::IsInfinite
+                | FloatOp::IsFinite
+                | FloatOp::IsNormal
+                | FloatOp::IsSubnormal
+                | FloatOp::Classify
+                | FloatOp::Compare(_) => return Err(Error::EncodedFormMismatch),
             };
             // VEX.LIG.{F3|F2}.0F.WIG opcode /r: 3-address `v{add,sub,mul,div,min,max}{ss,sd} dst, lhs, rhs`.
             // Preserves exact (lhs op rhs) order even when dst == rhs, with zero scratch clobbers.
@@ -203,7 +221,27 @@ fn canonical_bytes(
             let (pp, opcode) = match form.operation {
                 FloatOp::SquareRoot => (if double { 3 } else { 2 }, 0x51),
                 FloatOp::ConvertFormat => (if double { 2 } else { 3 }, 0x5a),
-                _ => return Err(Error::EncodedFormMismatch),
+                FloatOp::DirectedBinary { .. }
+                | FloatOp::DirectedSquareRoot { .. }
+                | FloatOp::DirectedFusedMultiplyAdd { .. }
+                | FloatOp::Add
+                | FloatOp::Subtract
+                | FloatOp::Multiply
+                | FloatOp::Divide
+                | FloatOp::Minimum
+                | FloatOp::Maximum
+                | FloatOp::Negate
+                | FloatOp::FromInteger(_)
+                | FloatOp::TruncateToInteger { .. }
+                | FloatOp::MultiplyThenAdd
+                | FloatOp::FusedMultiplyAdd
+                | FloatOp::IsNan
+                | FloatOp::IsInfinite
+                | FloatOp::IsFinite
+                | FloatOp::IsNormal
+                | FloatOp::IsSubnormal
+                | FloatOp::Classify
+                | FloatOp::Compare(_) => return Err(Error::EncodedFormMismatch),
             };
             let mut bytes = Vec::with_capacity(5);
             // Set vvvv = src to avoid a false dependency on the prior value of dst.

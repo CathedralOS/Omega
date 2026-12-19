@@ -189,6 +189,8 @@ pub(in crate::selected_form_encoding) fn try_encode(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Option<Result<Encoded, Error>> {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let (bytes, reads, mem) = match kind {
         Kind::CopyBytes | Kind::StreamingCopy => {
             let family = if kind == Kind::StreamingCopy {

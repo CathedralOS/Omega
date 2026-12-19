@@ -284,6 +284,8 @@ pub(super) fn spec(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<PackedSpec, Error> {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::PackedConcatU8x8 => {
             let [left, right, dst] = byte_loop_registers::<3>(
@@ -324,6 +326,8 @@ pub(super) fn spec(
         Kind::PackedWidenAddU8x8ToI16x8
         | Kind::PackedWidenAddLowU8x16ToI16x8
         | Kind::PackedWidenAddHighU8x16ToI16x8 => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let family = match kind {
                 Kind::PackedWidenAddU8x8ToI16x8 => Family::PackedWidenAddU8x8ToI16x8,
                 Kind::PackedWidenAddLowU8x16ToI16x8 => Family::PackedWidenAddLowU8x16ToI16x8,
@@ -337,6 +341,8 @@ pub(super) fn spec(
             } else {
                 6
             });
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             match kind {
                 Kind::PackedWidenAddU8x8ToI16x8 => {
                     insns.push(Insn::VmovqLoad {

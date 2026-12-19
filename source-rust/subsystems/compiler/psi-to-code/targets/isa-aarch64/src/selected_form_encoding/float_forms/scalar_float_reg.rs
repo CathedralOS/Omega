@@ -117,6 +117,8 @@ fn encode(
     if physical.identity() != crate::canonical_aarch64_physical_register_model_identity() {
         return Err(Error::NonCanonicalPhysicalModel);
     }
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::ScalarFloatBinaryReg { form } => {
             if alternative
@@ -153,7 +155,23 @@ fn encode(
                     // right-operand tie-breaking.
                     words.extend_slice(&[fcmp(double, a, b), fcsel(double, dst, lhs, rhs, 0xc)]);
                 }
-                _ => return Err(Error::EncodedFormMismatch),
+                Op::DirectedBinary { .. }
+                | Op::DirectedSquareRoot { .. }
+                | Op::DirectedFusedMultiplyAdd { .. }
+                | Op::Negate
+                | Op::SquareRoot
+                | Op::ConvertFormat
+                | Op::FromInteger(_)
+                | Op::TruncateToInteger { .. }
+                | Op::MultiplyThenAdd
+                | Op::FusedMultiplyAdd
+                | Op::IsNan
+                | Op::IsInfinite
+                | Op::IsFinite
+                | Op::IsNormal
+                | Op::IsSubnormal
+                | Op::Classify
+                | Op::Compare(_) => return Err(Error::EncodedFormMismatch),
             }
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2]);
             encoded.implicit_unit_uses = named_units("fpcr");
@@ -191,7 +209,27 @@ fn encode(
                     dst,
                     src,
                 ),
-                _ => return Err(Error::EncodedFormMismatch),
+                Op::DirectedBinary { .. }
+                | Op::DirectedSquareRoot { .. }
+                | Op::DirectedFusedMultiplyAdd { .. }
+                | Op::Add
+                | Op::Subtract
+                | Op::Multiply
+                | Op::Divide
+                | Op::Minimum
+                | Op::Maximum
+                | Op::Negate
+                | Op::FromInteger(_)
+                | Op::TruncateToInteger { .. }
+                | Op::MultiplyThenAdd
+                | Op::FusedMultiplyAdd
+                | Op::IsNan
+                | Op::IsInfinite
+                | Op::IsFinite
+                | Op::IsNormal
+                | Op::IsSubnormal
+                | Op::Classify
+                | Op::Compare(_) => return Err(Error::EncodedFormMismatch),
             };
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0], vec![1]);
             encoded.implicit_unit_uses = named_units("fpcr");

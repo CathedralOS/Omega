@@ -40,7 +40,7 @@ fn encode_bytes(predicate: ByteSequencePredicate, regs: [u8; 5]) -> Result<Vec<u
     let cap = match predicate {
         ByteSequencePredicate::NonEmpty => 5,
         ByteSequencePredicate::ValidUtf8 => 160,
-        _ => 16,
+        ByteSequencePredicate::NoNul | ByteSequencePredicate::AsciiOnly => 16,
     };
     let mut s: Vec<(Option<Label>, Op)> = Vec::with_capacity(cap);
     s.extend([
@@ -125,7 +125,9 @@ fn encode_bytes(predicate: ByteSequencePredicate, regs: [u8; 5]) -> Result<Vec<u
                     s.push((None, Op::TestImm8(byte, 0x80)));
                     s.push((None, Op::Jcc(CC_NE, Label::Fail)));
                 }
-                _ => unreachable!(),
+                ByteSequencePredicate::ValidUtf8 | ByteSequencePredicate::NonEmpty => {
+                    unreachable!()
+                }
             }
             s.extend([
                 (None, Op::Inc(cur)),

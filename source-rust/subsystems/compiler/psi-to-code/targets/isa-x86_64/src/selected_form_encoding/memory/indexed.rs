@@ -22,6 +22,8 @@ fn request(
 ) -> Result<IndexedRequest, Error> {
     guard_canonical(physical)?;
     let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let (family, is_store, signed, width, scale, expected_disp, use_scaled_mem_effect) = match kind
     {
         Kind::Load8Indexed => (Family::Load8Indexed, false, false, 1u16, 1u8, 0i32, false),

@@ -7,7 +7,9 @@ pub(crate) fn encode(kind: MemoryFenceKind) -> Option<Vec<u8>> {
         MemoryFenceKind::Load => 0xe8,
         MemoryFenceKind::Store => 0xf8,
         MemoryFenceKind::Full => 0xf0,
-        _ => return None,
+        MemoryFenceKind::Aarch64Load
+        | MemoryFenceKind::Aarch64Store
+        | MemoryFenceKind::Aarch64Full => return None,
     };
     Some(vec![0x0f, 0xae, opcode])
 }

@@ -183,7 +183,14 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
             let base_op = match form.operation {
                 Op::FetchAnd => 0x20,
                 Op::FetchOr => 0x08,
-                _ => 0x30,
+                Op::Load
+                | Op::Store
+                | Op::FetchAdd
+                | Op::FetchSub
+                | Op::FetchXor
+                | Op::Swap
+                | Op::CompareExchange
+                | Op::CompareExchangeOnce => 0x30,
             };
             bytes.extend([base_op + u8::from(bits != 8), modrm(3, mask, observed)]);
             append_prefixes(&mut bytes, bits, true, true, bits == 64, observed, base);

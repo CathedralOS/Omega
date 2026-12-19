@@ -495,11 +495,36 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
                     mov_reg(&mut bytes, 11, 0, false);
                     bytes.extend([0x0f, 0x30]);
                 }
-                _ => unreachable!(),
+                Operation::CpuPause
+                | Operation::PrefetchRead { .. }
+                | Operation::ProcessorHalt
+                | Operation::SwapGsBase
+                | Operation::InterruptControl(_)
+                | Operation::MemoryFence(_)
+                | Operation::SystemRead(_)
+                | Operation::SystemWrite(_)
+                | Operation::ModelSpecificEntryWrite
+                | Operation::TimeStampCounterRead
+                | Operation::CpuFeatureProbe(_)
+                | Operation::GlobalDescriptorTable(_)
+                | Operation::TaskRegisterActivate
+                | Operation::TaskRegisterRead
+                | Operation::SegmentReload(_)
+                | Operation::SegmentRead(_)
+                | Operation::PrivilegeExit(_)
+                | Operation::FxState(_)
+                | Operation::SoftwareInterrupt(_) => unreachable!(),
             }
             Ok(bytes)
         }
-        _ => Err(Error::AlternativeMismatch),
+        Operation::MemoryFence(_)
+        | Operation::SystemRead(_)
+        | Operation::SystemWrite(_)
+        | Operation::ModelSpecificEntryWrite
+        | Operation::TaskRegisterActivate
+        | Operation::TaskRegisterRead
+        | Operation::SegmentReload(_)
+        | Operation::SegmentRead(_) => Err(Error::AlternativeMismatch),
     }
 }
 

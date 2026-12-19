@@ -17,6 +17,8 @@ pub fn encode_aarch64_selected_floating_control_form(
     operands: &[RegisterViewId],
     displacement: i64,
 ) -> Result<Encoded, Error> {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let semantic = match kind {
         Kind::SaveFloatingControl {
             slot: LocalStorageSlotId::Boundary { .. },

@@ -71,6 +71,8 @@ fn parse_request(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<FrameRequest, Error> {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let (family, access, constraint_key, slot, member_offset) = match kind {
         Kind::FrameAddress { slot, byte_offset } => (
             Family::FrameAddress,
@@ -185,7 +187,12 @@ fn parse_request(
                 return Err(Error::EncodedFormMismatch);
             }
         }
-        _ => {
+        FrameAccess::Load { .. }
+        | FrameAccess::Store { .. }
+        | FrameAccess::FloatLoad64
+        | FrameAccess::FloatStore64
+        | FrameAccess::PackedLoad128
+        | FrameAccess::PackedStore128 => {
             if matches!(slot, FrameStorageSlotId::ActivationBase) {
                 return Err(Error::EncodedFormMismatch);
             }
@@ -447,7 +454,9 @@ pub fn encode(
                 FrameAccess::FloatStore64 => (8, false),
                 FrameAccess::PackedLoad128 => (16, true),
                 FrameAccess::PackedStore128 => (16, false),
-                _ => unreachable!(),
+                FrameAccess::Address | FrameAccess::Load { .. } | FrameAccess::Store { .. } => {
+                    unreachable!()
+                }
             };
             if alignment_bytes == 1 {
                 crate::frame_protocol::encode_frame_memory_signed(

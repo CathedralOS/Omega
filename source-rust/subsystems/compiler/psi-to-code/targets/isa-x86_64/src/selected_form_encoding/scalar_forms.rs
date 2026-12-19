@@ -99,7 +99,7 @@ fn integer_bits(value: IntegerValue) -> Result<u64, Error> {
 fn u12(value: IntegerValue) -> Result<u32, Error> {
     match value {
         IntegerValue::Unsigned(v) if v <= i32::MAX as u128 => Ok(v as u32),
-        _ => Err(Error::ImmediateOutsideU12),
+        IntegerValue::Signed(_) | IntegerValue::Unsigned(_) => Err(Error::ImmediateOutsideU12),
     }
 }
 
@@ -112,6 +112,8 @@ fn i32_imm(value: IntegerValue) -> Result<i32, Error> {
 }
 
 fn sat_op(kind: Kind) -> Option<(SaturatingOperation, SaturatingCarrier)> {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     Some(match kind {
         Kind::SaturatingAdd { carrier } => (SaturatingOperation::Add, carrier),
         Kind::SaturatingSubtract { carrier } => (SaturatingOperation::Subtract, carrier),
@@ -506,6 +508,8 @@ pub(crate) fn encode_unchecked(
         append_saturating(&mut bytes, op, carrier, regs)?;
         return Ok(bytes);
     }
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let capacity = match kind {
         Kind::CopyI64 if regs.len() >= 2 && regs[0] == regs[1] => 0,
         Kind::TrappingInteger { .. } => 40,
@@ -566,6 +570,8 @@ pub(crate) fn encode_unchecked(
         | Kind::MaterializeBooleanI64LessThan
         | Kind::MaterializeBooleanU64LessOrEqual
         | Kind::MaterializeBooleanI64LessOrEqual => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let cc = match kind {
                 Kind::MaterializeBooleanEqual => 4,
                 Kind::MaterializeBooleanNotEqual => 5,
@@ -582,6 +588,8 @@ pub(crate) fn encode_unchecked(
         | Kind::SignExtendI16
         | Kind::SignExtendI32
         | Kind::ZeroExtendU32 => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (wide, op1, op2, swap): (bool, Option<u8>, u8, bool) = match kind {
                 Kind::ZeroExtendU8 => (false, Some(0x0f), 0xb6, false),
                 Kind::ZeroExtendU16 => (false, Some(0x0f), 0xb7, false),
@@ -747,6 +755,8 @@ pub(crate) fn encode_unchecked(
         }
         Kind::TrappingInteger { form } => append_trapping(&mut bytes, form, regs)?,
         Kind::BitwiseAndI64 | Kind::BitwiseOrI64 | Kind::BitwiseXorI64 => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let op = match kind {
                 Kind::BitwiseXorI64 => 0x31,
                 Kind::BitwiseOrI64 => 0x09,
@@ -834,6 +844,8 @@ pub(crate) fn encode_unchecked(
                 return Err(Error::EncodedFormMismatch);
             }
             append_input_copy(&mut bytes, true, regs[0], regs[1]);
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let ext = match kind {
                 Kind::ShiftLeftI64Immediate { .. } => 4,
                 Kind::ShiftRightU64Immediate { .. } => 5,
@@ -875,6 +887,8 @@ pub(crate) fn encode_unchecked(
             let Ok(imm32) = i32::try_from(mask as i64) else {
                 return Err(Error::EncodedFormMismatch);
             };
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let ext = match kind {
                 Kind::BitwiseAndI64Immediate { .. } => 4,
                 Kind::BitwiseOrI64Immediate { .. } => 1,
@@ -920,6 +934,8 @@ pub(crate) fn encode_unchecked(
             if count != 1 || destination == count || destination == source {
                 return Err(Error::EncodedFormMismatch);
             }
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let digit = match kind {
                 Kind::WrappingShiftLeftI64 | Kind::ExactShiftLeftI64 { .. } => 4,
                 Kind::WrappingShiftRightU64 | Kind::ExactShiftRightU64 { .. } => 5,
@@ -1047,6 +1063,8 @@ pub(crate) fn footprint(
         return super::installed_interrupt::footprint(form, operands);
     }
 
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let (reads, writes, writes_rflags): (Vec<u16>, Vec<u16>, bool) = match kind {
         Kind::AccessorScalarAccess { form, .. } => {
             if form.write {
@@ -1124,6 +1142,8 @@ pub(crate) fn footprint(
     };
     let register_reads = views(&reads, operands);
     let register_writes = views(&writes, operands);
+    // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let encoded = match kind {
         Kind::PortWrite { .. } => super::port_write::effects(),
         Kind::AtomicFence => MachineEncodedEffects::atomic_fence_v1(),

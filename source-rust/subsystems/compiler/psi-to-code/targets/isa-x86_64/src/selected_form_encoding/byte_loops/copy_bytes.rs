@@ -371,6 +371,8 @@ pub(in super::super) fn encode(
         return Err(Error::AlternativeMismatch);
     }
     let regs = request(physical, alternative, operands, displacement, family)?;
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match family {
         Family::StreamingCopy => finish(
             physical,

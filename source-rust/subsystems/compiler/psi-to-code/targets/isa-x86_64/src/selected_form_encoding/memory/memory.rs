@@ -58,6 +58,8 @@ fn accessor_scalar_target(
 }
 
 fn store_width(kind: Kind) -> Result<u8, Error> {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::Store {
             byte_size: w @ (1 | 2 | 4 | 8),
@@ -89,6 +91,8 @@ fn ordinary_request(
     }
     guard_canonical(physical)?;
     let width = store_width(kind)?;
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let (family, opcode, key) = match kind {
         Kind::Store { .. } => (
             Family::Store,
@@ -150,6 +154,8 @@ fn ordinary_request(
     let constraint = catalog
         .constraint(key)
         .expect("canonical memory constraint");
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let (reads, writes, memory, trap) = match kind {
         Kind::Store { .. } => (
             vec![0u16, 1],
@@ -194,6 +200,8 @@ fn mem_alu_request(
     operands: &[RegisterViewId],
     displacement: i64,
 ) -> Result<Option<(Vec<u8>, X86_64SelectedFormFootprint)>, Error> {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let (family, key, expected_ops) = match kind {
         Kind::CompareMemI64 { byte_offset, .. } => {
             if i64::from(byte_offset) != displacement {
@@ -238,6 +246,8 @@ fn mem_alu_request(
         regs[slot_index] = resolve_gpr64_code(physical, operand_id)?;
     }
     let mut bytes = Vec::with_capacity(12);
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let (reads, writes, pointer_operand, byte_count) = match kind {
         Kind::CompareMemI64 { mem_on_left, .. } => {
             let (reg, base) = (regs[0], regs[1]);

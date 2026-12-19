@@ -25,6 +25,9 @@
 // - `machine_effects` and `saturating_forms`: re-exports of the shared
 //   `target_aarch64` effect and saturating-realization catalogs.
 
+#![cfg_attr(not(test), forbid(unsafe_code))]
+#![deny(clippy::wildcard_enum_match_arm)]
+
 pub(crate) use ::wire::codec_bytes;
 pub mod el1_cpu_features;
 mod floating_control;

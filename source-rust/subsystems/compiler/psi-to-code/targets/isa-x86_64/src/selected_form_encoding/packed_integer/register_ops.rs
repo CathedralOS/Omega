@@ -159,6 +159,8 @@ pub(super) fn spec(
     };
     const XMM01: &[MachineRegister] = &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)];
 
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::PackedClmulStepU64x2Reg => {
             check_alt(physical, alternative, Family::PackedClmulStepU64x2Reg)?;
@@ -890,6 +892,8 @@ pub(super) fn spec(
         | Kind::PackedLoad32ZeroExtend { byte_offset }
         | Kind::PackedStore64 { byte_offset }
         | Kind::PackedStore32 { byte_offset } => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, byte_count, is_load) = match kind {
                 Kind::PackedLoad64ZeroExtend { .. } => {
                     (Family::PackedLoad64ZeroExtend, 8_u16, true)
@@ -1199,6 +1203,8 @@ pub(super) fn spec(
         | Kind::PackedAddU32x4Reg
         | Kind::PackedConcatU8x8Reg
         | Kind::PackedAlignRightBytesU8x16Reg { .. } => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Family::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Family::PackedSubI16x8Reg,
@@ -1625,6 +1631,8 @@ pub(super) fn spec(
                     right_xmm: r,
                     count,
                 },
+                // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+                #[allow(clippy::wildcard_enum_match_arm)]
                 _ => Insn::Vpandn {
                     destination_xmm: d,
                     left_xmm: l,
@@ -1879,6 +1887,8 @@ pub(super) fn spec(
         | Kind::PackedMaxF32x4
         | Kind::PackedMinF64x2
         | Kind::PackedMaxF64x2 => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, is_max, lanes) = match kind {
                 Kind::PackedMinF32x4 => (Family::PackedMinF32x4, false, FloatLanes::F32x4),
                 Kind::PackedMaxF32x4 => (Family::PackedMaxF32x4, true, FloatLanes::F32x4),
@@ -1920,6 +1930,8 @@ pub(super) fn spec(
         | Kind::PackedMaxF32x4Reg
         | Kind::PackedMinF64x2Reg
         | Kind::PackedMaxF64x2Reg => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, is_max, lanes) = match kind {
                 Kind::PackedMinF32x4Reg => (Family::PackedMinF32x4Reg, false, FloatLanes::F32x4),
                 Kind::PackedMaxF32x4Reg => (Family::PackedMaxF32x4Reg, true, FloatLanes::F32x4),
@@ -2038,6 +2050,8 @@ pub(super) fn spec(
             Ok(spec)
         }
         Kind::PackedCmpGeU16x8Reg | Kind::PackedCmpGtU16x8Reg | Kind::PackedSubHalvingU16x8Reg => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let fam = match kind {
                 Kind::PackedCmpGeU16x8Reg => Family::PackedCmpGeU16x8Reg,
                 Kind::PackedCmpGtU16x8Reg => Family::PackedCmpGtU16x8Reg,
@@ -2053,6 +2067,8 @@ pub(super) fn spec(
                 resolve_xmm(physical, right_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let body_len = match kind {
                 Kind::PackedCmpGeU16x8Reg => 3,
                 Kind::PackedCmpGtU16x8Reg => 5,
@@ -2061,6 +2077,8 @@ pub(super) fn spec(
             };
             let mut insns = Vec::with_capacity(pair_to_xmm01_len(l, r) + body_len);
             push_pair_to_xmm01(&mut insns, l, r);
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             match kind {
                 Kind::PackedCmpGeU16x8Reg => {
                     insns.push(Insn::Vpsubusw {
@@ -2446,6 +2464,8 @@ pub(super) fn spec(
             Ok(spec)
         }
         Kind::PackedAbsF32x4Reg | Kind::PackedAbsF64x2Reg | Kind::PackedNegF64x2Reg => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let fam = match kind {
                 Kind::PackedAbsF32x4Reg => Family::PackedAbsF32x4Reg,
                 Kind::PackedAbsF64x2Reg => Family::PackedAbsF64x2Reg,
@@ -2472,6 +2492,8 @@ pub(super) fn spec(
                 left_xmm: 1,
                 right_xmm: 1,
             });
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             match kind {
                 Kind::PackedAbsF32x4Reg => {
                     insns.push(Insn::VpsrldImm {
@@ -2609,7 +2631,18 @@ pub(super) fn spec(
                                 left_xmm: 0,
                                 right_xmm: 1,
                             },
-                            _ => unreachable!(),
+                            R::AddI16x8
+                            | R::MinI16x8
+                            | R::MaxI16x8
+                            | R::MinU16x8
+                            | R::MaxU16x8
+                            | R::AddI32x4
+                            | R::MinI32x4
+                            | R::MaxI32x4
+                            | R::MinU32x4
+                            | R::MaxU32x4
+                            | R::WidenAddU16x8
+                            | R::SseAddI32x4 => unreachable!(),
                         });
                     }
                     insns.push(Insn::Vpxor {
@@ -2680,7 +2713,16 @@ pub(super) fn spec(
                                     right_xmm: 2,
                                 });
                             }
-                            _ => unreachable!(),
+                            R::AddU8x16
+                            | R::MinU8x16
+                            | R::MaxU8x16
+                            | R::AddI32x4
+                            | R::MinI32x4
+                            | R::MaxI32x4
+                            | R::MinU32x4
+                            | R::MaxU32x4
+                            | R::WidenAddU16x8
+                            | R::SseAddI32x4 => unreachable!(),
                         }
                     }
                     insns.push(Insn::Vpxor {
@@ -2774,7 +2816,16 @@ pub(super) fn spec(
                                     right_xmm: 1,
                                 });
                             }
-                            _ => unreachable!(),
+                            R::AddU8x16
+                            | R::MinU8x16
+                            | R::MaxU8x16
+                            | R::AddI16x8
+                            | R::MinI16x8
+                            | R::MaxI16x8
+                            | R::MinU16x8
+                            | R::MaxU16x8
+                            | R::WidenAddU16x8
+                            | R::SseAddI32x4 => unreachable!(),
                         }
                     }
                     if unsigned {
