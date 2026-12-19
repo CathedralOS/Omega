@@ -6,7 +6,9 @@
 use installation_admission::cpu::{
     Error as CpuError, authenticated_callable_cpu_targets, check_mask_operation,
 };
-use installation_admission::cpu::{Footprint, callable_cpu_targets, is_call};
+use installation_admission::cpu::{
+    Footprint, callable_cpu_targets, is_call, record_register_family_state_effects,
+};
 
 use calling_conventions::{
     MachineState, MachineStateSet, Preemption, RegisterSet, StateEffectsEvidence,
@@ -276,113 +278,57 @@ pub(super) fn collect_from(
                 footprint.add_states(ceiling, ceiling);
             }
             footprint.decoded(model, encoded)?;
-            // Subset dispatch over the 600+ variant ISA `MachineAlternativeFamily` catalog for
-            // control/segment/FX/MSR families whose architectural state extends beyond `footprint.decoded`.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            match row.alternative.family {
-                MachineAlternativeFamily::CodeSegmentReload
-                | MachineAlternativeFamily::DataSegmentReload => {
-                    footprint.state(MachineState::ControlState);
-                    footprint.state(MachineState::SegmentState);
-                    footprint.clobber(MachineState::SegmentState);
-                }
-                MachineAlternativeFamily::FxStateSave => {
-                    footprint.state(MachineState::VectorRegisters);
-                    footprint.state(MachineState::ExtendedState);
-                    footprint.state(MachineState::ControlState);
-                }
-                MachineAlternativeFamily::FxStateRestore => {
-                    footprint.state(MachineState::VectorRegisters);
-                    footprint.clobber(MachineState::VectorRegisters);
-                    footprint.state(MachineState::ExtendedState);
-                    footprint.clobber(MachineState::ExtendedState);
-                    footprint.state(MachineState::ControlState);
-                    footprint.clobber(MachineState::ControlState);
-                }
-                MachineAlternativeFamily::PrivilegeInterruptReturn
-                | MachineAlternativeFamily::PrivilegeInterruptReturnFullContext
-                | MachineAlternativeFamily::PrivilegeSystemReturn
-                | MachineAlternativeFamily::PrivilegeSystemReturnFullContext => {
-                    for state in [
-                        MachineState::ControlState,
-                        MachineState::SegmentState,
-                        MachineState::Flags,
-                        MachineState::InstructionPointer,
-                        MachineState::StackPointer,
-                    ] {
-                        footprint.state(state);
-                        footprint.clobber(state);
-                    }
-                }
-                MachineAlternativeFamily::SegmentSelectorRead => {
-                    footprint.state(MachineState::SegmentState);
-                }
-                MachineAlternativeFamily::ControlRegisterRead
-                | MachineAlternativeFamily::GlobalDescriptorTableLoad
-                | MachineAlternativeFamily::GlobalDescriptorTableStore
-                | MachineAlternativeFamily::TaskRegisterActivate
-                | MachineAlternativeFamily::InstalledInterruptCpuCheck
-                | MachineAlternativeFamily::InstalledInterruptTaskCommit
-                | MachineAlternativeFamily::InstalledInterruptTablePublication
-                | MachineAlternativeFamily::TaskRegisterRead
-                | MachineAlternativeFamily::ControlRegisterWrite => {
-                    footprint.state(MachineState::ControlState);
-                    if matches!(
-                        row.alternative.family,
-                        MachineAlternativeFamily::GlobalDescriptorTableLoad
-                            | MachineAlternativeFamily::TaskRegisterActivate
-                            | MachineAlternativeFamily::InstalledInterruptTaskCommit
-                            | MachineAlternativeFamily::InstalledInterruptTablePublication
-                            | MachineAlternativeFamily::ControlRegisterWrite
-                    ) {
-                        footprint.clobber(MachineState::ControlState);
-                    }
-                }
+            record_register_family_state_effects(
+                &mut footprint,
+                row.alternative.family,
+                body.target.architecture == target::Architecture::Aarch64,
+            );
+            if matches!(
+                row.alternative.family,
                 MachineAlternativeFamily::ModelSpecificRead
-                | MachineAlternativeFamily::ModelSpecificWrite => {
-                    if body.target.architecture != target::Architecture::X86_64 {
-                        return Err(Error::Unsupported(
-                            "MSR architectural state requires x86-64",
-                        ));
-                    }
-                    let access =
-                        if row.alternative.family == MachineAlternativeFamily::ModelSpecificRead {
-                            machine_code::cpu_origins::ModelSpecificAccess::Read
-                        } else {
-                            machine_code::cpu_origins::ModelSpecificAccess::Write
-                        };
-                    let mut registers = origin
-                        .model_specific_registers
-                        .iter()
-                        .filter(|query| query.instruction == row.instruction);
-                    let query = registers.next().ok_or(Error::Mismatch(
-                        "MSR row has no function-local physical source",
-                    ))?;
-                    if registers.next().is_some() || query.access != access {
-                        return Err(Error::Mismatch("MSR row and selected operation disagree"));
-                    }
-                    let expected = match access {
-                        machine_code::cpu_origins::ModelSpecificAccess::Read => {
-                            selected_instructions::RegisterOperation::ModelSpecificRead
-                        }
-                        machine_code::cpu_origins::ModelSpecificAccess::Write => {
-                            selected_instructions::RegisterOperation::ModelSpecificWrite
-                        }
-                    };
-                    let selector = query
-                        .selector
-                        .as_ref()
-                        .map_err(|detail| Error::PhysicalSourceObservation(detail.clone()))?
-                        .and_then(|value| u32::try_from(value).ok());
-                    let architectural =
-                        target_x86_64::x86_64_model_specific_register_state(expected, selector)
-                            .map_err(Error::Unsupported)?;
-                    footprint.add_states(
-                        architectural.machine_state(),
-                        architectural.clobbered_state(),
-                    );
+                    | MachineAlternativeFamily::ModelSpecificWrite
+            ) {
+                if body.target.architecture != target::Architecture::X86_64 {
+                    return Err(Error::Unsupported(
+                        "MSR architectural state requires x86-64",
+                    ));
                 }
-                _ => {}
+                let access =
+                    if row.alternative.family == MachineAlternativeFamily::ModelSpecificRead {
+                        machine_code::cpu_origins::ModelSpecificAccess::Read
+                    } else {
+                        machine_code::cpu_origins::ModelSpecificAccess::Write
+                    };
+                let mut registers = origin
+                    .model_specific_registers
+                    .iter()
+                    .filter(|query| query.instruction == row.instruction);
+                let query = registers.next().ok_or(Error::Mismatch(
+                    "MSR row has no function-local physical source",
+                ))?;
+                if registers.next().is_some() || query.access != access {
+                    return Err(Error::Mismatch("MSR row and selected operation disagree"));
+                }
+                let expected = match access {
+                    machine_code::cpu_origins::ModelSpecificAccess::Read => {
+                        selected_instructions::RegisterOperation::ModelSpecificRead
+                    }
+                    machine_code::cpu_origins::ModelSpecificAccess::Write => {
+                        selected_instructions::RegisterOperation::ModelSpecificWrite
+                    }
+                };
+                let selector = query
+                    .selector
+                    .as_ref()
+                    .map_err(|detail| Error::PhysicalSourceObservation(detail.clone()))?
+                    .and_then(|value| u32::try_from(value).ok());
+                let architectural =
+                    target_x86_64::x86_64_model_specific_register_state(expected, selector)
+                        .map_err(Error::Unsupported)?;
+                footprint.add_states(
+                    architectural.machine_state(),
+                    architectural.clobbered_state(),
+                );
             }
         }
     }

@@ -598,6 +598,90 @@ pub fn callable_cpu_targets<'a>(
     authenticated_callable_cpu_targets(body, invocations, machine, operation, callee, contract)
 }
 
+pub fn record_register_family_state_effects(
+    footprint: &mut Footprint,
+    family: selected_instructions::MachineAlternativeFamily,
+    aarch64_system_registers: bool,
+) {
+    use selected_instructions::MachineAlternativeFamily;
+    // Subset dispatch over the 600+ variant ISA `MachineAlternativeFamily` catalog for
+    // control/segment/FX/system families whose architectural state extends beyond decoded
+    // operand and register-unit footprints.
+    #[allow(clippy::wildcard_enum_match_arm)]
+    match family {
+        MachineAlternativeFamily::CodeSegmentReload
+        | MachineAlternativeFamily::DataSegmentReload => {
+            footprint.state(MachineState::ControlState);
+            footprint.state(MachineState::SegmentState);
+            footprint.clobber(MachineState::SegmentState);
+        }
+        MachineAlternativeFamily::SwapGsBase => {
+            footprint.state(MachineState::SegmentState);
+            footprint.clobber(MachineState::SegmentState);
+        }
+        MachineAlternativeFamily::FxStateSave => {
+            footprint.state(MachineState::VectorRegisters);
+            footprint.state(MachineState::ExtendedState);
+            footprint.state(MachineState::ControlState);
+        }
+        MachineAlternativeFamily::FxStateRestore => {
+            footprint.state(MachineState::VectorRegisters);
+            footprint.clobber(MachineState::VectorRegisters);
+            footprint.state(MachineState::ExtendedState);
+            footprint.clobber(MachineState::ExtendedState);
+            footprint.state(MachineState::ControlState);
+            footprint.clobber(MachineState::ControlState);
+        }
+        MachineAlternativeFamily::PrivilegeInterruptReturn
+        | MachineAlternativeFamily::PrivilegeInterruptReturnFullContext
+        | MachineAlternativeFamily::PrivilegeSystemReturn
+        | MachineAlternativeFamily::PrivilegeSystemReturnFullContext => {
+            for state in [
+                MachineState::ControlState,
+                MachineState::SegmentState,
+                MachineState::Flags,
+                MachineState::InstructionPointer,
+                MachineState::StackPointer,
+            ] {
+                footprint.state(state);
+                footprint.clobber(state);
+            }
+        }
+        MachineAlternativeFamily::SegmentSelectorRead => {
+            footprint.state(MachineState::SegmentState);
+        }
+        MachineAlternativeFamily::ControlRegisterRead
+        | MachineAlternativeFamily::GlobalDescriptorTableLoad
+        | MachineAlternativeFamily::GlobalDescriptorTableStore
+        | MachineAlternativeFamily::TaskRegisterActivate
+        | MachineAlternativeFamily::InstalledInterruptCpuCheck
+        | MachineAlternativeFamily::InstalledInterruptTaskCommit
+        | MachineAlternativeFamily::InstalledInterruptTablePublication
+        | MachineAlternativeFamily::TaskRegisterRead
+        | MachineAlternativeFamily::ControlRegisterWrite => {
+            footprint.state(MachineState::ControlState);
+            if matches!(
+                family,
+                MachineAlternativeFamily::GlobalDescriptorTableLoad
+                    | MachineAlternativeFamily::TaskRegisterActivate
+                    | MachineAlternativeFamily::InstalledInterruptTaskCommit
+                    | MachineAlternativeFamily::InstalledInterruptTablePublication
+                    | MachineAlternativeFamily::ControlRegisterWrite
+            ) {
+                footprint.clobber(MachineState::ControlState);
+            }
+        }
+        MachineAlternativeFamily::SystemRegisterRead if aarch64_system_registers => {
+            footprint.state(MachineState::ControlState);
+        }
+        MachineAlternativeFamily::SystemRegisterWrite if aarch64_system_registers => {
+            footprint.state(MachineState::ControlState);
+            footprint.clobber(MachineState::ControlState);
+        }
+        _ => {}
+    }
+}
+
 pub fn check_mask_operation(
     preemption: Preemption,
     operation: terminal_psi::RegisterOperation,
@@ -835,5 +919,66 @@ mod tests {
             table.register_for_unit(RegisterUnitId(2), RegisterUnitKind::VectorLane),
             Some(MachineRegister::Aarch64V(1))
         );
+    }
+
+    #[test]
+    fn register_family_state_effects_model_swapgs_and_aarch64_system_registers() {
+        use selected_instructions::MachineAlternativeFamily;
+        let model = minimal_x86_model();
+
+        let mut swapgs = Footprint::default();
+        record_register_family_state_effects(
+            &mut swapgs,
+            MachineAlternativeFamily::SwapGsBase,
+            false,
+        );
+        let swapgs_effects = swapgs.finish(&model).unwrap().into_effects();
+        assert_eq!(
+            swapgs_effects.machine_state(),
+            MachineStateSet::new([MachineState::SegmentState])
+        );
+        assert_eq!(
+            swapgs_effects.clobbered_state(),
+            MachineStateSet::new([MachineState::SegmentState])
+        );
+
+        let mut arm_read = Footprint::default();
+        record_register_family_state_effects(
+            &mut arm_read,
+            MachineAlternativeFamily::SystemRegisterRead,
+            true,
+        );
+        let arm_read_effects = arm_read.finish(&model).unwrap().into_effects();
+        assert_eq!(
+            arm_read_effects.machine_state(),
+            MachineStateSet::new([MachineState::ControlState])
+        );
+        assert_eq!(arm_read_effects.clobbered_state(), MachineStateSet::empty());
+
+        let mut arm_write = Footprint::default();
+        record_register_family_state_effects(
+            &mut arm_write,
+            MachineAlternativeFamily::SystemRegisterWrite,
+            true,
+        );
+        let arm_write_effects = arm_write.finish(&model).unwrap().into_effects();
+        assert_eq!(
+            arm_write_effects.machine_state(),
+            MachineStateSet::new([MachineState::ControlState])
+        );
+        assert_eq!(
+            arm_write_effects.clobbered_state(),
+            MachineStateSet::new([MachineState::ControlState])
+        );
+
+        let mut x86_rflags_write = Footprint::default();
+        record_register_family_state_effects(
+            &mut x86_rflags_write,
+            MachineAlternativeFamily::SystemRegisterWrite,
+            false,
+        );
+        let x86_effects = x86_rflags_write.finish(&model).unwrap().into_effects();
+        assert_eq!(x86_effects.machine_state(), MachineStateSet::empty());
+        assert_eq!(x86_effects.clobbered_state(), MachineStateSet::empty());
     }
 }

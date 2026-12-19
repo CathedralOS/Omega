@@ -6,6 +6,7 @@ use calling_conventions::{
 use frame_planning::SelectedInstructionRoster;
 use installation_admission::cpu::{
     BodyCpuEffects, Error, Footprint, callable_cpu_targets, check_mask_operation, is_call,
+    record_register_family_state_effects,
 };
 use register_model::RegisterUnitKind;
 use selected_instructions::MachineAlternativeFamily;
@@ -186,7 +187,7 @@ pub fn plan(
             generated_effects.compose(frame_program.protocols.function_effects(machine).ok_or(
                 Error::Mismatch("entry callee lacks its planned frame effects"),
             )?);
-        for instruction in selected.instructions() {
+        for instruction in selected.instructions_and_terminators() {
             if let selected_instructions::SelectedInstructionKind::RegisterAccess { operation } =
                 instruction.kind
             {
@@ -236,12 +237,6 @@ pub fn plan(
                 footprint.effects(model, effects)
             };
             if is_call(effects.control) {
-                let instruction =
-                    roster
-                        .body_instruction(row.instruction)
-                        .ok_or(Error::Mismatch(
-                            "native call has no exact selected instruction",
-                        ))?;
                 if matches!(
                     instruction.kind.call_target(),
                     Some(selected_instructions::SelectedCallTarget::Callable { .. })
@@ -297,110 +292,53 @@ pub fn plan(
                 footprint.add_states(ceiling, ceiling);
             }
             record_row_effects(&mut footprint)?;
-            // Subset dispatch over the 600+ variant ISA `MachineAlternativeFamily` catalog for
-            // control/segment/FX/MSR families whose architectural state extends beyond `record_row_effects`.
-            #[allow(clippy::wildcard_enum_match_arm)]
-            match row.alternative.key.family {
-                MachineAlternativeFamily::CodeSegmentReload
-                | MachineAlternativeFamily::DataSegmentReload => {
-                    footprint.state(MachineState::ControlState);
-                    footprint.state(MachineState::SegmentState);
-                    footprint.clobber(MachineState::SegmentState);
-                }
-                MachineAlternativeFamily::FxStateSave => {
-                    footprint.state(MachineState::VectorRegisters);
-                    footprint.state(MachineState::ExtendedState);
-                    footprint.state(MachineState::ControlState);
-                }
-                MachineAlternativeFamily::FxStateRestore => {
-                    footprint.state(MachineState::VectorRegisters);
-                    footprint.clobber(MachineState::VectorRegisters);
-                    footprint.state(MachineState::ExtendedState);
-                    footprint.clobber(MachineState::ExtendedState);
-                    footprint.state(MachineState::ControlState);
-                    footprint.clobber(MachineState::ControlState);
-                }
-                MachineAlternativeFamily::PrivilegeInterruptReturn
-                | MachineAlternativeFamily::PrivilegeInterruptReturnFullContext
-                | MachineAlternativeFamily::PrivilegeSystemReturn
-                | MachineAlternativeFamily::PrivilegeSystemReturnFullContext => {
-                    for state in [
-                        MachineState::ControlState,
-                        MachineState::SegmentState,
-                        MachineState::Flags,
-                        MachineState::InstructionPointer,
-                        MachineState::StackPointer,
-                    ] {
-                        footprint.state(state);
-                        footprint.clobber(state);
-                    }
-                }
-                MachineAlternativeFamily::SegmentSelectorRead => {
-                    footprint.state(MachineState::SegmentState);
-                }
-                MachineAlternativeFamily::ControlRegisterRead
-                | MachineAlternativeFamily::GlobalDescriptorTableLoad
-                | MachineAlternativeFamily::GlobalDescriptorTableStore
-                | MachineAlternativeFamily::TaskRegisterActivate
-                | MachineAlternativeFamily::InstalledInterruptCpuCheck
-                | MachineAlternativeFamily::InstalledInterruptTaskCommit
-                | MachineAlternativeFamily::InstalledInterruptTablePublication
-                | MachineAlternativeFamily::TaskRegisterRead
-                | MachineAlternativeFamily::ControlRegisterWrite => {
-                    footprint.state(MachineState::ControlState);
-                    if matches!(
-                        row.alternative.key.family,
-                        MachineAlternativeFamily::GlobalDescriptorTableLoad
-                            | MachineAlternativeFamily::TaskRegisterActivate
-                            | MachineAlternativeFamily::InstalledInterruptTaskCommit
-                            | MachineAlternativeFamily::InstalledInterruptTablePublication
-                            | MachineAlternativeFamily::ControlRegisterWrite
-                    ) {
-                        footprint.clobber(MachineState::ControlState);
-                    }
-                }
+            record_register_family_state_effects(
+                &mut footprint,
+                row.alternative.key.family,
+                target.architecture == target::Architecture::Aarch64,
+            );
+            if matches!(
+                row.alternative.key.family,
                 MachineAlternativeFamily::ModelSpecificRead
-                | MachineAlternativeFamily::ModelSpecificWrite => {
-                    if target.architecture != target::Architecture::X86_64 {
-                        return Err(Error::Unsupported(
-                            "MSR architectural state requires x86-64",
-                        ));
-                    }
-                    let instruction =
-                        roster
-                            .body_instruction(row.instruction)
-                            .ok_or(Error::Mismatch(
-                                "MSR row has no function-local selected instruction",
-                            ))?;
-                    let expected = if row.alternative.key.family
-                        == MachineAlternativeFamily::ModelSpecificRead
-                    {
+                    | MachineAlternativeFamily::ModelSpecificWrite
+            ) {
+                if target.architecture != target::Architecture::X86_64 {
+                    return Err(Error::Unsupported(
+                        "MSR architectural state requires x86-64",
+                    ));
+                }
+                let instruction =
+                    roster
+                        .body_instruction(row.instruction)
+                        .ok_or(Error::Mismatch(
+                            "MSR row has no function-local selected instruction",
+                        ))?;
+                let expected =
+                    if row.alternative.key.family == MachineAlternativeFamily::ModelSpecificRead {
                         selected_instructions::RegisterOperation::ModelSpecificRead
                     } else {
                         selected_instructions::RegisterOperation::ModelSpecificWrite
                     };
-                    if instruction.kind
-                        != (selected_instructions::SelectedInstructionKind::RegisterAccess {
-                            operation: expected,
-                        })
-                    {
-                        return Err(Error::Mismatch("MSR row and selected operation disagree"));
-                    }
-                    let selector = installation_admission::selected::selected_constant_operand(
-                        selected,
-                        row.instruction,
-                        0,
-                    )?
-                    .and_then(|value| u32::try_from(value).ok());
-                    let architectural =
-                        target_x86_64::x86_64_model_specific_register_state(expected, selector)
-                            .map_err(Error::Unsupported)?;
-                    footprint.add_states(
-                        architectural.machine_state(),
-                        architectural.clobbered_state(),
-                    );
+                if instruction.kind
+                    != (selected_instructions::SelectedInstructionKind::RegisterAccess {
+                        operation: expected,
+                    })
+                {
+                    return Err(Error::Mismatch("MSR row and selected operation disagree"));
                 }
-                _ => {}
+                let selector = installation_admission::selected::selected_constant_operand(
+                    selected,
+                    row.instruction,
+                    0,
+                )?
+                .and_then(|value| u32::try_from(value).ok());
+                let architectural =
+                    target_x86_64::x86_64_model_specific_register_state(expected, selector)
+                        .map_err(Error::Unsupported)?;
+                footprint.add_states(
+                    architectural.machine_state(),
+                    architectural.clobbered_state(),
+                );
             }
         }
     }
