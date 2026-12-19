@@ -5,7 +5,7 @@
 // bounded_denotation/arithmetic/{multiple_remainder.rs, bounds/{chain_parse.rs,
 // correlated_rem.rs, order_cast.rs}}` 1:1.
 
-use vocabulary_and_data_subjects.omg as vds;
+use subjects/vocabulary_and_data_subjects.omg as vds;
 
 public const KNOWN_DIVISIBLE_CAP: u64 = 32u64;
 
