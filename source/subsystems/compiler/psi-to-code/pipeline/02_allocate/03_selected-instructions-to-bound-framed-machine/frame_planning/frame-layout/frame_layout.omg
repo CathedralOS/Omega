@@ -1,6 +1,12 @@
+// Frame layout entry point (`native_stage03_frame_layout`).
 // Native Stage 03 target frame layout across System V AMD64, Microsoft x64,
 // AAPCS64, and Darwin ARM64.
 // 1:1 port of `03_selected-instructions-to-bound-framed-machine/src/frame_planning/frame_layout/frame_layout.rs`.
+//
+// Directory map:
+// - `frame_layout.omg`: ABI frame alignment, residue, and target frame conventions
+// - `callee_save_storage.omg`: callee-save slot placement and storage alignment
+// - `scalar.omg`: scalar and RISC-V64 frame planning
 
 public const ABI_SYSV_AMD64: u8 = 0u8;
 public const ABI_MICROSOFT_X64: u8 = 1u8;

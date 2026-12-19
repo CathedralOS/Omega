@@ -1,6 +1,5 @@
 use callee_save_storage.omg as cs;
 use frame_layout.omg as fl;
-use frame_layout_entrypoints.omg as entrypoints;
 use scalar.omg as sc;
 
 public trait FrameLayoutTests {
@@ -1164,13 +1163,13 @@ public machine test_wired_all_frame_layout_entrypoints()
     satisfies FrameLayoutTests::run
     crashes? Trap
 {
-    let s_ok: |cs|::AlignResult = |entrypoints|::frame_layout_align_up_storage(13u64, 16u64);
+    let s_ok: |cs|::AlignResult = |cs|::align_up_storage(13u64, 16u64);
     assert_eq_u64(s_ok.value, 16u64);
 
-    let f_ok: |fl|::CheckedU64 = |entrypoints|::frame_layout_align_up_frame(24u64, 16u64);
+    let f_ok: |fl|::CheckedU64 = |fl|::align_up_frame(24u64, 16u64);
     assert_eq_u64(f_ok.value, 32u64);
 
-    let r_ok: |fl|::CheckedU64 = |entrypoints|::frame_layout_align_to_residue(17u64, 16u64, 8u64);
+    let r_ok: |fl|::CheckedU64 = |fl|::align_to_residue(17u64, 16u64, 8u64);
     assert_eq_u64(r_ok.value, 24u64);
 
     let zs: |sc|::SavedRegisterSlot = |sc|::SavedRegisterSlot { reg: 0u8, offset: 0u64 };
@@ -1179,7 +1178,7 @@ public machine test_wired_all_frame_layout_entrypoints()
     mutable saved_out: [|sc|::SavedRegisterSlot; 4] = [zs, zs, zs, zs];
     mutable float_out: [|sc|::SavedRegisterSlot; 4] = [zs, zs, zs, zs];
     let alpha_saved: [u8; 3] = [31u8, 24u8, 31u8];
-    let s_alpha: |sc|::ScalarFrameSummary = |entrypoints|::frame_layout_plan_scalar_frame(
+    let s_alpha: |sc|::ScalarFrameSummary = |sc|::plan_scalar_frame_into(
         2u64,
         1u64,
         @alpha_saved[..],
@@ -1192,7 +1191,7 @@ public machine test_wired_all_frame_layout_entrypoints()
     assert_eq_u64(s_alpha.size_bytes, 48u64);
 
     let rv_saved: [u8; 3] = [27u8, 9u8, 27u8];
-    let s_rv: |sc|::ScalarFrameSummary = |entrypoints|::frame_layout_plan_riscv64_frame(
+    let s_rv: |sc|::ScalarFrameSummary = |sc|::plan_riscv64_frame_into(
         2u64,
         1u64,
         @rv_saved[..],
@@ -1206,7 +1205,7 @@ public machine test_wired_all_frame_layout_entrypoints()
 
     let ext_locals: [|sc|::LocalLayoutSpec; 1] = [|sc|::LocalLayoutSpec { byte_size: 8u64, alignment: 8u64 }];
     let ext_empty: [u8; 1] = [8u8];
-    let s_ext: |sc|::Riscv64FrameSummary = |entrypoints|::frame_layout_plan_riscv64_frame_extended(
+    let s_ext: |sc|::Riscv64FrameSummary = |sc|::plan_riscv64_frame_extended_into(
         @ext_locals[..],
         1u64,
         0u64,
