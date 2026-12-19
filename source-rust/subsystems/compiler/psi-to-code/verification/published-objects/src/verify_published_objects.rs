@@ -27,6 +27,7 @@
 // tests live at the bottom of this file.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 mod allocation;
 mod backing_geometry;

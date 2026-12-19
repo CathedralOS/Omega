@@ -85,7 +85,112 @@ mod incoming_calls {
                                     },
                                     structural_arguments.as_slice(),
                                 ),
-                                _ => continue,
+                                AbstractOperation::EstablishActivationClaim { .. }
+                                | AbstractOperation::ReleaseActivationClaim { .. }
+                                | AbstractOperation::SplitActivationClaim { .. }
+                                | AbstractOperation::MergeActivationClaim { .. }
+                                | AbstractOperation::EstablishNativeCodeLayout { .. }
+                                | AbstractOperation::MachineAddress { .. }
+                                | AbstractOperation::ActivateTaskRegister { .. }
+                                | AbstractOperation::ReloadSegmentDescriptors { .. }
+                                | AbstractOperation::ReadSegmentSelector { .. }
+                                | AbstractOperation::ReadTaskRegister { .. }
+                                | AbstractOperation::GlobalDescriptorTable { .. }
+                                | AbstractOperation::FxState { .. }
+                                | AbstractOperation::ObserveStorageLocation { .. }
+                                | AbstractOperation::EstablishScalarArray { .. }
+                                | AbstractOperation::EstablishStructuralArray { .. }
+                                | AbstractOperation::EstablishPrimitiveLocal { .. }
+                                | AbstractOperation::PrimitiveLocalStore { .. }
+                                | AbstractOperation::PrimitiveScalarRead { .. }
+                                | AbstractOperation::StructuralCaseMembership { .. }
+                                | AbstractOperation::ByteSequenceSubslice { .. }
+                                | AbstractOperation::ByteSequenceRead { .. }
+                                | AbstractOperation::ByteSequencePredicate { .. }
+                                | AbstractOperation::ByteSequenceEqual { .. }
+                                | AbstractOperation::ByteSequenceWrite { .. }
+                                | AbstractOperation::StructuralByteSequenceFieldByteStore {
+                                    ..
+                                }
+                                | AbstractOperation::ByteSequenceStore { .. }
+                                | AbstractOperation::StructuralByteSequenceFieldStore { .. }
+                                | AbstractOperation::StructuralByteViewFieldStore { .. }
+                                | AbstractOperation::StructuralByteSequenceFieldRead { .. }
+                                | AbstractOperation::StructuralByteSequenceFieldLength { .. }
+                                | AbstractOperation::ByteSequenceLength { .. }
+                                | AbstractOperation::EstablishElementView { .. }
+                                | AbstractOperation::ElementViewLength { .. }
+                                | AbstractOperation::ElementViewRead { .. }
+                                | AbstractOperation::ElementViewWrite { .. }
+                                | AbstractOperation::ElementViewSubslice { .. }
+                                | AbstractOperation::ElementViewFixedArray { .. }
+                                | AbstractOperation::WriteOnlyPrimitiveStore { .. }
+                                | AbstractOperation::StructuralScalarFieldStore { .. }
+                                | AbstractOperation::MoveStructuralField { .. }
+                                | AbstractOperation::MoveStructuralValue { .. }
+                                | AbstractOperation::DecomposeStructuralValue { .. }
+                                | AbstractOperation::TransformContent { .. }
+                                | AbstractOperation::PackedIntegerUnary { .. }
+                                | AbstractOperation::PackedIntegerBinary { .. }
+                                | AbstractOperation::PackedFloatUnary { .. }
+                                | AbstractOperation::PackedFloatBinary { .. }
+                                | AbstractOperation::PackedIntegerTernary { .. }
+                                | AbstractOperation::PackedFloatTernary { .. }
+                                | AbstractOperation::StructuralLeafCopy { .. }
+                                | AbstractOperation::StoreStructuralField { .. }
+                                | AbstractOperation::AtomicEvent { .. }
+                                | AbstractOperation::EstablishCase { .. }
+                                | AbstractOperation::EstablishByteSequenceConcatenation {
+                                    ..
+                                }
+                                | AbstractOperation::EstablishByteSequenceLiteral { .. }
+                                | AbstractOperation::EstablishTrivialAffineLocal { .. }
+                                | AbstractOperation::EstablishZeroedStructural { .. }
+                                | AbstractOperation::EstablishStructuralLocal { .. }
+                                | AbstractOperation::EstablishRecord { .. }
+                                | AbstractOperation::CallStructural { .. }
+                                | AbstractOperation::SelectMachine { .. }
+                                | AbstractOperation::BoundaryCall { .. }
+                                | AbstractOperation::PortWrite { .. }
+                                | AbstractOperation::RegisterAccess { .. }
+                                | AbstractOperation::Call { .. }
+                                | AbstractOperation::IntegerConstant { .. }
+                                | AbstractOperation::IeeeFloatConstant { .. }
+                                | AbstractOperation::FloatResultPolicy { .. }
+                                | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
+                                | AbstractOperation::IeeeFloatCompare { .. }
+                                | AbstractOperation::BooleanConstant { .. }
+                                | AbstractOperation::StructuralScalarFieldRead { .. }
+                                | AbstractOperation::BooleanNot { .. }
+                                | AbstractOperation::BooleanEqual { .. }
+                                | AbstractOperation::IntegerEqual { .. }
+                                | AbstractOperation::IntegerLessThan { .. }
+                                | AbstractOperation::IntegerLessOrEqual { .. }
+                                | AbstractOperation::IntegerBitwiseNot { .. }
+                                | AbstractOperation::IntegerBitOp { .. }
+                                | AbstractOperation::IntegerWiden { .. }
+                                | AbstractOperation::IntegerExactCast { .. }
+                                | AbstractOperation::ScalarRepresentationView { .. }
+                                | AbstractOperation::IntegerBitwiseAnd { .. }
+                                | AbstractOperation::IntegerBitwiseOr { .. }
+                                | AbstractOperation::IntegerBitwiseXor { .. }
+                                | AbstractOperation::IntegerShift { .. }
+                                | AbstractOperation::IntegerArithmetic { .. }
+                                | AbstractOperation::TrappingInteger { .. }
+                                | AbstractOperation::Jump { .. }
+                                | AbstractOperation::Conditional { .. }
+                                | AbstractOperation::StructuralCase { .. }
+                                | AbstractOperation::Return { .. }
+                                | AbstractOperation::ReturnUnit { .. }
+                                | AbstractOperation::ReturnStructural { .. }
+                                | AbstractOperation::EstablishAccessReference { .. }
+                                | AbstractOperation::BorrowAt { .. }
+                                | AbstractOperation::UpgradeMutability { .. }
+                                | AbstractOperation::EstablishReference { .. }
+                                | AbstractOperation::ReleaseReference { .. }
+                                | AbstractOperation::EliminateEmpty { .. }
+                                | AbstractOperation::Crash { .. }
+                                | AbstractOperation::PrivilegeExit { .. } => continue,
                             };
                             let position = u32::try_from(offset)
                                 .map(|offset| (block.block, offset))
@@ -696,7 +801,87 @@ mod incoming_calls {
                                 });
                             }
                         }
-                        _ => {}
+                        TargetUnitOperation::StaticInterrupt { .. }
+                        | TargetUnitOperation::AccessLifecycle { .. }
+                        | TargetUnitOperation::EstablishActivationClaim { .. }
+                        | TargetUnitOperation::ReleaseActivationClaim { .. }
+                        | TargetUnitOperation::SplitActivationClaim { .. }
+                        | TargetUnitOperation::MergeActivationClaim { .. }
+                        | TargetUnitOperation::SplitRun { .. }
+                        | TargetUnitOperation::MergeRun { .. }
+                        | TargetUnitOperation::InitializeByteRun { .. }
+                        | TargetUnitOperation::EstablishRunSlice { .. }
+                        | TargetUnitOperation::EstablishNativeCodeLayout { .. }
+                        | TargetUnitOperation::AccessorScalarAccess { .. }
+                        | TargetUnitOperation::AtomicFence { .. }
+                        | TargetUnitOperation::SelectMachine { .. }
+                        | TargetUnitOperation::FloatResultPolicy { .. }
+                        | TargetUnitOperation::AtomicAccess { .. }
+                        | TargetUnitOperation::IeeeFloatCompare { .. }
+                        | TargetUnitOperation::ScalarRepresentationView { .. }
+                        | TargetUnitOperation::IeeeFloatClassify { .. }
+                        | TargetUnitOperation::ProgramImageAddress { .. }
+                        | TargetUnitOperation::MachineAddress { .. }
+                        | TargetUnitOperation::NearestIeeeFloatArithmetic { .. }
+                        | TargetUnitOperation::EstablishPrimitiveLocal { .. }
+                        | TargetUnitOperation::PrimitiveLocalStore { .. }
+                        | TargetUnitOperation::ObserveStorageLocation { .. }
+                        | TargetUnitOperation::PrimitiveScalarRead { .. }
+                        | TargetUnitOperation::StructuralCaseMembership { .. }
+                        | TargetUnitOperation::StructuralScalarFieldRead { .. }
+                        | TargetUnitOperation::StructuralLeafCopy { .. }
+                        | TargetUnitOperation::StoreStructuralField { .. }
+                        | TargetUnitOperation::StructuralByteSequenceFieldRead { .. }
+                        | TargetUnitOperation::StructuralByteSequenceFieldLength { .. }
+                        | TargetUnitOperation::ScalarDefinition { .. }
+                        | TargetUnitOperation::ByteSequenceStore { .. }
+                        | TargetUnitOperation::StructuralByteSequenceFieldStore { .. }
+                        | TargetUnitOperation::StructuralByteViewFieldStore { .. }
+                        | TargetUnitOperation::StructuralByteSequenceFieldByteStore { .. }
+                        | TargetUnitOperation::ByteSequenceSubslice { .. }
+                        | TargetUnitOperation::EstablishElementView { .. }
+                        | TargetUnitOperation::ElementViewSubslice { .. }
+                        | TargetUnitOperation::ByteSequenceWrite { .. }
+                        | TargetUnitOperation::ElementViewWrite { .. }
+                        | TargetUnitOperation::EstablishByteSequenceConcatenation { .. }
+                        | TargetUnitOperation::EstablishByteSequenceLiteral { .. }
+                        | TargetUnitOperation::IntegerConstant { .. }
+                        | TargetUnitOperation::BooleanConstant { .. }
+                        | TargetUnitOperation::WriteOnlyPrimitiveStore { .. }
+                        | TargetUnitOperation::StructuralScalarFieldStore { .. }
+                        | TargetUnitOperation::IeeeFloatConstant { .. }
+                        | TargetUnitOperation::DecomposeStructuralValue { .. }
+                        | TargetUnitOperation::EstablishTrivialAffineLocal { .. }
+                        | TargetUnitOperation::EstablishZeroedStructural { .. }
+                        | TargetUnitOperation::EstablishStructuralLocal { .. }
+                        | TargetUnitOperation::EstablishRecord { .. }
+                        | TargetUnitOperation::EstablishAccessReference { .. }
+                        | TargetUnitOperation::BorrowAt { .. }
+                        | TargetUnitOperation::UpgradeMutability { .. }
+                        | TargetUnitOperation::EstablishReference { .. }
+                        | TargetUnitOperation::ElementViewFixedArray { .. }
+                        | TargetUnitOperation::ReleaseReference { .. }
+                        | TargetUnitOperation::PackedIntegerUnary { .. }
+                        | TargetUnitOperation::PackedIntegerBinary { .. }
+                        | TargetUnitOperation::PackedFloatUnary { .. }
+                        | TargetUnitOperation::PackedFloatBinary { .. }
+                        | TargetUnitOperation::PackedIntegerTernary { .. }
+                        | TargetUnitOperation::PackedFloatTernary { .. }
+                        | TargetUnitOperation::EstablishScalarArray { .. }
+                        | TargetUnitOperation::EstablishStructuralArray { .. }
+                        | TargetUnitOperation::EstablishCase { .. }
+                        | TargetUnitOperation::NormalizedForeignCall { .. }
+                        | TargetUnitOperation::PortWrite { .. }
+                        | TargetUnitOperation::ActivateTaskRegister { .. }
+                        | TargetUnitOperation::ReloadSegmentDescriptors { .. }
+                        | TargetUnitOperation::ReadSegmentSelector { .. }
+                        | TargetUnitOperation::ReadTaskRegister { .. }
+                        | TargetUnitOperation::GlobalDescriptorTable { .. }
+                        | TargetUnitOperation::FxState { .. }
+                        | TargetUnitOperation::RegisterAccess { .. }
+                        | TargetUnitOperation::BoundarySettlement { .. }
+                        | TargetUnitOperation::Continue { .. }
+                        | TargetUnitOperation::Return { .. } => {}
                     }
                 }
                 for block in &caller.graph.blocks {
@@ -758,7 +943,19 @@ mod incoming_calls {
                                 inputs,
                             });
                         }
-                        _ => {}
+                        TargetControlTerminator::ExternalCompletion {
+                            binding: target_operations::ExternalCompletionBinding::Boundary(_),
+                            ..
+                        }
+                        | TargetControlTerminator::EliminateEmpty { .. }
+                        | TargetControlTerminator::Crash { .. }
+                        | TargetControlTerminator::PrivilegeExit { .. }
+                        | TargetControlTerminator::ReturnStructural { .. }
+                        | TargetControlTerminator::ReturnScalar { .. }
+                        | TargetControlTerminator::StructuralCase { .. }
+                        | TargetControlTerminator::Return { .. }
+                        | TargetControlTerminator::Jump { .. }
+                        | TargetControlTerminator::Conditional { .. } => {}
                     }
                 }
             }
@@ -1627,7 +1824,15 @@ impl<'a> BackingGeometry<'a> {
             }
             DescriptorSourceOrigin::IncomingSlot(location) => (location.root, true),
             DescriptorSourceOrigin::IncomingContents { query, .. } => (query.root, true),
-            _ => return Err("backing provenance has no allocation geometry guarantee"),
+            DescriptorSourceOrigin::OwnerBacking(_)
+            | DescriptorSourceOrigin::Provider(_)
+            | DescriptorSourceOrigin::Backing(
+                DescriptorCallOrigin::Invocation { .. }
+                | DescriptorCallOrigin::AccessFormation { .. }
+                | DescriptorCallOrigin::NativeAddress { .. }
+                | DescriptorCallOrigin::Empty
+                | DescriptorCallOrigin::Literal { .. },
+            ) => return Err("backing provenance has no allocation geometry guarantee"),
         };
         let current = descriptor_machine(self.graph, machine)
             .ok_or("backing machine is absent from the reference-origin graph")?;
