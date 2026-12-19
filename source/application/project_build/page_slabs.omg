@@ -1,0 +1,646 @@
+// OS-page-backed storage for retained source syntax and analysis pages.
+// Keeping the four per-page tables out of `build_sources::Workspace` keeps
+// `Project` and command workspaces well under the 4 GiB single-struct native
+// layout ceiling while allowing each command to size its page capacity cleanly.
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory.omg as vm;
+use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
+
+public domain<T> T::ParsedSlabMemory;
+public domain<T> T::ResolvedSlabMemory;
+public domain<T> T::TypedSlabMemory;
+public domain<T> T::PreparedSlabMemory;
+
+public const DEFAULT_PAGE_CAPACITY: u64 = 64u64;
+public const HOSTED_PAGE_CAPACITY: u64 = 384u64;
+
+public data PageSlabs [linear] {
+    additional: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>;
+    additional_bindings: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>;
+    typed_pages: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>;
+    prepared_pages: |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>;
+}
+
+public data Allocation {
+    case Ready(slabs: PageSlabs);
+    case Failed;
+}
+
+public data ProjectSlabs [linear] {
+    root: PageSlabs;
+    child: PageSlabs;
+    query: PageSlabs;
+}
+
+public data ProjectAllocation {
+    case Ready(slabs: ProjectSlabs);
+    case Failed;
+}
+
+public machine release(
+    slabs: PageSlabs
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let { additional, additional_bindings, typed_pages, prepared_pages } = move slabs;
+    release_parsed(move additional);
+    release_resolved(move additional_bindings);
+    release_typed(move typed_pages);
+    release_prepared(move prepared_pages);
+}
+
+public machine release_project(
+    slabs: ProjectSlabs
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let { root, child, query } = move slabs;
+    release(move root);
+    release(move child);
+    release(move query);
+}
+
+public machine allocate(
+    page_count: u64
+) -> Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    transition page_count == 0 {
+        true -> Allocation::Failed,
+        false -> allocate_with_parsed(page_count)
+    }
+}
+
+machine allocate_with_parsed(
+    page_count: u64
+) -> Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    transition allocate_parsed(page_count) {
+        ParsedAllocation::Failed -> Allocation::Failed,
+        ParsedAllocation::Ready { storage as additional } -> allocate_with_resolved(page_count, move additional)
+    }
+}
+
+machine allocate_with_resolved(
+    page_count: u64,
+    additional: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>
+) -> Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    transition allocate_resolved(page_count) {
+        ResolvedAllocation::Failed -> {
+            release_parsed(move additional);
+            Allocation::Failed
+        },
+        ResolvedAllocation::Ready { storage as additional_bindings } -> allocate_with_typed(page_count, move additional, move additional_bindings)
+    }
+}
+
+machine allocate_with_typed(
+    page_count: u64,
+    additional: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>,
+    additional_bindings: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>
+) -> Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    transition allocate_typed(page_count) {
+        TypedAllocation::Failed -> {
+            release_parsed(move additional);
+            release_resolved(move additional_bindings);
+            Allocation::Failed
+        },
+        TypedAllocation::Ready { storage as typed_pages } -> allocate_with_prepared(page_count, move additional, move additional_bindings, move typed_pages)
+    }
+}
+
+machine allocate_with_prepared(
+    page_count: u64,
+    additional: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>,
+    additional_bindings: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>,
+    typed_pages: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>
+) -> Allocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    transition allocate_prepared(page_count) {
+        PreparedAllocation::Failed -> {
+            release_parsed(move additional);
+            release_resolved(move additional_bindings);
+            release_typed(move typed_pages);
+            Allocation::Failed
+        },
+        PreparedAllocation::Ready { storage as prepared_pages } ->
+            Allocation::Ready {
+                slabs: PageSlabs {
+                    additional: move additional,
+                    additional_bindings: move additional_bindings,
+                    typed_pages: move typed_pages,
+                    prepared_pages: move prepared_pages
+                }
+            }
+    }
+}
+
+public machine allocate_project(
+    root_pages: u64,
+    child_pages: u64,
+    query_pages: u64
+) -> ProjectAllocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    transition allocate(root_pages) {
+        Allocation::Failed -> ProjectAllocation::Failed,
+        Allocation::Ready { slabs as root } -> allocate_project_with_root(move root, child_pages, query_pages)
+    }
+}
+
+machine allocate_project_with_root(
+    root: PageSlabs,
+    child_pages: u64,
+    query_pages: u64
+) -> ProjectAllocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    transition allocate(child_pages) {
+        Allocation::Failed -> {
+            release(move root);
+            ProjectAllocation::Failed
+        },
+        Allocation::Ready { slabs as child } -> allocate_project_with_child(move root, move child, query_pages)
+    }
+}
+
+machine allocate_project_with_child(
+    root: PageSlabs,
+    child: PageSlabs,
+    query_pages: u64
+) -> ProjectAllocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    transition allocate(query_pages) {
+        Allocation::Failed -> {
+            release(move root);
+            release(move child);
+            ProjectAllocation::Failed
+        },
+        Allocation::Ready { slabs as query } -> ProjectAllocation::Ready {
+                slabs: ProjectSlabs { root: move root, child: move child, query: move query }
+            }
+    }
+}
+
+// --- ParsedSource slab ------------------------------------------------------
+
+data ParsedAllocation {
+    case Ready(storage: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>);
+    case Failed;
+}
+
+machine release_parsed(
+    storage: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>(move storage);
+    |vm|::VirtualMemoryHost::deallocate(move retired);
+}
+
+data ParsedBuilder [linear]
+    requires self.spare.length > 0, self.live.count <= self.live.storage.length, embed(self.live.storage.length) + embed(self.spare.length) <= 18446744073709551615, embed(self.spare.base) == embed(self.live.storage.base) + embed(self.live.storage.length)
+{
+    live: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>;
+    spare: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
+}
+
+machine populate_parsed(
+    builder: ParsedBuilder,
+    stride: u64,
+    remaining: u64
+) -> |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>
+    requires stride > 0, remaining > 0
+    crashes? Trap
+    terminates by remaining
+{
+    let { live, spare } = move builder;
+    transition remaining == 1 || spare.length <= stride {
+        true -> {
+            let last: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> = |run|::Run::initialize_zeroed::<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>(move spare);
+            |run|::merge::<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>(live, last)
+        },
+        false -> {
+            let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(spare, stride);
+            let { taken, rest } = move parts;
+            let cell: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> = |run|::Run::initialize_zeroed::<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>(move taken);
+            let joined: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> = |run|::merge::<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>(
+                live,
+                cell
+            );
+            transition joined.count <= joined.storage.length {
+                true -> populate_parsed(ParsedBuilder { live: joined, spare: rest }, stride, remaining - 1),
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+machine allocate_parsed(
+    needed: u64
+) -> ParsedAllocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let stride: u64 = size_of::<|batch|::ParsedSource>();
+    transition stride == 0 || needed == 0 {
+        true -> ParsedAllocation::Failed,
+        false -> {
+            let total: u64 = needed *| stride;
+            let rounded: u64 = |vm|::page_round_up_4k(total);
+            transition total == 0 || total / stride != needed || rounded < total {
+                true -> ParsedAllocation::Failed,
+                false -> {
+                    transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                        |vm|::VirtualMemoryResult::Failed { code as _ } -> ParsedAllocation::Failed,
+                        |vm|::VirtualMemoryResult::Ok { extent } -> {
+                            transition extent.length == 0 || extent.length < total {
+                                true -> {
+                                    |vm|::VirtualMemoryHost::deallocate(move extent);
+                                    ParsedAllocation::Failed
+                                },
+                                false -> {
+                                    let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(extent, 0);
+                                    let { taken, rest } = move parts;
+                                    let empty: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> = |run|::empty::<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>(taken);
+                                    let run: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> = populate_parsed(
+                                        ParsedBuilder { live: empty, spare: rest },
+                                        stride,
+                                        needed
+                                    );
+                                    transition run.count < needed {
+                                        true -> {
+                                            release_parsed(move run);
+                                            ParsedAllocation::Failed
+                                        },
+                                        false -> ParsedAllocation::Ready { storage: move run }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- ResolvedPage slab ------------------------------------------------------
+
+data ResolvedAllocation {
+    case Ready(storage: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>);
+    case Failed;
+}
+
+machine release_resolved(
+    storage: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>(move storage);
+    |vm|::VirtualMemoryHost::deallocate(move retired);
+}
+
+data ResolvedBuilder [linear]
+    requires self.spare.length > 0, self.live.count <= self.live.storage.length, embed(self.live.storage.length) + embed(self.spare.length) <= 18446744073709551615, embed(self.spare.base) == embed(self.live.storage.base) + embed(self.live.storage.length)
+{
+    live: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>;
+    spare: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
+}
+
+machine populate_resolved(
+    builder: ResolvedBuilder,
+    stride: u64,
+    remaining: u64
+) -> |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>
+    requires stride > 0, remaining > 0
+    crashes? Trap
+    terminates by remaining
+{
+    let { live, spare } = move builder;
+    transition remaining == 1 || spare.length <= stride {
+        true -> {
+            let last: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> = |run|::Run::initialize_zeroed::<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>(move spare);
+            |run|::merge::<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>(live, last)
+        },
+        false -> {
+            let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(spare, stride);
+            let { taken, rest } = move parts;
+            let cell: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> = |run|::Run::initialize_zeroed::<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>(move taken);
+            let joined: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> = |run|::merge::<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>(
+                live,
+                cell
+            );
+            transition joined.count <= joined.storage.length {
+                true -> populate_resolved(ResolvedBuilder { live: joined, spare: rest }, stride, remaining - 1),
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+machine allocate_resolved(
+    needed: u64
+) -> ResolvedAllocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let stride: u64 = size_of::<|resolver|::ResolvedPage>();
+    transition stride == 0 || needed == 0 {
+        true -> ResolvedAllocation::Failed,
+        false -> {
+            let total: u64 = needed *| stride;
+            let rounded: u64 = |vm|::page_round_up_4k(total);
+            transition total == 0 || total / stride != needed || rounded < total {
+                true -> ResolvedAllocation::Failed,
+                false -> {
+                    transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                        |vm|::VirtualMemoryResult::Failed { code as _ } -> ResolvedAllocation::Failed,
+                        |vm|::VirtualMemoryResult::Ok { extent } -> {
+                            transition extent.length == 0 || extent.length < total {
+                                true -> {
+                                    |vm|::VirtualMemoryHost::deallocate(move extent);
+                                    ResolvedAllocation::Failed
+                                },
+                                false -> {
+                                    let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(extent, 0);
+                                    let { taken, rest } = move parts;
+                                    let empty: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> = |run|::empty::<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>(taken);
+                                    let run: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> = populate_resolved(
+                                        ResolvedBuilder { live: empty, spare: rest },
+                                        stride,
+                                        needed
+                                    );
+                                    transition run.count < needed {
+                                        true -> {
+                                            release_resolved(move run);
+                                            ResolvedAllocation::Failed
+                                        },
+                                        false -> ResolvedAllocation::Ready { storage: move run }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- TypedPage slab ---------------------------------------------------------
+
+data TypedAllocation {
+    case Ready(storage: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>);
+    case Failed;
+}
+
+machine release_typed(
+    storage: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>(move storage);
+    |vm|::VirtualMemoryHost::deallocate(move retired);
+}
+
+data TypedBuilder [linear]
+    requires self.spare.length > 0, self.live.count <= self.live.storage.length, embed(self.live.storage.length) + embed(self.spare.length) <= 18446744073709551615, embed(self.spare.base) == embed(self.live.storage.base) + embed(self.live.storage.length)
+{
+    live: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>;
+    spare: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
+}
+
+machine populate_typed(
+    builder: TypedBuilder,
+    stride: u64,
+    remaining: u64
+) -> |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>
+    requires stride > 0, remaining > 0
+    crashes? Trap
+    terminates by remaining
+{
+    let { live, spare } = move builder;
+    transition remaining == 1 || spare.length <= stride {
+        true -> {
+            let last: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> = |run|::Run::initialize_zeroed::<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>(move spare);
+            |run|::merge::<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>(live, last)
+        },
+        false -> {
+            let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(spare, stride);
+            let { taken, rest } = move parts;
+            let cell: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> = |run|::Run::initialize_zeroed::<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>(move taken);
+            let joined: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> = |run|::merge::<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>(
+                live,
+                cell
+            );
+            transition joined.count <= joined.storage.length {
+                true -> populate_typed(TypedBuilder { live: joined, spare: rest }, stride, remaining - 1),
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+machine allocate_typed(
+    needed: u64
+) -> TypedAllocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let stride: u64 = size_of::<|typing|::TypedPage>();
+    transition stride == 0 || needed == 0 {
+        true -> TypedAllocation::Failed,
+        false -> {
+            let total: u64 = needed *| stride;
+            let rounded: u64 = |vm|::page_round_up_4k(total);
+            transition total == 0 || total / stride != needed || rounded < total {
+                true -> TypedAllocation::Failed,
+                false -> {
+                    transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                        |vm|::VirtualMemoryResult::Failed { code as _ } -> TypedAllocation::Failed,
+                        |vm|::VirtualMemoryResult::Ok { extent } -> {
+                            transition extent.length == 0 || extent.length < total {
+                                true -> {
+                                    |vm|::VirtualMemoryHost::deallocate(move extent);
+                                    TypedAllocation::Failed
+                                },
+                                false -> {
+                                    let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(extent, 0);
+                                    let { taken, rest } = move parts;
+                                    let empty: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> = |run|::empty::<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>(taken);
+                                    let run: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> = populate_typed(
+                                        TypedBuilder { live: empty, spare: rest },
+                                        stride,
+                                        needed
+                                    );
+                                    transition run.count < needed {
+                                        true -> {
+                                            release_typed(move run);
+                                            TypedAllocation::Failed
+                                        },
+                                        false -> TypedAllocation::Ready { storage: move run }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- PreparedPage slab ------------------------------------------------------
+
+data PreparedAllocation {
+    case Ready(storage: |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>);
+    case Failed;
+}
+
+machine release_prepared(
+    storage: |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>(move storage);
+    |vm|::VirtualMemoryHost::deallocate(move retired);
+}
+
+data PreparedBuilder [linear]
+    requires self.spare.length > 0, self.live.count <= self.live.storage.length, embed(self.live.storage.length) + embed(self.spare.length) <= 18446744073709551615, embed(self.spare.base) == embed(self.live.storage.base) + embed(self.live.storage.length)
+{
+    live: |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>;
+    spare: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
+}
+
+machine populate_prepared(
+    builder: PreparedBuilder,
+    stride: u64,
+    remaining: u64
+) -> |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>
+    requires stride > 0, remaining > 0
+    crashes? Trap
+    terminates by remaining
+{
+    let { live, spare } = move builder;
+    transition remaining == 1 || spare.length <= stride {
+        true -> {
+            let last: |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> = |run|::Run::initialize_zeroed::<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>(move spare);
+            |run|::merge::<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>(live, last)
+        },
+        false -> {
+            let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(spare, stride);
+            let { taken, rest } = move parts;
+            let cell: |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> = |run|::Run::initialize_zeroed::<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>(move taken);
+            let joined: |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> = |run|::merge::<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>(
+                live,
+                cell
+            );
+            transition joined.count <= joined.storage.length {
+                true -> populate_prepared(PreparedBuilder { live: joined, spare: rest }, stride, remaining - 1),
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+machine allocate_prepared(
+    needed: u64
+) -> PreparedAllocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let stride: u64 = size_of::<|preparation|::PreparedPage>();
+    transition stride == 0 || needed == 0 {
+        true -> PreparedAllocation::Failed,
+        false -> {
+            let total: u64 = needed *| stride;
+            let rounded: u64 = |vm|::page_round_up_4k(total);
+            transition total == 0 || total / stride != needed || rounded < total {
+                true -> PreparedAllocation::Failed,
+                false -> {
+                    transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                        |vm|::VirtualMemoryResult::Failed { code as _ } -> PreparedAllocation::Failed,
+                        |vm|::VirtualMemoryResult::Ok { extent } -> {
+                            transition extent.length == 0 || extent.length < total {
+                                true -> {
+                                    |vm|::VirtualMemoryHost::deallocate(move extent);
+                                    PreparedAllocation::Failed
+                                },
+                                false -> {
+                                    let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(extent, 0);
+                                    let { taken, rest } = move parts;
+                                    let empty: |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> = |run|::empty::<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>(taken);
+                                    let run: |run|::Run<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage> = populate_prepared(
+                                        PreparedBuilder { live: empty, spare: rest },
+                                        stride,
+                                        needed
+                                    );
+                                    transition run.count < needed {
+                                        true -> {
+                                            release_prepared(move run);
+                                            PreparedAllocation::Failed
+                                        },
+                                        false -> PreparedAllocation::Ready { storage: move run }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

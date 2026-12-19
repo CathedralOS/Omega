@@ -4,6 +4,8 @@
 use project_build/activation.omg;
 use project_build/query_handoff.omg as tracked;
 use project_build/build_sources.omg as sources;
+use project_build/page_slabs.omg;
+use {omega}/language/core/memory/run.omg;
 use project_build/bundled_input.omg as bundle;
 use project_build/bundled_query_pages.omg as pages;
 use project_build/local_build_imports.omg as local;
@@ -60,22 +62,38 @@ public machine answer(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
+    input_slabs: @|page_slabs|::PageSlabs,
     library: @|bundle|::Workspace,
     index: u64,
     slot: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
-    work: @mutable Workspace
+    work: @mutable Workspace,
+    work_slabs: @mutable |page_slabs|::PageSlabs
 ) -> |receiver|::Invocation
     terminates?
     crashes? Trap
 {
-    let next: |receiver|::Invocation = answer_one(paused, entry, artifact, publication, roots, inputs, library, index, slot, execution, work);
+    let next: |receiver|::Invocation = answer_one(
+        paused,
+        entry,
+        artifact,
+        publication,
+        roots,
+        inputs,
+        input_slabs,
+        library,
+        index,
+        slot,
+        execution,
+        work,
+        work_slabs
+    );
     transition next {
         |receiver|::Invocation::Query { activation as issued, serial,.. } -> {
             transition paused {
                 |receiver|::Invocation::Query { activation as prior, serial as consumed,.. } -> {
                     transition issued == prior && serial > consumed {
-                        true -> answer(next, entry, artifact, publication, roots, inputs, library, index, slot, execution, work),
+                        true -> answer(next, entry, artifact, publication, roots, inputs, input_slabs, library, index, slot, execution, work, work_slabs),
                         false -> stop(execution, |receiver|::Invocation::InvalidPublication)
                     }
                 },
@@ -93,11 +111,13 @@ machine answer_one(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
+    input_slabs: @|page_slabs|::PageSlabs,
     library: @|bundle|::Workspace,
     index: u64,
     slot: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
-    work: @mutable Workspace
+    work: @mutable Workspace,
+    work_slabs: @mutable |page_slabs|::PageSlabs
 ) -> |receiver|::Invocation
     terminates?
     crashes? Trap
@@ -111,7 +131,7 @@ machine answer_one(
                 length == 0 || length > execution.dependencies.query_name.length || length != execution.dependencies.query_length || variant != execution.dependencies.query_variant ->
                     stop(execution, invalid),
                 _ -> {
-                    let request: |lookup|::Request = |lookup|::request(entry, publication, execution, roots, inputs, @mutable work.selected);
+                    let request: |lookup|::Request = |lookup|::request(entry, publication, execution, roots, inputs, input_slabs, @mutable work.selected);
                     transition request {
                         |lookup|::Request::Local { serial as issued, source_id as id, owner_name,.. } -> {
                             transition {
@@ -136,25 +156,26 @@ machine answer_one(
                                             transition {
                                                 owner_name.len == 0 || owner_name.start > inputs.pool.length || owner_name.len > inputs.pool.length - owner_name.start ->
                                                     stop(execution, invalid),
-                                                !check_entry(library, index, member, used, @inputs.pool[owner_name.start..owner_name.start + owner_name.len], work) ->
+                                                !check_entry(library, index, member, used, @inputs.pool[owner_name.start..owner_name.start + owner_name.len], work, work_slabs) ->
                                                     stop(execution, invalid),
                                                 id == 0 -> {
                                                     |tracked|::observe(entry, publication, execution, @mutable work.trace);
-                                                    retain_pages(work);
-                                                    reply(entry, artifact, publication, roots, build, member, used, execution, work)
+                                                    retain_pages(work, work_slabs);
+                                                    reply(entry, artifact, publication, roots, build, member, used, execution, work, work_slabs)
                                                 },
-                                                id > inputs.additional.length -> stop(execution, invalid),
                                                 _ ->
-                                                    reply(
+                                                    reply_from_additional(
+                                                        id,
                                                         entry,
                                                         artifact,
                                                         publication,
-                                                        @inputs.additional[id - 1].parsed.roots,
+                                                        |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@input_slabs.additional),
                                                         build,
                                                         member,
                                                         used,
                                                         execution,
-                                                        work
+                                                        work,
+                                                        work_slabs
                                                     )
                                             }
                                         }
@@ -171,16 +192,39 @@ machine answer_one(
     }
 }
 
+machine reply_from_additional(
+    id: u64,
+    entry: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    input_additional: @[|batch|::ParsedSource],
+    build: |custody|::SourceFile,
+    member: |custody|::SourceFile,
+    used: u64,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    work: @mutable Workspace,
+    work_slabs: @|page_slabs|::PageSlabs
+) -> |receiver|::Invocation
+    terminates?
+{
+    let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication;
+    transition id == 0 || id > input_additional.length {
+        true -> stop(execution, invalid),
+        false -> reply(entry, artifact, publication, @input_additional[id - 1].parsed.roots, build, member, used, execution, work, work_slabs)
+    }
+}
+
 // A subsequent answer can overwrite all the pages, even when its
 // import ordinal differs. Only the checked prefix belongs to this batch.
 machine retain_pages(
-    work: @mutable Workspace
+    work: @mutable Workspace,
+    work_slabs: @|page_slabs|::PageSlabs
 ) {
     let count: u64 = work.inputs.prepared.file_count;
     let extent: u64 = work.inputs.prepared.byte_count;
     transition {
         work.trace.invalid || !(work.capture in |consumed|::Start::Open) -> {},
-        !|tracked|::checked_pages(@work.product.parsed.roots, @work.inputs) -> {
+        !|tracked|::checked_pages(@work.product.parsed.roots, @work.inputs, work_slabs) -> {
             work.trace.invalid = true;
         },
         count == 0 || count > work.inputs.files.length || extent == 0 || extent > work.inputs.pool.length -> {
@@ -206,7 +250,8 @@ public machine check_entry(
     file: |custody|::SourceFile,
     used: u64,
     name: @[u8],
-    work: @mutable Workspace
+    work: @mutable Workspace,
+    work_slabs: @mutable |page_slabs|::PageSlabs
 ) -> bool
     crashes? Trap
 {
@@ -238,13 +283,13 @@ public machine check_entry(
                     false,
                 !|sources|::page_imports(@work.inputs.pool[start..start + size], @work.product.parsed.roots, 0, 1, |sources|::Origin::Product, @work.inputs.packages, @mutable work.inputs.requests, 0) ->
                     false,
-                !discover(@library.bytes[..limit], @library.batch.members[first..first + row.count], key, @mutable work.inputs, 0) -> false,
+                !discover(@library.bytes[..limit], @library.batch.members[first..first + row.count], key, @mutable work.inputs, work_slabs, 0) -> false,
                 _ -> {
                     // Native selection reads all declarations. A named query
                     // selects one owner. Both keep the refusing page for report_child.
                     work.resolution = match name.length == 0 {
-                        true -> |sources|::resolve_selected(@work.product.parsed.roots, @mutable work.inputs, @mutable work.product.resolved, true),
-                        false -> resolve_member(name, @mutable work.inputs, @mutable work.product)
+                        true -> |sources|::resolve_selected(@work.product.parsed.roots, @mutable work.inputs, work_slabs, @mutable work.product.resolved, true),
+                        false -> resolve_member(name, @mutable work.inputs, work_slabs, @mutable work.product)
                     };
                     transition work.resolution in |resolver|::ModuleResult::Complete {
                         false -> false,
@@ -252,6 +297,7 @@ public machine check_entry(
                             work.typing_result = |sources|::type_selected(
                                 @work.product.parsed.roots,
                                 @mutable work.inputs,
+                                work_slabs,
                                 @mutable work.product.resolved,
                                 @mutable work.product.typed,
                                 true
@@ -271,16 +317,29 @@ public machine check_entry(
 machine resolve_member(
     name: @[u8],
     inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace
+) -> |resolver|::ModuleResult {
+    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
+    resolve_member_runs(name, inputs, additional, @mutable slabs.additional_bindings, product)
+}
+
+machine resolve_member_runs(
+    name: @[u8],
+    inputs: @mutable |sources|::Workspace,
+    additional: @[|batch|::ParsedSource],
+    bindings_run: @mutable |run|::Run<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |resolver|::ModuleResult {
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
     let count: u64 = |sources|::additional_count(inputs);
     let edges: u64 = inputs.prepared.import_count;
+    let additional_bindings: @mutable [|resolver|::ResolvedPage] = |run|::Run::as_mut_slice::<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>(bindings_run);
     transition {
         !inputs.captured.product || inputs.prepared.file_count == 0 || inputs.prepared.file_count > inputs.files.length ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
-        length > used || used > inputs.pool.length || count > inputs.additional.length || count > inputs.additional_bindings.length ->
+        length > used || used > inputs.pool.length || count > additional.length || count > additional_bindings.length ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
         edges > inputs.prepared.imports.length || (count != 0 && edges == 0) -> |resolver|::ModuleResult::InvalidPage { index: 0 },
         inputs.prepared.units.count != 0 || inputs.prepared.units.has_alias || inputs.prepared.roots.namespace_count != 0 || inputs.prepared.roots.shared_count != 0 ->
@@ -292,11 +351,11 @@ machine resolve_member(
                 inputs.files[0],
                 @product.parsed.roots,
                 @inputs.pool[..used],
-                @inputs.additional[..count],
+                @additional[..count],
                 inputs.prepared.roots,
                 @inputs.prepared.imports[..edges],
                 @mutable inputs.entry_binding,
-                @mutable inputs.additional_bindings[..],
+                additional_bindings,
                 @mutable product.resolved
             )
     }
@@ -307,6 +366,7 @@ machine discover(
     files: @[|members|::Entry],
     key: |provenance|::PackageKeyIdentity,
     inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
     cursor: u64
 ) -> bool
     requires cursor <= |authored|::IMPORT_CAPACITY
@@ -324,7 +384,7 @@ machine discover(
                 _ -> {
                     let length: u64 = inputs.prepared.file_count;
                     let total: u64 = inputs.prepared.byte_count;
-                    |sources|::parse_range(inputs, index, length, total) in |batch|::BatchResult::Complete
+                    |sources|::parse_range(inputs, slabs, index, length, total) in |batch|::BatchResult::Complete
                 }
             }
         },
@@ -351,9 +411,9 @@ machine discover(
                                     inputs.files[index].package_identity = key;
                                     let end: u64 = inputs.captured.used;
                                     transition {
-                                        !(|sources|::parse_range(inputs, index, index + 1, end) in |batch|::BatchResult::Complete) -> false,
-                                        !|sources|::scan_pages(|sources|::Origin::Product, inputs, index, index + 1) -> false,
-                                        _ -> discover(bytes, files, key, inputs, cursor + 1)
+                                        !(|sources|::parse_range(inputs, slabs, index, index + 1, end) in |batch|::BatchResult::Complete) -> false,
+                                        !|sources|::scan_pages(|sources|::Origin::Product, inputs, slabs, index, index + 1) -> false,
+                                        _ -> discover(bytes, files, key, inputs, slabs, cursor + 1)
                                     }
                                 }
                             }
@@ -375,11 +435,30 @@ machine reply(
     member: |custody|::SourceFile,
     used: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
-    work: @mutable Workspace
+    work: @mutable Workspace,
+    work_slabs: @|page_slabs|::PageSlabs
 ) -> |receiver|::Invocation
     terminates?
 {
-    transition used <= work.inputs.pool.length {
+    let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@work_slabs.typed_pages);
+    reply_with_typed_pages(entry, artifact, publication, author, build, member, used, execution, work, typed_pages)
+}
+
+machine reply_with_typed_pages(
+    entry: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    author: @|parser|::ParsedRootItems,
+    build: |custody|::SourceFile,
+    member: |custody|::SourceFile,
+    used: u64,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    work: @mutable Workspace,
+    typed_pages: @[|typing|::TypedPage]
+) -> |receiver|::Invocation
+    terminates?
+{
+    transition used <= work.inputs.pool.length && typed_pages.length > 0 {
         false -> stop(execution, |receiver|::Invocation::Capacity),
         true -> {
             mutable source: |named|::NamedSource;
@@ -400,7 +479,7 @@ machine reply(
                 @member,
                 @work.inputs.pool[..used],
                 @work.inputs.entry_binding,
-                @work.inputs.typed_pages[0],
+                @typed_pages[0],
                 @mutable work.product,
                 @mutable work.encoded[..],
                 @mutable work.payload[..],

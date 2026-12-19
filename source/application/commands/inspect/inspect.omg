@@ -16,6 +16,7 @@ use project_build/activation.omg;
 use project_build/bound_product.omg as bound;
 use project_build/build_inputs.omg as build_catalog;
 use project_build/build_sources.omg;
+use project_build/page_slabs.omg;
 use project_build/source_owner.omg;
 use project_build/bundled_input.omg as bundled;
 use project_build/host_target.omg as hosted;
@@ -853,6 +854,99 @@ machine write_inspected_output_argument(
     }
 }
 
+machine inspect_build_with_slabs(
+    command: |project|::SourceCommand,
+    display_path: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    root: @[u8],
+    source: @[u8],
+    plan: @|planner|::SelectedStage,
+    plan_request: |planner|::BuildPlanRequest,
+    inventory: @|capture|::Inventory,
+    target: u8,
+    custody: @|stage07_canonical|::CanonicalPublicationCustody,
+    machine_name: @[u8],
+    request: |invocation|::InspectSourceRequest,
+    scratch: @mutable SourceInspectScratch,
+    slabs: @mutable |page_slabs|::ProjectSlabs
+) -> bool
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition blocks? |project|::retain_build(
+            command,
+            display_path,
+            source,
+            @scratch.frontend_workspace.parsed,
+            logical_path,
+            prefix,
+            inventory,
+            @mutable scratch.build_inputs,
+            @mutable slabs.root
+        ) {
+        false -> false,
+        true -> {
+            |bundled|::reset(@mutable scratch.children);
+            let outcome: |project|::BuildInputResult = blocks? |project|::evaluate_build(
+                plan,
+                logical_path,
+                @inventory.arguments,
+                @mutable scratch.build_inputs,
+                @mutable slabs.root,
+                @mutable scratch.frontend_workspace,
+                @mutable scratch.publication_workspace,
+                @mutable scratch.artifact_bytes[..],
+                @mutable scratch.runtime,
+                command,
+                display_path,
+                root,
+                @mutable scratch.children,
+                @mutable scratch.child,
+                @mutable slabs.child,
+                @mutable slabs.query
+            );
+            let ready: bool = blocks? |project|::prepare_application(
+                command,
+                display_path,
+                logical_path,
+                plan_request,
+                outcome,
+                @scratch.build_inputs,
+                @slabs.root,
+                @scratch.frontend_workspace.parsed,
+                @mutable scratch.runtime,
+                @scratch.publication_workspace,
+                inventory,
+                prefix,
+                target,
+                @mutable scratch.children,
+                root,
+                @mutable scratch.child,
+                @mutable slabs.child,
+                @mutable slabs.query,
+                @mutable scratch.bound
+            );
+            transition ready {
+                false -> false,
+                true ->
+                    blocks? publish_and_inspect_checked(
+                        @scratch.bound.checked,
+                        custody,
+                        machine_name,
+                        request,
+                        @mutable scratch.publication_workspace,
+                        @mutable scratch.artifact_bytes[..],
+                        @mutable scratch.inspect
+                    )
+            }
+        }
+    }
+}
+
 machine publish_and_inspect_checked(
     workspace: @|frontend|::Stage06Workspace,
     custody: @|stage07_canonical|::CanonicalPublicationCustody,
@@ -979,57 +1073,67 @@ machine compile_and_inspect_source(
                     false
                 },
                 plan.stage_selection.has_build_root -> {
-                    transition blocks? |project|::retain_build(
-                            command,
-                            display_path,
-                            source,
-                            @scratch.frontend_workspace.parsed,
-                            logical_path,
-                            prefix,
-                            inventory,
-                            @mutable scratch.build_inputs
+                    transition |page_slabs|::allocate_project(
+                            |page_slabs|::DEFAULT_PAGE_CAPACITY,
+                            |page_slabs|::DEFAULT_PAGE_CAPACITY,
+                            |page_slabs|::DEFAULT_PAGE_CAPACITY
                         ) {
-                        false -> false,
-                        true -> {
-                            |bundled|::reset(@mutable scratch.children);
-                            let outcome: |project|::BuildInputResult = blocks? |project|::evaluate_build(
-                                @plan,
-                                logical_path,
-                                @inventory.arguments,
-                                @mutable scratch.build_inputs,
-                                @mutable scratch.frontend_workspace,
-                                @mutable scratch.publication_workspace,
-                                @mutable scratch.artifact_bytes[..],
-                                @mutable scratch.runtime,
-                                command,
-                                display_path,
-                                root,
-                                @mutable scratch.children,
-                                @mutable scratch.child
-                            );
-                            let ready: bool = blocks? |project|::prepare_application(
+                        |page_slabs|::ProjectAllocation::Failed -> false,
+                        |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
+                            mutable slabs: |page_slabs|::ProjectSlabs = move owned_slabs;
+                            let ok: bool = blocks? inspect_build_with_slabs(
                                 command,
                                 display_path,
                                 logical_path,
-                                plan_request,
-                                outcome,
-                                @scratch.build_inputs,
-                                @scratch.frontend_workspace.parsed,
-                                @mutable scratch.runtime,
-                                @scratch.publication_workspace,
-                                inventory,
                                 prefix,
-                                target,
-                                @mutable scratch.children,
                                 root,
-                                @mutable scratch.child,
-                                @mutable scratch.bound
+                                source,
+                                @plan,
+                                plan_request,
+                                inventory,
+                                target,
+                                @custody,
+                                machine_name,
+                                request,
+                                scratch,
+                                @mutable slabs
                             );
-                            transition ready {
-                                false -> false,
-                                true ->
+                            |page_slabs|::release_project(move slabs);
+                            ok
+                        }
+                    }
+                },
+                _ -> {
+                    transition |page_slabs|::allocate(|page_slabs|::DEFAULT_PAGE_CAPACITY) {
+                        |page_slabs|::Allocation::Failed -> false,
+                        |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
+                            mutable slabs: |page_slabs|::PageSlabs = move owned_slabs;
+                            let check: |project|::SourceCheck = blocks? |project|::check_product(
+                                |build_sources|::Origin::Product,
+                                source,
+                                logical_path,
+                                prefix,
+                                inventory,
+                                @mutable scratch.build_inputs,
+                                @mutable slabs,
+                                @mutable scratch.frontend_workspace
+                            );
+                            |page_slabs|::release(move slabs);
+                            transition {
+                                !|project|::accepted(check) -> {
+                                    report_check_refusal(check, display_path, @scratch.frontend_workspace, request.verbose);
+                                    false
+                                },
+                                (|hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_ARM64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_WINDOWS_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_WINDOWS_ARM64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_MACOS_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_MACOS_ARM64) && !blocks? |source_owner|::direct(executable, @scratch.build_inputs, @mutable scratch.children, @mutable scratch.owner, @mutable custody.package_key) -> {
+                                    |diagnostics|::report_error(
+                                        "cannot derive the anonymous source owner from the selected files and core library",
+                                        request.verbose
+                                    );
+                                    false
+                                },
+                                _ ->
                                     blocks? publish_and_inspect_checked(
-                                        @scratch.bound.checked,
+                                        @scratch.frontend_workspace,
                                         @custody,
                                         machine_name,
                                         request,
@@ -1039,37 +1143,6 @@ machine compile_and_inspect_source(
                                     )
                             }
                         }
-                    }
-                },
-                _ -> {
-                    let check: |project|::SourceCheck = blocks? |project|::check_product(
-                        |build_sources|::Origin::Product,
-                        source,
-                        logical_path,
-                        prefix,
-                        inventory,
-                        @mutable scratch.build_inputs,
-                        @mutable scratch.frontend_workspace
-                    );
-                    transition {
-                        !|project|::accepted(check) -> {
-                            report_check_refusal(check, display_path, @scratch.frontend_workspace, request.verbose);
-                            false
-                        },
-                        (|hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_ARM64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_WINDOWS_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_WINDOWS_ARM64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_MACOS_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_MACOS_ARM64) && !blocks? |source_owner|::direct(executable, @scratch.build_inputs, @mutable scratch.children, @mutable scratch.owner, @mutable custody.package_key) -> {
-                            |diagnostics|::report_error("cannot derive the anonymous source owner from the selected files and core library", request.verbose);
-                            false
-                        },
-                        _ ->
-                            blocks? publish_and_inspect_checked(
-                                @scratch.frontend_workspace,
-                                @custody,
-                                machine_name,
-                                request,
-                                @mutable scratch.publication_workspace,
-                                @mutable scratch.artifact_bytes[..],
-                                @mutable scratch.inspect
-                            )
                     }
                 }
             }

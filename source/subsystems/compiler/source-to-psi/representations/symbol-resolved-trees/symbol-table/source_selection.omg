@@ -1,7 +1,7 @@
 // Source map selection, prefix retention, and selected toolchain identity collection,
 // ported 1:1 from `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_inputs.rs`.
 
-public const SRC_MAX_FILES: u64 = 64u64;
+public const SRC_MAX_FILES: u64 = 384u64;
 
 public const SEL_ALL: u8 = 0u8;
 public const SEL_EXPLICIT: u8 = 1u8;
@@ -60,12 +60,12 @@ public data SourceRoots [copy] {
 public data SourceSelection {
     kind: u8;
     flag_len: u64;
-    flags: [bool; 64];
+    flags: [bool; SRC_MAX_FILES];
 }
 
 public data SourceMapTable {
     file_len: u64;
-    files: [SourceFileRow; 64];
+    files: [SourceFileRow; SRC_MAX_FILES];
     selection: SourceSelection;
 }
 
@@ -76,7 +76,7 @@ public data SelectedToolchainEntry [copy] {
 
 public data SelectedToolchainList {
     len: u64;
-    entries: [SelectedToolchainEntry; 64];
+    entries: [SelectedToolchainEntry; SRC_MAX_FILES];
 }
 
 public data SourceMapSliceMeta [copy] {

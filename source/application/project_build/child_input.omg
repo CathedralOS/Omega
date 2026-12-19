@@ -3,6 +3,7 @@
 // Capturing a source neither prepares a registration nor admits a provider.
 use arguments/build_inputs.omg as capture_inputs;
 use project_build/build_sources.omg as sources;
+use project_build/page_slabs.omg;
 use project_build/bundled_input.omg as bundled;
 use project_build/path_input.omg as local;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
@@ -113,7 +114,8 @@ machine capture_path(
     inventory: @|capture_inputs|::Inventory,
     cursor: @mutable Cursor,
     parsed: @mutable |syntax|::ParsedText,
-    inputs: @mutable |sources|::Workspace
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs
 ) -> Result
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -140,7 +142,8 @@ machine capture_path(
                         inventory,
                         @mutable cursor.path[..],
                         parsed,
-                        inputs
+                        inputs,
+                        slabs
                     ),
                 false ->
                     blocks? |local|::retain(
@@ -152,7 +155,8 @@ machine capture_path(
                         inventory,
                         @mutable cursor.path[..],
                         parsed,
-                        inputs
+                        inputs,
+                        slabs
                     )
             };
             transition captured {
@@ -202,6 +206,7 @@ public machine capture(
     library: @mutable |bundled|::Workspace,
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
     rows: @mutable |children|::Workspace
 ) -> Result
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
@@ -239,7 +244,7 @@ public machine capture(
                             // locators always start at the canonical requester.
                             let depth: u64 = scopes.depth;
                             match {
-                                depth == 0 -> blocks? capture_path(host, requester, root, base_dir, inventory, cursor, parsed, inputs),
+                                depth == 0 -> blocks? capture_path(host, requester, root, base_dir, inventory, cursor, parsed, inputs, slabs),
                                 depth > scopes.frames.length -> Result::InvalidRequest,
                                 _ -> {
                                     let directory: |views|::FieldSpan = scopes.frames[depth - 1].directory;
@@ -259,7 +264,7 @@ public machine capture(
                                                 true -> base_dir,
                                                 false -> parent
                                             };
-                                            blocks? capture_path(host, requester, selected, base, inventory, cursor, parsed, inputs)
+                                            blocks? capture_path(host, requester, selected, base, inventory, cursor, parsed, inputs, slabs)
                                         }
                                     }
                                 }

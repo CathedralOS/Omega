@@ -13,6 +13,7 @@ use {wire}/record_views.omg as views;
 use arguments/build_inputs.omg as capture;
 use project_build/build_inputs.omg as inventory;
 use project_build/build_sources.omg as sources;
+use project_build/page_slabs.omg;
 use project_build/staged_entry.omg as staged;
 use read_file.omg as input;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
@@ -44,7 +45,8 @@ public machine retain(
     child: @|capture|::Inventory,
     path: @mutable [u8],
     parsed: @mutable |syntax|::ParsedText,
-    inputs: @mutable |sources|::Workspace
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs
 ) -> Result
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -83,7 +85,7 @@ public machine retain(
                             };
                             transition parent.ok {
                                 false -> Result::Capacity,
-                                true -> blocks? capture_entry(slot, alias, path, start, start + length, child, parsed, inputs)
+                                true -> blocks? capture_entry(slot, alias, path, start, start + length, child, parsed, inputs, slabs)
                             }
                         }
                     }
@@ -117,7 +119,8 @@ public machine retain_external(
     child: @|capture|::Inventory,
     path: @mutable [u8],
     parsed: @mutable |syntax|::ParsedText,
-    inputs: @mutable |sources|::Workspace
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs
 ) -> Result
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -164,7 +167,7 @@ public machine retain_external(
                                 root_prefix == 0 || end <= root_prefix || end >= path.length -> Result::InvalidRoot,
                                 |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: end }, requester) ->
                                     Result::Refused { reason: |paths|::Resolution::SelfDependency },
-                                _ -> blocks? capture_entry(slot, alias, path, root_prefix, end, child, parsed, inputs)
+                                _ -> blocks? capture_entry(slot, alias, path, root_prefix, end, child, parsed, inputs, slabs)
                             }
                         }
                     }
@@ -362,7 +365,8 @@ machine capture_entry(
     end: u64,
     child: @|capture|::Inventory,
     parsed: @mutable |syntax|::ParsedText,
-    inputs: @mutable |sources|::Workspace
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs
 ) -> Result
     requires start <= end && end <= path.length
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -380,7 +384,7 @@ machine capture_entry(
         !entry.ok || entry.next_pos <= end || entry.next_pos > path.length -> Result::Capacity,
         !blocks? |inventory|::admits_import(child, @path[..entry.next_pos], start) -> Result::Unavailable,
         _ -> {
-            let result: |batch|::BatchResult = blocks? load(@path[..entry.next_pos], @path[..end + 1], child, parsed, inputs);
+            let result: |batch|::BatchResult = blocks? load(@path[..entry.next_pos], @path[..end + 1], child, parsed, inputs, slabs);
             transition result {
                 |batch|::BatchResult::Complete { .. } -> Result::Captured {
                         slot: slot,
@@ -399,7 +403,8 @@ machine load(
     prefix: @[u8],
     child: @|capture|::Inventory,
     parsed: @mutable |syntax|::ParsedText,
-    inputs: @mutable |sources|::Workspace
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs
 ) -> |batch|::BatchResult
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -423,7 +428,7 @@ machine load(
                             let status: |syntax|::ParseResult = |syntax|::parse_text(source, parsed);
                             match status {
                                 |syntax|::ParseResult::Complete ->
-                                    blocks? |sources|::retain(source, parsed, "build.omg", prefix, child, inputs, |sources|::Origin::Build),
+                                    blocks? |sources|::retain(source, parsed, "build.omg", prefix, child, inputs, slabs, |sources|::Origin::Build),
                                 _ -> |batch|::BatchResult::Refused { source_id: 0, error: status }
                             }
                         }

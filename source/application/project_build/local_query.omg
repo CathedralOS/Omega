@@ -3,6 +3,8 @@
 // continues to own the artifact, argument bytes, proof settings and VM.
 use project_build/activation.omg;
 use project_build/build_sources.omg as sources;
+use project_build/page_slabs.omg;
+use {omega}/language/core/memory/run.omg;
 use project_build/check_subject.omg as subject;
 use project_build/query_inputs.omg as inputs;
 use project_build/queried_product.omg as answered;
@@ -47,6 +49,7 @@ machine prepare(
     subject: @|subject|::Subject,
     inventory: @|capture|::Inventory,
     scratch: @mutable |sources|::Workspace,
+    scratch_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
 ) -> bool
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -69,11 +72,12 @@ machine prepare(
             let path: @[u8] = @subject.path[prefix..end];
             transition {
                 !(|syntax|::parse_text(body, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> false,
-                !(blocks? |sources|::retain(body, @product.parsed, path, @subject.path[..prefix], inventory, scratch, |sources|::Origin::Product) in |batch|::BatchResult::Complete) ->
+                !(blocks? |sources|::retain(body, @product.parsed, path, @subject.path[..prefix], inventory, scratch, scratch_slabs, |sources|::Origin::Product) in |batch|::BatchResult::Complete) ->
                     false,
-                !(|sources|::resolve_entry(@product.parsed.roots, scratch, @mutable product.resolved) in |resolver|::ModuleResult::Complete) -> false,
+                !(|sources|::resolve_entry(@product.parsed.roots, scratch, scratch_slabs, @mutable product.resolved) in |resolver|::ModuleResult::Complete) ->
+                    false,
                 _ ->
-                    |sources|::type_entry(@product.parsed.roots, scratch, @mutable product.resolved, @mutable product.typed) in |typing|::ModuleResult::Complete
+                    |sources|::type_entry(@product.parsed.roots, scratch, scratch_slabs, @mutable product.resolved, @mutable product.typed) in |typing|::ModuleResult::Complete
             }
         }
     }
@@ -92,6 +96,28 @@ machine answer(
     author: @|parser|::ParsedRootItems,
     joined: |pages|::Pages,
     scratch: @|sources|::Workspace,
+    scratch_slabs: @|page_slabs|::PageSlabs,
+    work: @mutable Workspace,
+    execution: @mutable |activation|::InterpreterWorkspace
+) -> |receiver|::Invocation
+    terminates?
+{
+    let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@scratch_slabs.typed_pages);
+    answer_with_typed_pages(activation_id, serial, variant, length, entry, artifact, publication, author, joined, scratch, typed_pages, work, execution)
+}
+
+machine answer_with_typed_pages(
+    activation_id: u64,
+    serial: u64,
+    variant: u8,
+    length: u64,
+    entry: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    author: @|parser|::ParsedRootItems,
+    joined: |pages|::Pages,
+    scratch: @|sources|::Workspace,
+    typed_pages: @[|typing|::TypedPage],
     work: @mutable Workspace,
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |receiver|::Invocation
@@ -101,7 +127,7 @@ machine answer(
         |pages|::Pages::Refused -> refuse(execution),
         |pages|::Pages::Joined { build, member, used } -> {
             transition {
-                used > scratch.pool.length || scratch.prepared.file_count == 0 || scratch.typed_pages.length == 0 -> refuse(execution),
+                used > scratch.pool.length || scratch.prepared.file_count == 0 || typed_pages.length == 0 -> refuse(execution),
                 length == 0 || length > execution.product_text.length || length > work.source.name.length -> refuse(execution),
                 _ -> {
                     match work.source.activation == 0 {
@@ -124,7 +150,7 @@ machine answer(
                         @member,
                         @scratch.pool[..used],
                         @scratch.entry_binding,
-                        @scratch.typed_pages[0],
+                        @typed_pages[0],
                         @mutable work.product,
                         @mutable work.encoded[..],
                         @mutable work.payload[..],
@@ -148,6 +174,155 @@ machine answer(
     }
 }
 
+machine drive_step(
+    id: u64,
+    serial: u64,
+    variant: u8,
+    length: u64,
+    root: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    build: @|sources|::Workspace,
+    build_slabs: @|page_slabs|::PageSlabs,
+    subject: @mutable |subject|::Subject,
+    scratch: @mutable |sources|::Workspace,
+    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    work: @mutable Workspace,
+    execution: @mutable |activation|::InterpreterWorkspace
+) -> |receiver|::Invocation
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let entry: u64 = execution.published_entry;
+    let written: u64 = execution.published_length;
+    let selection: |inputs|::Request = |inputs|::request(entry, publication, execution, roots, build, build_slabs, @mutable work.imports);
+    blocks? drive_step_with_additional(
+        selection,
+        id,
+        serial,
+        variant,
+        length,
+        entry,
+        written,
+        root,
+        prefix,
+        inventory,
+        artifact,
+        publication,
+        roots,
+        build,
+        |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@build_slabs.additional),
+        subject,
+        scratch,
+        scratch_slabs,
+        work,
+        execution
+    )
+}
+
+machine drive_step_with_additional(
+    selection: |inputs|::Request,
+    id: u64,
+    serial: u64,
+    variant: u8,
+    length: u64,
+    entry: u64,
+    written: u64,
+    root: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    build: @|sources|::Workspace,
+    build_additional: @[|batch|::ParsedSource],
+    subject: @mutable |subject|::Subject,
+    scratch: @mutable |sources|::Workspace,
+    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    work: @mutable Workspace,
+    execution: @mutable |activation|::InterpreterWorkspace
+) -> |receiver|::Invocation
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition selection {
+        |inputs|::Request::Refused -> refuse(execution),
+        |inputs|::Request::Local { serial as issued, source_id as file,.. } -> {
+            transition {
+                issued != serial || id == 0 || id != execution.dependencies.last_activation || serial != execution.dependencies.query_serial ->
+                    refuse(execution),
+                written == 0 || written > artifact.length || entry == 0 || length == 0 || length > execution.product_text.length -> refuse(execution),
+                file >= build.files.length || file > build_additional.length || build.prepared.byte_count > build.pool.length -> refuse(execution),
+                _ -> {
+                    match subject.path_len == 0 {
+                        true -> blocks? |subject|::retain(inventory, prefix, subject),
+                        false -> {}
+                    };
+                    transition {
+                        work.source.activation == 0 && !blocks? prepare(@work.imports, subject, inventory, scratch, scratch_slabs, @mutable work.product) ->
+                            refuse(execution),
+                        _ -> {
+                            let joined: |pages|::Pages = |pages|::join(
+                                root,
+                                @execution.product_text[..length],
+                                @work.imports,
+                                build.files[file],
+                                @build.pool[..build.prepared.byte_count],
+                                scratch.files[0],
+                                @mutable scratch.pool[..],
+                                scratch.prepared.byte_count
+                            );
+                            match file == 0 {
+                                true ->
+                                    answer(
+                                        id,
+                                        serial,
+                                        variant,
+                                        length,
+                                        entry,
+                                        @artifact[..written],
+                                        publication,
+                                        roots,
+                                        joined,
+                                        scratch,
+                                        scratch_slabs,
+                                        work,
+                                        execution
+                                    ),
+                                false ->
+                                    answer(
+                                        id,
+                                        serial,
+                                        variant,
+                                        length,
+                                        entry,
+                                        @artifact[..written],
+                                        publication,
+                                        @build_additional[file - 1].parsed.roots,
+                                        joined,
+                                        scratch,
+                                        scratch_slabs,
+                                        work,
+                                        execution
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine drive(
     result: |receiver|::Invocation,
     root: @[u8],
@@ -157,8 +332,10 @@ public machine drive(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     build: @|sources|::Workspace,
+    build_slabs: @|page_slabs|::PageSlabs,
     subject: @mutable |subject|::Subject,
     scratch: @mutable |sources|::Workspace,
+    scratch_slabs: @mutable |page_slabs|::PageSlabs,
     work: @mutable Workspace,
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |receiver|::Invocation
@@ -170,75 +347,26 @@ public machine drive(
 {
     transition result {
         |receiver|::Invocation::Query { activation as id, serial, variant, length } -> {
-            let entry: u64 = execution.published_entry;
-            let written: u64 = execution.published_length;
-            let selection: |inputs|::Request = |inputs|::request(entry, publication, execution, roots, build, @mutable work.imports);
-            transition selection {
-                |inputs|::Request::Refused -> refuse(execution),
-                |inputs|::Request::Local { serial as issued, source_id as file,.. } -> {
-                    transition {
-                        issued != serial || id == 0 || id != execution.dependencies.last_activation || serial != execution.dependencies.query_serial ->
-                            refuse(execution),
-                        written == 0 || written > artifact.length || entry == 0 || length == 0 || length > execution.product_text.length -> refuse(execution),
-                        file >= build.files.length || file > build.additional.length || build.prepared.byte_count > build.pool.length -> refuse(execution),
-                        _ -> {
-                            match subject.path_len == 0 {
-                                true -> blocks? |subject|::retain(inventory, prefix, subject),
-                                false -> {}
-                            };
-                            transition {
-                                work.source.activation == 0 && !blocks? prepare(@work.imports, subject, inventory, scratch, @mutable work.product) ->
-                                    refuse(execution),
-                                _ -> {
-                                    let joined: |pages|::Pages = |pages|::join(
-                                        root,
-                                        @execution.product_text[..length],
-                                        @work.imports,
-                                        build.files[file],
-                                        @build.pool[..build.prepared.byte_count],
-                                        scratch.files[0],
-                                        @mutable scratch.pool[..],
-                                        scratch.prepared.byte_count
-                                    );
-                                    let next: |receiver|::Invocation = match file == 0 {
-                                        true ->
-                                            answer(
-                                                id,
-                                                serial,
-                                                variant,
-                                                length,
-                                                entry,
-                                                @artifact[..written],
-                                                publication,
-                                                roots,
-                                                joined,
-                                                scratch,
-                                                work,
-                                                execution
-                                            ),
-                                        false ->
-                                            answer(
-                                                id,
-                                                serial,
-                                                variant,
-                                                length,
-                                                entry,
-                                                @artifact[..written],
-                                                publication,
-                                                @build.additional[file - 1].parsed.roots,
-                                                joined,
-                                                scratch,
-                                                work,
-                                                execution
-                                            )
-                                    };
-                                    blocks? drive(next, root, prefix, inventory, artifact, publication, roots, build, subject, scratch, work, execution)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            let next: |receiver|::Invocation = blocks? drive_step(
+                id,
+                serial,
+                variant,
+                length,
+                root,
+                prefix,
+                inventory,
+                artifact,
+                publication,
+                roots,
+                build,
+                build_slabs,
+                subject,
+                scratch,
+                scratch_slabs,
+                work,
+                execution
+            );
+            blocks? drive(next, root, prefix, inventory, artifact, publication, roots, build, build_slabs, subject, scratch, scratch_slabs, work, execution)
         },
         _ -> result
     }
