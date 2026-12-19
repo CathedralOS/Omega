@@ -15,6 +15,7 @@ use codecs/layout/record_inputs.omg as inputs;
 // Canonical Terminal Machine, BlockRow, OperationRow and Contract for an
 // unranked scalar control-flow graph.
 use codecs/machines/scalar_requirements.omg as conditions;
+use codecs/machines/scalar_crash_routes.omg as crash_routes;
 use codecs/machines/structural_cases.omg as cases;
 use codecs/proofs/proposition_table.omg as proposition;
 use codecs/machines/scalar_intervals.omg as ranges;
@@ -248,7 +249,7 @@ public machine is_boolean(
     value.tag == |places|::SCALAR_BOOLEAN
 }
 
-machine fixed_integer(
+public machine fixed_integer(
     value: ScalarType
 ) -> bool {
     // Leaf shape checks also serve publication. The execution reader
@@ -301,6 +302,7 @@ public data RuntimeIndex [copy] {
 }
 
 public data ScalarOperation [copy] {
+    routes: |crash_routes|::RoutePredicates;
     has_binding: bool;
     binder: u32;
     selection: |callbacks|::Selection;
@@ -319,7 +321,7 @@ public data ScalarOperation [copy] {
     record_arguments: |inputs|::Span;
     record_result: |inputs|::RecordResult;
     // Literal bits, the TrappingInteger primitive, or the direct call's
-    // decoded Truth continuation mask (checked against the callee).
+    // decoded continuation cause mask (checked against the callee).
     // Storage alignment uses zero for a whole place and a one-based
     // position for a projected leaf. Scalar reads remain zero-based.
     constant: u64;
@@ -636,6 +638,7 @@ public data ScalarBodyResult [copy] {
     call_obligation_count: u64;
     reference_obligation_count: u64;
     has_installed_call: bool;
+    has_guarded_call: bool;
     has_trapping_integer: bool;
     has_safety_obligations: bool;
     has_data_obligations: bool;
@@ -647,6 +650,7 @@ public data ScalarBodyResult [copy] {
     termination_guaranteed: bool;
     declared_must_crash: bool;
     crash_mask: u8;
+    routes: |crash_routes|::RoutePredicates;
     next_offset: u64;
     parameter_count: u64;
     operation_count: u64;
@@ -1510,6 +1514,7 @@ machine admit_operation(
             body.has_data_obligations = body.has_data_obligations || |obligations|::pending(@op.data_domain);
             body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0 || op.runtime_index.obligation != 0;
             body.has_installed_call = body.has_installed_call || boundary;
+            body.has_guarded_call = body.has_guarded_call || !|crash_routes|::unconditional(op.routes);
             body.has_trapping_integer = body.has_trapping_integer || op.kind == |structural|::OP_TRAPPING_INTEGER;
             // EstablishReference creates one Loan before the operation.
             // Its access and source were checked by establish_reference.
@@ -1886,7 +1891,7 @@ machine call_payload(
         // arguments or direct-call crash continuations are encoded.
         boundary -> true,
         _ -> {
-            let mask: u8 = read_crash_routes_mask(bytes, pos);
+            let mask: u8 = |crash_routes|::read(bytes, pos, locals, @mutable op.routes);
             op.constant = mask as u64;
             mask != 255u8 && (!record || count_is(bytes, pos, 0))
         }
@@ -3421,49 +3426,6 @@ machine service_ceiling(
     }
 }
 
-// Decodes canonical unconditional CrashRoutes (0..=2 buckets in strict cause
-// order: 1=Trap, 2=Abort, each with a single Truth guard 0u8). Returns a
-// crash_mask (bit 0 = Trap, bit 1 = Abort) or 255u8 on refusal.
-machine read_crash_routes_mask(
-    bytes: @[u8],
-    pos: @mutable |cursor|::Cursor
-) -> u8 {
-    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
-    transition {
-        !count.ok || count.value > 2u32 -> 255u8,
-        count.value == 0u32 -> 0u8,
-        _ -> read_buckets(bytes, pos, count.value as u64, 0u8, 0u8)
-    }
-
-    machine read_buckets(
-        bytes: @[u8],
-        pos: @mutable |cursor|::Cursor,
-        remaining: u64,
-        prev_cause: u8,
-        mask: u8
-    ) -> u8
-        terminates by remaining
-    {
-        transition {
-            remaining == 0 -> mask,
-            _ -> {
-                let cause: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
-                transition {
-                    !cause.ok || (cause.value != 1u8 && cause.value != 2u8) || cause.value <= prev_cause -> 255u8,
-                    !count_is(bytes, pos, 1) || !byte_is(bytes, pos, 0u8) -> 255u8,
-                    _ -> {
-                        let bit: u8 = match cause.value == 1u8 {
-                            true -> CRASH_MASK_TRAP,
-                            _ -> CRASH_MASK_ABORT
-                        };
-                        read_buckets(bytes, pos, remaining - 1, cause.value, mask | bit)
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine published_writes(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -3926,6 +3888,17 @@ machine requirements(
     }
 }
 
+machine valid_route(
+    body: @ScalarBodyResult,
+    params: @[ScalarValue],
+    test: |crash_routes|::RoutePredicate
+) -> bool {
+    test.value == 0 || (!body.declared_must_crash && !body.has_trapping_integer && same_type(
+        parameter_type(params, body.parameter_count, test.value),
+        |crash_routes|::carrier(test)
+    ))
+}
+
 machine contract_tail(
     table: @|inputs|::Table,
     header: @|declaration|::CheckedMachineDeclaration,
@@ -3942,14 +3915,15 @@ machine contract_tail(
     body.contract = header.contract;
     body.has_services = services != 0;
     // No boundary lifetimes, entry claims or synchronous entries.
-    // Explicit crash routes (empty or unconditional Trap/Abort) and explicit
+    // Explicit crash routes with checked guards and explicit
     // non-suspending/non-blocking promises.
     transition {
         !byte_is(bytes, pos, 0) || !count_is(bytes, pos, 0) -> false,
         !service_ceiling(bytes, pos, services, true) || !service_ceiling(bytes, pos, 0, true) -> false,
         !byte_is(bytes, pos, 1) -> false,
         _ -> {
-            let declared_mask: u8 = read_crash_routes_mask(bytes, pos);
+            mutable declared: |crash_routes|::RoutePredicates;
+            let declared_mask: u8 = |crash_routes|::read(bytes, pos, locals, @mutable declared);
             transition {
                 declared_mask == 255u8 -> false,
                 !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) -> false,
@@ -3965,10 +3939,18 @@ machine contract_tail(
                 // Content claims (empty), then published crash_routes, then the erased and membership lists, requirements and guarantees.
                 !empty_lists(bytes, pos, 1) -> false,
                 _ -> {
-                    let published_mask: u8 = read_crash_routes_mask(bytes, pos);
+                    let published_mask: u8 = |crash_routes|::read(bytes, pos, locals, @mutable body.routes);
                     body.crash_mask = published_mask;
-                    published_mask != 255u8 && published_mask == declared_mask && empty_lists(bytes, pos, 5) && requirements(bytes, pos, params, locals, body)
-                        && count_is(bytes, pos, 0)
+                    published_mask != 255u8 && published_mask == declared_mask && |crash_routes|::same(declared.trap, body.routes.trap) && |crash_routes|::same(
+                        declared.abort,
+                        body.routes.abort
+                    ) && valid_route(body, params, declared.trap) && valid_route(body, params, declared.abort) && empty_lists(bytes, pos, 5) && requirements(
+                        bytes,
+                        pos,
+                        params,
+                        locals,
+                        body
+                    ) && count_is(bytes, pos, 0)
                 }
             }
         }
@@ -5224,6 +5206,50 @@ public machine impossible_crash_guard(
     }
 }
 
+// A route restricts which entries may reach this crash. Verify the
+// branch using the dominating comparison, not the asserted exit guard.
+machine route_permits(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    ops: @[ScalarOperation],
+    target: u64,
+    cause: u8
+) -> bool {
+    let route: |crash_routes|::RoutePredicate = match cause == 1 {
+        true -> body.routes.trap,
+        false -> body.routes.abort
+    };
+    transition {
+        !declared_crash(body.crash_mask, cause) -> false,
+        route.value == 0 -> true,
+        _ -> {
+            let edge: BooleanGuard = branch_fact(table, body, ops, target, body.block_count, BooleanGuard { .. });
+            let visible: u64 = match body.operation_count < ops.length {
+                true -> body.operation_count,
+                false -> ops.length
+            };
+            let fact: BooleanGuard = normalize_guard(ops, visible, edge);
+            let index: u64 = producer(ops, visible, fact.value);
+            transition {
+                fact.value == 0 || index >= ops.length -> false,
+                _ -> {
+                    let test: ScalarOperation = ops[index];
+                    let left: bool = test.left == route.value;
+                    let other: u64 = match left {
+                        true -> test.right,
+                        false -> test.left
+                    };
+                    let literal: u64 = producer(ops, index, other);
+                    let relation: u8 = edge_relation(test.kind, fact.expected);
+                    (left || test.right == route.value) && literal < index && ops[literal].kind == INTEGER_CONSTANT && ops[literal].constant == route.bits
+                        && same_type(ops[literal].result.scalar_type, |crash_routes|::carrier(route)) && relation == route.relation && (relation == |proposition|::EQUAL
+                        || route.upper == (left == fact.expected))
+                }
+            }
+        }
+    }
+}
+
 public machine declared_crash(
     mask: u8,
     cause: u8
@@ -5574,10 +5600,13 @@ machine check_values(
                         ScalarExit::StructuralCase { dispatch } -> native_admission && valid_arms(table, body, dispatch.source, dispatch.first, dispatch.count),
                         ScalarExit::Crash { edge as _, cause } ->
                             match guards.first.value == 0 {
-                                true -> declared_crash(body.crash_mask, cause),
+                                true -> route_permits(table, body, ops, row.id, cause),
                                 false ->
-                                    native_admission && valid_guards(bytes, table, block_slot, params, body, ops, at, arguments, guards) && (declared_crash(
-                                        body.crash_mask,
+                                    native_admission && valid_guards(bytes, table, block_slot, params, body, ops, at, arguments, guards) && (route_permits(
+                                        table,
+                                        body,
+                                        ops,
+                                        row.id,
                                         cause
                                     ) || impossible_crash_guard(table, body, ops, row.id).value != 0)
                             }
@@ -5814,7 +5843,8 @@ public machine valid_leaf(
 public machine supports_scalar_output(
     body: @ScalarBodyResult
 ) -> bool {
-    body.ok && body.has_empty_write_frame && !body.has_trapping_integer && !body.has_safety_obligations
+    body.ok && !body.has_guarded_call && |crash_routes|::unconditional(body.routes) && body.has_empty_write_frame && !body.has_trapping_integer
+        && !body.has_safety_obligations
 }
 
 public machine supports_native_output(
@@ -5943,7 +5973,7 @@ public machine read_for_target(
         ContractSpans { .. }
     );
     // Standalone clients do not link callee contracts.
-    body.ok = body.ok && body.requirements.count == 0 && body.first_call_obligation == 0 && !body.has_data_obligations;
+    body.ok = body.ok && !body.has_guarded_call && body.requirements.count == 0 && body.first_call_obligation == 0 && !body.has_data_obligations;
     match body.ok && body.result_bound.present && body.parameter_count <= parameters.length && body.operation_count <= operations.length {
         true -> {
             local_ranges(bytes, @body, table, arguments, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], 0);
@@ -6019,6 +6049,7 @@ public machine read_with_records(
         locals.ordered && !ordered_homes(table, body.first_block, body.entry_block, body.block_count) -> body,
         !signature(operations, qualifications, contract.services, bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) ->
             body,
+        !native_admission && (body.has_guarded_call || !|crash_routes|::unconditional(body.routes)) -> body,
         !prepare_flow(table, @mutable body) || (locals.count != 0 && body.cyclic) -> body,
         body.operation_count > operations.length || body.parameter_count > parameters.length -> body,
         !begin_clauses(bytes, @mutable pos, @mutable body.result_bound) -> body,
@@ -6408,8 +6439,65 @@ machine projected_loans(
     }
 }
 
-// Bind the runtime call's argument use sites and result to the callee's checked
-// signature. The same argument scratch populated by read_with_call is required.
+// Check the published predicate after substituting the formal.
+// The caller must cover this cause or prove the actual excludes it.
+machine call_route(
+    route: |crash_routes|::RoutePredicate,
+    actual: |crash_routes|::RoutePredicate,
+    cause: u8,
+    table: @ScalarBlocks,
+    caller: @ScalarBodyResult,
+    callee: @ScalarBodyResult,
+    params: @[ScalarValue],
+    prior: @[ScalarOperation],
+    expected: @[ScalarValue],
+    arguments: @[u64],
+    first: u64,
+    block: u64
+) -> bool {
+    let permission: |crash_routes|::RoutePredicate = match cause == 1 {
+        true -> caller.routes.trap,
+        false -> caller.routes.abort
+    };
+    let covered: bool = declared_crash(callee.crash_mask, cause) && block < table.rows.length && route_permits(
+        table,
+        caller,
+        prior,
+        table.rows[block].id,
+        cause
+    );
+    transition {
+        !declared_crash(callee.crash_mask, cause) -> actual.value == 0,
+        route.value == 0 -> actual.value == 0 && covered,
+        _ -> {
+            let at: u64 = first +| parameter_position(expected, callee.parameter_count, route.value);
+            transition {
+                at >= arguments.length || at -| first >= callee.parameter_count || arguments[at] == 0 -> false,
+                _ -> {
+                    mutable substituted: |crash_routes|::RoutePredicate = route;
+                    substituted.value = arguments[at];
+                    transition {
+                        !|crash_routes|::same(actual, substituted) -> false,
+                        covered || |crash_routes|::same(permission, actual) -> true,
+                        _ -> {
+                            let value: |ranges|::ScalarInterval = |operand_ranges|::of_value(caller, table, arguments, params, prior, actual.value);
+                            let range: |ranges|::ScalarInterval = guarded_range(table, caller, prior, arguments, block, actual.value, value);
+                            let allowed: |ranges|::ScalarInterval = |ranges|::constrain(
+                                range,
+                                route.relation,
+                                route.upper,
+                                integer_literal(route.bits, route.signed)
+                            );
+                            range.valid && range.lo <= range.hi && same_type(range.ty, |crash_routes|::carrier(route)) && allowed.valid && allowed.lo > allowed.hi
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Resolve the call and all its continuations with the same actuals.
 public machine call_at(
     bytes: @[u8],
     caller: ScalarBodyResult,
@@ -6441,6 +6529,11 @@ public machine call_at(
         ops[op_index].argument_count != callee.parameter_count || ops[op_index].argument_start > arguments.length || callee.parameter_count > arguments.length - ops[op_index].argument_start ->
             false,
         ops[op_index].requirements.count != callee.requirements.count -> false,
+        (ops[op_index].has_binding || ops[op_index].invoke_no_normal) && !|crash_routes|::unconditional(callee.routes) -> false,
+        !call_route(callee.routes.trap, ops[op_index].routes.trap, 1, table, @caller, @callee, @params[..caller.parameter_count], @ops[..op_index], expected, arguments, ops[op_index].argument_start, block) ->
+            false,
+        !call_route(callee.routes.abort, ops[op_index].routes.abort, 2, table, @caller, @callee, @params[..caller.parameter_count], @ops[..op_index], expected, arguments, ops[op_index].argument_start, block) ->
+            false,
         _ ->
             argument_types(
                 @mutable none[..],
@@ -6858,6 +6951,21 @@ data EdgeEvidence [copy] {
     supplied: BooleanGuard;
 }
 
+machine edge_relation(
+    kind: u8,
+    expected: bool
+) -> u8 {
+    match {
+        kind == INTEGER_EQUAL && expected -> |proposition|::EQUAL,
+        kind == INTEGER_LESS_OR_EQUAL || kind == INTEGER_LESS_THAN ->
+            match (kind == INTEGER_LESS_THAN) == expected {
+                true -> |proposition|::LESS,
+                false -> |proposition|::LESS_OR_EQUAL
+            },
+        _ -> 0
+    }
+}
+
 // Trace only unambiguous incoming edges. A Boolean block parameter can
 // select between two transfers to the same successor when the other
 // transfer contradicts the branch taken at the use.
@@ -6970,15 +7078,7 @@ public machine guarded_range(
                     false -> op.left
                 };
                 let literal: u64 = producer(ops, index, other);
-                let relation: u8 = match {
-                    op.kind == INTEGER_EQUAL && fact.expected -> |proposition|::EQUAL,
-                    op.kind == INTEGER_LESS_OR_EQUAL || op.kind == INTEGER_LESS_THAN ->
-                        match (op.kind == INTEGER_LESS_THAN) == fact.expected {
-                            true -> |proposition|::LESS,
-                            false -> |proposition|::LESS_OR_EQUAL
-                        },
-                    _ -> 0
-                };
+                let relation: u8 = edge_relation(op.kind, fact.expected);
                 transition {
                     relation == 0 || (!left && op.right != id) || literal >= index -> range,
                     ops[literal].kind != INTEGER_CONSTANT || !same_type(ops[literal].result.scalar_type, range.ty) -> range,

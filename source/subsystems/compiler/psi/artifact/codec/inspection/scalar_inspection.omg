@@ -9,6 +9,7 @@ use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/ent
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/machines/scalar_crash_routes.omg as crash_routes;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
@@ -609,7 +610,8 @@ machine linked_heads(
                             let first: u64 = callee.first_parameter;
                             transition {
                                 callee.body.layout.parameters.span.count != 0 || callee.body.requirements.count != 0 -> false,
-                                first > params.length || (caller.body.crash_mask & callee.body.crash_mask) != callee.body.crash_mask -> false,
+                                !|crash_routes|::unconditional(caller.body.routes) || !|crash_routes|::unconditional(callee.body.routes) || first > params.length || (caller.body.crash_mask & callee.body.crash_mask) != callee.body.crash_mask ->
+                                    false,
                                 caller.body.record_result.storage != callee.body.record_result.storage -> false,
                                 !|scalar|::same_qualified_type(caller.body.result.scalar_type, callee.body.result.scalar_type) -> false,
                                 !|scalar|::signature_matches(@summary.blocks, summary.blocks.rows[slot], @params[first..], callee.body.parameter_count, 0) ->
@@ -696,9 +698,7 @@ machine check_calls(
                     let row: |scope|::GraphMachine = graph.rows[source];
                     let site: u64 = row.first_call +| ordinal;
                     let covered: bool = ordinal < row.call_count && site < graph.progress.length && graph.progress[site];
-                    let crashes_covered: bool = (callee.body.crash_mask & caller.body.crash_mask) == callee.body.crash_mask;
-                    transition crashes_covered && (!recursive || !row.decl.envelope_terminates || covered) && callee.first_parameter <= params.length
-                            && |scalar|::call_at(
+                    transition (!recursive || !row.decl.envelope_terminates || covered) && callee.first_parameter <= params.length && |scalar|::call_at(
                             bytes,
                             caller.body,
                             callee.body,
