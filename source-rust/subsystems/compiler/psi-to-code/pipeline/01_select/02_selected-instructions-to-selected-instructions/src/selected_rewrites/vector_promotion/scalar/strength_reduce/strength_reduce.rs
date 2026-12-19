@@ -2603,6 +2603,9 @@ fn fold_select_range_checks(
             if let SelectedInstructionKind::CompareI64Immediate { immediate } = inst.kind
                 && simple
                 && inst.operands.len() == 1
+                && inst.implicit_defs == cmp_row.implicit_defs
+                && cmp_row.clobbers.iter().all(|u| inst.clobbers.contains(u))
+                && inst.provenance.edges.is_empty()
             {
                 last_cmp = Some((i, inst.operands[0].virtual_register, immediate));
                 continue;
@@ -2615,7 +2618,13 @@ fn fold_select_range_checks(
                 && let Some(bound) = true_bound_for_select_cond(cond, imm)
             {
                 let b_reg = inst.operands[0].virtual_register;
-                if use_counts.get(b_reg.0 as usize).copied().unwrap_or(0) == 1 {
+                local_consts.remove(b_reg.0);
+                if b_reg == x || inst_writes_flags(inst, flag_units) {
+                    last_cmp = None;
+                }
+                if use_counts.get(b_reg.0 as usize).copied().unwrap_or(0) == 1
+                    && inst.provenance.edges.is_empty()
+                {
                     active_bool = Some((cmp_idx, i, b_reg, x, bound));
                 } else {
                     active_bool = None;
@@ -2626,6 +2635,7 @@ fn fold_select_range_checks(
             if simple
                 && let SelectedInstructionKind::SelectI64 { condition } = inst.kind
                 && inst.operands.len() == 3
+                && !row_clobbers_beyond(mat_bool_row, &inst.clobbers)
                 && let Some((cmp2_idx, x2, imm2)) = last_cmp
                 && let Some((cmp1_idx, mat1_idx, b1_reg, x1, bound1)) = active_bool
                 && x1 == x2
@@ -2644,12 +2654,24 @@ fn fold_select_range_checks(
                     .has_other(function.blocks[block_idx].instructions[mat1_idx].id, b1_reg)
             {
                 // Verify no instruction between `cmp1_idx` and `i` redefines `x1`
-                // or `b1_reg` (after `mat1_idx`), and no other instruction reads
-                // `cmp1`'s flags before `cmp2_idx`.
+                // or `b1_reg` (after `mat1_idx`), no other instruction reads
+                // `cmp1`'s or `cmp2`'s flags, and work settlements do not cross calls/barriers.
+                let cmp1_has_work = !function.blocks[block_idx].instructions[cmp1_idx]
+                    .provenance
+                    .work
+                    .is_empty();
+                let mat1_has_work = !function.blocks[block_idx].instructions[mat1_idx]
+                    .provenance
+                    .work
+                    .is_empty();
                 let x_unchanged = (cmp1_idx + 1..i).all(|k| {
                     let mid = &function.blocks[block_idx].instructions[k];
                     let bad_flag_read =
-                        k < cmp2_idx && k != mat1_idx && inst_reads_flags(mid, flag_units);
+                        k != mat1_idx && k != cmp2_idx && inst_reads_flags(mid, flag_units);
+                    let bad_work_barrier = ((cmp1_has_work && k < cmp2_idx)
+                        || (mat1_has_work && k > mat1_idx))
+                        && (mid.kind.is_call_or_barrier()
+                            || matches!(mid.kind, SelectedInstructionKind::Crash));
                     let bad_def = mid.operands.iter().any(|op| {
                         matches!(
                             op.access,
@@ -2657,7 +2679,7 @@ fn fold_select_range_checks(
                         ) && (op.virtual_register == x1
                             || (k > mat1_idx && op.virtual_register == b1_reg))
                     });
-                    !bad_flag_read && !bad_def
+                    !bad_flag_read && !bad_work_barrier && !bad_def
                 });
                 if x_unchanged {
                     let t_val = inst.operands[0].virtual_register;
@@ -2683,56 +2705,86 @@ fn fold_select_range_checks(
                         && let Some(bound2) = true_bound_for_select_cond(c2, imm2)
                         && let Some((lo, width)) = combine_half_open_range(bound1, bound2)
                     {
-                        let cmp1_prov = std::mem::take(
-                            &mut function.blocks[block_idx].instructions[cmp1_idx].provenance,
+                        let mut merged_cmp2_prov = function.blocks[block_idx].instructions
+                            [cmp2_idx]
+                            .provenance
+                            .clone();
+                        merge_provenance_into(
+                            &mut merged_cmp2_prov,
+                            function.blocks[block_idx].instructions[cmp1_idx]
+                                .provenance
+                                .clone(),
                         );
-                        let mat1_prov = std::mem::take(
-                            &mut function.blocks[block_idx].instructions[mat1_idx].provenance,
+                        let mut merged_sel_prov = function.blocks[block_idx].instructions[i]
+                            .provenance
+                            .clone();
+                        merge_provenance_into(
+                            &mut merged_sel_prov,
+                            function.blocks[block_idx].instructions[mat1_idx]
+                                .provenance
+                                .clone(),
                         );
-                        let sub_id = next_instruction_id(&mut next_inst);
-                        let tmp_vreg =
-                            alloc_scratch_vreg(function, &mut next_vreg, sub_id, 1, gpr64_class);
-                        let sub_inst = SelectedInstruction {
-                            id: sub_id,
-                            kind: SelectedInstructionKind::WrappingSubtractI64Immediate {
-                                immediate: IntegerValue::Unsigned(u128::from(lo)),
-                            },
-                            constraint: keys.subtract_i64_immediate,
-                            operands: make_operands(sub_row, &[x1, tmp_vreg]),
-                            implicit_uses: sub_row.implicit_uses.clone(),
-                            implicit_defs: sub_row.implicit_defs.clone(),
-                            clobbers: sub_row.clobbers.clone(),
-                            provenance: SelectedInstructionProvenance::default(),
-                        };
+                        if merged_cmp2_prov.work_settles_only_claimed_sites()
+                            && merged_sel_prov.work_settles_only_claimed_sites()
+                        {
+                            let _ = std::mem::take(
+                                &mut function.blocks[block_idx].instructions[cmp1_idx].provenance,
+                            );
+                            let _ = std::mem::take(
+                                &mut function.blocks[block_idx].instructions[mat1_idx].provenance,
+                            );
+                            let sub_id = next_instruction_id(&mut next_inst);
+                            let tmp_vreg = alloc_scratch_vreg(
+                                function,
+                                &mut next_vreg,
+                                sub_id,
+                                1,
+                                gpr64_class,
+                            );
+                            let sub_inst = SelectedInstruction {
+                                id: sub_id,
+                                kind: SelectedInstructionKind::WrappingSubtractI64Immediate {
+                                    immediate: IntegerValue::Unsigned(u128::from(lo)),
+                                },
+                                constraint: keys.subtract_i64_immediate,
+                                operands: make_operands(sub_row, &[x1, tmp_vreg]),
+                                implicit_uses: sub_row.implicit_uses.clone(),
+                                implicit_defs: sub_row.implicit_defs.clone(),
+                                clobbers: sub_row.clobbers.clone(),
+                                provenance: SelectedInstructionProvenance::default(),
+                            };
 
-                        let cmp2_inst = &mut function.blocks[block_idx].instructions[cmp2_idx];
-                        cmp2_inst.kind = SelectedInstructionKind::CompareI64Immediate {
-                            immediate: IntegerValue::Unsigned(u128::from(width - 1)),
-                        };
-                        cmp2_inst.constraint = keys.compare_i64_immediate;
-                        cmp2_inst.operands = make_operands(cmp_row, &[tmp_vreg]);
-                        cmp2_inst.implicit_uses = cmp_row.implicit_uses.clone();
-                        cmp2_inst.implicit_defs = cmp_row.implicit_defs.clone();
-                        cmp2_inst.clobbers = cmp_row.clobbers.clone();
-                        merge_provenance_into(&mut cmp2_inst.provenance, cmp1_prov);
+                            let cmp2_inst = &mut function.blocks[block_idx].instructions[cmp2_idx];
+                            cmp2_inst.kind = SelectedInstructionKind::CompareI64Immediate {
+                                immediate: IntegerValue::Unsigned(u128::from(width - 1)),
+                            };
+                            cmp2_inst.constraint = keys.compare_i64_immediate;
+                            cmp2_inst.operands = make_operands(cmp_row, &[tmp_vreg]);
+                            cmp2_inst.implicit_uses = cmp_row.implicit_uses.clone();
+                            cmp2_inst.implicit_defs = cmp_row.implicit_defs.clone();
+                            cmp2_inst.clobbers = cmp_row.clobbers.clone();
+                            cmp2_inst.provenance = merged_cmp2_prov;
 
-                        let sel_inst = &mut function.blocks[block_idx].instructions[i];
-                        sel_inst.kind = SelectedInstructionKind::MaterializeBooleanU64LessOrEqual;
-                        sel_inst.constraint = keys.materialize_boolean;
-                        sel_inst.operands = make_operands(mat_bool_row, &[dst]);
-                        sel_inst.implicit_uses = mat_bool_row.implicit_uses.clone();
-                        sel_inst.implicit_defs = mat_bool_row.implicit_defs.clone();
-                        sel_inst.clobbers = mat_bool_row.clobbers.clone();
-                        merge_provenance_into(&mut sel_inst.provenance, mat1_prov);
+                            let sel_inst = &mut function.blocks[block_idx].instructions[i];
+                            sel_inst.kind =
+                                SelectedInstructionKind::MaterializeBooleanU64LessOrEqual;
+                            sel_inst.constraint = keys.materialize_boolean;
+                            sel_inst.operands = make_operands(mat_bool_row, &[dst]);
+                            sel_inst.implicit_uses = mat_bool_row.implicit_uses.clone();
+                            sel_inst.implicit_defs = mat_bool_row.implicit_defs.clone();
+                            sel_inst.clobbers = mat_bool_row.clobbers.clone();
+                            sel_inst.provenance = merged_sel_prov;
 
-                        deleted[cmp1_idx] = true;
-                        deleted[mat1_idx] = true;
-                        insertions.push((cmp2_idx, sub_inst));
-                        last_cmp = None;
-                        active_bool = None;
-                        block_changed = true;
-                        any_changed = true;
-                        continue;
+                            deleted[cmp1_idx] = true;
+                            deleted[mat1_idx] = true;
+                            insertions.push((cmp2_idx, sub_inst));
+                            local_consts.remove(dst.0);
+                            last_cmp = None;
+                            active_bool = None;
+                            block_changed = true;
+                            any_changed = true;
+                            continue;
+                        }
                     }
                 }
             }
@@ -3026,6 +3078,14 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                             )
                         };
                     for pos in fold.removed.into_iter().flatten() {
+                        if let Some(def_op) = block.instructions[pos]
+                            .operands
+                            .iter()
+                            .find(|op| op.access == RegisterOperandAccess::Def)
+                            && let Some(slot) = uses.get_mut(def_op.virtual_register.0 as usize)
+                        {
+                            *slot = 0;
+                        }
                         let prov = std::mem::take(&mut block.instructions[pos].provenance);
                         merge_provenance_into(&mut block.instructions[k].provenance, prov);
                         deleted[pos] = true;
@@ -3160,13 +3220,8 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                         break;
                                     }
                                     if sh_has_work_or_obl
-                                        && (mid.kind.call_target().is_some()
-                                            || matches!(
-                                                mid.kind,
-                                                SelectedInstructionKind::NormalizedForeignCall { .. }
-                                                    | SelectedInstructionKind::AtomicFence
-                                                    | SelectedInstructionKind::Crash
-                                            ))
+                                        && (mid.kind.is_call_or_barrier()
+                                            || matches!(mid.kind, SelectedInstructionKind::Crash))
                                     {
                                         blocked = true;
                                         break;
@@ -3339,13 +3394,8 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                         break;
                     }
                     if sh_has_work_or_obl
-                        && (mid.kind.call_target().is_some()
-                            || matches!(
-                                mid.kind,
-                                SelectedInstructionKind::NormalizedForeignCall { .. }
-                                    | SelectedInstructionKind::AtomicFence
-                                    | SelectedInstructionKind::Crash
-                            ))
+                        && (mid.kind.is_call_or_barrier()
+                            || matches!(mid.kind, SelectedInstructionKind::Crash))
                     {
                         blocked = true;
                         break;
@@ -4060,5 +4110,450 @@ mod tests {
             );
             assert_eq!(func.blocks.len(), 4);
         }
+    }
+
+    #[test]
+    fn fold_select_range_checks_preserves_intervening_cmp2_flag_reader() {
+        use super::*;
+        use semantic_vocabulary::ValueId;
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let select_key = keys.select_i64.unwrap();
+        let cmp_row = env.constraint(keys.compare_i64_immediate).unwrap();
+        let mat_bool_row = env.constraint(keys.materialize_boolean).unwrap();
+        let mat_i64_row = env.constraint(keys.materialize_i64).unwrap();
+        let sel_row = env.constraint(select_key).unwrap();
+        let gpr_class = cmp_row.operands[0].class;
+        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let mk_vreg = |id: u32, entry: bool| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr_class,
+            scalar_type: ty,
+            origin: if entry {
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                }
+            } else {
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(id + 100),
+                    operand: 0,
+                }
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst = |id: u32,
+                       key: register_model::RegisterConstraintKey,
+                       row: &RegisterInstructionConstraint,
+                       kind: SelectedInstructionKind,
+                       regs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: make_operands(row, regs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let build = |with_intervening_reader: bool| {
+            let mut instructions = vec![
+                mk_inst(
+                    1,
+                    keys.materialize_i64,
+                    mat_i64_row,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(0),
+                    },
+                    &[VirtualRegisterId(2)],
+                ),
+                mk_inst(
+                    2,
+                    keys.compare_i64_immediate,
+                    cmp_row,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(20),
+                    },
+                    &[VirtualRegisterId(0)],
+                ),
+                mk_inst(
+                    3,
+                    keys.materialize_boolean,
+                    mat_bool_row,
+                    SelectedInstructionKind::MaterializeBooleanU64LessThan,
+                    &[VirtualRegisterId(1)],
+                ),
+                mk_inst(
+                    4,
+                    keys.compare_i64_immediate,
+                    cmp_row,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(10),
+                    },
+                    &[VirtualRegisterId(0)],
+                ),
+            ];
+            if with_intervening_reader {
+                instructions.push(mk_inst(
+                    5,
+                    keys.materialize_boolean,
+                    mat_bool_row,
+                    SelectedInstructionKind::MaterializeBooleanU64LessThan,
+                    &[VirtualRegisterId(4)],
+                ));
+            }
+            instructions.push(mk_inst(
+                6,
+                select_key,
+                sel_row,
+                SelectedInstructionKind::SelectI64 {
+                    condition: SelectI64Condition::U64GreaterOrEqual,
+                },
+                &[
+                    VirtualRegisterId(1),
+                    VirtualRegisterId(2),
+                    VirtualRegisterId(3),
+                ],
+            ));
+
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: vec![],
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![],
+                    boundary_settlements: vec![],
+                    structural_block_parameters: vec![],
+                    virtual_registers: vec![
+                        mk_vreg(0, true),
+                        mk_vreg(1, false),
+                        mk_vreg(2, false),
+                        mk_vreg(3, false),
+                        mk_vreg(4, false),
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions,
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(9),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: keys.return_unit,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]
+                .into(),
+            }
+        };
+
+        let mut plain = build(false);
+        assert!(
+            super::fold_select_range_checks(&mut plain, &env, &keys, gpr_class),
+            "plain select range check should fold"
+        );
+        assert!(
+            plain.blocks[0].instructions.iter().any(|inst| matches!(
+                inst.kind,
+                SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+            )),
+            "folded select range check should materialize u64 <= (width - 1)"
+        );
+
+        let mut blocked = build(true);
+        let original_len = blocked.blocks[0].instructions.len();
+        assert!(
+            !super::fold_select_range_checks(&mut blocked, &env, &keys, gpr_class),
+            "must not overwrite cmp2 when an instruction between cmp2 and select reads flags"
+        );
+        assert_eq!(blocked.blocks[0].instructions.len(), original_len);
+    }
+
+    #[test]
+    fn fold_select_range_checks_invalidates_local_consts_on_overwrite() {
+        use super::*;
+        use semantic_vocabulary::ValueId;
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let select_key = keys.select_i64.unwrap();
+        let cmp_row = env.constraint(keys.compare_i64_immediate).unwrap();
+        let mat_bool_row = env.constraint(keys.materialize_boolean).unwrap();
+        let mat_i64_row = env.constraint(keys.materialize_i64).unwrap();
+        let sel_row = env.constraint(select_key).unwrap();
+        let gpr_class = cmp_row.operands[0].class;
+        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let mk_vreg = |id: u32, entry: bool| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr_class,
+            scalar_type: ty,
+            origin: if entry {
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                }
+            } else {
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(id + 200),
+                    operand: 0,
+                }
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst = |id: u32,
+                       key: register_model::RegisterConstraintKey,
+                       row: &RegisterInstructionConstraint,
+                       kind: SelectedInstructionKind,
+                       regs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: make_operands(row, regs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let wrap = |instructions: Vec<SelectedInstruction>, num_vregs: u32| SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                structural_block_parameters: vec![],
+                virtual_registers: (0..num_vregs).map(|id| mk_vreg(id, id == 0)).collect(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(99),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+
+        // Case 1: v2 starts as MaterializeI64(0), is overwritten by MaterializeBoolean,
+        // and is then passed as the false arm of SelectI64. It must NOT be treated as 0.
+        let mut overwritten_by_mat_bool = wrap(
+            vec![
+                mk_inst(
+                    1,
+                    keys.materialize_i64,
+                    mat_i64_row,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(0),
+                    },
+                    &[VirtualRegisterId(2)],
+                ),
+                mk_inst(
+                    2,
+                    keys.compare_i64_immediate,
+                    cmp_row,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(5),
+                    },
+                    &[VirtualRegisterId(0)],
+                ),
+                mk_inst(
+                    3,
+                    keys.materialize_boolean,
+                    mat_bool_row,
+                    SelectedInstructionKind::MaterializeBooleanU64LessThan,
+                    &[VirtualRegisterId(2)],
+                ),
+                mk_inst(
+                    4,
+                    keys.compare_i64_immediate,
+                    cmp_row,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(20),
+                    },
+                    &[VirtualRegisterId(0)],
+                ),
+                mk_inst(
+                    5,
+                    keys.materialize_boolean,
+                    mat_bool_row,
+                    SelectedInstructionKind::MaterializeBooleanU64LessThan,
+                    &[VirtualRegisterId(1)],
+                ),
+                mk_inst(
+                    6,
+                    keys.compare_i64_immediate,
+                    cmp_row,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(10),
+                    },
+                    &[VirtualRegisterId(0)],
+                ),
+                mk_inst(
+                    7,
+                    select_key,
+                    sel_row,
+                    SelectedInstructionKind::SelectI64 {
+                        condition: SelectI64Condition::U64GreaterOrEqual,
+                    },
+                    &[
+                        VirtualRegisterId(1),
+                        VirtualRegisterId(2),
+                        VirtualRegisterId(3),
+                    ],
+                ),
+            ],
+            4,
+        );
+        assert!(
+            !super::fold_select_range_checks(&mut overwritten_by_mat_bool, &env, &keys, gpr_class),
+            "MaterializeBoolean overwrite must invalidate prior local constant 0"
+        );
+
+        // Case 2: v3 starts as MaterializeI64(0), is overwritten by a folded SelectI64,
+        // and is then passed as the false arm of a second SelectI64. Only the first folds.
+        let mut overwritten_by_select = wrap(
+            vec![
+                mk_inst(
+                    1,
+                    keys.materialize_i64,
+                    mat_i64_row,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(0),
+                    },
+                    &[VirtualRegisterId(2)],
+                ),
+                mk_inst(
+                    2,
+                    keys.materialize_i64,
+                    mat_i64_row,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(0),
+                    },
+                    &[VirtualRegisterId(3)],
+                ),
+                mk_inst(
+                    3,
+                    keys.compare_i64_immediate,
+                    cmp_row,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(20),
+                    },
+                    &[VirtualRegisterId(0)],
+                ),
+                mk_inst(
+                    4,
+                    keys.materialize_boolean,
+                    mat_bool_row,
+                    SelectedInstructionKind::MaterializeBooleanU64LessThan,
+                    &[VirtualRegisterId(1)],
+                ),
+                mk_inst(
+                    5,
+                    keys.compare_i64_immediate,
+                    cmp_row,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(10),
+                    },
+                    &[VirtualRegisterId(0)],
+                ),
+                mk_inst(
+                    6,
+                    select_key,
+                    sel_row,
+                    SelectedInstructionKind::SelectI64 {
+                        condition: SelectI64Condition::U64GreaterOrEqual,
+                    },
+                    &[
+                        VirtualRegisterId(1),
+                        VirtualRegisterId(2),
+                        VirtualRegisterId(3),
+                    ],
+                ),
+                mk_inst(
+                    7,
+                    keys.compare_i64_immediate,
+                    cmp_row,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(40),
+                    },
+                    &[VirtualRegisterId(0)],
+                ),
+                mk_inst(
+                    8,
+                    keys.materialize_boolean,
+                    mat_bool_row,
+                    SelectedInstructionKind::MaterializeBooleanU64LessThan,
+                    &[VirtualRegisterId(4)],
+                ),
+                mk_inst(
+                    9,
+                    keys.compare_i64_immediate,
+                    cmp_row,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(30),
+                    },
+                    &[VirtualRegisterId(0)],
+                ),
+                mk_inst(
+                    10,
+                    select_key,
+                    sel_row,
+                    SelectedInstructionKind::SelectI64 {
+                        condition: SelectI64Condition::U64GreaterOrEqual,
+                    },
+                    &[
+                        VirtualRegisterId(4),
+                        VirtualRegisterId(3),
+                        VirtualRegisterId(5),
+                    ],
+                ),
+            ],
+            6,
+        );
+        assert!(
+            super::fold_select_range_checks(&mut overwritten_by_select, &env, &keys, gpr_class),
+            "first select range check should fold"
+        );
+        assert!(
+            overwritten_by_select.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. })),
+            "second select range check must not fold using stale local constant 0 for v3"
+        );
     }
 }
