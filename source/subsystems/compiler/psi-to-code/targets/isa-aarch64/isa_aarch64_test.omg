@@ -13,10 +13,10 @@ use {backend_target_aarch64}/model/physical_model.omg as pm;
 use {backend_target_aarch64}/inspection.omg as insp;
 use {backend_target_aarch64}/entry/write_line.omg as wl;
 use encoding/immediate_offset.omg as io;
-use floating_control.omg as fc;
-use hosted_sequences.omg as hs;
+use system/floating_control.omg as fc;
+use system/hosted_sequences.omg as hs;
 use memory/frame_protocol.omg as fp;
-use selected_form_encoding.omg as sfe;
+use encoding/selected_form_encoding.omg as sfe;
 use encoding/scalar_float_and_system_forms.omg as sfs;
 use memory/byte_loops_and_ieee_float.omg as blf;
 use encoding/calls_jumps_and_memory_forms.omg as cjm;
@@ -24,10 +24,10 @@ use packed/packed_neon.omg as pn;
 use packed/packed_neon_register_ops.omg as pnro;
 use packed/packed_neon_memory_ops.omg as pnmo;
 use memory/operations_memory.omg as opm;
-use el1_cpu_features.omg as el1_cpu;
+use system/el1_cpu_features.omg as el1_cpu;
 use encoding/cpu_features_encoding.omg as cpu_probe;
 use encoding/callback_field_encoding.omg as cb_field;
-use isa_aarch64_entrypoints.omg as aarch64_entry;
+use isa_aarch64.omg as aarch64_entry;
 
 public data IsaAarch64Bufs {
     buf_a: [u8; 1088];

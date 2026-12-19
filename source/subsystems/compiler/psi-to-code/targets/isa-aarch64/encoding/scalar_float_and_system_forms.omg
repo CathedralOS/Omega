@@ -12,7 +12,7 @@ use {wire}/codec_bytes.omg as cb;
 use {backend_target_aarch64}/model/saturating_forms.omg as sat;
 use {selected_instruction_operations}/instructions/aarch64_logical_immediate.omg as logical;
 use encoding/immediate_offset.omg as io;
-use selected_form_encoding.omg as sfe;
+use encoding/selected_form_encoding.omg as sfe;
 
 public const ORDINARY_RETURN_WORD: u32 = 3596551104u32; // 0xd65f_03c0 (`ret`)
 
