@@ -175,6 +175,7 @@ pub(super) fn unused(
             if row.internal_machine_fixup.is_some()
                 || row.normalized_foreign_call_fixup.is_some()
                 || row.image_address_fixup.is_some()
+                || row.alternative.family.is_external_effect_barrier()
             {
                 return false;
             }
@@ -301,5 +302,38 @@ mod tests {
         assert_eq!(ends_lifetime(0x6e23_8440, 0), Some(true));
         // mla.4s (accumulating three-same) must fail closed as Some(false).
         assert_eq!(ends_lifetime(0x4ea3_9440, 0), Some(false));
+    }
+
+    #[test]
+    fn unused_stops_at_external_effect_barrier_rows() {
+        use super::{Block, Control, FunctionFragment, unused};
+        use selected_instructions::{MachineAlternativeFamily, SelectedBlockId};
+        use semantic_vocabulary::MachineId;
+
+        let mut barrier = super::super::tests::make_row(0, 0, Vec::new(), Control::None);
+        barrier.alternative.family = MachineAlternativeFamily::MemoryFence;
+        let overwrite = super::super::tests::make_row(
+            1,
+            0,
+            0x4ee3_8440_u32.to_le_bytes().to_vec(),
+            Control::None,
+        );
+        let block = Block {
+            block: SelectedBlockId(0),
+            offset: 0,
+            byte_count: 4,
+            instructions: vec![barrier, overwrite],
+        };
+        let fragment = FunctionFragment {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            byte_count: 4,
+            bytes: 0x4ee3_8440_u32.to_le_bytes().to_vec(),
+            blocks: vec![block],
+        };
+        let edges = super::super::spill_reload::build_successors(&fragment).unwrap();
+        assert!(!unused(&fragment.blocks, &edges, 0, 0, 0, false));
+        assert!(unused(&fragment.blocks, &edges, 0, 1, 0, false));
     }
 }

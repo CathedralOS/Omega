@@ -166,10 +166,13 @@ fn plan(
                 }
                 continue;
             }
-            if matches!(row.control, Control::Return { .. })
-                && read_u32_le(&row.bytes)? == 0xd65f_03c0
-                && entry.is_some()
-            {
+            if matches!(row.control, Control::Return { .. }) {
+                if ri + 1 != block.instructions.len()
+                    || read_u32_le(&row.bytes)? != 0xd65f_03c0
+                    || entry.is_none()
+                {
+                    return None;
+                }
                 continue;
             }
             if has_instruction_boundary(row, &sites) || row.bytes.len() % 4 != 0 {
@@ -371,5 +374,53 @@ mod tests {
             invalid[i].bytes[..4].copy_from_slice(&bad.to_le_bytes());
             assert!(ramp(&invalid).is_none());
         }
+    }
+
+    #[test]
+    fn plan_rejects_non_terminal_return_row() {
+        use machine_code::FunctionFragmentBlockSpan;
+        use selected_instructions::SelectedBlockId;
+        use semantic_vocabulary::MachineId;
+
+        let make = |instructions: Vec<Row>| FunctionFragment {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            byte_count: (instructions.len() * 4) as u64,
+            bytes: instructions
+                .iter()
+                .flat_map(|row| row.bytes.iter().copied())
+                .collect(),
+            blocks: vec![FunctionFragmentBlockSpan {
+                block: SelectedBlockId(0),
+                offset: 0,
+                byte_count: (instructions.len() * 4) as u64,
+                instructions,
+            }],
+        };
+        let add = super::super::tests::make_row(
+            0,
+            0,
+            0x9100_0400_u32.to_le_bytes().to_vec(),
+            Control::None,
+        );
+        let ret = super::super::tests::make_row(
+            1,
+            4,
+            0xd65f_03c0_u32.to_le_bytes().to_vec(),
+            Control::Return {
+                psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+            },
+        );
+        let trailing = super::super::tests::make_row(
+            2,
+            8,
+            0x9100_0400_u32.to_le_bytes().to_vec(),
+            Control::None,
+        );
+        let valid = make(vec![add.clone(), ret.clone()]);
+        assert!(plan(&valid, 0, 0, 0, 0x3fe00, 1 << 20, 0x3fe00, 1 << 20).is_some());
+        let non_terminal = make(vec![add, ret, trailing]);
+        assert!(plan(&non_terminal, 0, 0, 0, 0x3fe00, 1 << 20, 0x3fe00, 1 << 20).is_none());
     }
 }
