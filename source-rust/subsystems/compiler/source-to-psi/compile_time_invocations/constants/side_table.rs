@@ -661,6 +661,7 @@ fn collect_constant_provider_plan(
             custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
             selected: true,
             trait_is_toolchain: false,
+            exported: false,
             methods,
         });
 

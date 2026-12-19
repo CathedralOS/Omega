@@ -1675,6 +1675,7 @@ pub struct PreparedProviderSelection {
     pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody, // Custody attached to the published provider selection.
     pub selected: bool, // True for Build-selected providers; false for unselected conformances checked statically.
     pub trait_is_toolchain: bool, // True only when the boundary trait is declared in a toolchain/system source.
+    pub exported: bool, // True when the supplier publishes this closed provider record.
     pub methods: Vec<DeclaredBoundaryMethod>, // Declared trait methods paired against lowered conformance members.
 }
 
@@ -1705,6 +1706,7 @@ pub struct SideTableProviderSelectionInput<'a> {
     pub calling_policy: Option<MachineId>, // Specialized calling-policy machine for this schema, when selected.
     pub selected: bool, // When false, only queues static conformance checks without publishing a selection.
     pub trait_is_toolchain: bool, // True only when the boundary trait is declared in a toolchain/system source.
+    pub exported: bool, // Publish the checked operation record independently of a static slot.
     pub methods: &'a [SideTableProviderMethodInput<'a>], // Lowered method realizations for this conformance.
 }
 
@@ -1785,6 +1787,7 @@ fn attach_prepared_providers(
             custody: sel.custody,
             selected: sel.selected,
             trait_is_toolchain: sel.trait_is_toolchain,
+            exported: sel.exported,
             calling_policy: roots.policy_machines.iter().find_map(|&(owner, machine)| {
                 (sel.selected && owner == sel.trait_symbol_id).then_some(machine)
             }),
@@ -2376,6 +2379,45 @@ fn attach_provider_contracts(
                     provider_custody: selection.custody,
                 },
             );
+        }
+
+        if selection.exported {
+            let mut members = selection
+                .methods
+                .iter()
+                .filter_map(|method| {
+                    method.boundary_id.map(|boundary| terminal_psi::ProviderExportMember {
+                        boundary,
+                        machine: method.candidate_machine,
+                    })
+                })
+                .collect::<Vec<_>>();
+            members.sort_unstable();
+            let existing = elaboration.module.interfaces.provider_exports.iter().find(|row| {
+                row.schema_declaration == schema_declaration
+                    && row.schema_application == schema_application
+            });
+            if let Some(existing) = existing {
+                if existing.provider_declaration != provider_declaration
+                    || existing.provider_identity != provider_identity
+                    || existing.members != members
+                {
+                    return Err("conflicting exported providers for one closed schema");
+                }
+            } else {
+                elaboration.module.interfaces.provider_exports.push(
+                    terminal_psi::TerminalProviderExport {
+                        schema_declaration,
+                        schema_application,
+                        provider_declaration,
+                        provider_identity,
+                        members,
+                    },
+                );
+                elaboration.module.interfaces.provider_exports.sort_unstable_by_key(|row| {
+                    (row.schema_declaration, row.schema_application)
+                });
+            }
         }
 
         for method in selection.methods {

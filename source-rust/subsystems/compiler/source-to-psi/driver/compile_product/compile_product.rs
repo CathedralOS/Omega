@@ -187,6 +187,8 @@ pub struct SideTablePreparedProduct {
     pub policy: SideTableAdmittedProductPolicy,
     pub native_supplies: Vec<SideTableNativeBuildSupply>,
     pub providers: Vec<SideTableProviderSelection>,
+    /// Independently published supplier records, distinct from receiver slot choices.
+    pub provider_exports: Vec<SideTableProviderSelection>,
     pub default_providers: Vec<SideTableProviderSelection>,
     pub root_bindings: Vec<SideTableRootBinding>,
     pub callback_bindings: Vec<SideTablePrivateCallbackSlotBinding>,
@@ -223,6 +225,19 @@ pub fn prepare_product_from_side_tables(
         inputs.policy.declared,
         inputs.policy.executed,
     )?;
+    let provider_exports = providers::provider_choices::prepare_export_from_side_tables(
+        &providers::provider_declarations::collect_product_provider_selections_from_side_tables(
+            syntax,
+            dense_index,
+            resolved,
+            names,
+            activation,
+            inputs.policy.declared,
+            inputs.policy.executed,
+            crate::declaration_selection::BuildOperation::ProviderExport,
+        )?,
+    )?
+    .selections;
     let defaults = inputs
         .default_provider_selections
         .iter()
@@ -288,6 +303,7 @@ pub fn prepare_product_from_side_tables(
         policy,
         native_supplies,
         providers,
+        provider_exports,
         default_providers,
         root_bindings,
         callback_bindings,
@@ -1838,7 +1854,20 @@ fn compile_product_for_extent_target(
         .providers
         .iter()
         .chain(prepared_product.default_providers.iter())
+        .chain(prepared_product.provider_exports.iter())
     {
+        let selected_for_static_slot = prepared_product
+            .providers
+            .iter()
+            .chain(prepared_product.default_providers.iter())
+            .any(|candidate| {
+                candidate.subject.same_slot(&selection.subject)
+                    && candidate.provider.symbol == selection.provider.symbol
+            });
+        let exported = prepared_product.provider_exports.iter().any(|candidate| {
+            candidate.subject.same_slot(&selection.subject)
+                && candidate.provider.symbol == selection.provider.symbol
+        });
         let Some(trait_def) = typed.ast.root_item_handles().iter().find_map(|&handle| {
             if typed.resolved.item_symbol(&typed.dense_index, handle)
                 != Some(selection.subject.symbol)
@@ -1936,11 +1965,14 @@ fn compile_product_for_extent_target(
         }
         let target_names: Vec<&str> = match selection.target {
             Some(target) => vec![target.canonical_name()],
+            None if fallback_targets.is_empty() && exported => {
+                vec![source.product.build_host.canonical_name()]
+            }
             None => fallback_targets.clone(),
         };
         for target_name in target_names {
             if prepared_provider_selections.iter().any(|row| {
-                row.selected
+                row.selected == selected_for_static_slot
                     && row.target_name == target_name
                     && row.trait_symbol_id == selection.subject.symbol.raw()
                     && row.conformance_symbol_id == conf_sym
@@ -1975,8 +2007,9 @@ fn compile_product_for_extent_target(
                 conformance_symbol_id: conf_sym,
                 package,
                 custody,
-                selected: true,
+                selected: selected_for_static_slot,
                 trait_is_toolchain,
+                exported,
                 methods: methods.clone(),
             });
         }
@@ -3225,6 +3258,7 @@ pub(super) fn collect_user_providers(
             custody,
             selected: false,
             trait_is_toolchain: false,
+            exported: false,
             methods,
         });
     }
@@ -4881,12 +4915,24 @@ machine main() { }
             ]
             .into_boxed_slice(),
         });
-        let declared = vec![Arc::clone(&provider_req)];
+        let export_req = Arc::new(ProductDeclarationRequest {
+            source_span: build_span,
+            operation: BuildOperation::ProviderExport,
+            operands: provider_req.operands.clone(),
+        });
+        let declared = vec![Arc::clone(&provider_req), Arc::clone(&export_req)];
         let executed = vec![ExecutedProductSelection {
             test_group: None,
             static_environment: None,
             target: Some(ProductTarget::LinuxX86_64),
             request: provider_req,
+            selecting_machine: Some(build_span),
+            composition: None,
+        }, ExecutedProductSelection {
+            test_group: None,
+            static_environment: None,
+            target: None,
+            request: export_req,
             selecting_machine: Some(build_span),
             composition: None,
         }];
@@ -4949,6 +4995,7 @@ machine main() { }
         .expect("end-to-end side-table product preparation should succeed");
 
         assert_eq!(prepared.providers.len(), 1);
+        assert_eq!(prepared.provider_exports.len(), 1);
         assert_eq!(prepared.root_bindings.len(), 1);
         assert_eq!(prepared.roster.external_roots.len(), 1);
         assert_eq!(prepared.roster.entry_shapes.len(), 1);
