@@ -1,5 +1,5 @@
 use call_identity_and_retarget.omg;
-use call_selection_and_inference_entrypoints.omg as entrypoints;
+use call_selection_and_inference.omg as entrypoints;
 use callable_inference_fast_paths.omg;
 use static_arguments_and_inference.omg;
 use structural_signature_combine.omg;

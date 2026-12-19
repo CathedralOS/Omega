@@ -1,4 +1,13 @@
-// Unified package entrypoints for stage02 body lowering.
+// Package entry point for Stage 02 `lowering/body_lowering`.
+//
+// Directory map:
+// - `body_lowering.omg`: package entry point wiring expression, guard, operand, and statement lowering.
+// - `expression_lowering.omg`: expression resolution lowering.
+// - `guard_hoisting.omg`: guard expression hoisting helpers.
+// - `operand_hoisting_and_capture.omg`: operand hoisting and capture analysis.
+// - `statement_lowering.omg`: statement resolution lowering.
+// - `body_lowering_test.omg`: Psi + native verification suite.
+
 use expression_lowering.omg;
 use guard_hoisting.omg;
 use operand_hoisting_and_capture.omg;

@@ -1,3 +1,11 @@
+// Package entry point for Stage 02 `names/tables`.
+//
+// Directory map:
+// - `tables.omg`: package entry point wiring handle maps and spelled-integer tables.
+// - `handle_map.omg`: dense syntax-to-symbol handle map.
+// - `spelled_integers.omg`: spelled integer literal table.
+// - `tables_test.omg`: Psi + native verification suite.
+
 use handle_map.omg as hm;
 use spelled_integers.omg as si;
 

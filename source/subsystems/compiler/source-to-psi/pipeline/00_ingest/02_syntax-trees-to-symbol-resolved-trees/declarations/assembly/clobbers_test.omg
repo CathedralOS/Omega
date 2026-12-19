@@ -2,7 +2,7 @@ use clobbers.omg as cs;
 use control_flow_and_exits.omg as cf;
 use flags_and_scratch.omg as fs;
 use instruction_contracts.omg as ic;
-use assembly_entrypoints.omg as ae;
+use assembly.omg as ae;
 
 public data Stage02AssemblyBufs [copy] {
     block_a: |cs|::ClobberSet;

@@ -1,4 +1,4 @@
-use conformance_blocks_entrypoints.omg as entrypoints;
+use conformance_blocks.omg as entrypoints;
 use flat_symbol_map.omg as symbol_map;
 use conformance_routing.omg as routing;
 use conformance_normalization.omg as norm;

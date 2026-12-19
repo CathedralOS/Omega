@@ -1,6 +1,11 @@
-// Canonical facade entrypoints for the stage02_declaration_targets_and_domains package.
-// Wires all 3 sibling modules (call_and_transition_targets,
-// domain_homes_and_static_namespaces, static_argument_and_build_routing).
+// Package entry point for Stage 02 `names/declaration_targets_and_domains`.
+//
+// Directory map:
+// - `declaration_targets_and_domains.omg`: package entry point wiring call/transition targets, domains, and routing.
+// - `call_and_transition_targets.omg`: call and state transition target lookup.
+// - `domain_homes_and_static_namespaces.omg`: domain home and static namespace lookup.
+// - `static_argument_and_build_routing.omg`: static argument and build-scope routing.
+// - `declaration_targets_and_domains_test.omg`: Psi + native verification suite.
 
 use call_and_transition_targets.omg as ctt;
 use domain_homes_and_static_namespaces.omg as dh;

@@ -4,7 +4,7 @@ use trait_slot_classification.omg;
 use type_reference_queries.omg;
 use value_expression_and_slot_binding.omg as vesb;
 use wrapper_peeling_and_const_slots.omg as wpcs;
-use type_reference_resolution_entrypoints.omg as trre;
+use type_reference_resolution.omg as trre;
 
 public trait Stage02TypeReferenceResolutionTests {
     machine run()

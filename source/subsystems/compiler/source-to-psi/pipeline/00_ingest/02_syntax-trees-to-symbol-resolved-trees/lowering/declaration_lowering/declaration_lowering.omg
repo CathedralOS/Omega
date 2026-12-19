@@ -1,6 +1,12 @@
-// Unified entrypoints for all 4 `stage02_declaration_lowering` modules:
-// `auxiliary_declarations`, `data_lowering`, `domain_and_trait_lowering`,
-// and `item_lowering`.
+// Package entry point for Stage 02 `lowering/declaration_lowering`.
+//
+// Directory map:
+// - `declaration_lowering.omg`: package entry point wiring auxiliary, data, domain/trait, and item lowering.
+// - `auxiliary_declarations.omg`: auxiliary declaration lowering.
+// - `data_lowering.omg`: data declaration resolution lowering.
+// - `domain_and_trait_lowering.omg`: domain and trait declaration lowering.
+// - `item_lowering.omg`: top-level item lowering.
+// - `declaration_lowering_test.omg`: Psi + native verification suite.
 
 use auxiliary_declarations.omg as ad;
 use data_lowering.omg as dl;

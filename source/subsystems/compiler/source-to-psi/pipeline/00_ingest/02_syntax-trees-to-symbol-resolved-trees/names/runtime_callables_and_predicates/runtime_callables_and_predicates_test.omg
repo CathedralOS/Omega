@@ -1,6 +1,6 @@
 use runtime_callable_scopes_and_types.omg;
 use type_predicates.omg;
-use runtime_callables_and_predicates_entrypoints.omg as ep;
+use runtime_callables_and_predicates.omg as ep;
 
 public trait Stage02RuntimeCallablesAndPredicatesTests {
     machine run()

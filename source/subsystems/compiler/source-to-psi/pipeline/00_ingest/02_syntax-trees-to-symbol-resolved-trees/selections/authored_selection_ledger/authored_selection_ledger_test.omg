@@ -1,6 +1,6 @@
 use selection_reconciliation_and_groups.omg;
 use statement_selections.omg as ss;
-use authored_selection_ledger_entrypoints.omg as ep;
+use authored_selection_ledger.omg as ep;
 
 public trait Stage02AuthoredSelectionLedgerTests {
     machine run()

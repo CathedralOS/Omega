@@ -1,5 +1,10 @@
-// Canonical package entrypoint facade for constants/constants_uses_and_selections.
-// Wires constant_carriers_and_selections and constant_declaration_collisions_and_uses through one package boundary.
+// Package entry point for Stage 02 `constants/constants_uses_and_selections`.
+//
+// Directory map:
+// - `constants_uses_and_selections.omg`: package entry point wiring constant carriers, collisions, and uses.
+// - `constant_carriers_and_selections.omg`: constant carrier typing and selection rules.
+// - `constant_declaration_collisions_and_uses.omg`: declaration collision and use resolution.
+// - `constants_uses_and_selections_test.omg`: Psi + native verification suite.
 
 use constant_carriers_and_selections.omg as carriers;
 use constant_declaration_collisions_and_uses.omg as collisions;

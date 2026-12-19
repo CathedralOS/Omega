@@ -2,7 +2,7 @@
 
 use handle_map.omg as hm;
 use spelled_integers.omg as si;
-use tables_entrypoints.omg as ep;
+use tables.omg as ep;
 
 public data Stage02TablesBufs {
     map: |hm|::HandleMap;
