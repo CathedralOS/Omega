@@ -3,9 +3,16 @@
 
 /// Resolve diagnostic spans in source order, keeping Unicode scalar columns
 /// distinct from the byte columns used by native line maps.
-#[derive(Default)]
 pub struct DiagnosticLineCursor<'source> {
-    current: Option<source_text::LineCursor<'source>>,
+    current: source_text::LineCursor<'source>,
+}
+
+impl Default for DiagnosticLineCursor<'_> {
+    fn default() -> Self {
+        Self {
+            current: source_text::LineCursor::new(""),
+        }
+    }
 }
 
 impl<'source> DiagnosticLineCursor<'source> {
@@ -15,11 +22,10 @@ impl<'source> DiagnosticLineCursor<'source> {
         span: source_text::Span,
     ) -> source_text::SourcePosition {
         // Compare allocation and length in constant time, even for equal text.
-        let cursor = match &mut self.current {
-            Some(cursor) if std::ptr::eq(cursor.source(), source) => cursor,
-            _ => self.current.insert(source_text::LineCursor::new(source)),
-        };
-        cursor.advance_to(span.start)
+        if !std::ptr::eq(self.current.source(), source) {
+            self.current = source_text::LineCursor::new(source);
+        }
+        self.current.advance_to(span.start)
     }
 }
 
@@ -58,9 +64,7 @@ impl<'source> LineCursor<'source> {
 
     #[inline]
     pub fn reset(&mut self) {
-        self.byte_offset = 0;
-        self.line = 1;
-        self.line_start_offset = 0;
+        *self = Self::from_bytes(self.bytes);
     }
 
     #[inline]
@@ -102,17 +106,7 @@ impl<'source> LineCursor<'source> {
             }
         }
         self.byte_offset = clamped_target;
-        // When the target lands on `\n` of a `\r\n` pair, step back to `\r` so both
-        // bytes of the line terminator report the same line-end column.
-        let effective_end = if clamped_target > self.line_start_offset
-            && clamped_target < self.bytes.len()
-            && self.bytes[clamped_target] == b'\n'
-            && self.bytes[clamped_target - 1] == b'\r'
-        {
-            clamped_target - 1
-        } else {
-            clamped_target
-        };
+        let effective_end = self.collapse_crlf(clamped_target);
         let column = u32::try_from(effective_end - self.line_start_offset)
             .unwrap_or(u32::MAX - 1)
             .saturating_add(1);
@@ -122,20 +116,29 @@ impl<'source> LineCursor<'source> {
         }
     }
 
-    /// Return the bytes of the line containing the cursor's current position,
-    /// excluding any trailing `\n` or `\r\n` terminator.
+    // Both bytes of a CRLF pair share the line-end column. A standalone
+    // carriage return is part of the line, including at end of input.
+    fn collapse_crlf(&self, offset: usize) -> usize {
+        if offset > self.line_start_offset
+            && self.bytes.get(offset) == Some(&b'\n')
+            && self.bytes[offset - 1] == b'\r'
+        {
+            offset - 1
+        } else {
+            offset
+        }
+    }
+
+    /// Return the current line without its LF or CRLF terminator.
     pub fn current_line_bytes(&self) -> &'source [u8] {
-        let line_start = self.line_start_offset;
-        let remaining = &self.bytes[line_start..];
-        let line_len = remaining
+        // advance_to already scanned the prefix through byte_offset.
+        let line_end = self.bytes[self.byte_offset..]
             .iter()
             .position(|&byte| byte == b'\n')
-            .unwrap_or(remaining.len());
-        let mut line_end = line_start + line_len;
-        if line_end > line_start && self.bytes[line_end - 1] == b'\r' {
-            line_end -= 1;
-        }
-        &self.bytes[line_start..line_end]
+            .map_or(self.bytes.len(), |relative| {
+                self.collapse_crlf(self.byte_offset + relative)
+            });
+        &self.bytes[self.line_start_offset..line_end]
     }
 
     /// Resolve a slice of byte offsets into `output` (appending one [`LineColumn`]
@@ -164,7 +167,13 @@ mod tests {
     fn diagnostic_spans_switch_sources_and_rewind_without_losing_scalar_columns() {
         use source_text::{SourcePosition, Span};
         let mut cursor = super::DiagnosticLineCursor::default();
+        let shared = "é\nabc";
         for (source, offset) in [
+            ("", 0),
+            (&shared[..2], 2),
+            (&shared[3..], 2),
+            (shared, 5),
+            (&shared[..2], 5),
             ("é\nabc", 3),
             ("é\nabc", 5),
             ("abcdef", 5),
@@ -230,6 +239,23 @@ mod tests {
     }
 
     #[test]
+    fn byte_columns_and_line_contents_share_the_same_terminators() {
+        let source = "é\r\nx\r";
+        let mut cursor = LineCursor::new(source);
+        for (offset, line, column, contents) in [
+            (2, 1, 3, "é"),
+            (3, 1, 3, "é"),
+            (4, 2, 1, "x\r"),
+            (5, 2, 2, "x\r"),
+            (usize::MAX, 2, 3, "x\r"),
+            (1, 1, 2, "é"),
+        ] {
+            assert_eq!(cursor.advance_to(offset), LineColumn { line, column });
+            assert_eq!(cursor.current_line_bytes(), contents.as_bytes());
+        }
+    }
+
+    #[test]
     fn handles_empty_source_and_out_of_order_rewind() {
         let mut empty = LineCursor::new("");
         assert_eq!(empty.advance_to(0), LineColumn { line: 1, column: 1 });
@@ -249,7 +275,7 @@ mod tests {
 
     #[test]
     fn incremental_matches_naive_across_every_byte() {
-        let source = "fn main()\r\n{\n    let x = 1;\r\n    let y = 2;\n}\n";
+        let source = "fn main()\r\n{\n    let first = 1;\r\n    let second = 2;\n}\n";
         let mut cursor = LineCursor::new(source);
         for offset in 0..=source.len() {
             assert_eq!(

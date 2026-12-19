@@ -33,19 +33,6 @@ public machine diagnostic_attribute_stage_batch(
     |diag|::diagnostic_attribute_stage_batch(diagnostics, stage);
 }
 
-public machine line_cursor_new(
-) -> |lc|::LineCursor {
-    |lc|::line_cursor_new()
-}
-
-public machine line_cursor_advance_to(
-    cursor: @mutable |lc|::LineCursor,
-    source: @[u8],
-    byte_offset: u64
-) -> |st|::SourcePosition {
-    |lc|::line_cursor_advance_to(cursor, source, byte_offset)
-}
-
 public machine diagnostic_line_cursor_new(
 ) -> |lc|::DiagnosticLineCursor {
     |lc|::diagnostic_line_cursor_new()
@@ -60,24 +47,24 @@ public machine diagnostic_line_cursor_resolve(
     |lc|::diagnostic_line_cursor_resolve(cursor, source_id, source, span)
 }
 
-public machine byte_line_cursor_new(
-) -> |lc|::ByteLineCursor {
-    |lc|::byte_line_cursor_new()
+public machine line_cursor_new(
+) -> |lc|::LineCursor {
+    |lc|::line_cursor_new()
 }
 
-public machine byte_line_cursor_advance_to(
-    cursor: @mutable |lc|::ByteLineCursor,
+public machine line_cursor_advance_to(
+    cursor: @mutable |lc|::LineCursor,
     source: @[u8],
     byte_offset: u64
 ) -> |lc|::LineColumn {
-    |lc|::byte_line_cursor_advance_to(cursor, source, byte_offset)
+    |lc|::line_cursor_advance_to(cursor, source, byte_offset)
 }
 
-public machine byte_line_cursor_current_line_span(
-    cursor: @|lc|::ByteLineCursor,
+public machine line_cursor_current_line_span(
+    cursor: @|lc|::LineCursor,
     source: @[u8]
 ) -> |st|::Span {
-    |lc|::byte_line_cursor_current_line_span(cursor, source)
+    |lc|::line_cursor_current_line_span(cursor, source)
 }
 
 public machine resolve_line_column(
@@ -161,7 +148,7 @@ public machine resolve_diagnostic_locations(
     source: @[u8],
     location: |diag|::ResolvedLocation
 ) {
-    mutable cursor: |lc|::LineCursor = |lc|::line_cursor_new();
+    mutable cursor: |st|::LineCursor = |st|::line_cursor_new();
     resolve_next(diagnostics, source_id, source, location, @mutable cursor, 0u64);
 
     machine resolve_next(
@@ -169,7 +156,7 @@ public machine resolve_diagnostic_locations(
         source_id: |st|::SourceId,
         source: @[u8],
         location: |diag|::ResolvedLocation,
-        cursor: @mutable |lc|::LineCursor,
+        cursor: @mutable |st|::LineCursor,
         diagnostic_index: u64
     )
         requires diagnostic_index <= diagnostics.length
@@ -182,7 +169,7 @@ public machine resolve_diagnostic_locations(
                 match diagnostic.has_source_span && !diagnostic.has_resolved_location && |st|::source_id_eq(diagnostic.source_span.source_id, source_id)
                         && span.start <= span.end && span.end <= source.length {
                     true -> {
-                        let position: |st|::SourcePosition = |lc|::line_cursor_advance_to(cursor, source, span.start);
+                        let position: |st|::SourcePosition = |st|::line_cursor_advance_to(cursor, source, span.start);
                         match position.line <= 4294967295u64 && position.column <= 4294967295u64 {
                             true -> {
                                 mutable resolved: |diag|::ResolvedLocation = location;

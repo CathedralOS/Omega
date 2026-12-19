@@ -1,59 +1,12 @@
-// Mark 3 O(N) incremental line cursors for batch byte-offset -> 1-based
-// `(line, column)` resolution over UTF-8 source text:
-// - `LineCursor` / `DiagnosticLineCursor`: one-based Unicode scalar columns
-//   delegating to `source_text::LineCursor`
-// - `ByteLineCursor` / `LineColumn`: one-based byte columns with CRLF (`\r\n`)
-//   terminator collapsing and current-line span extraction for native line maps
-//   (mirrors `source-rust/foundation/diagnostics/line_cursor.rs` 1:1).
+// Mirrors source-rust/foundation/diagnostics/line_cursor.rs.
+// Diagnostic spans use Unicode scalar columns from source_text.
+// Native line maps use byte columns with CRLF collapsing.
 
 use {omega_source_text}/source_text.omg as st;
 
-public data LineCursor [copy] {
-    byte_offset: u64;
-    line: u64;
-    column: u64;
-}
-
-public machine line_cursor_new(
-) -> LineCursor {
-    LineCursor { byte_offset: 0u64, line: 1u64, column: 1u64 }
-}
-
-public machine line_cursor_reset(
-    cursor: @mutable LineCursor
-) {
-    cursor.byte_offset = 0u64;
-    cursor.line = 1u64;
-    cursor.column = 1u64;
-}
-
-public machine line_cursor_position(
-    cursor: @LineCursor
-) -> |st|::SourcePosition {
-    |st|::SourcePosition { line: cursor.line, column: cursor.column }
-}
-
-// Advances `cursor` incrementally to `target_offset` (clamped to `source.length`),
-// returning its 1-based Unicode scalar `(line, column)` position.
-public machine line_cursor_advance_to(
-    cursor: @mutable LineCursor,
-    source: @[u8],
-    target_offset: u64
-) -> |st|::SourcePosition {
-    mutable inner: |st|::LineCursor = |st|::LineCursor {
-        offset: cursor.byte_offset,
-        position: |st|::SourcePosition { line: cursor.line, column: cursor.column }
-    };
-    let pos: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable inner, source, target_offset);
-    cursor.byte_offset = inner.offset;
-    cursor.line = inner.position.line;
-    cursor.column = inner.position.column;
-    pos
-}
-
 // Resolves `count` byte offsets into `out_positions[0..count]` using a single
-// incremental `LineCursor` (strictly O(N + count) for non-decreasing offsets).
-public machine line_cursor_resolve_batch(
+// incremental source text cursor (strictly O(N + count) for non-decreasing offsets).
+public machine resolve_scalar_batch(
     source: @[u8],
     offsets: @[u64],
     count: u64,
@@ -61,11 +14,11 @@ public machine line_cursor_resolve_batch(
 )
     requires count <= offsets.length && count <= out_positions.length
 {
-    mutable cursor: LineCursor = line_cursor_new();
+    mutable cursor: |st|::LineCursor = |st|::line_cursor_new();
     resolve_step(@mutable cursor, source, offsets, 0u64, count, out_positions);
 
     machine resolve_step(
-        cursor: @mutable LineCursor,
+        cursor: @mutable |st|::LineCursor,
         source: @[u8],
         offsets: @[u64],
         query_index: u64,
@@ -77,7 +30,7 @@ public machine line_cursor_resolve_batch(
     {
         transition query_index < limit {
             true -> {
-                out_positions[query_index] = line_cursor_advance_to(cursor, source, offsets[query_index]);
+                out_positions[query_index] = |st|::line_cursor_advance_to(cursor, source, offsets[query_index]);
                 resolve_step(cursor, source, offsets, query_index + 1u64, limit, out_positions)
             },
             false -> {}
@@ -85,38 +38,34 @@ public machine line_cursor_resolve_batch(
     }
 }
 
-// Multi-source scalar cursor matching `diagnostics::DiagnosticLineCursor`:
-// keeps Unicode scalar columns and resets automatically when `source_id` changes.
+// A source ID names an immutable buffer. A different view length also
+// requires a reset, just as Rust compares both the pointer and length.
 public data DiagnosticLineCursor [copy] {
-    has_source: bool;
     source_id: |st|::SourceId;
+    source_length: u64;
     cursor: |st|::LineCursor;
 }
 
 public machine diagnostic_line_cursor_new(
 ) -> DiagnosticLineCursor {
-    DiagnosticLineCursor {
-        has_source: false,
-        source_id: |st|::source_id_new(0u64),
-        cursor: |st|::line_cursor_new()
-    }
+    DiagnosticLineCursor { cursor: |st|::line_cursor_new(), .. }
 }
 
 public machine diagnostic_line_cursor_resolve(
-    diag_cursor: @mutable DiagnosticLineCursor,
+    diagnostic_cursor: @mutable DiagnosticLineCursor,
     source_id: |st|::SourceId,
     source: @[u8],
     span: |st|::Span
 ) -> |st|::SourcePosition {
-    match !diag_cursor.has_source || !|st|::source_id_eq(diag_cursor.source_id, source_id) {
+    match diagnostic_cursor.source_length != source.length || !|st|::source_id_eq(diagnostic_cursor.source_id, source_id) {
         true -> {
-            diag_cursor.has_source = true;
-            diag_cursor.source_id = source_id;
-            diag_cursor.cursor = |st|::line_cursor_new();
+            diagnostic_cursor.source_id = source_id;
+            diagnostic_cursor.source_length = source.length;
+            |st|::line_cursor_reset(@mutable diagnostic_cursor.cursor);
         },
         false -> {}
     };
-    |st|::line_cursor_advance_to(@mutable diag_cursor.cursor, source, span.start)
+    |st|::line_cursor_advance_to(@mutable diagnostic_cursor.cursor, source, span.start)
 }
 
 // One-based byte `(line, column)` coordinate inside a source text buffer,
@@ -128,27 +77,25 @@ public data LineColumn [copy] {
 
 // Incremental O(N) byte-column cursor with CRLF (`\r\n`) collapsing for native
 // line maps (mirrors `diagnostics::LineCursor`).
-public data ByteLineCursor [copy] {
+public data LineCursor [copy] {
     byte_offset: u64;
     line: u32;
     line_start_offset: u64;
 }
 
-public machine byte_line_cursor_new(
-) -> ByteLineCursor {
-    ByteLineCursor { byte_offset: 0u64, line: 1u32, line_start_offset: 0u64 }
+public machine line_cursor_new(
+) -> LineCursor {
+    LineCursor { byte_offset: 0u64, line: 1u32, line_start_offset: 0u64 }
 }
 
-public machine byte_line_cursor_reset(
-    cursor: @mutable ByteLineCursor
+public machine line_cursor_reset(
+    cursor: @mutable LineCursor
 ) {
-    cursor.byte_offset = 0u64;
-    cursor.line = 1u32;
-    cursor.line_start_offset = 0u64;
+    $cursor = line_cursor_new();
 }
 
-public machine byte_line_cursor_advance_to(
-    cursor: @mutable ByteLineCursor,
+public machine line_cursor_advance_to(
+    cursor: @mutable LineCursor,
     source: @[u8],
     target_byte_offset: u64
 ) -> LineColumn {
@@ -166,17 +113,15 @@ public machine byte_line_cursor_advance_to(
     };
     let start_offset: u64 = cursor.byte_offset;
     let start_line_offset: u64 = cursor.line_start_offset;
-    let updated: ByteLineCursor = scan_newlines(source, start_offset, clamped_target, cursor.line, start_line_offset);
-    cursor.byte_offset = clamped_target;
-    cursor.line = updated.line;
-    cursor.line_start_offset = updated.line_start_offset;
+    let updated: LineCursor = scan_newlines(source, start_offset, clamped_target, cursor.line, start_line_offset);
+    $cursor = updated;
     let effective_end: u64 = collapse_crlf(source, clamped_target, updated.line_start_offset);
-    let col_offset: u64 = match effective_end >= updated.line_start_offset {
+    let column_offset: u64 = match effective_end >= updated.line_start_offset {
         true -> effective_end - updated.line_start_offset,
         false -> 0u64
     };
-    let column: u32 = match col_offset < 4294967295u64 {
-        true -> (col_offset as u32) + 1u32,
+    let column: u32 = match column_offset < 4294967295u64 {
+        true -> (column_offset as u32) + 1u32,
         false -> 4294967295u32
     };
     LineColumn { line: updated.line, column: column }
@@ -187,13 +132,13 @@ public machine byte_line_cursor_advance_to(
         limit: u64,
         line_number: u32,
         line_start: u64
-    ) -> ByteLineCursor
+    ) -> LineCursor
         requires byte_index <= limit && limit <= source_bytes.length && line_start <= byte_index
         ensures result.line_start_offset <= limit
         terminates by limit - byte_index
     {
         transition byte_index >= limit {
-            true -> ByteLineCursor {
+            true -> LineCursor {
                     byte_offset: byte_index,
                     line: line_number,
                     line_start_offset: line_start
@@ -206,37 +151,42 @@ public machine byte_line_cursor_advance_to(
             }
         }
     }
+}
 
-    machine collapse_crlf(
-        source_bytes: @[u8],
-        clamped_target: u64,
-        line_start: u64
-    ) -> u64
-        requires line_start <= clamped_target && clamped_target <= source_bytes.length
-    {
-        transition clamped_target > line_start && clamped_target < source_bytes.length {
-            true ->
-                match source_bytes[clamped_target] == 10u8 && source_bytes[clamped_target - 1u64] == 13u8 {
-                    true -> clamped_target - 1u64,
-                    false -> clamped_target
-                },
-            false -> clamped_target
-        }
+// Only CR followed by LF is part of a two-byte terminator.
+machine collapse_crlf(
+    source_bytes: @[u8],
+    clamped_target: u64,
+    line_start: u64
+) -> u64
+    requires line_start <= clamped_target && clamped_target <= source_bytes.length
+{
+    transition clamped_target > line_start && clamped_target < source_bytes.length {
+        true ->
+            match source_bytes[clamped_target] == 10u8 && source_bytes[clamped_target - 1u64] == 13u8 {
+                true -> clamped_target - 1u64,
+                false -> clamped_target
+            },
+        false -> clamped_target
     }
 }
 
 // Returns the byte span `[line_start, line_end)` of the current line excluding
 // any trailing `\n` or `\r\n` terminator (mirrors `LineCursor::current_line_bytes`).
-public machine byte_line_cursor_current_line_span(
-    cursor: @ByteLineCursor,
+public machine line_cursor_current_line_span(
+    cursor: @LineCursor,
     source: @[u8]
 ) -> |st|::Span {
     let line_start: u64 = match cursor.line_start_offset <= source.length {
         true -> cursor.line_start_offset,
         false -> source.length
     };
-    let raw_end: u64 = find_newline(source, line_start);
-    let line_end: u64 = strip_cr(source, line_start, raw_end);
+    let search_start: u64 = match line_start <= cursor.byte_offset && cursor.byte_offset <= source.length {
+        true -> cursor.byte_offset,
+        false -> line_start
+    };
+    let raw_end: u64 = find_newline(source, search_start);
+    let line_end: u64 = collapse_crlf(source, raw_end, line_start);
     |st|::span_new(line_start, line_end)
 
     machine find_newline(
@@ -256,34 +206,17 @@ public machine byte_line_cursor_current_line_span(
                 }
         }
     }
-
-    machine strip_cr(
-        source_bytes: @[u8],
-        line_start: u64,
-        raw_end: u64
-    ) -> u64
-        requires line_start <= raw_end && raw_end <= source_bytes.length
-    {
-        transition raw_end > line_start {
-            true ->
-                match source_bytes[raw_end - 1u64] == 13u8 {
-                    true -> raw_end - 1u64,
-                    false -> raw_end
-                },
-            false -> raw_end
-        }
-    }
 }
 
 public machine resolve_line_column(
     source: @[u8],
     byte_offset: u64
 ) -> LineColumn {
-    mutable cursor: ByteLineCursor = byte_line_cursor_new();
-    byte_line_cursor_advance_to(@mutable cursor, source, byte_offset)
+    mutable cursor: LineCursor = line_cursor_new();
+    line_cursor_advance_to(@mutable cursor, source, byte_offset)
 }
 
-public machine byte_line_cursor_resolve_batch(
+public machine line_cursor_resolve_batch(
     source: @[u8],
     offsets: @[u64],
     count: u64,
@@ -291,11 +224,11 @@ public machine byte_line_cursor_resolve_batch(
 )
     requires count <= offsets.length && count <= out_columns.length
 {
-    mutable cursor: ByteLineCursor = byte_line_cursor_new();
+    mutable cursor: LineCursor = line_cursor_new();
     resolve_step(@mutable cursor, source, offsets, 0u64, count, out_columns);
 
     machine resolve_step(
-        cursor: @mutable ByteLineCursor,
+        cursor: @mutable LineCursor,
         source: @[u8],
         offsets: @[u64],
         query_index: u64,
@@ -307,7 +240,7 @@ public machine byte_line_cursor_resolve_batch(
     {
         transition query_index < limit {
             true -> {
-                out_columns[query_index] = byte_line_cursor_advance_to(cursor, source, offsets[query_index]);
+                out_columns[query_index] = line_cursor_advance_to(cursor, source, offsets[query_index]);
                 resolve_step(cursor, source, offsets, query_index + 1u64, limit, out_columns)
             },
             false -> {}
