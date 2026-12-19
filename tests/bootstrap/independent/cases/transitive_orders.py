@@ -33965,6 +33965,343 @@ public machine main() -> u8 {
     return pos, neg
 
 
+
+
+def contracts_subword_cyclic_wide_field_and_joined_exit_cases():
+    """PR #165: subword u16 ensures/guards, cyclic wrap-around strict upper, wide-const field transfers, param.field/ProjectedRead call forwarding, and joined-match/mut-place exit proofs."""
+    def pos_case(name, src):
+        wire, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, 42)
+
+    def neg_case(name, src, status, needle):
+        wire, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, (status, rows[0][1] + src.index(needle)))
+
+    pos_u16_pow2_and_ctz = b"""public machine is_power_of_two_u16(alignment: u16) -> bool
+    ensures !result || alignment > 0u16
+{
+    alignment > 0u16 && (alignment & (alignment - 1u16)) == 0u16
+}
+
+public machine lowest_view(bits: u64) -> u16
+    ensures result <= 64u16
+{
+    match bits == 0u64 {
+        true -> 64u16,
+        false -> {
+            let z32: bool = (bits & 0xffffffffu64) == 0u64;
+            let m1: u64 = match z32 { true -> bits >> 32u64, false -> bits };
+            let b1: u16 = match z32 { true -> 32u16, false -> 0u16 };
+            let z16: bool = (m1 & 0xffffu64) == 0u64;
+            let b2: u16 = match z16 { true -> b1 + 16u16, false -> b1 };
+            b2
+        }
+    }
+}
+
+public machine main() -> u8 {
+    match is_power_of_two_u16(8u16) && !is_power_of_two_u16(0u16) && lowest_view(0u64) == 64u16 && lowest_view(1u64 << 32u64) == 32u16 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_u16_pow2 = b"""public machine bad_pow2_u16(alignment: u16) -> bool
+    ensures !result || alignment > 0u16
+{
+    alignment == 0u16 || (alignment & (alignment - 1u16)) == 0u16
+}
+
+public machine main() -> u8 {
+    match bad_pow2_u16(0u16) { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_cyclic_wrap = b"""public machine next_slot(slot: u64, cap: u64) -> u64
+    requires slot < cap
+    ensures result < cap
+{
+    let next: u64 = slot + 1u64;
+    match next == cap {
+        true -> 0u64,
+        false -> next
+    }
+}
+
+public machine main() -> u8 {
+    match next_slot(3u64, 4u64) == 0u64 && next_slot(1u64, 4u64) == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_cyclic_wrap = b"""public machine bad_next_slot(slot: u64, cap: u64) -> u64
+    requires slot < cap
+    ensures result < cap
+{
+    let next: u64 = slot + 1u64;
+    match next == 0u64 {
+        true -> 0u64,
+        false -> next
+    }
+}
+
+public machine main() -> u8 {
+    match bad_next_slot(3u64, 4u64) == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_wide_field_transfer = b"""public data ScanState { rem_scans: u64; }
+
+machine step_scans(rem_scans: u64, steps: u64) -> ScanState
+    requires rem_scans <= 1000000000000u64
+    ensures result.rem_scans <= 1000000000000u64
+    terminates by steps
+{
+    transition steps > 0u64 {
+        false -> ScanState { rem_scans: rem_scans },
+        true -> {
+            transition rem_scans > 0u64 {
+                false -> ScanState { rem_scans: rem_scans },
+                true -> step_scans(rem_scans - 1u64, steps - 1u64)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let out: ScanState = step_scans(50u64, 8u64);
+    match out.rem_scans == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_wide_field_transfer = b"""public data ScanState { rem_scans: u64; }
+
+machine bad_step_scans(rem_scans: u64) -> ScanState
+    requires rem_scans <= 1000000000000u64
+    ensures result.rem_scans <= 1000000000000u64
+{
+    ScanState { rem_scans: 1000000000001u64 }
+}
+
+public machine main() -> u8 {
+    let out: ScanState = bad_step_scans(10u64);
+    match out.rem_scans == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_param_field_forward = b"""public data Index { entry_count: u64; }
+
+machine lookup_inner(index: @Index, target: u64) -> u64
+    ensures result <= index.entry_count
+{
+    match target < index.entry_count {
+        true -> target,
+        false -> index.entry_count
+    }
+}
+
+public machine lookup_outer(index: @Index, target: u64) -> u64
+    ensures result <= index.entry_count
+{
+    lookup_inner(index, target)
+}
+
+public machine main() -> u8 {
+    let idx: Index = Index { entry_count: 42u64 };
+    match lookup_outer(@idx, 100u64) == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_param_field_forward = b"""public data Index { entry_count: u64; }
+
+machine lookup_inner(index: @Index, target: u64) -> u64
+    ensures result <= index.entry_count
+{
+    match target < index.entry_count {
+        true -> target,
+        false -> index.entry_count
+    }
+}
+
+public machine bad_lookup_outer(index: @Index, target: u64) -> u64
+    ensures result < index.entry_count
+{
+    lookup_inner(index, target)
+}
+
+public machine main() -> u8 {
+    let idx: Index = Index { entry_count: 42u64 };
+    match bad_lookup_outer(@idx, 100u64) == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_projected_call_upper = b"""public data WriteOut { written: u64; }
+
+machine write_helper(out: @mutable [u64]) -> WriteOut
+    ensures result.written <= out.length
+{
+    match out.length > 0u64 {
+        true -> {
+            out[0u64] = 42u64;
+            WriteOut { written: 1u64 }
+        },
+        false -> WriteOut { written: 0u64 }
+    }
+}
+
+public machine write_count(out: @mutable [u64]) -> u64
+    ensures result <= out.length
+{
+    write_helper(out).written
+}
+
+public machine main() -> u8 {
+    mutable buf: [u64; 2] = [0u64, 0u64];
+    let n: u64 = write_count(@mutable buf[..]);
+    match n == 1u64 && buf[0u64] == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_projected_call_upper = b"""public data WriteOut { written: u64; }
+
+machine write_helper(out: @mutable [u64]) -> WriteOut
+    ensures result.written <= out.length
+{
+    WriteOut { written: out.length }
+}
+
+public machine bad_write_count(out: @mutable [u64]) -> u64
+    ensures result < out.length
+{
+    write_helper(out).written
+}
+
+public machine main() -> u8 {
+    mutable buf: [u64; 2] = [0u64, 0u64];
+    match bad_write_count(@mutable buf[..]) == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_mut_place_match_and_tail = b"""const MAX_BUF: u64 = 4u64;
+public data CodeBuf { ok: bool; len: u64; bytes: [u8; 4]; }
+
+public machine push_byte(buf: @mutable CodeBuf, v: u8) -> u8
+    requires buf.len <= MAX_BUF
+    ensures buf.len <= MAX_BUF
+{
+    match buf.ok && buf.len < MAX_BUF {
+        true -> {
+            let pos: u64 = buf.len;
+            buf.bytes[pos] = v;
+            buf.len = pos + 1u64;
+            v
+        },
+        false -> {
+            buf.ok = false;
+            0u8
+        }
+    }
+}
+
+public machine push_byte_wrap(buf: @mutable CodeBuf, v: u8) -> u8
+    requires buf.len <= MAX_BUF
+    ensures buf.len <= MAX_BUF
+{
+    push_byte(buf, v)
+}
+
+public machine main() -> u8 {
+    mutable b: CodeBuf = CodeBuf { ok: true, len: 0u64, bytes: [0u8, 0u8, 0u8, 0u8] };
+    let r: u8 = push_byte_wrap(@mutable b, 42u8);
+    match b.len == 1u64 && b.bytes[0u64] == 42u8 && r == 42u8 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_mut_place_match = b"""const MAX_BUF: u64 = 4u64;
+public data CodeBuf { ok: bool; len: u64; bytes: [u8; 4]; }
+
+public machine bad_push_byte(buf: @mutable CodeBuf, v: u8) -> u8
+    requires buf.len <= MAX_BUF
+    ensures buf.len <= MAX_BUF
+{
+    match buf.ok {
+        true -> {
+            buf.len = MAX_BUF + 1u64;
+            v
+        },
+        false -> 0u8
+    }
+}
+
+public machine main() -> u8 {
+    mutable b: CodeBuf = CodeBuf { ok: true, len: 0u64, bytes: [0u8, 0u8, 0u8, 0u8] };
+    bad_push_byte(@mutable b, 42u8)
+}
+"""
+
+    pos_u16_nested_transition = b"""machine first_set_bit(bits: u64, idx: u16) -> u16
+    requires idx <= 64u16
+    ensures result <= 64u16
+    terminates by 64u16 - idx
+{
+    transition idx < 64u16 {
+        false -> 64u16,
+        true -> {
+            match (bits & (1u64 << ((idx as u64) & 63u64))) != 0u64 {
+                true -> idx,
+                false -> first_set_bit(bits, idx + 1u16)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    match first_set_bit(1u64 << 42u64, 0u16) == 42u16 && first_set_bit(0u64, 0u16) == 64u16 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_u16_nested_transition = b"""machine bad_first_set_bit(bits: u64, idx: u16) -> u16
+    requires idx <= 64u16
+    ensures result <= 64u16
+{
+    transition idx < 64u16 {
+        false -> 65u16,
+        true -> idx
+    }
+}
+
+public machine main() -> u8 {
+    match bad_first_set_bit(0u64, 0u16) == 64u16 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos = [
+        pos_case("pr165_u16_pow2_and_ctz", pos_u16_pow2_and_ctz),
+        pos_case("pr165_cyclic_wrap_strict_upper", pos_cyclic_wrap),
+        pos_case("pr165_wide_field_transfer_upper", pos_wide_field_transfer),
+        pos_case("pr165_param_field_call_forward", pos_param_field_forward),
+        pos_case("pr165_projected_call_slice_upper", pos_projected_call_upper),
+        pos_case("pr165_mut_place_match_and_tail_call", pos_mut_place_match_and_tail),
+        pos_case("pr165_u16_nested_transition_arm_join", pos_u16_nested_transition),
+    ]
+    neg = [
+        neg_case("pr165_neg_u16_pow2_missing_gt0", neg_u16_pow2, 2, b"ensures !result || alignment > 0u16"),
+        neg_case("pr165_neg_cyclic_wrap_missing_eq_cap", neg_cyclic_wrap, 2, b"ensures result < cap"),
+        neg_case("pr165_neg_wide_field_over_cap", neg_wide_field_transfer, 2, b"ensures result.rem_scans <= 1000000000000u64"),
+        neg_case("pr165_neg_param_field_strict_mismatch", neg_param_field_forward, 2, b"ensures result < index.entry_count"),
+        neg_case("pr165_neg_projected_call_strict_mismatch", neg_projected_call_upper, 2, b"ensures result < out.length"),
+        neg_case("pr165_neg_mut_place_over_max", neg_mut_place_match, 2, b"ensures buf.len <= MAX_BUF"),
+        neg_case("pr165_neg_u16_nested_transition_over_64", neg_u16_nested_transition, 1, b"ensures result <= 64u16"),
+    ]
+    return pos, neg
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -34463,6 +34800,9 @@ if __name__ == "__main__":
     cp_pr163_pos, cp_pr163_neg = call_precond_transitive_record_offset_and_slice_eq_cases()
     programs.extend(cp_pr163_pos)
     refusals.extend(cp_pr163_neg)
+    cv_pr165_pos, cv_pr165_neg = contracts_subword_cyclic_wide_field_and_joined_exit_cases()
+    programs.extend(cv_pr165_pos)
+    refusals.extend(cv_pr165_neg)
     run_cases(__doc__, programs, refusals)
 
 
