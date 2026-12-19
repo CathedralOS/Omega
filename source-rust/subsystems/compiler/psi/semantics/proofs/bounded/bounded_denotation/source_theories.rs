@@ -91,7 +91,8 @@ impl SourceIntegerPositions {
             mathematical_kernel::DeclarationKind::Inductive { .. } => {
                 integer_model_length(arena, declarations, carrier).ok_or_else(refused)?
             }
-            _ => return Err(refused()),
+            mathematical_kernel::DeclarationKind::Constructor { .. }
+            | mathematical_kernel::DeclarationKind::Recursor { .. } => return Err(refused()),
         };
         if (count..)
             .zip(&order[1..])
@@ -441,7 +442,30 @@ impl Denotation {
                     return Ok(term);
                 }
             }
-            _ => {}
+            Term::Dummy
+            | Term::Sort(_)
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Apply { .. }
+            | Term::Sigma { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::CaseTwo { .. }
+            | Term::Id { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. } => {}
         }
         let sig = Signature::from_declarations(self.declarations.clone());
         weak_head_normalize_retaining(
@@ -682,7 +706,30 @@ impl Denotation {
                 let value = self.lam(domain, body);
                 Ok(Some(self.arena.insert(Term::BoxIntro { ty, value })))
             }
-            _ => Ok(None),
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Sort(_)
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Apply { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::CaseTwo { .. }
+            | Term::Id { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. }
+            | Term::Constant { .. } => Ok(None),
         }
     }
 
@@ -732,7 +779,29 @@ impl Denotation {
                     codomain: nc,
                 }
             }
-            _ => return Ok(head),
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Sort(_)
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::CaseTwo { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. }
+            | Term::Constant { .. } => return Ok(head),
         };
         Ok(self.arena.insert(node))
     }

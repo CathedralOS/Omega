@@ -45,7 +45,30 @@ pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvalu
         Proposition::Equal(left, right)
         | Proposition::LessThan(left, right)
         | Proposition::LessOrEqual(left, right) => (left, right),
-        _ => return Ok(false),
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => return Ok(false),
     };
     let Some(carrier) = left.scalar_type().as_integer() else {
         return Ok(false);
@@ -151,7 +174,30 @@ pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvalu
         Proposition::LessThan(..) => ordered_outcome == std::cmp::Ordering::Less,
         Proposition::LessOrEqual(..) => ordered_outcome != std::cmp::Ordering::Greater,
         Proposition::Equal(..) => true,
-        _ => false,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => false,
     })
 }
 
@@ -208,7 +254,46 @@ fn compile<'a>(
             compile(left, carrier, limbs, atoms, constants, tape)?,
             compile(right, carrier, limbs, atoms, constants, tape)?,
         ),
-        other => match other.integer_big() {
+        other @ ScalarTerm::DeclarationApplication { .. }
+        | other @ ScalarTerm::Application { .. }
+        | other @ ScalarTerm::StructuralRead { .. }
+        | other @ ScalarTerm::IeeeFloatLiteral(_)
+        | other @ ScalarTerm::Value { .. }
+        | other @ ScalarTerm::BooleanField { .. }
+        | other @ ScalarTerm::IntegerField { .. }
+        | other @ ScalarTerm::IeeeFloatField { .. }
+        | other @ ScalarTerm::ViewExtent { .. }
+        | other @ ScalarTerm::Boolean(_)
+        | other @ ScalarTerm::BooleanNot { .. }
+        | other @ ScalarTerm::BooleanEqual { .. }
+        | other @ ScalarTerm::IntegerEqual { .. }
+        | other @ ScalarTerm::IntegerLessThan { .. }
+        | other @ ScalarTerm::IntegerLessOrEqual { .. }
+        | other @ ScalarTerm::IntegerWiden { .. }
+        | other @ ScalarTerm::IntegerExactCast { .. }
+        | other @ ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | other @ ScalarTerm::WrappingIntegerShiftRight { .. }
+        | other @ ScalarTerm::ExactIntegerShiftLeft { .. }
+        | other @ ScalarTerm::ExactIntegerShiftRight { .. }
+        | other @ ScalarTerm::ExactIntegerAdd { .. }
+        | other @ ScalarTerm::ExactIntegerSubtract { .. }
+        | other @ ScalarTerm::ExactIntegerMultiply { .. }
+        | other @ ScalarTerm::ExactIntegerDivide { .. }
+        | other @ ScalarTerm::ExactIntegerRemainder { .. }
+        | other @ ScalarTerm::WrappingIntegerDivide { .. }
+        | other @ ScalarTerm::WrappingIntegerRemainder { .. }
+        | other @ ScalarTerm::SaturatingIntegerDivide { .. }
+        | other @ ScalarTerm::SaturatingIntegerRemainder { .. }
+        | other @ ScalarTerm::Integer { .. }
+        | other @ ScalarTerm::WrappingIntegerAdd { .. }
+        | other @ ScalarTerm::SaturatingIntegerAdd { .. }
+        | other @ ScalarTerm::WrappingIntegerSubtract { .. }
+        | other @ ScalarTerm::SaturatingIntegerSubtract { .. }
+        | other @ ScalarTerm::WrappingIntegerMultiply { .. }
+        | other @ ScalarTerm::SaturatingIntegerMultiply { .. }
+        | other @ ScalarTerm::ByteSequencePredicate { .. }
+        | other @ ScalarTerm::WideInteger { .. }
+        | other @ ScalarTerm::IeeeFloatBits { .. } => match other.integer_big() {
             Some((_, big)) => {
                 let bytes = carrier
                     .to_twos_complement_le_bytes(&big)

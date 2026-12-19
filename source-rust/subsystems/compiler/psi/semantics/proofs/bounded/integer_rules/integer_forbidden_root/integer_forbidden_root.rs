@@ -364,7 +364,50 @@ fn check_branch(
                 left,
                 right,
             } if *scalar_type == integer_type => (left, right, 0_i128, false),
-            _ => {
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => {
                 return Err(
                     IntegerCorrelatedForbiddenRootWitnessError::DefinitionShape { branch, index },
                 );
@@ -432,7 +475,33 @@ fn known_landed_literal(
                 Proposition::Equal(left, right) if left == term => {
                     signed_literal(right, integer_type)
                 }
-                _ => None,
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => None,
             },
         )
     })
@@ -474,7 +543,33 @@ fn landed_literal(
             Proposition::Equal(left, right) if left == term => {
                 signed_literal(right, integer_type).map(|value| (index, value))
             }
-            _ => None,
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => None,
         });
     let Some((index, value)) = latest else {
         return Err(

@@ -113,7 +113,48 @@ pub fn check_integer_cast_chain_witness(
                 target_type,
                 operand,
             } => (source_type, target_type, operand, false),
-            _ => {
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => {
                 return Err(IntegerCastChainWitnessError::DefinitionNotExactCast(index));
             }
         };

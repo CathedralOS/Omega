@@ -313,7 +313,31 @@ impl Denotation {
                         term
                     }
                 }
-                _ => term,
+                Term::Dummy
+                | Term::Variable(_)
+                | Term::Sort(_)
+                | Term::Pi { .. }
+                | Term::Lambda { .. }
+                | Term::Apply { .. }
+                | Term::Sigma { .. }
+                | Term::Pair { .. }
+                | Term::Fst { .. }
+                | Term::Snd { .. }
+                | Term::Two
+                | Term::TwoZero
+                | Term::TwoOne
+                | Term::Id { .. }
+                | Term::Refl { .. }
+                | Term::IdElim { .. }
+                | Term::Empty
+                | Term::EmptyElim { .. }
+                | Term::Squash { .. }
+                | Term::SquashIntro { .. }
+                | Term::SquashElim { .. }
+                | Term::Box { .. }
+                | Term::BoxIntro { .. }
+                | Term::BoxElim { .. }
+                | Term::Constant { .. } => term,
             };
             if next == term {
                 break;
@@ -1335,7 +1359,32 @@ impl Denotation {
                         return Ok(None);
                     }
                 }
-                _ => return Ok(None),
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => return Ok(None),
             };
             if self.arena.structurally_equal(from, to)
                 || eqs.iter().any(|p: &Equation| p.from == from)
@@ -1772,7 +1821,26 @@ impl Denotation {
                 *remaining_budget = next_budget;
                 return Ok(Some((original_term, original_term)));
             }
-            _ => {
+            Term::Dummy
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Apply { .. }
+            | Term::Sigma { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::CaseTwo { .. }
+            | Term::Id { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. } => {
                 let key = (original_term.arena_index(), depth);
                 if let Some(prior) = memo.get(key) {
                     return Ok(Some(prior));

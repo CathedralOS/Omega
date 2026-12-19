@@ -233,7 +233,28 @@ impl IntegerOperation {
                 left: l,
                 right: r,
             } => (Self::Arith(P::Saturating, K::Rem, *t), l, Some(r)),
-            _ => return None,
+            S::DeclarationApplication { .. }
+            | S::Application { .. }
+            | S::StructuralRead { .. }
+            | S::IeeeFloatLiteral(_)
+            | S::Value { .. }
+            | S::BooleanField { .. }
+            | S::IntegerField { .. }
+            | S::IeeeFloatField { .. }
+            | S::ViewExtent { .. }
+            | S::Boolean(_)
+            | S::BooleanNot { .. }
+            | S::BooleanEqual { .. }
+            | S::IntegerEqual { .. }
+            | S::IntegerLessThan { .. }
+            | S::IntegerLessOrEqual { .. }
+            | S::ExactIntegerAdd { .. }
+            | S::ExactIntegerSubtract { .. }
+            | S::ExactIntegerMultiply { .. }
+            | S::Integer { .. }
+            | S::ByteSequencePredicate { .. }
+            | S::WideInteger { .. }
+            | S::IeeeFloatBits { .. } => return None,
         })
     }
 }
@@ -895,7 +916,33 @@ pub(super) fn math_less_or_equal_sides(
     match conclusion {
         Proposition::IntegerMathLessOrEqual(b, op) if is_target(op) => Some((true, b, op)),
         Proposition::IntegerMathLessOrEqual(op, b) if is_target(op) => Some((false, b, op)),
-        _ => None,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => None,
     }
 }
 

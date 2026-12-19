@@ -173,7 +173,12 @@ impl std::fmt::Display for EvidenceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::ProofEvidence(error) => write!(f, "proof evidence: {error}"),
-            _ => write!(f, "{self:?}"),
+            Self::MalformedProposition(_)
+            | Self::Kernel(_)
+            | Self::AdmissionCannotReplaceDerivation
+            | Self::AdmissionSiteMismatch
+            | Self::AdmissionNotAcceptedByProfile
+            | Self::SourceCheckedOutsideOperation => write!(f, "{self:?}"),
         }
     }
 }

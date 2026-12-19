@@ -114,7 +114,32 @@ impl Denotation {
             Term::Id { ty, left, right } if left == want_rhs && right == want_lhs => {
                 Ok(self.symmetry(ty, left, right, ev))
             }
-            _ => Err(BoundedDenotationError::Unsupported(
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Sort(_)
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Apply { .. }
+            | Term::Sigma { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::CaseTwo { .. }
+            | Term::Id { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. }
+            | Term::Constant { .. } => Err(BoundedDenotationError::Unsupported(
                 "unexpected equality orientation",
             )),
         }
@@ -134,7 +159,33 @@ impl Denotation {
         let goal_is_upper = match goal {
             Proposition::LessOrEqual(l, _) if l == &witness.target => true,
             Proposition::LessOrEqual(_, r) if r == &witness.target => false,
-            _ => return Ok(None),
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => return Ok(None),
         };
         let (scalar_type, dividend, divisor, result_def_eq, upper_slot) = match &witness.target {
             ScalarTerm::ExactIntegerRemainder {
@@ -174,7 +225,48 @@ impl Denotation {
                     defs.len() - 1,
                 )
             }
-            _ => return Ok(None),
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => return Ok(None),
         };
 
         let (divisor_val, divisor_eq, divisor_lit) = match divisor {
@@ -207,7 +299,49 @@ impl Denotation {
                 let oriented = self.orient_eq_type(eq_ty, div_h, lit_h, *eq)?;
                 (*value, Some(oriented), lit_h)
             }
-            _ => return Ok(None),
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => return Ok(None),
         };
 
         if matches!(
@@ -316,7 +450,33 @@ impl Denotation {
         }
         let parts: &[Proposition] = match root_bound {
             Proposition::Conjunction(parts) if !parts.is_empty() => parts.as_slice(),
-            single => std::slice::from_ref(single),
+            single @ Proposition::Truth
+            | single @ Proposition::Falsehood
+            | single @ Proposition::Atom(_)
+            | single @ Proposition::CpuSupports(_)
+            | single @ Proposition::Equal(..)
+            | single @ Proposition::LessThan(..)
+            | single @ Proposition::LessOrEqual(..)
+            | single @ Proposition::IntegerMathEqual(..)
+            | single @ Proposition::IntegerMathLessThan(..)
+            | single @ Proposition::IntegerMathLessOrEqual(..)
+            | single @ Proposition::IeeeFloatComparison { .. }
+            | single @ Proposition::ScalarIeeeFloatComparison { .. }
+            | single @ Proposition::StructuralCaseMembership { .. }
+            | single @ Proposition::Conjunction(_)
+            | single @ Proposition::Disjunction(_)
+            | single @ Proposition::Implication { .. }
+            | single @ Proposition::ContentConservation(_)
+            | single @ Proposition::FloatIntegerConversion(_)
+            | single @ Proposition::IeeeFloatIntegerExact { .. }
+            | single @ Proposition::IntegerIeeeFloatExact { .. }
+            | single @ Proposition::DeclarationIdentity(_)
+            | single @ Proposition::IsMere(_)
+            | single @ Proposition::Squash(_)
+            | single @ Proposition::Boxed(_)
+            | single @ Proposition::Universal { .. }
+            | single @ Proposition::PortWritten { .. }
+            | single @ Proposition::ModelSpecificWritten { .. } => std::slice::from_ref(single),
         };
         let mut cur = root_ev;
         for (idx, prop) in parts.iter().enumerate() {
@@ -1073,7 +1233,9 @@ impl Denotation {
                     self.transitivity(ctx.int, lhs, mid, pt, cong, prod_eq),
                 )))
             }
-            _ => Ok(None),
+            IntegerMathTerm::ShiftLeft { .. }
+            | IntegerMathTerm::Quotient(..)
+            | IntegerMathTerm::Remainder(..) => Ok(None),
         }
     }
 
@@ -1191,7 +1353,44 @@ impl Denotation {
                     self.transitivity(ctx.int, lhs, mid, pt, cong, prod_eq),
                 )))
             }
-            _ => Ok(None),
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => Ok(None),
         }
     }
 

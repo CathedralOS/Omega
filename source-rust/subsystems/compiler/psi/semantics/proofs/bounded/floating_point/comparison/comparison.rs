@@ -47,7 +47,9 @@ fn order(proposition: &Proposition) -> Option<Order<'_>> {
         IeeeFloatComparisonKind::LessThan => (true, false),
         IeeeFloatComparisonKind::LessOrEqual => (false, false),
         IeeeFloatComparisonKind::Equal => (false, true),
-        _ => return None,
+        IeeeFloatComparisonKind::NotEqual
+        | IeeeFloatComparisonKind::NotLessThan
+        | IeeeFloatComparisonKind::NotLessOrEqual => return None,
     };
     let operand = ScalarType::IeeeFloat(*format);
     (left.scalar_type() == operand && right.scalar_type() == operand).then_some(Order {

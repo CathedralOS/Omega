@@ -561,7 +561,39 @@ pub(crate) fn cites_validated_premise_split(
             }
         }
         ProofRule::SemanticAxiom { index } => semantic_axioms.get(*index),
-        _ => None,
+        ProofRule::IntegerFloatExact
+        | ProofRule::StructuralCaseExhaustion
+        | ProofRule::FloatIntegerConversion { .. }
+        | ProofRule::ValueEqualityTransport { .. }
+        | ProofRule::PredicateDenotation { .. }
+        | ProofRule::Primitive(_)
+        | ProofRule::ConjunctionIntroduction(_)
+        | ProofRule::ConjunctionElimination { .. }
+        | ProofRule::DisjunctionIntroduction { .. }
+        | ProofRule::DisjunctionElimination { .. }
+        | ProofRule::ImplicationIntroduction { .. }
+        | ProofRule::ImplicationElimination { .. }
+        | ProofRule::EqualityTransitivity { .. }
+        | ProofRule::EqualitySymmetry { .. }
+        | ProofRule::IntegerOrderWeakening { .. }
+        | ProofRule::IntegerOrderDiscreteness { .. }
+        | ProofRule::IntegerMathOrderTranslation { .. }
+        | ProofRule::IntegerMultiplyOrder { .. }
+        | ProofRule::IntegerOrderAntisymmetry { .. }
+        | ProofRule::IntegerSubtractOrder { .. }
+        | ProofRule::IntegerAddOrder { .. }
+        | ProofRule::IntegerSubtractAntitone { .. }
+        | ProofRule::IntegerLessOrEqualTransitivity { .. }
+        | ProofRule::IntegerStrictOrderTransitivity { .. }
+        | ProofRule::IntegerOrderSubstitution { .. }
+        | ProofRule::IntegerAffineBound { .. }
+        | ProofRule::IntegerExactAddDefinitionBound { .. }
+        | ProofRule::IntegerExactSubtractDefinitionBound { .. }
+        | ProofRule::IntegerCastBound { .. }
+        | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
+        | ProofRule::IntegerPowerOfTwoOrder { .. }
+        | ProofRule::IeeeFloatOrderChain(_)
+        | ProofRule::FloatMeaningNormalization(_) => None,
     };
     retained.is_some_and(|retained| *retained == proof.conclusion)
 }
@@ -585,7 +617,39 @@ impl<'a> AssumptionScope<'a> {
         let retained = match &proof.rule {
             ProofRule::Assumption { index } => self.get(*index),
             ProofRule::SemanticAxiom { index } => semantic_axioms.get(*index),
-            _ => None,
+            ProofRule::IntegerFloatExact
+            | ProofRule::StructuralCaseExhaustion
+            | ProofRule::FloatIntegerConversion { .. }
+            | ProofRule::ValueEqualityTransport { .. }
+            | ProofRule::PredicateDenotation { .. }
+            | ProofRule::Primitive(_)
+            | ProofRule::ConjunctionIntroduction(_)
+            | ProofRule::ConjunctionElimination { .. }
+            | ProofRule::DisjunctionIntroduction { .. }
+            | ProofRule::DisjunctionElimination { .. }
+            | ProofRule::ImplicationIntroduction { .. }
+            | ProofRule::ImplicationElimination { .. }
+            | ProofRule::EqualityTransitivity { .. }
+            | ProofRule::EqualitySymmetry { .. }
+            | ProofRule::IntegerOrderWeakening { .. }
+            | ProofRule::IntegerOrderDiscreteness { .. }
+            | ProofRule::IntegerMathOrderTranslation { .. }
+            | ProofRule::IntegerMultiplyOrder { .. }
+            | ProofRule::IntegerOrderAntisymmetry { .. }
+            | ProofRule::IntegerSubtractOrder { .. }
+            | ProofRule::IntegerAddOrder { .. }
+            | ProofRule::IntegerSubtractAntitone { .. }
+            | ProofRule::IntegerLessOrEqualTransitivity { .. }
+            | ProofRule::IntegerStrictOrderTransitivity { .. }
+            | ProofRule::IntegerOrderSubstitution { .. }
+            | ProofRule::IntegerAffineBound { .. }
+            | ProofRule::IntegerExactAddDefinitionBound { .. }
+            | ProofRule::IntegerExactSubtractDefinitionBound { .. }
+            | ProofRule::IntegerCastBound { .. }
+            | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
+            | ProofRule::IntegerPowerOfTwoOrder { .. }
+            | ProofRule::IeeeFloatOrderChain(_)
+            | ProofRule::FloatMeaningNormalization(_) => None,
         };
         retained.is_some_and(|retained| *retained == proof.conclusion)
     }
@@ -633,7 +697,33 @@ pub(super) fn boolean_case_exhaustion(goal: &Proposition) -> bool {
             {
                 Some((subject, *value))
             }
-            _ => None,
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => None,
         }
     }
     matches!((test(first), test(second)), (Some((a, x)), Some((b, y))) if a == b && x != y)
@@ -648,7 +738,32 @@ pub fn case_exhaustion_cases(
     const MISMATCH: ProofError = ProofError::RuleConclusionMismatch("structural case exhaustion");
     let disjuncts = match conclusion {
         Proposition::Disjunction(disjuncts) => disjuncts.as_slice(),
-        membership => std::slice::from_ref(membership),
+        membership @ Proposition::Truth
+        | membership @ Proposition::Falsehood
+        | membership @ Proposition::Atom(_)
+        | membership @ Proposition::CpuSupports(_)
+        | membership @ Proposition::Equal(..)
+        | membership @ Proposition::LessThan(..)
+        | membership @ Proposition::LessOrEqual(..)
+        | membership @ Proposition::IntegerMathEqual(..)
+        | membership @ Proposition::IntegerMathLessThan(..)
+        | membership @ Proposition::IntegerMathLessOrEqual(..)
+        | membership @ Proposition::IeeeFloatComparison { .. }
+        | membership @ Proposition::ScalarIeeeFloatComparison { .. }
+        | membership @ Proposition::StructuralCaseMembership { .. }
+        | membership @ Proposition::Conjunction(_)
+        | membership @ Proposition::Implication { .. }
+        | membership @ Proposition::ContentConservation(_)
+        | membership @ Proposition::FloatIntegerConversion(_)
+        | membership @ Proposition::IeeeFloatIntegerExact { .. }
+        | membership @ Proposition::IntegerIeeeFloatExact { .. }
+        | membership @ Proposition::DeclarationIdentity(_)
+        | membership @ Proposition::IsMere(_)
+        | membership @ Proposition::Squash(_)
+        | membership @ Proposition::Boxed(_)
+        | membership @ Proposition::Universal { .. }
+        | membership @ Proposition::PortWritten { .. }
+        | membership @ Proposition::ModelSpecificWritten { .. } => std::slice::from_ref(membership),
     };
     let mut root = None;
     let mut cases = Vec::with_capacity(disjuncts.len());
@@ -867,7 +982,42 @@ impl std::fmt::Display for ProofError {
                 "semantic axiom {index}: proof requires {}; supplied {}",
                 detail.required, detail.supplied
             ),
-            _ => write!(f, "{self:?}"),
+            Self::MalformedProposition(_)
+            | Self::PrimitiveJudgment(_)
+            | Self::UnknownSemanticAxiom(_)
+            | Self::UnknownAssumption(_)
+            | Self::UnknownConjunct(_)
+            | Self::UnknownDisjunct(_)
+            | Self::ConjunctionArityMismatch
+            | Self::ConjunctConclusionMismatch
+            | Self::DisjunctConclusionMismatch
+            | Self::DisjunctionArityMismatch
+            | Self::DisjunctionBranchConclusionMismatch
+            | Self::ImplicationPremiseMismatch
+            | Self::ImplicationConclusionMismatch
+            | Self::EqualityMiddleMismatch
+            | Self::EqualityAlgebraMismatch
+            | Self::EqualityConclusionMismatch
+            | Self::PredicateDenotation(_)
+            | Self::IntegerOrderMiddleMismatch
+            | Self::IntegerOrderConclusionMismatch
+            | Self::IeeeFloatOrderMismatch(_)
+            | Self::FloatMeaningNormalization(_)
+            | Self::FloatIntegerConversion(_)
+            | Self::UnknownIntegerOrderEndpoint(_)
+            | Self::IntegerOrderUnchangedEndpointMismatch
+            | Self::IntegerOrderSubstitutionMismatch
+            | Self::IntegerAffineWitness(_)
+            | Self::IntegerAffineBoundConversion(_)
+            | Self::IntegerCastChainWitness(_)
+            | Self::IntegerCastBoundConversion(_)
+            | Self::IntegerCorrelatedForbiddenRootDefinitionBoundary
+            | Self::IntegerCorrelatedForbiddenRootRequirementBoundary
+            | Self::IntegerCorrelatedForbiddenRootWitness(_)
+            | Self::IntegerCorrelatedForbiddenRootConversion(_)
+            | Self::RuleConclusionMismatch(_)
+            | Self::RulePremiseMismatch(_)
+            | Self::MathematicalCore(_) => write!(f, "{self:?}"),
         }
     }
 }
@@ -894,7 +1044,31 @@ pub(crate) fn scalar_order(proposition: &Proposition) -> Option<(bool, &ScalarTe
     match proposition {
         Proposition::LessThan(left, right) => Some((true, left, right)),
         Proposition::LessOrEqual(left, right) => Some((false, left, right)),
-        _ => None,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => None,
     }
 }
 
@@ -904,7 +1078,31 @@ pub(crate) fn mathematical_order(
     match proposition {
         Proposition::IntegerMathLessThan(left, right) => Some((true, left, right)),
         Proposition::IntegerMathLessOrEqual(left, right) => Some((false, left, right)),
-        _ => None,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => None,
     }
 }
 

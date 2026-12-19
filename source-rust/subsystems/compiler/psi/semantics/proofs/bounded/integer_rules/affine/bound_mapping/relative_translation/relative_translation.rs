@@ -39,7 +39,27 @@ fn translation(
                 push_wrapping_evidence(&mut evidence, form.integer_type(), operand, *literal)?;
                 displacement.checked_sub(*literal)
             }
-            _ => return Err(IntegerAffineBoundConversionError::StrictBoundNotTranslation),
+            CheckedIntegerEndpointStep::Multiply(_)
+            | CheckedIntegerEndpointStep::Divide(_)
+            | CheckedIntegerEndpointStep::Remainder(_)
+            | CheckedIntegerEndpointStep::ShiftLeft(_)
+            | CheckedIntegerEndpointStep::ShiftRight(_)
+            | CheckedIntegerEndpointStep::SaturatingAdd(_)
+            | CheckedIntegerEndpointStep::BitwiseAndMask(_)
+            | CheckedIntegerEndpointStep::BitwiseOrLiteralImage(_)
+            | CheckedIntegerEndpointStep::CorrelatedAdd { .. }
+            | CheckedIntegerEndpointStep::CorrelatedSubtractLower
+            | CheckedIntegerEndpointStep::CorrelatedSubtractUpper
+            | CheckedIntegerEndpointStep::CorrelatedUnsignedSubtract
+            | CheckedIntegerEndpointStep::CorrelatedUnsignedRemainder
+            | CheckedIntegerEndpointStep::CorrelatedSignedRemainder { .. }
+            | CheckedIntegerEndpointStep::RemainderWithinDividend { .. }
+            | CheckedIntegerEndpointStep::QuotientAtMostDividend { .. }
+            | CheckedIntegerEndpointStep::MultipleRemainder { .. }
+            | CheckedIntegerEndpointStep::CorrelatedMultiplyMinimum
+            | CheckedIntegerEndpointStep::CorrelatedMultiplyMaximum => {
+                return Err(IntegerAffineBoundConversionError::StrictBoundNotTranslation);
+            }
         }
         .ok_or(IntegerAffineBoundConversionError::MappedBoundOverflow)?;
     }

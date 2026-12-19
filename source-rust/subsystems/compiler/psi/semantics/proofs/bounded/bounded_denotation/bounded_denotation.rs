@@ -631,7 +631,7 @@ fn required_integer_theory_tier(
                 | ScalarTerm::Application { scalar_type, .. } => match scalar_type {
                     ScalarType::Integer(_) => needs.need(IntegerTheoryTier::Core),
                     ScalarType::IeeeFloat(_) => needs.need(IntegerTheoryTier::IeeeArith),
-                    _ => {}
+                    ScalarType::Boolean | ScalarType::Callable(_) => {}
                 },
                 ScalarTerm::StructuralRead {
                     path, scalar_type, ..
@@ -639,7 +639,7 @@ fn required_integer_theory_tier(
                     match scalar_type {
                         ScalarType::Integer(_) => needs.need(IntegerTheoryTier::Core),
                         ScalarType::IeeeFloat(_) => needs.need(IntegerTheoryTier::IeeeArith),
-                        _ => {}
+                        ScalarType::Boolean | ScalarType::Callable(_) => {}
                     }
                     for step in path {
                         if let semantic_vocabulary::ScalarReadProjection::Index(index) = step {
@@ -655,7 +655,7 @@ fn required_integer_theory_tier(
                     match scalar_type {
                         ScalarType::Integer(_) => needs.need(IntegerTheoryTier::Core),
                         ScalarType::IeeeFloat(_) => needs.need(IntegerTheoryTier::IeeeArith),
-                        _ => {}
+                        ScalarType::Boolean | ScalarType::Callable(_) => {}
                     }
                     work.extend(arguments.iter());
                 }
@@ -841,7 +841,9 @@ fn required_integer_theory_tier(
                                 | "fused_multiply_add_toward_positive"
                                 | "fused_multiply_add_toward_negative",
                             ) => needs.need(IntegerTheoryTier::IeeeArith),
-                            _ => {}
+                            FloatSemanticName::Fixed(_)
+                            | FloatSemanticName::ToIntegerExact(_)
+                            | FloatSemanticName::ToIntegerSaturating(_) => {}
                         }
                     }
                 }
@@ -853,7 +855,13 @@ fn required_integer_theory_tier(
                     }
                     scan_scalars(scalar_work, needs);
                 }
-                _ => {}
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::ContentConservation(_) => {}
             }
         }
     }

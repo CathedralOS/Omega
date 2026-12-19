@@ -23,7 +23,33 @@ impl Denotation {
         // Peek the primary root bound before unpacking conjunctions or loading laws.
         let main_root_bound = match root_bound {
             Proposition::Conjunction(parts) if !parts.is_empty() => &parts[0],
-            _ => root_bound,
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => root_bound,
         };
 
         // Branch R: Relative translation (`root <= root` => `root < target` or `target < root`).
@@ -39,7 +65,33 @@ impl Denotation {
                 Proposition::LessThan(gl, gr) if gl == &witness.target && gr == &witness.root => {
                     false
                 }
-                _ => return Ok(None),
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => return Ok(None),
             };
             if parsed.iter().any(|step| {
                 !matches!(
@@ -70,7 +122,33 @@ impl Denotation {
                     }
                     extras
                 }
-                _ => Vec::new(),
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => Vec::new(),
             };
             let root_t = self.fixed_scalar_term(&witness.root)?;
             let mut disp = BigInt::zero();
@@ -175,7 +253,16 @@ impl Denotation {
                         let eq_sub = self.transitivity(int, cur_sub_c, npc_sub_c, next_t, e1, e2);
                         (val, true, eq_sub)
                     }
-                    _ => return Ok(None),
+                    ChainOp::Mul(_)
+                    | ChainOp::Div { .. }
+                    | ChainOp::Rem(_)
+                    | ChainOp::BitAnd(_)
+                    | ChainOp::BitOr(_)
+                    | ChainOp::SaturatingAdd(_)
+                    | ChainOp::SaturatingSubUnsigned(_)
+                    | ChainOp::SaturatingSubSigned(_)
+                    | ChainOp::ShiftLeft(_)
+                    | ChainOp::ShiftRight(_) => return Ok(None),
                 };
                 let c_t = self.math_literal(delta.clone())?;
                 let new_disp = if is_sub {
@@ -305,7 +392,33 @@ impl Denotation {
             Proposition::LessOrEqual(l, r) if l == &witness.target => (false, false, r),
             Proposition::LessThan(l, r) if r == &witness.target => (true, true, l),
             Proposition::LessThan(l, r) if l == &witness.target => (true, false, r),
-            _ => return Ok(None),
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => return Ok(None),
         };
         let Some((g_ty, g_val)) = goal_lit.integer_big() else {
             return Ok(None);
@@ -322,7 +435,18 @@ impl Denotation {
             .iter()
             .filter(|s| match &s.op {
                 ChainOp::Mul(v) | ChainOp::Div { divisor: v, .. } => v.is_negative(),
-                _ => false,
+                ChainOp::Add(_)
+                | ChainOp::Sub(_)
+                | ChainOp::Rem(_)
+                | ChainOp::BitAnd(_)
+                | ChainOp::BitOr(_)
+                | ChainOp::SaturatingAdd(_)
+                | ChainOp::SaturatingSubUnsigned(_)
+                | ChainOp::SaturatingSubSigned(_)
+                | ChainOp::WrappingAdd { .. }
+                | ChainOp::WrappingAddBackward { .. }
+                | ChainOp::ShiftLeft(_)
+                | ChainOp::ShiftRight(_) => false,
             })
             .count();
         // Each negative multiplier or divisor flips lower <-> upper bounds, so the
@@ -335,7 +459,31 @@ impl Denotation {
             let (rb_strict, rl, rr) = match main_root_bound {
                 Proposition::LessOrEqual(l, r) => (false, l, r),
                 Proposition::LessThan(l, r) => (true, l, r),
-                _ => return Ok(None),
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => return Ok(None),
             };
             let (bound_lit, lower) = if rr == &witness.root {
                 (rl, true)
@@ -388,7 +536,33 @@ impl Denotation {
                     }
                     (main_ev, extras)
                 }
-                _ => (root_ev, Vec::new()),
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => (root_ev, Vec::new()),
             };
 
         let (mut cur_val, mut cur_lower, strict, mut cur_ev) =

@@ -13,6 +13,7 @@
 // synthesize witnesses, or execute programs.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[path = "admission/admission.rs"]
 pub(crate) mod admission;

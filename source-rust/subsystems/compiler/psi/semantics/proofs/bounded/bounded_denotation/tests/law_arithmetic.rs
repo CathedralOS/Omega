@@ -287,7 +287,31 @@ impl<'a> Model<'a> {
             Term::Constant { declaration, .. } => {
                 self.meanings.get(declaration as usize).copied().flatten()
             }
-            _ => None,
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Sort(_)
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Apply { .. }
+            | Term::Sigma { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::CaseTwo { .. }
+            | Term::Id { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. } => None,
         }
     }
 
@@ -404,7 +428,27 @@ impl<'a> Model<'a> {
                     _ => self.unreadable(term),
                 }
             }
-            _ => self.unreadable(term),
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Sort(_)
+            | Term::Lambda { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::CaseTwo { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. }
+            | Term::Constant { .. } => self.unreadable(term),
         }
     }
 
@@ -448,7 +492,27 @@ impl<'a> Model<'a> {
                     _ => self.unreadable(term),
                 }
             }
-            _ => self.unreadable(term),
+            Term::Dummy
+            | Term::Sort(_)
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Sigma { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::CaseTwo { .. }
+            | Term::Id { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. } => self.unreadable(term),
         }
     }
 
@@ -785,7 +849,14 @@ fn exact_binary_operation_laws_hold_at_every_value_of_their_carrier() {
         let values = match op {
             IntegerOperation::Arith(_, _, ty) => carrier_values(ty),
             IntegerOperation::Shift(_, v_ty, _) => carrier_values(v_ty),
-            _ => unreachable!("exact binary operations are div, rem, or exact shl"),
+            IntegerOperation::TypedValue(_)
+            | IntegerOperation::TypedEqual(_)
+            | IntegerOperation::MathematicalValue(_)
+            | IntegerOperation::Unary(..)
+            | IntegerOperation::Bitwise(..)
+            | IntegerOperation::MathQuot => {
+                unreachable!("exact binary operations are div, rem, or exact shl")
+            }
         };
         let model = Model::new(&d, Arithmetic::Carriers, values);
         let outcome = model.evaluate(statement);

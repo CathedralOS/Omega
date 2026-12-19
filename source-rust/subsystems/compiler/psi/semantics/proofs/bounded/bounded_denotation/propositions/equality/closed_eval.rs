@@ -87,7 +87,31 @@ impl Denotation {
         let children_info = Self::term_children(orig_ref);
         let apply_parts = match *orig_ref {
             Term::Apply { function, argument } => Some((function, argument)),
-            _ => None,
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Sort(_)
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Sigma { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::CaseTwo { .. }
+            | Term::Id { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. }
+            | Term::Constant { .. } => None,
         };
         if let Some((cs, len, _)) = children_info {
             for &child in &cs[..len] {
@@ -496,7 +520,14 @@ impl Denotation {
                     let pow = self.pow2_term(right)?;
                     Some(self.binary_terms(BinaryOp::Mul, left, pow)?)
                 }
-                _ => None,
+                #[cfg(test)]
+                IntegerOperation::TypedEqual(_) | IntegerOperation::MathQuot => None,
+                IntegerOperation::TypedValue(_)
+                | IntegerOperation::MathematicalValue(_)
+                | IntegerOperation::Unary(..)
+                | IntegerOperation::Bitwise(..)
+                | IntegerOperation::Shift(..)
+                | IntegerOperation::Arith(..) => None,
             };
             if let Some(target) = target {
                 let evidence = self.law(CoreLaw::ExactOperationId(op), &[left, right])?;
@@ -851,7 +882,7 @@ impl Denotation {
                     let (_, _, ev) = self.double_pow_mul_eq_applied(1, rt)?;
                     return Ok(Some(ev));
                 }
-                _ => {}
+                BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul => {}
             }
             let ev = match op {
                 BinaryOp::Add => self.rem_eval_add_big(l, r)?,
@@ -1908,7 +1939,14 @@ fn closed_opaque_binary_op_value(
                 ShiftOp::ExactShl => return None,
             }
         }
-        _ => return None,
+        #[cfg(test)]
+        IntegerOperation::TypedEqual(_) | IntegerOperation::MathQuot => return None,
+        IntegerOperation::TypedValue(_)
+        | IntegerOperation::MathematicalValue(_)
+        | IntegerOperation::Unary(..)
+        | IntegerOperation::Bitwise(..)
+        | IntegerOperation::Shift(..)
+        | IntegerOperation::Arith(..) => return None,
     };
     operation_term
         .integer_big()

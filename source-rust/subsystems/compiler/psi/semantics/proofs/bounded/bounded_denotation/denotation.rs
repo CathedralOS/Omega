@@ -1569,7 +1569,18 @@ impl Denotation {
                         let pow = self.pow2_term(y)?;
                         self.binary_terms(BinaryOp::Mul, x, pow)?
                     }
-                    _ => {
+                    #[cfg(test)]
+                    IntegerOperation::TypedEqual(_) | IntegerOperation::MathQuot => {
+                        return Err(BoundedDenotationError::Unsupported(
+                            "exact operation correspondence",
+                        ));
+                    }
+                    IntegerOperation::TypedValue(_)
+                    | IntegerOperation::MathematicalValue(_)
+                    | IntegerOperation::Unary(..)
+                    | IntegerOperation::Bitwise(..)
+                    | IntegerOperation::Shift(..)
+                    | IntegerOperation::Arith(..) => {
                         return Err(BoundedDenotationError::Unsupported(
                             "exact operation correspondence",
                         ));
@@ -1888,7 +1899,31 @@ impl Denotation {
     ) -> Option<(TermHandle, TermHandle, TermHandle)> {
         match *self.arena.get_ref(term) {
             Term::Id { ty, left, right } => Some((ty, left, right)),
-            _ => None,
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Sort(_)
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Apply { .. }
+            | Term::Sigma { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::CaseTwo { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. }
+            | Term::Constant { .. } => None,
         }
     }
 
@@ -1898,7 +1933,32 @@ impl Denotation {
                 Term::Constant { declaration, .. } if Some(declaration) == self.tables.integer => {
                     Some(IntegerRelation::Equality { left, right })
                 }
-                _ => None,
+                Term::Dummy
+                | Term::Variable(_)
+                | Term::Sort(_)
+                | Term::Pi { .. }
+                | Term::Lambda { .. }
+                | Term::Apply { .. }
+                | Term::Sigma { .. }
+                | Term::Pair { .. }
+                | Term::Fst { .. }
+                | Term::Snd { .. }
+                | Term::Two
+                | Term::TwoZero
+                | Term::TwoOne
+                | Term::CaseTwo { .. }
+                | Term::Id { .. }
+                | Term::Refl { .. }
+                | Term::IdElim { .. }
+                | Term::Empty
+                | Term::EmptyElim { .. }
+                | Term::Squash { .. }
+                | Term::SquashIntro { .. }
+                | Term::SquashElim { .. }
+                | Term::Box { .. }
+                | Term::BoxIntro { .. }
+                | Term::BoxElim { .. }
+                | Term::Constant { .. } => None,
             },
             Term::Apply {
                 function,
@@ -1918,11 +1978,83 @@ impl Denotation {
                     {
                         Some(IntegerRelation::LessOrEqual { left, right })
                     }
-                    _ => None,
+                    Term::Dummy
+                    | Term::Variable(_)
+                    | Term::Sort(_)
+                    | Term::Pi { .. }
+                    | Term::Lambda { .. }
+                    | Term::Apply { .. }
+                    | Term::Sigma { .. }
+                    | Term::Pair { .. }
+                    | Term::Fst { .. }
+                    | Term::Snd { .. }
+                    | Term::Two
+                    | Term::TwoZero
+                    | Term::TwoOne
+                    | Term::CaseTwo { .. }
+                    | Term::Id { .. }
+                    | Term::Refl { .. }
+                    | Term::IdElim { .. }
+                    | Term::Empty
+                    | Term::EmptyElim { .. }
+                    | Term::Squash { .. }
+                    | Term::SquashIntro { .. }
+                    | Term::SquashElim { .. }
+                    | Term::Box { .. }
+                    | Term::BoxIntro { .. }
+                    | Term::BoxElim { .. }
+                    | Term::Constant { .. } => None,
                 },
-                _ => None,
+                Term::Dummy
+                | Term::Variable(_)
+                | Term::Sort(_)
+                | Term::Pi { .. }
+                | Term::Lambda { .. }
+                | Term::Sigma { .. }
+                | Term::Pair { .. }
+                | Term::Fst { .. }
+                | Term::Snd { .. }
+                | Term::Two
+                | Term::TwoZero
+                | Term::TwoOne
+                | Term::CaseTwo { .. }
+                | Term::Id { .. }
+                | Term::Refl { .. }
+                | Term::IdElim { .. }
+                | Term::Empty
+                | Term::EmptyElim { .. }
+                | Term::Squash { .. }
+                | Term::SquashIntro { .. }
+                | Term::SquashElim { .. }
+                | Term::Box { .. }
+                | Term::BoxIntro { .. }
+                | Term::BoxElim { .. }
+                | Term::Constant { .. } => None,
             },
-            _ => None,
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Sort(_)
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Sigma { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::CaseTwo { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. }
+            | Term::Constant { .. } => None,
         }
     }
 
@@ -2287,7 +2419,9 @@ impl Denotation {
             IeeeFloatComparisonKind::Equal => ieee.ieee_eq,
             IeeeFloatComparisonKind::LessThan => ieee.ieee_lt,
             IeeeFloatComparisonKind::LessOrEqual => ieee.ieee_le,
-            _ => {
+            IeeeFloatComparisonKind::NotEqual
+            | IeeeFloatComparisonKind::NotLessThan
+            | IeeeFloatComparisonKind::NotLessOrEqual => {
                 return Err(BoundedDenotationError::Unsupported(
                     "non-canonical IEEE comparison kind",
                 ));
@@ -2347,7 +2481,9 @@ impl Denotation {
                 IeeeFloatComparisonKind::Equal => EdgeKind::Eq,
                 IeeeFloatComparisonKind::LessOrEqual => EdgeKind::Le,
                 IeeeFloatComparisonKind::LessThan => EdgeKind::Lt,
-                _ => return None,
+                IeeeFloatComparisonKind::NotEqual
+                | IeeeFloatComparisonKind::NotLessThan
+                | IeeeFloatComparisonKind::NotLessOrEqual => return None,
             };
             Some((*format, ek, left, right))
         }

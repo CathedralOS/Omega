@@ -47,7 +47,46 @@ impl Denotation {
                     continue 'enter;
                 }
                 ScalarTerm::IeeeFloatLiteral(value) => self.ieee_float_literal_term(*value)?,
-                _ => {
+                ScalarTerm::DeclarationApplication { .. }
+                | ScalarTerm::Application { .. }
+                | ScalarTerm::StructuralRead { .. }
+                | ScalarTerm::Value { .. }
+                | ScalarTerm::BooleanField { .. }
+                | ScalarTerm::IntegerField { .. }
+                | ScalarTerm::IeeeFloatField { .. }
+                | ScalarTerm::ViewExtent { .. }
+                | ScalarTerm::IntegerEqual { .. }
+                | ScalarTerm::IntegerLessThan { .. }
+                | ScalarTerm::IntegerLessOrEqual { .. }
+                | ScalarTerm::IntegerBitwiseAnd { .. }
+                | ScalarTerm::IntegerBitwiseNot { .. }
+                | ScalarTerm::IntegerWiden { .. }
+                | ScalarTerm::IntegerExactCast { .. }
+                | ScalarTerm::IntegerBitwiseOr { .. }
+                | ScalarTerm::IntegerBitwiseXor { .. }
+                | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                | ScalarTerm::WrappingIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerShiftLeft { .. }
+                | ScalarTerm::ExactIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerAdd { .. }
+                | ScalarTerm::ExactIntegerSubtract { .. }
+                | ScalarTerm::ExactIntegerMultiply { .. }
+                | ScalarTerm::ExactIntegerDivide { .. }
+                | ScalarTerm::ExactIntegerRemainder { .. }
+                | ScalarTerm::WrappingIntegerDivide { .. }
+                | ScalarTerm::WrappingIntegerRemainder { .. }
+                | ScalarTerm::SaturatingIntegerDivide { .. }
+                | ScalarTerm::SaturatingIntegerRemainder { .. }
+                | ScalarTerm::Integer { .. }
+                | ScalarTerm::WrappingIntegerAdd { .. }
+                | ScalarTerm::SaturatingIntegerAdd { .. }
+                | ScalarTerm::WrappingIntegerSubtract { .. }
+                | ScalarTerm::SaturatingIntegerSubtract { .. }
+                | ScalarTerm::WrappingIntegerMultiply { .. }
+                | ScalarTerm::SaturatingIntegerMultiply { .. }
+                | ScalarTerm::ByteSequencePredicate { .. }
+                | ScalarTerm::WideInteger { .. }
+                | ScalarTerm::IeeeFloatBits { .. } => {
                     if let Some(relation) = self.integer_relation_term(current_scalar)? {
                         relation
                     } else if matches!(
@@ -481,7 +520,7 @@ impl Denotation {
             .iter()
             .find_map(|e| match e {
                 BooleanEval::Blocked(a) => Some(*a),
-                _ => None,
+                BooleanEval::Literal(_) | BooleanEval::Unsupported => None,
             })
             .or_else(|| self.first_boolean_atom(goal, rem));
         if let Some(atom) = atom {
@@ -706,7 +745,26 @@ impl Denotation {
                 cs = [scrutinee, zero_branch, one_branch, motive];
                 len = 4;
             }
-            _ => return None,
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Sort(_)
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. }
+            | Term::Constant { .. } => return None,
         }
         cs[..len]
             .iter()
@@ -725,7 +783,30 @@ impl Denotation {
                     atom = function;
                 }
                 Term::Constant { declaration, .. } => break declaration,
-                _ => return false,
+                Term::Dummy
+                | Term::Variable(_)
+                | Term::Sort(_)
+                | Term::Pi { .. }
+                | Term::Lambda { .. }
+                | Term::Sigma { .. }
+                | Term::Pair { .. }
+                | Term::Fst { .. }
+                | Term::Snd { .. }
+                | Term::Two
+                | Term::TwoZero
+                | Term::TwoOne
+                | Term::CaseTwo { .. }
+                | Term::Id { .. }
+                | Term::Refl { .. }
+                | Term::IdElim { .. }
+                | Term::Empty
+                | Term::EmptyElim { .. }
+                | Term::Squash { .. }
+                | Term::SquashIntro { .. }
+                | Term::SquashElim { .. }
+                | Term::Box { .. }
+                | Term::BoxIntro { .. }
+                | Term::BoxElim { .. } => return false,
             }
         };
         let Some(d) = self.declarations.get(head as usize).filter(|d| {
@@ -805,7 +886,9 @@ impl Denotation {
                 } => match self.boolean_eval(scrutinee, rem) {
                     BooleanEval::Literal(false) => term = zero_branch,
                     BooleanEval::Literal(true) => term = one_branch,
-                    other => return other,
+                    other @ BooleanEval::Blocked(_) | other @ BooleanEval::Unsupported => {
+                        return other;
+                    }
                 },
                 Term::Apply { function, argument } => match self
                     .boolean_function_head(function, rem)
@@ -815,7 +898,27 @@ impl Denotation {
                     BooleanHead::Blocked(a) => return BooleanEval::Blocked(a),
                     BooleanHead::Unsupported => return BooleanEval::Unsupported,
                 },
-                _ => return BooleanEval::Unsupported,
+                Term::Dummy
+                | Term::Variable(_)
+                | Term::Sort(_)
+                | Term::Pi { .. }
+                | Term::Lambda { .. }
+                | Term::Sigma { .. }
+                | Term::Pair { .. }
+                | Term::Fst { .. }
+                | Term::Snd { .. }
+                | Term::Two
+                | Term::Id { .. }
+                | Term::Refl { .. }
+                | Term::IdElim { .. }
+                | Term::Empty
+                | Term::EmptyElim { .. }
+                | Term::Squash { .. }
+                | Term::SquashIntro { .. }
+                | Term::SquashElim { .. }
+                | Term::Box { .. }
+                | Term::BoxIntro { .. }
+                | Term::BoxElim { .. } => return BooleanEval::Unsupported,
             }
         }
     }
@@ -860,7 +963,9 @@ impl Denotation {
                     .boolean_function_head(function, rem)
                 {
                     BooleanHead::Lambda(body) => term = substitute(&mut self.arena, body, argument),
-                    other => return other,
+                    other @ BooleanHead::Neutral
+                    | other @ BooleanHead::Blocked(_)
+                    | other @ BooleanHead::Unsupported => return other,
                 },
                 Term::CaseTwo {
                     zero_branch,
@@ -873,7 +978,28 @@ impl Denotation {
                     BooleanEval::Blocked(a) => return BooleanHead::Blocked(a),
                     BooleanEval::Unsupported => return BooleanHead::Unsupported,
                 },
-                _ => return BooleanHead::Unsupported,
+                Term::Dummy
+                | Term::Variable(_)
+                | Term::Sort(_)
+                | Term::Pi { .. }
+                | Term::Sigma { .. }
+                | Term::Pair { .. }
+                | Term::Fst { .. }
+                | Term::Snd { .. }
+                | Term::Two
+                | Term::TwoZero
+                | Term::TwoOne
+                | Term::Id { .. }
+                | Term::Refl { .. }
+                | Term::IdElim { .. }
+                | Term::Empty
+                | Term::EmptyElim { .. }
+                | Term::Squash { .. }
+                | Term::SquashIntro { .. }
+                | Term::SquashElim { .. }
+                | Term::Box { .. }
+                | Term::BoxIntro { .. }
+                | Term::BoxElim { .. } => return BooleanHead::Unsupported,
             }
         }
     }
@@ -913,7 +1039,25 @@ impl Denotation {
                 one_branch: c,
                 scrutinee: d,
             } => (TermRebuildKind::CaseTwo, [a, b, c, d], 4, false),
-            _ => return None,
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Sort(_)
+            | Term::Pair { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. }
+            | Term::Constant { .. } => return None,
         })
     }
 
@@ -995,7 +1139,7 @@ impl Denotation {
             Term::Variable(i) => {
                 return Some(match mode {
                     AtomRewrite::Binder if i >= depth => self.var(i.checked_add(1)?),
-                    _ => term,
+                    AtomRewrite::Binder | AtomRewrite::Literal(_) => term,
                 });
             }
             Term::Constant { .. }
@@ -1006,7 +1150,25 @@ impl Denotation {
             | Term::TwoOne => {
                 return Some(term);
             }
-            _ => Self::term_children_with_kind(self.arena.get_ref(term))?,
+            Term::Dummy
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Apply { .. }
+            | Term::Sigma { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::CaseTwo { .. }
+            | Term::Id { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. } => Self::term_children_with_kind(self.arena.get_ref(term))?,
         };
         let key = (term.arena_index(), depth);
         if let Some(prior) = memo.get(key) {

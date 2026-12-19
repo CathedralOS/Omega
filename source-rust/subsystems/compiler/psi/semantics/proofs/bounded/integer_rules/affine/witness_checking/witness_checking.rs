@@ -249,7 +249,50 @@ fn identity_ring_target(target: &ScalarTerm, root: &ScalarTerm) -> Option<Intege
         {
             (*scalar_type, left, right)
         }
-        _ => return None,
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => return None,
     };
     (integer_type.is_computational()
         && direct_math_leaf(left, integer_type).is_some()
@@ -548,7 +591,50 @@ fn apply_expression_target(
             let (literal, _) = signed_literal(right, integer_type, None)?;
             (left, literal.checked_neg()?)
         }
-        _ => return None,
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => return None,
     };
     Some(
         offset
@@ -607,7 +693,48 @@ fn landed_integer<'a>(
         }
         let literal = match term {
             semantic_vocabulary::scalar_integer_literal!() => std::borrow::Cow::Borrowed(term),
-            _ => {
+            semantic_vocabulary::ScalarTerm::DeclarationApplication { .. }
+            | semantic_vocabulary::ScalarTerm::Application { .. }
+            | semantic_vocabulary::ScalarTerm::StructuralRead { .. }
+            | semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(_)
+            | semantic_vocabulary::ScalarTerm::Value { .. }
+            | semantic_vocabulary::ScalarTerm::BooleanField { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerField { .. }
+            | semantic_vocabulary::ScalarTerm::IeeeFloatField { .. }
+            | semantic_vocabulary::ScalarTerm::ViewExtent { .. }
+            | semantic_vocabulary::ScalarTerm::Boolean(_)
+            | semantic_vocabulary::ScalarTerm::BooleanNot { .. }
+            | semantic_vocabulary::ScalarTerm::BooleanEqual { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerEqual { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerLessThan { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerLessOrEqual { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerBitwiseAnd { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerBitwiseNot { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerWiden { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerExactCast { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerBitwiseOr { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerBitwiseXor { .. }
+            | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftRight { .. }
+            | semantic_vocabulary::ScalarTerm::ExactIntegerShiftLeft { .. }
+            | semantic_vocabulary::ScalarTerm::ExactIntegerShiftRight { .. }
+            | semantic_vocabulary::ScalarTerm::ExactIntegerAdd { .. }
+            | semantic_vocabulary::ScalarTerm::ExactIntegerSubtract { .. }
+            | semantic_vocabulary::ScalarTerm::ExactIntegerMultiply { .. }
+            | semantic_vocabulary::ScalarTerm::ExactIntegerDivide { .. }
+            | semantic_vocabulary::ScalarTerm::ExactIntegerRemainder { .. }
+            | semantic_vocabulary::ScalarTerm::WrappingIntegerDivide { .. }
+            | semantic_vocabulary::ScalarTerm::WrappingIntegerRemainder { .. }
+            | semantic_vocabulary::ScalarTerm::SaturatingIntegerDivide { .. }
+            | semantic_vocabulary::ScalarTerm::SaturatingIntegerRemainder { .. }
+            | semantic_vocabulary::ScalarTerm::WrappingIntegerAdd { .. }
+            | semantic_vocabulary::ScalarTerm::SaturatingIntegerAdd { .. }
+            | semantic_vocabulary::ScalarTerm::WrappingIntegerSubtract { .. }
+            | semantic_vocabulary::ScalarTerm::SaturatingIntegerSubtract { .. }
+            | semantic_vocabulary::ScalarTerm::WrappingIntegerMultiply { .. }
+            | semantic_vocabulary::ScalarTerm::SaturatingIntegerMultiply { .. }
+            | semantic_vocabulary::ScalarTerm::ByteSequencePredicate { .. }
+            | semantic_vocabulary::ScalarTerm::IeeeFloatBits { .. } => {
                 let Some((integer, value)) = term.integer_big() else {
                     continue;
                 };

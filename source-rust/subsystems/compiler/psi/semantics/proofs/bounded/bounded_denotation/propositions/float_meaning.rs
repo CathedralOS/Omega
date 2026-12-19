@@ -472,7 +472,7 @@ impl FloatMeaningEGraph {
         self.adj_head.push(NO_LIST_NODE);
         self.literals.push(match &value {
             RawValue::Literal(v) => Some((*v, id)),
-            _ => None,
+            RawValue::Projection(..) | RawValue::Application { .. } => None,
         });
         self.represented.push(matches!(
             &value,
@@ -1192,7 +1192,9 @@ impl Denotation {
                     Ok(self.refl(res_carrier, result_term))
                 }
             }
-            _ => Ok(self.refl(res_carrier, result_term)),
+            FloatSemanticName::Fixed(_)
+            | FloatSemanticName::ToIntegerExact(_)
+            | FloatSemanticName::ToIntegerSaturating(_) => Ok(self.refl(res_carrier, result_term)),
         }
     }
 
