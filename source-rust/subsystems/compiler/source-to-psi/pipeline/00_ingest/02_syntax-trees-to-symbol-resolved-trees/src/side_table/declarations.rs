@@ -833,6 +833,13 @@ fn core_observation(
         CompilerPrimitive::CpuHint(CpuHintPrimitive::StoreStreamF32x8) => {
             CoreObservation::StoreStreamF32x8
         }
+        CompilerPrimitive::CpuHint(CpuHintPrimitive::PrefetchReadT0) => {
+            CoreObservation::PrefetchReadT0
+        }
+        CompilerPrimitive::CpuHint(CpuHintPrimitive::PrefetchReadNta) => {
+            CoreObservation::PrefetchReadNta
+        }
+        CompilerPrimitive::CpuHint(CpuHintPrimitive::CpuPause) => CoreObservation::CpuPause,
         CompilerPrimitive::ByteWordAccess(operation) => match operation {
             ByteWordAccessPrimitive::LoadU32Le => CoreObservation::LoadLittleEndian(32),
             ByteWordAccessPrimitive::LoadU64Le => CoreObservation::LoadLittleEndian(64),

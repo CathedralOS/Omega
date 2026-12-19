@@ -582,6 +582,27 @@ impl BodyLowerer<'_, '_> {
                     None,
                 )
             }
+            (CoreObservation::PrefetchReadT0, &[operand]) => (
+                ExpressionKind::CpuHint {
+                    primitive: CpuHintPrimitive::PrefetchReadT0,
+                    operands: vec![*self.byte_argument(operand, ReferenceAccess::Shared)?],
+                },
+                None,
+            ),
+            (CoreObservation::PrefetchReadNta, &[operand]) => (
+                ExpressionKind::CpuHint {
+                    primitive: CpuHintPrimitive::PrefetchReadNta,
+                    operands: vec![*self.byte_argument(operand, ReferenceAccess::Shared)?],
+                },
+                None,
+            ),
+            (CoreObservation::CpuPause, &[]) => (
+                ExpressionKind::CpuHint {
+                    primitive: CpuHintPrimitive::CpuPause,
+                    operands: Vec::new(),
+                },
+                None,
+            ),
             (operation, &[argument]) => {
                 let (operation, bits) = match operation {
                     CoreObservation::TrailingZeros(bits) => {

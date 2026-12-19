@@ -1914,6 +1914,7 @@ pub struct SideTableLoweredRoots {
         semantic_vocabulary::BoundaryMachineId,
         Vec<(semantic_vocabulary::CallingOperandKind, String)>,
     )>, // Concrete calling-ABI operands for specialized boundary methods.
+    native_callbacks: Vec<context::LoweredNativeCallback>, // Direct native callbacks bound at specialized registrar boundary methods.
 }
 
 /// A private helper with erased indexed arguments is internal to the checked
@@ -2070,6 +2071,20 @@ impl SideTableLoweredRoots {
         self.specialized_boundary_operands
             .iter()
             .find_map(|(id, operands)| (*id == boundary).then_some(operands.as_slice()))
+    }
+
+    pub(super) fn native_callbacks(&self) -> &[context::LoweredNativeCallback] {
+        &self.native_callbacks
+    }
+
+    pub(super) fn native_callbacks_for_registrar(
+        &self,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+    ) -> Vec<&context::LoweredNativeCallback> {
+        self.native_callbacks
+            .iter()
+            .filter(|callback| callback.registrar_boundary == boundary)
+            .collect()
     }
 
     /// Once proof scopes have their source identities, consumers that only
@@ -5067,6 +5082,135 @@ fn lower_from_side_tables_internal(
         })
         .collect();
 
+    let mut native_callbacks = Vec::new();
+    for method in &context.specialized_boundary_methods {
+        let state_sig = context
+            .syntax
+            .items
+            .state_signature(method.requirement.signature);
+        if state_sig.native_callback_parameters.is_empty() {
+            continue;
+        }
+        let (registrar_owner_name, trait_param_count) = context
+            .item_for_symbol(method.requirement.owner.raw())
+            .and_then(|item| match context.syntax.items.item(item) {
+                syntax_trees::item::Item::Trait(trait_def) => Some((
+                    trait_def.name.as_str(context.syntax).to_owned(),
+                    trait_def.type_parameters.len(),
+                )),
+                _ => None,
+            })
+            .unwrap_or_else(|| (String::new(), 0));
+        let mut static_machine_ordinal = 0u32;
+        for (method_param_index, parameter) in context
+            .syntax
+            .items
+            .type_parameters(state_sig.type_parameters)
+            .iter()
+            .enumerate()
+        {
+            let binder_name = parameter.name.as_str(context.syntax);
+            let inbound_member_symbol = match parameter.kind {
+                syntax_trees::item::TypeParameterKind::Const { type_reference } => context
+                    .resolved
+                    .type_symbol(context.dense_index, type_reference)
+                    .filter(|symbol| context.resolved.trait_method(*symbol).is_some()),
+                syntax_trees::item::TypeParameterKind::Machine {
+                    contract: Some(syntax_trees::item::MachineParameterContract::Nominal { .. }),
+                } => context
+                    .resolved
+                    .parameter_symbol(parameter.name.source_span())
+                    .and_then(|param_symbol| {
+                        context
+                            .resolved
+                            .nominal_contracts
+                            .iter()
+                            .find(|&&(candidate, _)| candidate == param_symbol)
+                            .map(|&(_, target)| target)
+                    }),
+                _ => None,
+            };
+            let Some(inbound_member_symbol) = inbound_member_symbol else {
+                continue;
+            };
+            let ordinal = static_machine_ordinal;
+            static_machine_ordinal = static_machine_ordinal.saturating_add(1);
+            let Some(native_callback) = state_sig
+                .native_callback_parameters
+                .iter()
+                .find(|candidate| candidate.binder.as_str(context.syntax) == binder_name)
+            else {
+                continue;
+            };
+            let Some(inbound_boundary) = context.boundary_for_symbol(inbound_member_symbol.raw())
+            else {
+                continue;
+            };
+            let Some((inbound_trait_symbol, inbound_owner_name, inbound_method_name)) = context
+                .syntax
+                .root_item_handles()
+                .iter()
+                .find_map(|&item_handle| {
+                    let syntax_trees::item::Item::Trait(trait_def) =
+                        context.syntax.items.item(item_handle)
+                    else {
+                        return None;
+                    };
+                    let owner_sym = context
+                        .resolved
+                        .item_symbol(context.dense_index, item_handle)?;
+                    let sig_handle = context
+                        .syntax
+                        .items
+                        .state_signatures(trait_def.machines)
+                        .iter()
+                        .copied()
+                        .find(|&sig| {
+                            context.resolved.boundary_member(sig) == Some(inbound_member_symbol)
+                        })?;
+                    let method_name = context
+                        .syntax
+                        .items
+                        .state_signature(sig_handle)
+                        .name
+                        .as_str(context.syntax)
+                        .to_owned();
+                    Some((
+                        owner_sym.raw(),
+                        trait_def.name.as_str(context.syntax).to_owned(),
+                        method_name,
+                    ))
+                })
+            else {
+                continue;
+            };
+            let arg_slot = trait_param_count + method_param_index;
+            let Some(&raw_arg) = method.type_args.get(arg_slot) else {
+                continue;
+            };
+            let Some(body_machine) = context.callback_machine(raw_arg, &method.type_args) else {
+                continue;
+            };
+            let binder_id = semantic_vocabulary::nominal_callback_binder_id(
+                &registrar_owner_name,
+                ordinal,
+                binder_name,
+            );
+            native_callbacks.push(context::LoweredNativeCallback {
+                registrar_boundary: method.boundary_id,
+                generic_formal_ordinal: method_param_index as u32,
+                static_machine_ordinal: ordinal,
+                binder_id,
+                native_ordinal: native_callback.native_ordinal,
+                inbound_boundary,
+                inbound_trait_symbol,
+                inbound_owner_name,
+                inbound_method_name,
+                body_machine,
+            });
+        }
+    }
+
     let mut roots = SideTableLoweredRoots {
         service_aliases: context.service_aliases.clone(),
         private_helpers: context
@@ -5103,6 +5247,7 @@ fn lower_from_side_tables_internal(
         machine_sources,
         boundary_sources,
         specialized_boundary_operands,
+        native_callbacks,
     };
     attach_prepared_providers(
         entry,
@@ -5111,6 +5256,14 @@ fn lower_from_side_tables_internal(
         &conformance_members,
         &context.lowered_requirements,
         &roots,
+        sources,
+    )?;
+    queue_native_callback_conformances(
+        entry,
+        &mut elaboration,
+        &context,
+        &roots.native_callbacks,
+        &conformance_members,
         sources,
     )?;
     // The callback template commits to the final contract, including the write frame inferred during storage planning.
@@ -5130,6 +5283,265 @@ fn lower_from_side_tables_internal(
         roots,
         context.lowered_requirements,
     ))
+}
+
+fn queue_native_callback_conformances(
+    entry: MachineId,
+    elaboration: &mut Elaboration,
+    context: &context::SideTableContext<'_>,
+    callbacks: &[context::LoweredNativeCallback],
+    conformance_members: &[SideTableLoweredConformanceMember],
+    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+) -> Checked<()> {
+    if callbacks.is_empty() {
+        return Ok(());
+    }
+    let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+    for callback in callbacks {
+        let boundary_id = callback.inbound_boundary;
+        let Some(boundary) = elaboration.module.boundary_machine(boundary_id) else {
+            continue;
+        };
+        let member_info = conformance_members
+            .iter()
+            .find(|member| member.machine_id == callback.body_machine);
+        let (conformance_symbol_id, provider_name, package): (
+            u32,
+            String,
+            Option<semantic_vocabulary::PackageKeyIdentity>,
+        ) = if let Some(member) = member_info {
+            let conformance_name = context
+                .item_for_symbol(member.conformance_symbol_id)
+                .and_then(|handle| match context.syntax.items.item(handle) {
+                    syntax_trees::item::Item::Conformance(conformance) => conformance
+                        .alias
+                        .as_ref()
+                        .map(|alias| alias.as_str(context.syntax).to_owned()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| format!("{}Provider", callback.inbound_owner_name));
+            let package = context
+                .item_for_symbol(member.conformance_symbol_id)
+                .and_then(|handle| match context.syntax.items.item(handle) {
+                    syntax_trees::item::Item::Conformance(conformance) => {
+                        let source_id = conformance
+                            .alias
+                            .as_ref()
+                            .unwrap_or(&conformance.trait_name)
+                            .source_span()
+                            .source_id;
+                        sources
+                            .and_then(|map| map.get(source_id))
+                            .and_then(|file| file.package_identity)
+                    }
+                    _ => None,
+                });
+            (member.conformance_symbol_id, conformance_name, package)
+        } else {
+            (
+                callback.body_machine.get() as u32,
+                format!("{}Provider", callback.inbound_owner_name),
+                None,
+            )
+        };
+        let provider_declaration = identities.intern(&provider_name);
+        let already_queued = elaboration.static_conformances.iter().any(|question| {
+            question.implementation
+                == terminal_check_tables::contracts::StaticImplementation::Machine(
+                    callback.body_machine,
+                )
+                && question
+                    .provider
+                    .as_ref()
+                    .is_some_and(|provider| provider.boundary == boundary_id)
+        });
+        if already_queued {
+            continue;
+        }
+        let scalar_parameters: Vec<terminal_psi::ValueDeclaration> = boundary
+            .scalar_parameters
+            .iter()
+            .enumerate()
+            .map(|(index, &scalar_type)| terminal_psi::ValueDeclaration {
+                id: semantic_vocabulary::ValueId::new((index as u64) + 1)
+                    .expect("nonzero value id"),
+                scalar_type,
+                qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+            })
+            .collect();
+        let result = match &boundary.result {
+            terminal_psi::BoundaryMachineResult::Unit => terminal_psi::TerminalMachineResult::Unit,
+            terminal_psi::BoundaryMachineResult::Scalar(qualified_scalar) => {
+                terminal_psi::TerminalMachineResult::Scalar(terminal_psi::ValueDeclaration {
+                    id: semantic_vocabulary::ValueId::new((scalar_parameters.len() as u64) + 1)
+                        .expect("nonzero result value id"),
+                    scalar_type: qualified_scalar.scalar_type,
+                    qualifications: qualified_scalar.qualifications,
+                })
+            }
+            terminal_psi::BoundaryMachineResult::Structural(structural) => {
+                terminal_psi::TerminalMachineResult::Structural(
+                    terminal_psi::StructuralResultDeclaration {
+                        place: semantic_vocabulary::PlaceId::new(
+                            (boundary.structural_parameters.len() as u64) + 1,
+                        )
+                        .expect("nonzero result place id"),
+                        structural_type: structural.structural_type,
+                        multiplicity: structural.multiplicity,
+                        qualifications: structural.qualifications.clone(),
+                        projected_qualifications: structural.projected_qualifications.clone(),
+                        reference_sources: Vec::new(),
+                    },
+                )
+            }
+        };
+        let mut ensures: Vec<terminal_psi::ContractClause> = boundary
+            .scalar_ensures
+            .iter()
+            .enumerate()
+            .map(|(index, proposition)| terminal_psi::ContractClause {
+                obligation: semantic_vocabulary::ObligationId::new((index as u64) + 1)
+                    .expect("nonzero obligation id"),
+                proposition: proposition.clone(),
+            })
+            .collect();
+        for guarantee in &boundary.content_guarantees {
+            if let terminal_psi::BoundaryContentGuarantee::Conservation(conservation) = guarantee {
+                let next_id = (ensures.len() as u64) + 1;
+                ensures.push(terminal_psi::ContractClause {
+                    obligation: semantic_vocabulary::ObligationId::new(next_id)
+                        .expect("nonzero obligation id"),
+                    proposition: semantic_vocabulary::Proposition::ContentConservation(
+                        conservation.conservation.clone(),
+                    ),
+                });
+            }
+        }
+        let proof = terminal_psi::MachineContract {
+            id: semantic_vocabulary::ContractId::new(1).expect("nonzero contract id"),
+            declaration: None,
+            selected_application: None,
+            parameters: scalar_parameters.clone(),
+            parameter_order: boundary.parameter_order.clone(),
+            structural_parameters: boundary.structural_parameters.clone(),
+            result: result.clone(),
+            result_lifetimes: None,
+            entry_claims: Vec::new(),
+            declared_service_reach: None,
+            declared_synchronous_entries: None,
+            declared_crash_routes: None,
+            declared_suspension: None,
+            declared_blocking: None,
+            declared_must_suspend: false,
+            declared_must_block: false,
+            declared_must_crash: false,
+            published_may_suspend: boundary
+                .declaration
+                .as_ref()
+                .is_some_and(|decl| decl.source.published_may_suspend),
+            published_may_block: boundary
+                .declaration
+                .as_ref()
+                .is_some_and(|decl| decl.source.published_may_block),
+            closed_reach_application: None,
+            published_service_ceiling: boundary.published_service_ceiling.clone(),
+            published_synchronous_entries: boundary.published_synchronous_entries.clone(),
+            published_writes: None,
+            termination: if boundary.unconditional_termination {
+                semantic_vocabulary::Termination::Terminates
+            } else {
+                semantic_vocabulary::Termination::NoGuarantee
+            },
+            content_entry_claims: Vec::new(),
+            crash_routes: boundary.crash_routes.clone(),
+            erased_scalar_formals: Vec::new(),
+            erased_proof_formals: Vec::new(),
+            membership_requires: boundary.membership_requires.clone(),
+            membership_ensures: boundary.membership_ensures.clone(),
+            termination_premises: Vec::new(),
+            requires: boundary.scalar_requires.clone(),
+            source_checked_requires: Vec::new(),
+            ensures,
+            outcome_specific_ensures: Vec::new(),
+        };
+        let required = terminal_check_tables::contracts::CallableHeader {
+            scalar_parameters,
+            parameter_order: boundary.parameter_order.clone(),
+            structural_parameters: boundary.structural_parameters.clone(),
+            result,
+            proof,
+            crash_policy: semantic_vocabulary::CallableCrashPolicy::Closed,
+        };
+        let invocations = elaboration
+            .module
+            .execution
+            .callables
+            .boundary_envelope(boundary_id)
+            .map(|envelope| envelope.invocations.clone())
+            .unwrap_or_else(|| {
+                boundary
+                    .published_synchronous_entries
+                    .iter()
+                    .copied()
+                    .map(terminal_psi::TerminalCallableInvocation::Service)
+                    .collect()
+            });
+        let envelope = terminal_check_tables::contracts::StaticCallableEnvelope {
+            service_reach: terminal_check_tables::contracts::StaticServiceCeiling::Closed(
+                boundary.published_service_ceiling.clone(),
+            ),
+            invocations,
+            suspends: boundary
+                .declaration
+                .as_ref()
+                .is_some_and(|decl| decl.source.published_may_suspend),
+            blocks: boundary
+                .declaration
+                .as_ref()
+                .is_some_and(|decl| decl.source.published_may_block),
+            termination: if boundary.unconditional_termination {
+                terminal_psi::TerminalCallableTermination::Terminates {
+                    premises: Vec::new(),
+                }
+            } else {
+                terminal_psi::TerminalCallableTermination::NotGuaranteed
+            },
+        };
+        let declaration_handle = symbols::SymbolHandle::from_parts(conformance_symbol_id.max(1), 1);
+        let requirement_handle =
+            symbols::SymbolHandle::from_parts(callback.inbound_trait_symbol.max(1), 1);
+        let source_requirement = format!(
+            "{}::{}",
+            callback.inbound_owner_name, callback.inbound_method_name
+        );
+        let source_candidate = format!("{provider_name}::{}", callback.inbound_method_name);
+        elaboration.static_conformances.push(
+            terminal_check_tables::contracts::StaticConformanceQuestion {
+                declaration: declaration_handle,
+                requirement: requirement_handle,
+                application: callback.inbound_owner_name.clone(),
+                implementation: terminal_check_tables::contracts::StaticImplementation::Machine(
+                    callback.body_machine,
+                ),
+                captured_scalars: Vec::new(),
+                required,
+                envelope,
+                provider: Some(terminal_check_tables::contracts::StaticProviderCandidate {
+                    boundary: boundary_id,
+                    declaration: terminal_psi::NominalDeclarationIdentity::new(
+                        provider_declaration,
+                    ),
+                    provider_identity: provider_name,
+                    source_requirement,
+                    source_candidate,
+                    package,
+                }),
+            },
+        );
+    }
+    elaboration.module.identities = identities.build();
+    let _ = entry;
+    Ok(())
 }
 
 /// The storage proof needs the original declaration of each machine before

@@ -1371,18 +1371,79 @@ pub fn attach_native_services(
         if input.policy.is_some() {
             policy_signatures.push(service_index, abi_id);
         }
+        let registrar_callbacks = roots.native_callbacks_for_registrar(boundary_id);
+        for callback in &registrar_callbacks {
+            ensure_inbound_callback_calling_abi(
+                module,
+                &mut identities,
+                callback.inbound_boundary,
+                &callback.inbound_owner_name,
+                &mut updated_calling,
+            )?;
+        }
         if !module
             .interfaces
             .calling_abi_signatures
             .iter()
             .any(|row| row.id == abi_id)
         {
+            let mut abi_binders = Vec::with_capacity(registrar_callbacks.len());
+            let mut abi_direct_callbacks = Vec::with_capacity(registrar_callbacks.len());
+            let mut occupied_callback_ordinals = Vec::with_capacity(registrar_callbacks.len());
+            for callback in &registrar_callbacks {
+                let inbound_row = module
+                    .interfaces
+                    .boundary_machines
+                    .iter()
+                    .find(|row| row.id == callback.inbound_boundary)
+                    .ok_or("native callback lost its inbound boundary")?;
+                let inbound_req_text = identities
+                    .text(inbound_row.identity)
+                    .filter(|text| !text.is_empty())
+                    .ok_or("native callback lost its requirement identity")?
+                    .to_owned();
+                let inbound_req_id =
+                    semantic_vocabulary::callback_requirement_id(&inbound_req_text);
+                let inbound_req_index = identities.intern(&inbound_req_text);
+                if !abi_binders
+                    .iter()
+                    .any(|existing: &terminal_psi::CallingCallbackBinder| {
+                        existing.binder == callback.binder_id
+                    })
+                {
+                    abi_binders.push(terminal_psi::CallingCallbackBinder {
+                        binder: callback.binder_id,
+                        requirement: inbound_req_id,
+                        requirement_identity: inbound_req_index,
+                        static_machine_ordinal: callback.static_machine_ordinal,
+                        invokes_synchronously: false,
+                    });
+                }
+                abi_direct_callbacks.push(terminal_psi::CallingDirectCallback {
+                    identity: NativeParameterId::new((callback.native_ordinal as u64) + 1)
+                        .expect("nonzero native callback parameter id"),
+                    native_ordinal: callback.native_ordinal,
+                    binder: callback.binder_id,
+                    requirement: inbound_req_id,
+                });
+                occupied_callback_ordinals.push(callback.native_ordinal);
+            }
+            abi_binders.sort_unstable_by_key(|row| row.static_machine_ordinal);
+            abi_direct_callbacks.sort_unstable_by_key(|row| row.native_ordinal);
+            occupied_callback_ordinals.sort_unstable();
+
             let mut scalar_iter = scalar_parameters.iter().copied();
             let mut structural_iter = structural_parameters.iter();
             let mut abi_parameters = Vec::with_capacity(parameter_order.len());
             let mut abi_formals = Vec::with_capacity(parameter_order.len());
+            let mut next_native_ordinal = 0u32;
 
-            for (parameter_index, kind) in parameter_order.iter().enumerate() {
+            for kind in &parameter_order {
+                while occupied_callback_ordinals.contains(&next_native_ordinal) {
+                    next_native_ordinal = next_native_ordinal
+                        .checked_add(1)
+                        .ok_or("native parameter ordinal overflow")?;
+                }
                 match kind {
                     BoundaryParameterKind::Scalar => {
                         let Some(scalar) = scalar_iter.next() else {
@@ -1415,10 +1476,13 @@ pub fn attach_native_services(
                     }
                 }
                 abi_formals.push(CallingRuntimeFormal {
-                    identity: NativeParameterId::new((parameter_index as u64) + 1)
+                    identity: NativeParameterId::new((next_native_ordinal as u64) + 1)
                         .expect("nonzero native parameter id"),
-                    native_ordinal: parameter_index as u32,
+                    native_ordinal: next_native_ordinal,
                 });
+                next_native_ordinal = next_native_ordinal
+                    .checked_add(1)
+                    .ok_or("native parameter ordinal overflow")?;
             }
             if scalar_iter.next().is_some() || structural_iter.next().is_some() {
                 return Err("unclaimed native parameter storage");
@@ -1440,8 +1504,13 @@ pub fn attach_native_services(
                 BoundaryMachineResult::Structural(structural) => Some(structural.structural_type),
             };
             let requirement_identity = identities.intern(&abi_requirement_text);
-            let abi_operands = abi_static_operands
+            let mut abi_operands: Vec<terminal_psi::CallingStaticOperand> = abi_static_operands
                 .iter()
+                .filter(|&&(ordinal, _, _, _)| {
+                    !registrar_callbacks
+                        .iter()
+                        .any(|cb| cb.generic_formal_ordinal == ordinal)
+                })
                 .map(
                     |&(ordinal, kind, identity, _)| terminal_psi::CallingStaticOperand {
                         ordinal,
@@ -1450,16 +1519,36 @@ pub fn attach_native_services(
                     },
                 )
                 .collect();
-            let abi_generic_formals = abi_static_operands
-                .iter()
-                .map(
-                    |&(ordinal, kind, _, _)| semantic_vocabulary::CallingGenericFormal {
-                        ordinal,
-                        kind,
-                        callback: None,
-                    },
-                )
-                .collect();
+            let mut abi_generic_formals: Vec<semantic_vocabulary::CallingGenericFormal> =
+                abi_static_operands
+                    .iter()
+                    .filter(|&&(ordinal, _, _, _)| {
+                        !registrar_callbacks
+                            .iter()
+                            .any(|cb| cb.generic_formal_ordinal == ordinal)
+                    })
+                    .map(
+                        |&(ordinal, kind, _, _)| semantic_vocabulary::CallingGenericFormal {
+                            ordinal,
+                            kind,
+                            callback: None,
+                        },
+                    )
+                    .collect();
+            for callback in &registrar_callbacks {
+                if !abi_generic_formals
+                    .iter()
+                    .any(|formal| formal.callback == Some(callback.binder_id))
+                {
+                    abi_generic_formals.push(semantic_vocabulary::CallingGenericFormal {
+                        ordinal: callback.generic_formal_ordinal,
+                        kind: semantic_vocabulary::CallingOperandKind::Machine,
+                        callback: Some(callback.binder_id),
+                    });
+                }
+            }
+            abi_operands.sort_unstable_by_key(|row| row.ordinal);
+            abi_generic_formals.sort_unstable_by_key(|row| row.ordinal);
             module
                 .interfaces
                 .calling_abi_signatures
@@ -1476,8 +1565,8 @@ pub fn attach_native_services(
                         result: abi_result,
                         telescope: CallingSignatureTelescope {
                             parameters: abi_formals,
-                            binders: Vec::new(),
-                            direct_callbacks: Vec::new(),
+                            binders: abi_binders,
+                            direct_callbacks: abi_direct_callbacks,
                         },
                     }),
                 });
@@ -1498,6 +1587,78 @@ pub fn attach_native_services(
                 application: Ok(abi_id),
             });
         updated_calling = true;
+    }
+
+    if !roots.native_callbacks().is_empty() {
+        let mut next_application_index = module
+            .interfaces
+            .callback_applications
+            .iter()
+            .chain(
+                module
+                    .interfaces
+                    .installed_interrupt_registrations
+                    .iter()
+                    .flat_map(|registration| &registration.callbacks),
+            )
+            .map(|row| row.application_index)
+            .max()
+            .map_or(0, |max| max.saturating_add(1));
+        let mut new_callback_applications = Vec::new();
+        for machine in &module.machines {
+            for operation in machine.operations() {
+                let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = operation.kind
+                else {
+                    continue;
+                };
+                let callbacks = roots.native_callbacks_for_registrar(boundary);
+                if callbacks.is_empty() {
+                    continue;
+                }
+                for callback in callbacks {
+                    let inbound_boundary = module
+                        .interfaces
+                        .boundary_machines
+                        .iter()
+                        .find(|row| row.id == callback.inbound_boundary)
+                        .ok_or("native callback lost its inbound boundary")?;
+                    let inbound_callable = inbound_boundary
+                        .declaration
+                        .as_ref()
+                        .ok_or("native callback lost its boundary callable")?;
+                    let requirement = identities
+                        .text(inbound_boundary.identity)
+                        .filter(|text| !text.is_empty())
+                        .ok_or("native callback lost its requirement identity")?
+                        .to_owned();
+                    let body = module
+                        .machine(callback.body_machine)
+                        .and_then(|row| row.declaration.as_ref())
+                        .ok_or("native callback lost its checked body declaration")?
+                        .clone();
+                    let application_index = next_application_index;
+                    next_application_index = next_application_index
+                        .checked_add(1)
+                        .ok_or("too many callback applications")?;
+                    new_callback_applications.push(terminal_psi::TerminalCallbackApplication {
+                        application_index,
+                        registrar_machine: machine.id,
+                        registrar: operation.id,
+                        static_machine_ordinal: callback.static_machine_ordinal,
+                        requirement,
+                        calling_owner_application: callback.inbound_owner_name.clone(),
+                        boundary: Some(callback.inbound_boundary),
+                        published_contract: inbound_callable.source.contract,
+                        entry_admitted: true,
+                        body,
+                    });
+                }
+            }
+        }
+        module
+            .interfaces
+            .callback_applications
+            .extend(new_callback_applications);
     }
 
     let mut pending_policy_requests = Vec::new();
@@ -1576,6 +1737,75 @@ pub fn attach_native_services(
         }
     }
     Ok(elaboration)
+}
+
+fn ensure_inbound_callback_calling_abi(
+    module: &mut terminal_psi::TerminalModule,
+    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+    inbound_boundary: semantic_vocabulary::BoundaryMachineId,
+    inbound_owner_name: &str,
+    updated_calling: &mut bool,
+) -> Result<(), &'static str> {
+    if module
+        .interfaces
+        .calling_signatures
+        .iter()
+        .any(|row| row.boundary == inbound_boundary)
+    {
+        return Ok(());
+    }
+    let boundary_row = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .find(|row| row.id == inbound_boundary)
+        .ok_or("native callback lost its inbound boundary")?;
+    let requirement_text = identities
+        .text(boundary_row.identity)
+        .filter(|text| !text.is_empty())
+        .ok_or("native callback lost its requirement identity")?
+        .to_owned();
+    let boundary_snapshot = boundary_row.clone();
+    let abi_id = semantic_vocabulary::CallingSignatureId::for_application(
+        &requirement_text,
+        inbound_owner_name,
+        std::iter::empty::<(u32, semantic_vocabulary::CallingOperandKind, &str)>(),
+    );
+    if !module
+        .interfaces
+        .calling_abi_signatures
+        .iter()
+        .any(|row| row.id == abi_id)
+    {
+        let storage =
+            build_calling_abi_storage_from_boundary(module, identities, &boundary_snapshot)?;
+        let requirement_identity = identities.intern(&requirement_text);
+        let declaring_application = identities.intern(inbound_owner_name);
+        module
+            .interfaces
+            .calling_abi_signatures
+            .push(terminal_psi::CallingAbiDeclaration {
+                id: abi_id,
+                requirement_identity,
+                declaring_application,
+                operands: Vec::new(),
+                formals: Vec::new(),
+                default_eligible: true,
+                physical_owner: Ok(
+                    semantic_vocabulary::CallingDeclarationOwner::TopLevelRequirement,
+                ),
+                storage: Ok(storage),
+            });
+    }
+    module
+        .interfaces
+        .calling_signatures
+        .push(terminal_psi::CallingSignatureDeclaration {
+            boundary: inbound_boundary,
+            application: Ok(abi_id),
+        });
+    *updated_calling = true;
+    Ok(())
 }
 
 // Intrusive per-service linked lists over a single flat `nodes` arena so we
