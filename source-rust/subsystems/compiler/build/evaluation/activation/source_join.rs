@@ -49,7 +49,7 @@ impl ReturnedBuild {
                     alias,
                     max_reach,
                 } => Some((source, alias.as_ref(), max_reach)),
-                _ => None,
+                BuildRequest::ArtifactOnly | BuildRequest::Dependency { .. } => None,
             })
             .enumerate()
         {

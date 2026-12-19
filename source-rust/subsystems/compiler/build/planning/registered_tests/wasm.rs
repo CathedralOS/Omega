@@ -247,7 +247,10 @@ fn validate_private_relative_path(raw_bytes: &[u8]) -> Result<(&str, PathBuf), E
     for component in path.components() {
         match component {
             Component::Normal(part) => clean.push(part),
-            _ => {
+            Component::Prefix(_)
+            | Component::RootDir
+            | Component::CurDir
+            | Component::ParentDir => {
                 return Err(EngineError::Failed(format!(
                     "cannot prepare declared files: `{raw}` leaves the private test root"
                 )));

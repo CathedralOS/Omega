@@ -190,7 +190,13 @@ impl TerminalBuildFilesystemHost {
             .ok_or("Build dependency filesystem view was not issued by this activation")?;
         match &marker(&activation.markers, value)?.kind {
             MarkerKind::DelegatedView(filesystem) => Ok(Some(filesystem.clone())),
-            _ => Err("Build dependency filesystem view was not issued by this activation".into()),
+            MarkerKind::Path(..)
+            | MarkerKind::Directory { .. }
+            | MarkerKind::Obligation(_)
+            | MarkerKind::Receipt
+            | MarkerKind::MemoryTree(_) => {
+                Err("Build dependency filesystem view was not issued by this activation".into())
+            }
         }
     }
 
@@ -451,13 +457,25 @@ impl FilesystemAdapter {
         let path = |position| -> Result<(FilesystemGrantRootIdentity, &[u8]), String> {
             match &marker(markers, structural(position)?)?.kind {
                 MarkerKind::Path(root, path) => Ok((*root, path)),
-                _ => Err("filesystem operation requires an issued BuildPath".into()),
+                MarkerKind::Directory { .. }
+                | MarkerKind::Obligation(_)
+                | MarkerKind::Receipt
+                | MarkerKind::MemoryTree(_)
+                | MarkerKind::DelegatedView(_) => {
+                    Err("filesystem operation requires an issued BuildPath".into())
+                }
             }
         };
         let obligation = |position| -> Result<usize, String> {
             match marker(markers, structural(position)?)?.kind {
                 MarkerKind::Obligation(obligation) => Ok(obligation),
-                _ => Err("filesystem operation requires an issued RequiredOutput".into()),
+                MarkerKind::Path(..)
+                | MarkerKind::Directory { .. }
+                | MarkerKind::Receipt
+                | MarkerKind::MemoryTree(_)
+                | MarkerKind::DelegatedView(_) => {
+                    Err("filesystem operation requires an issued RequiredOutput".into())
+                }
             }
         };
         match action {
@@ -603,7 +621,13 @@ impl FilesystemAdapter {
             Operation::MemoryWrite => {
                 let tree = match &marker(markers, structural(0)?)?.kind {
                     MarkerKind::MemoryTree(tree) => Arc::clone(tree),
-                    _ => return Err("write_memory requires an issued MemoryFilesystem".into()),
+                    MarkerKind::Path(..)
+                    | MarkerKind::Directory { .. }
+                    | MarkerKind::Obligation(_)
+                    | MarkerKind::Receipt
+                    | MarkerKind::DelegatedView(_) => {
+                        return Err("write_memory requires an issued MemoryFilesystem".into());
+                    }
                 };
                 let mut guard = tree
                     .lock()
@@ -614,7 +638,13 @@ impl FilesystemAdapter {
             Operation::MemoryRead => {
                 let tree = match &marker(markers, structural(0)?)?.kind {
                     MarkerKind::MemoryTree(tree) => Arc::clone(tree),
-                    _ => return Err("read_memory requires an issued MemoryFilesystem".into()),
+                    MarkerKind::Path(..)
+                    | MarkerKind::Directory { .. }
+                    | MarkerKind::Obligation(_)
+                    | MarkerKind::Receipt
+                    | MarkerKind::DelegatedView(_) => {
+                        return Err("read_memory requires an issued MemoryFilesystem".into());
+                    }
                 };
                 let [buffer] = buffers else {
                     return Err("read_memory requires one mutable byte view".into());
@@ -647,7 +677,13 @@ impl FilesystemAdapter {
                 };
                 let tree = match &marker(markers, structural(1)?)?.kind {
                     MarkerKind::MemoryTree(tree) => Arc::clone(tree),
-                    _ => return Err("into_view requires an issued MemoryFilesystem".into()),
+                    MarkerKind::Path(..)
+                    | MarkerKind::Directory { .. }
+                    | MarkerKind::Obligation(_)
+                    | MarkerKind::Receipt
+                    | MarkerKind::DelegatedView(_) => {
+                        return Err("into_view requires an issued MemoryFilesystem".into());
+                    }
                 };
                 let delegated = DelegatedFilesystem::from_memory(tree, *writable);
                 mint(markers, &self.host.account, result, 0, || {
@@ -665,7 +701,13 @@ impl FilesystemAdapter {
                 };
                 let tree = match &marker(markers, structural(0)?)?.kind {
                     MarkerKind::MemoryTree(tree) => Arc::clone(tree),
-                    _ => return Err("borrow_view requires an issued MemoryFilesystem".into()),
+                    MarkerKind::Path(..)
+                    | MarkerKind::Directory { .. }
+                    | MarkerKind::Obligation(_)
+                    | MarkerKind::Receipt
+                    | MarkerKind::DelegatedView(_) => {
+                        return Err("borrow_view requires an issued MemoryFilesystem".into());
+                    }
                 };
                 let delegated = DelegatedFilesystem::from_memory(tree, writable);
                 mint(markers, &self.host.account, result, 0, || {

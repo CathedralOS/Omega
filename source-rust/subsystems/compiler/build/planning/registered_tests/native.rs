@@ -213,7 +213,13 @@ pub(super) fn capture(
         BoundedProcessRunError::InvalidLimits => {
             EngineError::Failed("the test sponsor supplied invalid capture limits".into())
         }
-        other => {
+        other @ BoundedProcessRunError::WorkerSpawn { .. }
+        | other @ BoundedProcessRunError::StreamCapture { .. }
+        | other @ BoundedProcessRunError::InputTransfer(_)
+        | other @ BoundedProcessRunError::Wait(_)
+        | other @ BoundedProcessRunError::Cleanup(_)
+        | other @ BoundedProcessRunError::Finalize(_)
+        | other @ BoundedProcessRunError::WorkersEndedEarly => {
             EngineError::Incomplete(format!("cannot collect the running test's result: {other}"))
         }
     })?;

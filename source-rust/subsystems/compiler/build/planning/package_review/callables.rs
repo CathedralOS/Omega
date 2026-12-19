@@ -383,7 +383,17 @@ impl Inventory<'_> {
                     signature_handle = Some(*signature);
                     break;
                 }
-                _ => {
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Named(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => {
                     let Some(symbol) = syntax.resolved.type_symbol(&syntax.dense_index, reference)
                     else {
                         break;
@@ -543,7 +553,12 @@ impl Inventory<'_> {
                         })
                     }
                 }
-                _ => return Err(incomplete()),
+                TypeParameterKind::Implementation
+                | TypeParameterKind::Value { .. }
+                | TypeParameterKind::Proof { .. }
+                | TypeParameterKind::Machine { .. }
+                | TypeParameterKind::Proposition { .. }
+                | TypeParameterKind::SomeType => return Err(incomplete()),
             };
             type_parameters.push(PackagePolicyTypeParameter {
                 kind,
@@ -692,7 +707,16 @@ fn constrained(
             syntax.type_references.type_reference(*referee),
             TypeReferenceNode::Constrained { .. }
         ),
-        _ => false,
+        TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Slice { .. }
+        | TypeReferenceNode::Generic { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::Named(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => false,
     }
 }
 
@@ -846,7 +870,30 @@ fn project_synthesized_proposition(
                 Proposition::Equal(..) => PackageReviewContractBinaryOperator::Equal,
                 Proposition::LessThan(..) => PackageReviewContractBinaryOperator::Less,
                 Proposition::LessOrEqual(..) => PackageReviewContractBinaryOperator::LessOrEqual,
-                _ => unreachable!(),
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => unreachable!(),
             };
             let left_expr = project_synthesized_scalar(
                 declarations,
@@ -888,7 +935,16 @@ fn project_synthesized_proposition(
                 terminal_psi::StructuralTypeShape::Sum { cases }
                 | terminal_psi::StructuralTypeShape::Mixed { cases, .. }
                 | terminal_psi::StructuralTypeShape::TargetSum { cases, .. } => cases.as_slice(),
-                _ => return None,
+                terminal_psi::StructuralTypeShape::Opaque
+                | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                | terminal_psi::StructuralTypeShape::Reference { .. }
+                | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                | terminal_psi::StructuralTypeShape::ElementView { .. }
+                | terminal_psi::StructuralTypeShape::Record { .. }
+                | terminal_psi::StructuralTypeShape::FixedArray { .. }
+                | terminal_psi::StructuralTypeShape::AtomicCell(_)
+                | terminal_psi::StructuralTypeShape::TypeParameter => return None,
             };
             let case_decl = cases.iter().find(|candidate| candidate.id == *case)?;
             let case_name = module.identities.text(case_decl.identity)?;
@@ -915,7 +971,24 @@ fn project_synthesized_proposition(
                 case: case_identity,
             })
         }
-        _ => None,
+        Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => None,
     }
 }
 
@@ -1045,7 +1118,43 @@ fn project_synthesized_scalar(
                 ScalarTerm::IntegerBitwiseXor { .. } => {
                     PackageReviewContractBinaryOperator::BitwiseXor
                 }
-                _ => unreachable!(),
+                ScalarTerm::DeclarationApplication { .. }
+                | ScalarTerm::Application { .. }
+                | ScalarTerm::StructuralRead { .. }
+                | ScalarTerm::IeeeFloatLiteral(_)
+                | ScalarTerm::Value { .. }
+                | ScalarTerm::BooleanField { .. }
+                | ScalarTerm::IntegerField { .. }
+                | ScalarTerm::IeeeFloatField { .. }
+                | ScalarTerm::ViewExtent { .. }
+                | ScalarTerm::Boolean(_)
+                | ScalarTerm::BooleanNot { .. }
+                | ScalarTerm::IntegerBitwiseNot { .. }
+                | ScalarTerm::IntegerWiden { .. }
+                | ScalarTerm::IntegerExactCast { .. }
+                | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                | ScalarTerm::WrappingIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerShiftLeft { .. }
+                | ScalarTerm::ExactIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerAdd { .. }
+                | ScalarTerm::ExactIntegerSubtract { .. }
+                | ScalarTerm::ExactIntegerMultiply { .. }
+                | ScalarTerm::ExactIntegerDivide { .. }
+                | ScalarTerm::ExactIntegerRemainder { .. }
+                | ScalarTerm::WrappingIntegerDivide { .. }
+                | ScalarTerm::WrappingIntegerRemainder { .. }
+                | ScalarTerm::SaturatingIntegerDivide { .. }
+                | ScalarTerm::SaturatingIntegerRemainder { .. }
+                | ScalarTerm::Integer { .. }
+                | ScalarTerm::WrappingIntegerAdd { .. }
+                | ScalarTerm::SaturatingIntegerAdd { .. }
+                | ScalarTerm::WrappingIntegerSubtract { .. }
+                | ScalarTerm::SaturatingIntegerSubtract { .. }
+                | ScalarTerm::WrappingIntegerMultiply { .. }
+                | ScalarTerm::SaturatingIntegerMultiply { .. }
+                | ScalarTerm::ByteSequencePredicate { .. }
+                | ScalarTerm::WideInteger { .. }
+                | ScalarTerm::IeeeFloatBits { .. } => unreachable!(),
             };
             Some(PackageReviewContractExpression::Binary {
                 meaning: PackageReviewContractOperatorMeaning::Builtin,
@@ -1070,7 +1179,35 @@ fn project_synthesized_scalar(
                 )?),
             })
         }
-        _ => None,
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => None,
     }
 }
 
@@ -1094,14 +1231,33 @@ fn resolve_synthesized_data(
                 reference = *referee;
                 continue;
             }
-            _ => {}
+            TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::Generic { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => {}
         }
         let type_args = match ast.type_references.type_reference(reference) {
             TypeReferenceNode::Generic { arguments, .. } => ast
                 .type_references
                 .type_reference_handles(*arguments)
                 .to_vec(),
-            _ => Vec::new(),
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => Vec::new(),
         };
         let symbol = syntax
             .resolved
@@ -1119,7 +1275,16 @@ fn resolve_synthesized_data(
                 continue;
             }
             syntax_trees::item::Item::Data(data) => return Some((data, type_args)),
-            _ => return None,
+            syntax_trees::item::Item::Capability(_)
+            | syntax_trees::item::Item::Conformance(_)
+            | syntax_trees::item::Item::Const(_)
+            | syntax_trees::item::Item::Domain(_)
+            | syntax_trees::item::Item::Measure(_)
+            | syntax_trees::item::Item::Package(_)
+            | syntax_trees::item::Item::Proposition(_)
+            | syntax_trees::item::Item::Use(_)
+            | syntax_trees::item::Item::Machine(_)
+            | syntax_trees::item::Item::Trait(_) => return None,
         }
     }
     None
@@ -1196,7 +1361,16 @@ fn project_synthesized_place(
                     | terminal_psi::StructuralTypeShape::TargetSum { cases, .. } => {
                         cases.as_slice()
                     }
-                    _ => return None,
+                    terminal_psi::StructuralTypeShape::Opaque
+                    | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                    | terminal_psi::StructuralTypeShape::Reference { .. }
+                    | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                    | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                    | terminal_psi::StructuralTypeShape::ElementView { .. }
+                    | terminal_psi::StructuralTypeShape::Record { .. }
+                    | terminal_psi::StructuralTypeShape::FixedArray { .. }
+                    | terminal_psi::StructuralTypeShape::AtomicCell(_)
+                    | terminal_psi::StructuralTypeShape::TypeParameter => return None,
                 };
                 let case_decl = cases.iter().find(|candidate| candidate.id == *case_id)?;
                 let case_name = module.identities.text(case_decl.identity)?;
@@ -1225,7 +1399,9 @@ fn project_synthesized_place(
                         DataMember::Variant(variant) if variant.name.as_str(ast) == case_name => {
                             Some(variant)
                         }
-                        _ => None,
+                        DataMember::Field(_) | DataMember::Variant(_) | DataMember::Retired(_) => {
+                            None
+                        }
                     })?;
                 let subst = ast
                     .items
@@ -1275,7 +1451,16 @@ fn project_synthesized_place(
                         | terminal_psi::StructuralTypeShape::TargetSum { fields, .. } => {
                             fields.as_slice()
                         }
-                        _ => return None,
+                        terminal_psi::StructuralTypeShape::Opaque
+                        | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                        | terminal_psi::StructuralTypeShape::Reference { .. }
+                        | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                        | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                        | terminal_psi::StructuralTypeShape::ElementView { .. }
+                        | terminal_psi::StructuralTypeShape::FixedArray { .. }
+                        | terminal_psi::StructuralTypeShape::Sum { .. }
+                        | terminal_psi::StructuralTypeShape::AtomicCell(_)
+                        | terminal_psi::StructuralTypeShape::TypeParameter => return None,
                     };
                     let field_decl = fields.iter().find(|f| f.id == *field_id)?;
                     let field_name = module.identities.text(field_decl.identity)?;
@@ -1300,7 +1485,9 @@ fn project_synthesized_place(
                             DataMember::Field(field) if field.name.as_str(ast) == field_name => {
                                 Some(field)
                             }
-                            _ => None,
+                            DataMember::Field(_)
+                            | DataMember::Variant(_)
+                            | DataMember::Retired(_) => None,
                         },
                     )?;
                     current_expr = PackageReviewContractExpression::Member {
@@ -1332,7 +1519,8 @@ fn project_synthesized_place(
                     current_ast_ref = next_ref;
                 }
             }
-            _ => return None,
+            CanonicalStructuralPathSegment::FixedIndex(_)
+            | CanonicalStructuralPathSegment::Referent => return None,
         }
     }
     if pending_case.is_some() {
@@ -1351,7 +1539,10 @@ fn instruction_services(
             terminal_psi::UnoptimizedBehaviorOperation::InstructionService { service, .. } => {
                 Some(service)
             }
-            _ => None,
+            terminal_psi::UnoptimizedBehaviorOperation::Invocation { .. }
+            | terminal_psi::UnoptimizedBehaviorOperation::BoundaryInvocation { .. }
+            | terminal_psi::UnoptimizedBehaviorOperation::Crash { .. }
+            | terminal_psi::UnoptimizedBehaviorOperation::NominalCleanup { .. } => None,
         })
 }
 
@@ -1910,7 +2101,15 @@ impl Inventory<'_> {
                     )
                 }
             }
-            _ => declared_type(
+            TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => declared_type(
                 self.declarations,
                 self.files,
                 reference,
@@ -2016,7 +2215,17 @@ pub(super) fn declared_type(
                             requirement: None,
                         })
                     }
-                    _ => None,
+                    Item::Capability(_)
+                    | Item::Conformance(_)
+                    | Item::Const(_)
+                    | Item::Data(_)
+                    | Item::Domain(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Proposition(_)
+                    | Item::Use(_)
+                    | Item::Trait(_)
+                    | Item::TypeAlias(_) => None,
                 },
                 _ => None,
             }
@@ -2083,7 +2292,17 @@ pub(super) fn declared_type(
                         .signature_type(files, reference)
                         .map_err(unavailable);
                 }
-                _ => return Err(unavailable("the applied signature type")),
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::Trait(_) => return Err(unavailable("the applied signature type")),
             };
             let nominal = signature_nominal(declarations, files, name, public, public_owner)?;
             return Ok(compound(TypeForm::Named, [atom(Label::Name, &nominal)]));
@@ -2247,7 +2466,9 @@ fn signature_nominal(
     let path = match file.origin {
         source_admission::SourceOrigin::Toolchain
         | source_admission::SourceOrigin::ToolchainContract => local.to_owned(),
-        _ => format!("{}::{local}", file.logical_filename().map_err(unavailable)?),
+        source_admission::SourceOrigin::User | source_admission::SourceOrigin::ToolchainLibrary => {
+            format!("{}::{local}", file.logical_filename().map_err(unavailable)?)
+        }
     };
     Ok(compound(
         NameForm::Nominal,

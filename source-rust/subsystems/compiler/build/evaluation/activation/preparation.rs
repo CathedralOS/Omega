@@ -343,7 +343,23 @@ fn executable_selection_in_artifact_only(
             BuildOperation::NativeBinding => {
                 has_native_binding_selection = true;
             }
-            _ => {}
+            BuildOperation::ProviderReadiness
+            | BuildOperation::RepresentationSelection
+            | BuildOperation::ServiceExclusion
+            | BuildOperation::ServiceAudit
+            | BuildOperation::OptimizationSelection
+            | BuildOperation::OptimizationReportRequest
+            | BuildOperation::BoundaryAcceptance
+            | BuildOperation::WireCompatibilityRequest
+            | BuildOperation::LogWriteLine
+            | BuildOperation::NativeExport
+            | BuildOperation::TestGroupRegistration
+            | BuildOperation::ParameterDescription
+            | BuildOperation::FieldDescription
+            | BuildOperation::CaseDescription
+            | BuildOperation::ServiceDescription
+            | BuildOperation::EnableUnsafe
+            | BuildOperation::ProviderExport => {}
         }
     }
     if has_native_binding_selection {
@@ -407,7 +423,10 @@ fn export_symbol_name(locator: &semantic_vocabulary::ForeignExportCandidate) -> 
 fn export_pe_ordinal(locator: &semantic_vocabulary::ForeignExportCandidate) -> Option<u16> {
     match locator {
         semantic_vocabulary::ForeignExportCandidate::PeByOrdinal { ordinal, .. } => Some(*ordinal),
-        _ => None,
+        semantic_vocabulary::ForeignExportCandidate::PeByName { .. }
+        | semantic_vocabulary::ForeignExportCandidate::ElfVersioned { .. }
+        | semantic_vocabulary::ForeignExportCandidate::MachOSymbol { .. }
+        | semantic_vocabulary::ForeignExportCandidate::WasmExport { .. } => None,
     }
 }
 

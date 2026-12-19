@@ -154,7 +154,9 @@ pub(super) fn plan_row_native_binding(
                 producer: producer.clone(),
             }
         }
-        _ => return Err(unavailable("a native binding mechanism on provider plan")),
+        ProviderBinding::CompilerIntrinsic { .. } | ProviderBinding::CheckedAdapter { .. } => {
+            return Err(unavailable("a native binding mechanism on provider plan"));
+        }
     };
     Ok((projected, producer))
 }
@@ -678,7 +680,12 @@ fn build_native_service_method_and_calling(
                     },
                 })
             }
-            _ => Err(incomplete()),
+            TypeParameterKind::Implementation
+            | TypeParameterKind::Value { .. }
+            | TypeParameterKind::Proof { .. }
+            | TypeParameterKind::Machine { .. }
+            | TypeParameterKind::Proposition { .. }
+            | TypeParameterKind::SomeType => Err(incomplete()),
         })
         .collect::<Result<Vec<_>, _>>()?;
 
@@ -1523,7 +1530,12 @@ fn project_unused_generic_import(
                     },
                 })
             }
-            _ => Err(incomplete()),
+            TypeParameterKind::Implementation
+            | TypeParameterKind::Value { .. }
+            | TypeParameterKind::Proof { .. }
+            | TypeParameterKind::Machine { .. }
+            | TypeParameterKind::Proposition { .. }
+            | TypeParameterKind::SomeType => Err(incomplete()),
         })
         .collect::<Result<Vec<_>, _>>()?;
 

@@ -296,7 +296,7 @@ Err(_)=>label(instance,declaration.identity)?,
             }
             Ok(BuildTimeValue::Array(elements))
         }
-        _ => Err(
+        StructuralTypeShape::Opaque | StructuralTypeShape::BorrowingOpaque { .. } | StructuralTypeShape::Reference { .. } | StructuralTypeShape::ElementView { .. } | StructuralTypeShape::Mixed { .. } | StructuralTypeShape::TargetSum { .. } | StructuralTypeShape::AtomicCell(_) | StructuralTypeShape::TypeParameter => Err(
             "Build setting must be a plain value; references and host facets cannot be exported as settings"
                 .to_owned(),
         ),
@@ -355,7 +355,12 @@ fn decode_scalar_contents(contents: TerminalStorageContents) -> Result<BuildTime
             .map_err(|_| "Build setting integer exceeds the result representation".to_owned())?;
             Ok(BuildTimeValue::Int(integer))
         }
-        _ => Err("Build setting has no supported scalar result representation".to_owned()),
+        TerminalStorageContents::Scalar { .. }
+        | TerminalStorageContents::Case(_)
+        | TerminalStorageContents::Bytes(_)
+        | TerminalStorageContents::Elements { .. } => {
+            Err("Build setting has no supported scalar result representation".to_owned())
+        }
     }
 }
 

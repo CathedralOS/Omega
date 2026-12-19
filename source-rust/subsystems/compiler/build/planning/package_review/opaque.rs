@@ -126,7 +126,16 @@ pub(super) fn candidate(
                     && ast.type_references.type_reference_handles(*arguments).len()
                         == ast.items.type_parameters(data.type_parameters).len()
             }
-            _ => false,
+            syntax_trees::types::TypeReferenceNode::Reference { .. }
+            | syntax_trees::types::TypeReferenceNode::Constrained { .. }
+            | syntax_trees::types::TypeReferenceNode::FixedArray { .. }
+            | syntax_trees::types::TypeReferenceNode::Slice { .. }
+            | syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+            | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_)
+            | syntax_trees::types::TypeReferenceNode::Callable { .. }
+            | syntax_trees::types::TypeReferenceNode::ConstExpression(_)
+            | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+            | syntax_trees::types::TypeReferenceNode::Unit => false,
         };
         if !data.is_public
             || data.supply_mode != expected

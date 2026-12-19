@@ -249,21 +249,23 @@ mod tests {
                         })
                         .collect(),
                 }),
-                _ => Err("expected case".to_owned()),
+                Self::Int(_) | Self::Bytes(_) => Err("expected case".to_owned()),
             }
         }
 
         fn integer(&self) -> Result<i128, String> {
             match self {
                 Self::Int(n) => Ok(*n),
-                _ => Err("expected integer".to_owned()),
+                Self::Case { .. } | Self::Bytes(_) => Err("expected integer".to_owned()),
             }
         }
 
         fn bytes(&self, width: u64, _label: &str) -> Result<Vec<u8>, String> {
             match self {
                 Self::Bytes(b) if b.len() as u64 == width => Ok(b.clone()),
-                _ => Err("width mismatch".to_owned()),
+                Self::Case { .. } | Self::Int(_) | Self::Bytes(_) => {
+                    Err("width mismatch".to_owned())
+                }
             }
         }
     }

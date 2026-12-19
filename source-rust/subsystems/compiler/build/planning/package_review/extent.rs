@@ -118,7 +118,15 @@ pub(super) fn layout_query_operand(
         Item::Data(data) => &data.name,
         Item::Domain(domain) => &domain.name,
         Item::TypeAlias(alias) => &alias.name,
-        _ => return Err(incomplete()),
+        Item::Capability(_)
+        | Item::Conformance(_)
+        | Item::Const(_)
+        | Item::Measure(_)
+        | Item::Package(_)
+        | Item::Proposition(_)
+        | Item::Use(_)
+        | Item::Machine(_)
+        | Item::Trait(_) => return Err(incomplete()),
     };
     let file = files
         .file_at(name.source_span())
@@ -211,7 +219,14 @@ pub(super) fn target_dependent_const_expression(
                 BinaryOperator::BitwiseXor => Op::BitwiseXor,
                 BinaryOperator::ShiftLeft => Op::ShiftLeft,
                 BinaryOperator::ShiftRight => Op::ShiftRight,
-                _ => return Err(unavailable("the evaluated constant")),
+                BinaryOperator::And
+                | BinaryOperator::Equal
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterOrEqual
+                | BinaryOperator::Less
+                | BinaryOperator::LessOrEqual
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Or => return Err(unavailable("the evaluated constant")),
             };
             let left = target_dependent_const_expression(
                 declarations,
@@ -410,7 +425,26 @@ pub(super) fn target_dependent_const_expression(
                 fields,
             })
         }
-        _ => Err(unavailable("the evaluated constant")),
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => Err(unavailable("the evaluated constant")),
     }
 }
 
@@ -500,7 +534,19 @@ pub(super) fn evaluate_exact_integer_constant(
                 BinaryOperator::Multiply => left.checked_mul(right),
                 BinaryOperator::Divide => left.checked_div(right),
                 BinaryOperator::Modulo => left.checked_rem(right),
-                _ => None,
+                BinaryOperator::And
+                | BinaryOperator::BitwiseAnd
+                | BinaryOperator::BitwiseOr
+                | BinaryOperator::BitwiseXor
+                | BinaryOperator::Equal
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterOrEqual
+                | BinaryOperator::Less
+                | BinaryOperator::LessOrEqual
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Or
+                | BinaryOperator::ShiftLeft
+                | BinaryOperator::ShiftRight => None,
             }
         }
         ExpressionNode::Name {
@@ -530,7 +576,29 @@ pub(super) fn evaluate_exact_integer_constant(
             )?;
             fixed_integer_admits_i128(&referenced_canonical, value).then_some(value)
         }
-        _ => None,
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => None,
     }
 }
 
@@ -618,7 +686,25 @@ pub(super) fn constant(
                 return Err(unavailable("the evaluated constant"));
             }
         }
-        _ => return Err(unavailable("the evaluated constant")),
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => return Err(unavailable("the evaluated constant")),
     };
     Ok(PackageReviewConstShape {
         identity,
@@ -651,7 +737,12 @@ pub(super) fn alias(
                 }
                 PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
             }
-            _ => return Err(unavailable("the alias parameter kind")),
+            TypeParameterKind::Implementation
+            | TypeParameterKind::Value { .. }
+            | TypeParameterKind::Proof { .. }
+            | TypeParameterKind::Machine { .. }
+            | TypeParameterKind::Proposition { .. }
+            | TypeParameterKind::SomeType => return Err(unavailable("the alias parameter kind")),
         };
         type_parameters.push(PackagePolicyTypeParameter {
             kind,
@@ -792,7 +883,18 @@ pub(super) fn open_type(
                     target_alias.is_public,
                     ast.items.type_parameters(target_alias.type_parameters),
                 ),
-                _ => return Err(unavailable("the open generic constructor")),
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_) => return Err(unavailable("the open generic constructor")),
             };
             let file = files
                 .file_at(target_name.source_span())
@@ -817,7 +919,10 @@ pub(super) fn open_type(
             let path = match file.origin {
                 source_admission::SourceOrigin::Toolchain
                 | source_admission::SourceOrigin::ToolchainContract => local.to_owned(),
-                _ => format!("{}::{local}", file.logical_filename().map_err(unavailable)?),
+                source_admission::SourceOrigin::User
+                | source_admission::SourceOrigin::ToolchainLibrary => {
+                    format!("{}::{local}", file.logical_filename().map_err(unavailable)?)
+                }
             };
             let nominal = compound(NameForm::Nominal, [owner, atom(Label::Path, &path)]);
             let arg_handles = ast.type_references.type_reference_handles(*arguments);
@@ -862,10 +967,28 @@ pub(super) fn open_type(
                                     )?
                                 }
                             }
-                            _ => declared_type(declarations, files, arg_handle, Some(owner_path))?,
+                            TypeReferenceNode::Reference { .. }
+                            | TypeReferenceNode::Constrained { .. }
+                            | TypeReferenceNode::FixedArray { .. }
+                            | TypeReferenceNode::Slice { .. }
+                            | TypeReferenceNode::Generic { .. }
+                            | TypeReferenceNode::StaticSelection(_)
+                            | TypeReferenceNode::ConstructorCarrier(_)
+                            | TypeReferenceNode::Callable { .. }
+                            | TypeReferenceNode::SomeOpening(_)
+                            | TypeReferenceNode::Unit => {
+                                declared_type(declarations, files, arg_handle, Some(owner_path))?
+                            }
                         }
                     }
-                    _ => return Err(unavailable("the open generic argument kind")),
+                    TypeParameterKind::Implementation
+                    | TypeParameterKind::Value { .. }
+                    | TypeParameterKind::Proof { .. }
+                    | TypeParameterKind::Machine { .. }
+                    | TypeParameterKind::Proposition { .. }
+                    | TypeParameterKind::SomeType => {
+                        return Err(unavailable("the open generic argument kind"));
+                    }
                 };
                 parts.push(encoded);
             }
@@ -874,7 +997,15 @@ pub(super) fn open_type(
         _ if parameters.is_empty() => {
             declared_type(declarations, files, reference, Some(owner_path))
         }
-        _ => Err(unavailable("the open alias expansion")),
+        TypeReferenceNode::Reference { .. }
+        | TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::Generic { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => Err(unavailable("the open alias expansion")),
     }
 }
 
@@ -1007,7 +1138,15 @@ impl Extent<'_> {
                             .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
                         ]);
                     }
-                    _ => return Err(unavailable("the fixed-array arithmetic operation")),
+                    BinaryOperator::And
+                    | BinaryOperator::BitwiseAnd
+                    | BinaryOperator::BitwiseOr
+                    | BinaryOperator::BitwiseXor
+                    | BinaryOperator::Or
+                    | BinaryOperator::ShiftLeft
+                    | BinaryOperator::ShiftRight => {
+                        return Err(unavailable("the fixed-array arithmetic operation"));
+                    }
                 };
                 Ok(compound(
                     operator,
@@ -1017,7 +1156,29 @@ impl Extent<'_> {
                     ],
                 ))
             }
-            _ => Err(unavailable("the integer array extent")),
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => Err(unavailable("the integer array extent")),
         }
     }
 }

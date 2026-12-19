@@ -353,7 +353,26 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
                 Action::ConfigureTestFixture => self.configure_test_fixture(group, effect),
                 Action::ConfigureTestTag => self.configure_test_tag(group, effect),
                 Action::ConfigureTestEngine => self.configure_test_engine(group, effect),
-                _ => Err(TerminalEffectRejection::new(
+                Action::SendDatagram
+                | Action::ReceiveDatagram
+                | Action::LaunchProgram
+                | Action::ArtifactOnly
+                | Action::InheritNetwork
+                | Action::DelegateProgram
+                | Action::RemapDirectory
+                | Action::PathDependency
+                | Action::BundledDependency
+                | Action::GitDependency
+                | Action::InputBinding
+                | Action::AddBinding
+                | Action::ExtendReach
+                | Action::ExtendWorkspace
+                | Action::CopyBytes
+                | Action::PrepareDependency
+                | Action::ValidateDependency
+                | Action::ValidateBinding
+                | Action::LogLine
+                | Action::SandboxWrite => Err(TerminalEffectRejection::new(
                     "unknown group configuration request",
                 )),
             };
@@ -552,7 +571,17 @@ impl TerminalBuildBindingAdapter {
         let prepared_receiver = match call.action {
             TerminalBuildBindingOperation::Prepare => Some(&self.host.original),
             TerminalBuildBindingOperation::PrepareTests => self.host.tests_facet.as_ref(),
-            _ => None,
+            TerminalBuildBindingOperation::AwaitProvider
+            | TerminalBuildBindingOperation::DescribeService
+            | TerminalBuildBindingOperation::EnableUnsafe
+            | TerminalBuildBindingOperation::Bind
+            | TerminalBuildBindingOperation::BindNative
+            | TerminalBuildBindingOperation::ExportNative
+            | TerminalBuildBindingOperation::Select
+            | TerminalBuildBindingOperation::SelectProvider
+            | TerminalBuildBindingOperation::SelectProviderOption
+            | TerminalBuildBindingOperation::RegisterTestGroup
+            | TerminalBuildBindingOperation::Exclude => None,
         };
         if matches!(
             call.action,
@@ -593,7 +622,11 @@ impl TerminalBuildBindingAdapter {
                 };
                 Some(state.entry_description(value)?)
             }
-            _ => None,
+            BuildSelectionRequest::ProviderReadiness(_)
+            | BuildSelectionRequest::Service { .. }
+            | BuildSelectionRequest::Entry(_)
+            | BuildSelectionRequest::Declaration(_)
+            | BuildSelectionRequest::Exclusion(_) => None,
         };
         let structural_operands =
             if description.is_some() || provider_option.is_some() || group.is_some() {

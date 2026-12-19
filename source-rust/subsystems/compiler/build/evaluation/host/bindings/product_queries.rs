@@ -464,7 +464,11 @@ fn description_contents(
         BuildProductDescription::Parameter(_) => 6,
         BuildProductDescription::Case(_) => 7,
         BuildProductDescription::Field(_) => 11,
-        _ => return Err(refuse("record query received another description role")),
+        BuildProductDescription::Entry(_)
+        | BuildProductDescription::Schema(_)
+        | BuildProductDescription::Provider(_) => {
+            return Err(refuse("record query received another description role"));
+        }
     };
     let Some(TerminalBuildValueShape::Record { fields }) = call.result_shape.as_deref() else {
         return Err(refuse("declaration query lost its checked record shape"));
@@ -525,7 +529,9 @@ fn description_contents(
             ("stable_number", word(value.stable_number)),
             ("source_revision", bytes(value.source_revision)),
         ],
-        _ => unreachable!("checked description role above"),
+        BuildProductDescription::Entry(_)
+        | BuildProductDescription::Schema(_)
+        | BuildProductDescription::Provider(_) => unreachable!("checked description role above"),
     };
     let mut contents = Vec::with_capacity(fields.len());
     // All three description schemas have at most 11 fields, so a `u16` bitmask

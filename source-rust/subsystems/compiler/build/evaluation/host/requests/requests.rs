@@ -517,7 +517,27 @@ impl TerminalBuildRequestAdapter {
                 let binding = self.host.inputs.require(operand)?;
                 Ok(BuildValidationRequest::Incoming(binding))
             }
-            _ => Err(TerminalEffectRejection::new(
+            Operation::SendDatagram
+            | Operation::ReceiveDatagram
+            | Operation::LaunchProgram
+            | Operation::ArtifactOnly
+            | Operation::InheritNetwork
+            | Operation::DelegateProgram
+            | Operation::RemapDirectory
+            | Operation::PathDependency
+            | Operation::BundledDependency
+            | Operation::GitDependency
+            | Operation::InputBinding
+            | Operation::AddBinding
+            | Operation::ExtendReach
+            | Operation::ExtendWorkspace
+            | Operation::CopyBytes
+            | Operation::PrepareDependency
+            | Operation::LogLine
+            | Operation::ConfigureTestFixture
+            | Operation::ConfigureTestEngine
+            | Operation::ConfigureTestTag
+            | Operation::SandboxWrite => Err(TerminalEffectRejection::new(
                 "Build validation received an unsupported operation",
             )),
         }
@@ -1005,7 +1025,25 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                 )?,
                 None,
             ),
-            _ => (Default::default(), None),
+            Operation::SendDatagram
+            | Operation::ReceiveDatagram
+            | Operation::LaunchProgram
+            | Operation::ArtifactOnly
+            | Operation::InheritNetwork
+            | Operation::DelegateProgram
+            | Operation::RemapDirectory
+            | Operation::InputBinding
+            | Operation::ExtendReach
+            | Operation::ExtendWorkspace
+            | Operation::CopyBytes
+            | Operation::PrepareDependency
+            | Operation::ValidateDependency
+            | Operation::ValidateBinding
+            | Operation::LogLine
+            | Operation::ConfigureTestFixture
+            | Operation::ConfigureTestEngine
+            | Operation::ConfigureTestTag
+            | Operation::SandboxWrite => (Default::default(), None),
         };
         let max_reach = options.reach;
         let programs = self
@@ -1081,7 +1119,26 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                     }
                 }
             }
-            _ => {}
+            Operation::SendDatagram
+            | Operation::ReceiveDatagram
+            | Operation::LaunchProgram
+            | Operation::ArtifactOnly
+            | Operation::InheritNetwork
+            | Operation::DelegateProgram
+            | Operation::RemapDirectory
+            | Operation::InputBinding
+            | Operation::AddBinding
+            | Operation::ExtendReach
+            | Operation::ExtendWorkspace
+            | Operation::CopyBytes
+            | Operation::PrepareDependency
+            | Operation::ValidateDependency
+            | Operation::ValidateBinding
+            | Operation::LogLine
+            | Operation::ConfigureTestFixture
+            | Operation::ConfigureTestEngine
+            | Operation::ConfigureTestTag
+            | Operation::SandboxWrite => {}
         }
         let mut retained_text: Vec<&str> = max_reach
             .services()

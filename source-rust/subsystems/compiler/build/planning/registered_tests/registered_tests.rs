@@ -401,7 +401,16 @@ fn format_syntax_type_ref_leaf(
                 Some(format!("{leaf}<{}>", args.join(", ")))
             }
         }
-        _ => None,
+        syntax_trees::types::TypeReferenceNode::Reference { .. }
+        | syntax_trees::types::TypeReferenceNode::Constrained { .. }
+        | syntax_trees::types::TypeReferenceNode::FixedArray { .. }
+        | syntax_trees::types::TypeReferenceNode::Slice { .. }
+        | syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+        | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_)
+        | syntax_trees::types::TypeReferenceNode::Callable { .. }
+        | syntax_trees::types::TypeReferenceNode::ConstExpression(_)
+        | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+        | syntax_trees::types::TypeReferenceNode::Unit => None,
     }
 }
 

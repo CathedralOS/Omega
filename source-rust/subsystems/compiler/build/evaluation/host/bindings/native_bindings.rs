@@ -116,7 +116,9 @@ impl TerminalBuildBindingAdapter {
                         TerminalStorageContents::Bytes(bytes) => {
                             total.checked_add(u64::try_from(bytes.len()).ok()?)
                         }
-                        _ => Some(total),
+                        TerminalStorageContents::Scalar { .. }
+                        | TerminalStorageContents::Case(_)
+                        | TerminalStorageContents::Elements { .. } => Some(total),
                     })
             }
         }
