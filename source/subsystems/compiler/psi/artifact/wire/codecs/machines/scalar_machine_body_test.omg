@@ -6075,3 +6075,106 @@ public machine test_write_only_entry_is_proved_before_lending_and_consumed_by_th
     ops[0].result_interval = |body|::literal_range(73, word);
     require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..], @args[..], 2, false));
 }
+
+public machine test_exact_additive_predicates_bind_both_formals_and_reject_overflow()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Rust's canonical 60 == value + left. The two terms refer to
+    // scalar IDs 1 and 2. The narrower bound follows from left > 0.
+    mutable wire: [u8; 72];
+    require_true(|bytes|::write_bytes(
+        @mutable wire[..],
+        0,
+        "\x01\0\0\0\x04\x01\0\0\0\x03\x02\x08\0\x02\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x08\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x08\0\x19\x02\x08\0\0\0\0\0\x01\0\0\0"
+    ).ok);
+    let byte: |body|::ScalarType = |body|::unsigned_type(8);
+    let first: |body|::ScalarValue = |body|::ScalarValue { id: 1, scalar_type: byte };
+    let second: |body|::ScalarValue = |body|::ScalarValue { id: 2, scalar_type: byte };
+    let params: [|body|::ScalarValue; 2] = [first, second];
+    mutable facts: |conditions|::Conditions;
+    facts.count = 2;
+    facts.rows[0] = read(@wire[..]);
+    require_true(facts.rows[0].relation == 4 && |conditions|::same(facts.rows[0].right, |conditions|::Term::Additive { left: 1, right: 2, subtract: false }));
+    facts.rows[1] = |conditions|::Comparison {
+        relation: 5,
+        left: |conditions|::Term::Constant { bits: 0 },
+        right: |conditions|::Term::Value { id: 2 },
+        ty: byte
+    };
+    mutable ops: [|body|::ScalarOperation; 3];
+    let value: |ranges|::ScalarInterval = |body|::direct_range(@facts, @params[..], @ops[..0], 1);
+    require_true(value.valid && value.lo == 0 && value.hi == 59);
+    // Dropping the strict bound must restore 60. The same operands
+    // under subtraction give different bounds and cannot commute.
+    facts.count = 1;
+    require_true(|body|::direct_range(@facts, @params[..], @ops[..0], 1).hi == 60);
+    wire[60] = 26;
+    facts.rows[0] = read(@wire[..]);
+    require_true(facts.rows[0].relation == 4 && !|conditions|::same(facts.rows[0].right, |conditions|::Term::Additive { left: 2, right: 1, subtract: true }));
+    require_true(|body|::direct_range(@facts, @params[..], @ops[..0], 1).lo == 60);
+    require_true(|body|::direct_range(@facts, @params[..], @ops[..0], 2).hi == 195);
+    wire[58] = 16;
+    require_true(read(@wire[..]).relation == 0);
+    wire[58] = 8;
+    wire[60] = 25;
+
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock { id: 1, op_count: 3, .. };
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        block_count: 1,
+        operation_count: 3,
+        argument_end: 2,
+        ..
+    };
+    mutable callee: |body|::ScalarBodyResult;
+    callee.ok = true;
+    callee.parameter_count = 2;
+    callee.result.scalar_type = |body|::unit_result_type();
+    callee.requirements.count = 1;
+    callee.requirements.rows[0] = read(@wire[..]);
+    ops[0] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 59,
+        result: first,
+        result_interval: |body|::literal_range(59, byte),
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 1,
+        result: second,
+        result_interval: |body|::literal_range(1, byte),
+        ..
+    };
+    ops[2] = |body|::ScalarOperation {
+        kind: |body|::UNIT_CALL,
+        argument_count: 2,
+        requirements: |conditions|::Obligations { first: 1, count: 1 },
+        ..
+    };
+    ops[2].result.scalar_type = |body|::unit_result_type();
+    let args: [u64; 2] = [1, 2];
+    require_true(|body|::call_at(@wire[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 2, false));
+    ops[1].constant = 2;
+    ops[1].result_interval = |body|::literal_range(2, byte);
+    require_true(!|body|::call_at(@wire[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 2, false));
+    // Even the tautological 0 <= sum needs a defined exact sum.
+    callee.requirements.rows[0].relation = 6;
+    callee.requirements.rows[0].left = |conditions|::Term::Constant { bits: 0 };
+    ops[1].constant = 255;
+    ops[1].result_interval = |body|::literal_range(255, byte);
+    require_true(!|body|::call_at(@wire[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 2, false));
+
+    machine read(
+        bytes: @[u8]
+    ) -> |conditions|::Comparison {
+        mutable locals: |homes|::Locals;
+        mutable pos: |cursor|::Cursor;
+        |conditions|::read(bytes, @locals, 0, @mutable pos)
+    }
+}

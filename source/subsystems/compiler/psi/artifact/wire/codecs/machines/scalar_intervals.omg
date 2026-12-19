@@ -208,10 +208,10 @@ public machine leaf(
         !full.valid -> full,
         |scalar|::is_boolean(res_ty) -> boolean_result(op, left_iv, right_iv, full),
         op.kind == |scalar|::INTEGER_CONSTANT -> decode_int_constant_interval(op),
-        op.kind == |scalar|::WRAPPING_INTEGER_ADD -> eval_add_interval(left_iv, right_iv, res_ty, false),
-        op.kind == |scalar|::SATURATING_INTEGER_ADD -> eval_add_interval(left_iv, right_iv, res_ty, true),
-        op.kind == |scalar|::WRAPPING_INTEGER_SUBTRACT -> eval_sub_interval(left_iv, right_iv, res_ty, false),
-        op.kind == |scalar|::SATURATING_INTEGER_SUBTRACT -> eval_sub_interval(left_iv, right_iv, res_ty, true),
+        op.kind == |scalar|::WRAPPING_INTEGER_ADD -> eval_additive(left_iv, right_iv, res_ty, false, false),
+        op.kind == |scalar|::SATURATING_INTEGER_ADD -> eval_additive(left_iv, right_iv, res_ty, false, true),
+        op.kind == |scalar|::WRAPPING_INTEGER_SUBTRACT -> eval_additive(left_iv, right_iv, res_ty, true, false),
+        op.kind == |scalar|::SATURATING_INTEGER_SUBTRACT -> eval_additive(left_iv, right_iv, res_ty, true, true),
         op.kind == |scalar|::WRAPPING_INTEGER_MULTIPLY -> eval_mul_interval(left_iv, right_iv, res_ty, false),
         op.kind == |scalar|::SATURATING_INTEGER_MULTIPLY -> eval_mul_interval(left_iv, right_iv, res_ty, true),
         op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_LEFT -> shift(left_iv, right_iv, res_ty, true),
@@ -407,8 +407,8 @@ public machine structural(
         false -> full,
         true ->
             match structural_rule(kind) {
-                StructuralRule::Add -> eval_add_interval(a_iv, b_iv, res_ty, false),
-                StructuralRule::Subtract -> eval_sub_interval(a_iv, b_iv, res_ty, false),
+                StructuralRule::Add -> eval_additive(a_iv, b_iv, res_ty, false, false),
+                StructuralRule::Subtract -> eval_additive(a_iv, b_iv, res_ty, true, false),
                 StructuralRule::Multiply -> eval_mul_interval(a_iv, b_iv, res_ty, false),
                 StructuralRule::Shift { leftward } -> shift(a_iv, b_iv, res_ty, leftward),
                 StructuralRule::Divide -> eval_div_interval(a_iv, b_iv, res_ty),
@@ -466,75 +466,93 @@ machine decode_int_constant_interval(
     }
 }
 
-machine eval_add_interval(
+// Use i128 endpoints for the mathematical image, then apply the
+// requested carrier policy. Inverse propagation also needs endpoints
+// outside the carrier before intersecting with the known operand.
+machine additive(
+    left: ScalarInterval,
+    right: ScalarInterval,
+    subtract: bool
+) -> ScalarInterval {
+    transition {
+        !left.valid || !right.valid || !|scalar|::same_type(left.ty, right.ty) -> ScalarInterval { .. },
+        left.lo > left.hi || right.lo > right.hi || left.lo < -SAFE_ADD_BOUND || left.hi > SAFE_ADD_BOUND || right.lo < -SAFE_ADD_BOUND || right.hi > SAFE_ADD_BOUND ->
+            ScalarInterval { .. },
+        _ ->
+            ScalarInterval {
+                valid: true,
+                lo: match subtract {
+                    true -> left.lo - right.hi,
+                    false -> left.lo + right.lo
+                },
+                hi: match subtract {
+                    true -> left.hi - right.lo,
+                    false -> left.hi + right.hi
+                },
+                ty: left.ty,
+                divisor: common_factor(left, right)
+            }
+    }
+}
+
+public machine exact_additive(
     left: ScalarInterval,
     right: ScalarInterval,
     ty: |scalar|::ScalarType,
-    saturating: bool
+    subtract: bool
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
-    transition {
-        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> range,
-        left.lo < -SAFE_ADD_BOUND || left.lo > SAFE_ADD_BOUND || left.hi < -SAFE_ADD_BOUND || left.hi > SAFE_ADD_BOUND || right.lo < -SAFE_ADD_BOUND || right.lo > SAFE_ADD_BOUND || right.hi < -SAFE_ADD_BOUND || right.hi > SAFE_ADD_BOUND ->
-            range,
-        _ -> {
-            let lo: i128 = left.lo + right.lo;
-            let hi: i128 = left.hi + right.hi;
-            transition {
-                saturating ->
-                    ScalarInterval {
-                        valid: true,
-                        lo: interval_min(range.hi, interval_max(range.lo, lo)),
-                        hi: interval_min(range.hi, interval_max(range.lo, hi)),
-                        ty: ty,
-                        ..
-                    },
-                lo >= range.lo && hi <= range.hi -> ScalarInterval {
-                        valid: true,
-                        lo: lo,
-                        hi: hi,
-                        ty: ty,
-                        divisor: common_factor(left, right)
-                    },
-                _ -> range
-            }
+    let image: ScalarInterval = additive(left, right, subtract);
+    transition range.valid && image.valid && |scalar|::same_type(ty, image.ty) && image.lo >= range.lo && image.hi <= range.hi {
+        true -> image,
+        false -> ScalarInterval { .. }
+    }
+}
+
+// Solve x+y=z or x-y=z for either operand. No wraparound is
+// permitted for the exact arithmetic in a predicate.
+public machine operand_bound(
+    current: ScalarInterval,
+    result: ScalarInterval,
+    other: ScalarInterval,
+    subtract: bool,
+    right: bool
+) -> ScalarInterval {
+    let candidate: ScalarInterval = match subtract && right {
+        true -> additive(other, result, true),
+        false -> additive(result, other, !subtract)
+    };
+    transition candidate.valid && |scalar|::same_type(candidate.ty, current.ty) {
+        false -> current,
+        true -> {
+            mutable narrowed: ScalarInterval = intersection(current, candidate);
+            narrowed.divisor = current.divisor;
+            narrowed
         }
     }
 }
 
-machine eval_sub_interval(
+machine eval_additive(
     left: ScalarInterval,
     right: ScalarInterval,
     ty: |scalar|::ScalarType,
+    subtract: bool,
     saturating: bool
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
+    let image: ScalarInterval = additive(left, right, subtract);
     transition {
-        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> range,
-        left.lo < -SAFE_ADD_BOUND || left.lo > SAFE_ADD_BOUND || left.hi < -SAFE_ADD_BOUND || left.hi > SAFE_ADD_BOUND || right.lo < -SAFE_ADD_BOUND || right.lo > SAFE_ADD_BOUND || right.hi < -SAFE_ADD_BOUND || right.hi > SAFE_ADD_BOUND ->
-            range,
-        _ -> {
-            let lo: i128 = left.lo - right.hi;
-            let hi: i128 = left.hi - right.lo;
-            transition {
-                saturating ->
-                    ScalarInterval {
-                        valid: true,
-                        lo: interval_min(range.hi, interval_max(range.lo, lo)),
-                        hi: interval_min(range.hi, interval_max(range.lo, hi)),
-                        ty: ty,
-                        ..
-                    },
-                lo >= range.lo && hi <= range.hi -> ScalarInterval {
-                        valid: true,
-                        lo: lo,
-                        hi: hi,
-                        ty: ty,
-                        divisor: common_factor(left, right)
-                    },
-                _ -> range
-            }
-        }
+        !range.valid || !image.valid || !|scalar|::same_type(ty, image.ty) -> range,
+        saturating ->
+            ScalarInterval {
+                valid: true,
+                lo: interval_min(range.hi, interval_max(range.lo, image.lo)),
+                hi: interval_min(range.hi, interval_max(range.lo, image.hi)),
+                ty: ty,
+                ..
+            },
+        image.lo >= range.lo && image.hi <= range.hi -> image,
+        _ -> range
     }
 }
 
@@ -680,8 +698,8 @@ machine eval_trapping_interval(
     let range: ScalarInterval = full_range(ty);
     transition {
         !range.valid -> range,
-        sub_tag == |sop_enc|::TRAPPING_ADD -> eval_add_interval(left, right, ty, true),
-        sub_tag == |sop_enc|::TRAPPING_SUBTRACT -> eval_sub_interval(left, right, ty, true),
+        sub_tag == |sop_enc|::TRAPPING_ADD -> eval_additive(left, right, ty, false, true),
+        sub_tag == |sop_enc|::TRAPPING_SUBTRACT -> eval_additive(left, right, ty, true, true),
         sub_tag == |sop_enc|::TRAPPING_MULTIPLY -> eval_mul_interval(left, right, ty, true),
         sub_tag == |sop_enc|::TRAPPING_DIVIDE -> eval_div_interval(left, right, ty),
         sub_tag == |sop_enc|::TRAPPING_REMAINDER -> eval_rem_interval(left, right, ty),
