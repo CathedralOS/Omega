@@ -201,7 +201,10 @@ pub(crate) fn equal_boolean(
         (KnownScalar::Boolean(left), KnownScalar::Boolean(right)) => {
             Ok(KnownScalar::Boolean(left == right))
         }
-        (value, KnownScalar::Boolean(true)) | (KnownScalar::Boolean(true), value) => Ok(value),
+        (KnownScalar::BooleanRuntime(expression), KnownScalar::Boolean(true))
+        | (KnownScalar::Boolean(true), KnownScalar::BooleanRuntime(expression)) => {
+            Ok(KnownScalar::BooleanRuntime(expression))
+        }
         (value, KnownScalar::Boolean(false)) => {
             negate_boolean(left_id, value, psi_operation, result, allow_scalar_cleanup)
         }
@@ -562,5 +565,41 @@ mod tests {
             .unwrap(),
             KnownScalar::Boolean(true)
         );
+    }
+
+    #[test]
+    fn equal_boolean_rejects_integer_paired_with_true_when_cleanup_enabled() {
+        let operation = OperationId::new(1).unwrap();
+        let left_id = ValueId::new(1).unwrap();
+        let right_id = ValueId::new(2).unwrap();
+        let result_id = ValueId::new(3).unwrap();
+        let int_scalar = KnownScalar::Integer {
+            scalar_type: IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+            value: KnownInteger::Immediate(IntegerValue::Unsigned(1)),
+        };
+        assert!(matches!(
+            equal_boolean(
+                left_id,
+                int_scalar.clone(),
+                right_id,
+                KnownScalar::Boolean(true),
+                operation,
+                result_id,
+                true,
+            ),
+            Err(LoweringError::ValueTypeMismatch(id)) if id == result_id
+        ));
+        assert!(matches!(
+            equal_boolean(
+                left_id,
+                KnownScalar::Boolean(true),
+                right_id,
+                int_scalar,
+                operation,
+                result_id,
+                true,
+            ),
+            Err(LoweringError::ValueTypeMismatch(id)) if id == result_id
+        ));
     }
 }

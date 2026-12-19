@@ -1963,4 +1963,357 @@ fn rejects_scalar_candidate_used_as_runtime_index_in_unrewritten_paths() {
     }
 }
 
+#[test]
+fn rejects_structural_candidate_used_in_prefetch_read_register_access() {
+    let p_root = id::<PlaceId>(1);
+    let p_cand = id::<PlaceId>(2);
+    let ty = id::<StructuralTypeId>(1);
+    let b1 = id::<BlockId>(1);
+    let b2 = id::<BlockId>(2);
+    let call_plan = evaluate_call_plan(
+        CallingPolicy::native_for_target(target::NativeTarget::macos_arm64()),
+        &CallSignature {
+            parameters: Vec::new(),
+            result: None,
+        },
+    )
+    .unwrap();
+    let function = LegalizedScalarFunction {
+        machine: id(1),
+        attachment: None,
+        provenance: provenance(),
+        call_plan,
+        parameters: Vec::new(),
+        entry_block: b1,
+        structural: None,
+        blocks: vec![
+            LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Vec::new().into(),
+                instructions: Vec::new(),
+                terminator: Terminator::Jump {
+                    successor: LegalizedScalarSuccessor {
+                        edge: id(1),
+                        target: b2,
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        work: Vec::new(),
+                        cleanup_calls: Vec::new(),
+                    },
+                    effect: effect(),
+                    ownership: Vec::new(),
+                },
+            },
+            LegalizedScalarBlock {
+                id: b2,
+                parameters: Vec::new(),
+                structural_parameters: Vec::new().into(),
+                instructions: Vec::new(),
+                terminator: Terminator::Return(LegalizedScalarReturn {
+                    edge: id(2),
+                    value: LegalizedScalarReturnValue::Unit,
+                    work: Vec::new(),
+                    effect: effect(),
+                    ownership: Vec::new(),
+                }),
+            },
+        ],
+    };
+    let cfg = CfgDominance::compute(&function).unwrap();
+    let mut candidates = DenseIdMap::new();
+    candidates.insert(
+        p_cand,
+        (
+            1,
+            b2,
+            param_decl(p_cand, 0, ty, StructuralAccess::SharedBorrow),
+        ),
+    );
+    let mut resolved = DenseIdMap::new();
+    resolved.insert(
+        p_cand,
+        StructuralRoot::BlockParameter {
+            block_idx: 0,
+            block: b1,
+            declaration: param_decl(p_root, 0, ty, StructuralAccess::SharedBorrow),
+        },
+    );
+    let instr = LegalizedScalarInstruction {
+        operation: id(1),
+        result: None,
+        kind: Kind::RegisterAccess {
+            service: None,
+            event: terminal_psi::RegisterAccessEvent::PrefetchRead {
+                source: p_cand,
+                streaming: false,
+            },
+        },
+        work: Vec::new(),
+        effect: effect(),
+        ownership: Vec::new(),
+    };
+    let mut rejected = DenseIdSet::new();
+    audit_instruction_places(&instr, 1, &cfg, &candidates, &resolved, &mut rejected);
+    assert!(
+        rejected.contains(&p_cand),
+        "PrefetchRead RegisterAccess must fail-closed and reject candidate PlaceId"
+    );
+}
+
+#[test]
+fn pass2_rewritten_store_destination_and_case_source_keep_renumbered_root_position() {
+    let p_root = id::<PlaceId>(1);
+    let p_inner = id::<PlaceId>(2);
+    let ty = id::<StructuralTypeId>(1);
+    let b1 = id::<BlockId>(1);
+
+    let mut resolved = DenseIdMap::new();
+    // Stale pre-renumbering position `1` on the surviving outer block parameter `p_root`.
+    resolved.insert(
+        p_inner,
+        StructuralRoot::BlockParameter {
+            block_idx: 1,
+            block: b1,
+            declaration: param_decl(p_root, 1, ty, StructuralAccess::MutableBorrow),
+        },
+    );
+    let mut renumbered_positions = DenseIdMap::new();
+    renumbered_positions.insert(p_root, 0);
+
+    let mut store_dest = StructuralScalarStoreDestination::Parameter(param_decl(
+        p_inner,
+        0,
+        ty,
+        StructuralAccess::MutableBorrow,
+    ));
+    rewrite_store_destination(&mut store_dest, &resolved, &renumbered_positions);
+    match store_dest {
+        StructuralScalarStoreDestination::Parameter(decl) => {
+            assert_eq!(decl.place, p_root);
+            assert_eq!(
+                decl.position, 0,
+                "rewritten store destination must apply renumbered position to substituted root"
+            );
+        }
+        other @ StructuralScalarStoreDestination::OwnedResult { .. }
+        | other @ StructuralScalarStoreDestination::OwnedBlockParameter { .. } => {
+            panic!("unexpected store destination: {other:?}")
+        }
+    }
+
+    let mut case_source = LegalizedStructuralCaseSource::BlockParameter {
+        block: id(2),
+        declaration: param_decl(p_inner, 0, ty, StructuralAccess::MutableBorrow),
+    };
+    rewrite_case_source(&mut case_source, &resolved, &renumbered_positions);
+    match case_source {
+        LegalizedStructuralCaseSource::BlockParameter { block, declaration } => {
+            assert_eq!(block, b1);
+            assert_eq!(declaration.place, p_root);
+            assert_eq!(
+                declaration.position, 0,
+                "rewritten case source must apply renumbered position to substituted root"
+            );
+        }
+        other @ LegalizedStructuralCaseSource::OperationResult { .. }
+        | other @ LegalizedStructuralCaseSource::Parameter { .. }
+        | other @ LegalizedStructuralCaseSource::BorrowedParameter { .. } => {
+            panic!("unexpected case source: {other:?}")
+        }
+    }
+}
+
+#[test]
+fn rejects_scalar_candidates_in_static_interrupt_calls_external_completion_and_cleanup_selectors() {
+    let v_root = id::<ValueId>(1);
+    let v_sel = id::<ValueId>(2);
+    let v_arg = id::<ValueId>(3);
+    let v_ext = id::<ValueId>(4);
+    let b1 = id::<BlockId>(1);
+    let b2 = id::<BlockId>(2);
+    let b_unreachable = id::<BlockId>(3);
+    let call_plan = evaluate_call_plan(
+        CallingPolicy::native_for_target(target::NativeTarget::macos_arm64()),
+        &CallSignature {
+            parameters: vec![ValueShape::integer(8, 8)],
+            result: None,
+        },
+    )
+    .unwrap();
+    let make_call = |callee_val, arg_val| LegalizedScalarCall {
+        suspension_crossing: None,
+        descriptor_origins: Vec::new(),
+        access_bindings: Vec::new(),
+        source: NativeCallOrigin::Authored,
+        target: NativeCallTarget::Callable {
+            callee: callee_val,
+            contract: id(1),
+        },
+        call_plan: call_plan.clone(),
+        arguments: vec![LegalizedScalarArgument::Scalar {
+            source: AbstractResult {
+                value: arg_val,
+                scalar_type: u64_ty().as_checking(),
+            },
+            placement: call_plan.parameters[0].clone(),
+        }],
+        result_placement: None,
+        structural_result: None,
+        claim_transfers: Vec::new(),
+        requirement_obligations: Vec::new(),
+        crash_continuations: Vec::new(),
+    };
+
+    let mut resolved = DenseIdMap::new();
+    resolved.insert(v_sel, v_root);
+    resolved.insert(v_arg, v_root);
+    resolved.insert(v_ext, v_root);
+
+    // 1. InstallStaticInterrupt calls: both Callable selector and Scalar arg must be rejected.
+    let install_instr = LegalizedScalarInstruction {
+        operation: id(1),
+        result: None,
+        kind: Kind::InstallStaticInterrupt {
+            boundary: id(1),
+            arguments: Vec::new(),
+            indices: Vec::new(),
+            calls: [make_call(v_sel, v_arg), make_call(v_root, v_root)],
+        },
+        work: Vec::new(),
+        effect: effect(),
+        ownership: Vec::new(),
+    };
+    let mut rejected = DenseIdSet::new();
+    audit_unsupported_scalar_uses(&install_instr, &resolved, &mut rejected);
+    assert!(rejected.contains(&v_sel));
+    assert!(rejected.contains(&v_arg));
+
+    // 2. ExternalCompletion structural_arguments RuntimeIndex path and non-dominated cleanup call selector.
+    let function = LegalizedScalarFunction {
+        machine: id(1),
+        attachment: None,
+        provenance: provenance(),
+        call_plan: call_plan.clone(),
+        parameters: Vec::new(),
+        entry_block: b1,
+        structural: None,
+        blocks: vec![
+            LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Vec::new().into(),
+                instructions: Vec::new(),
+                terminator: Terminator::Jump {
+                    successor: LegalizedScalarSuccessor {
+                        edge: id(1),
+                        target: b2,
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        work: Vec::new(),
+                        cleanup_calls: Vec::new(),
+                    },
+                    effect: effect(),
+                    ownership: Vec::new(),
+                },
+            },
+            LegalizedScalarBlock {
+                id: b2,
+                parameters: Vec::new(),
+                structural_parameters: Vec::new().into(),
+                instructions: Vec::new(),
+                terminator: Terminator::Return(LegalizedScalarReturn {
+                    edge: id(2),
+                    value: LegalizedScalarReturnValue::Unit,
+                    work: Vec::new(),
+                    effect: effect(),
+                    ownership: Vec::new(),
+                }),
+            },
+            LegalizedScalarBlock {
+                id: b_unreachable,
+                parameters: Vec::new(),
+                structural_parameters: Vec::new().into(),
+                instructions: Vec::new(),
+                terminator: Terminator::Return(LegalizedScalarReturn {
+                    edge: id(3),
+                    value: LegalizedScalarReturnValue::Unit,
+                    work: Vec::new(),
+                    effect: effect(),
+                    ownership: Vec::new(),
+                }),
+            },
+        ],
+    };
+    let cfg = CfgDominance::compute(&function).unwrap();
+    let mut value_defs = DenseIdMap::new();
+    value_defs.insert(v_root, (1, u64_ty()));
+
+    let ext_term = Terminator::ExternalCompletion {
+        psi_edge: id(1),
+        boundary: id(1),
+        kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+        arguments: Vec::new(),
+        binding: target_vocabulary::ExternalCompletionBinding::Checked {
+            callee: id(2),
+            origin: NativeCallOrigin::Authored,
+            call_plan: call_plan.clone(),
+        },
+        structural_arguments: vec![StructuralArgument {
+            place: id(1),
+            path: vec![StructuralPathSegment::RuntimeIndex {
+                index: v_ext,
+                obligation: id(1),
+            }],
+            access: StructuralAccess::SharedBorrow,
+        }],
+        requirement_obligations: Vec::new(),
+        frontier_lower_bound: Vec::new(),
+        work: Vec::new(),
+        effect: effect(),
+        ownership: Vec::new(),
+    };
+    let mut ext_rejected = DenseIdSet::new();
+    audit_terminator_scalar_uses(
+        &ext_term,
+        1,
+        &cfg,
+        &value_defs,
+        &resolved,
+        &mut ext_rejected,
+    );
+    assert!(ext_rejected.contains(&v_ext));
+
+    // Unreachable block (index 2) is not dominated by v_root's def block (index 1).
+    let cleanup_term = Terminator::ReturnCleanup {
+        returned: LegalizedScalarReturn {
+            edge: id(4),
+            value: LegalizedScalarReturnValue::Unit,
+            work: Vec::new(),
+            effect: effect(),
+            ownership: Vec::new(),
+        },
+        calls: vec![(
+            target_vocabulary::CallSiteOwner::CleanupAction {
+                edge: id(4),
+                action_ordinal: 0,
+            },
+            make_call(v_sel, v_root),
+        )],
+    };
+    let mut cleanup_rejected = DenseIdSet::new();
+    audit_terminator_scalar_uses(
+        &cleanup_term,
+        2,
+        &cfg,
+        &value_defs,
+        &resolved,
+        &mut cleanup_rejected,
+    );
+    assert!(
+        cleanup_rejected.contains(&v_sel),
+        "non-dominated cleanup call Callable selector must be rejected"
+    );
+}
+
 mod call_operands;
