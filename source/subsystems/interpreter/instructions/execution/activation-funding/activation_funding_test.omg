@@ -720,3 +720,73 @@ public machine test_unified_activation_funding_entrypoints()
     let double_park: |scs|::StepTransitionResult = |entry|::step_control_park(parked.next_state, 1u64, 2u64, 3u64, 0u8, 0u64);
     require_true(!double_park.accepted);
 }
+
+public machine test_flat_claim_spans_csr_joined_and_multiset_match()
+    satisfies InterpreterActivationFundingTests::run
+    crashes? Trap
+{
+    let prefix: [|dar|::ActivationPathSegment; 2] = [
+        |dar|::ActivationPathSegment { kind: 1u8, value: 10u64 },
+        |dar|::ActivationPathSegment { kind: 2u8, value: 0u64 }
+    ];
+    let suf_a: [|dar|::ActivationPathSegment; 1] = [|dar|::ActivationPathSegment { kind: 1u8, value: 5u64 }];
+    let suf_b: [|dar|::ActivationPathSegment; 1] = [|dar|::ActivationPathSegment { kind: 1u8, value: 9u64 }];
+    let whole_b: [|dar|::ActivationPathSegment; 3] = [
+        |dar|::ActivationPathSegment { kind: 1u8, value: 10u64 },
+        |dar|::ActivationPathSegment { kind: 2u8, value: 0u64 },
+        |dar|::ActivationPathSegment { kind: 1u8, value: 9u64 }
+    ];
+    let whole_a: [|dar|::ActivationPathSegment; 3] = [
+        |dar|::ActivationPathSegment { kind: 1u8, value: 10u64 },
+        |dar|::ActivationPathSegment { kind: 2u8, value: 0u64 },
+        |dar|::ActivationPathSegment { kind: 1u8, value: 5u64 }
+    ];
+
+    // 1. Build expected pool via `push_joined` ([A, B, A]) and actual pool via `push` ([B, A, A]).
+    mutable exp_segs: [|dar|::ActivationPathSegment; 16];
+    mutable exp_spans: [|dar|::ActivationPathSpan; 8];
+    mutable exp_state: |dar|::FlatClaimSpansState = |entry|::flat_claim_spans_new();
+    |entry|::flat_claim_spans_push_joined(@mutable exp_state, @mutable exp_segs[..], @mutable exp_spans[..], @prefix[..], @suf_a[..]);
+    |entry|::flat_claim_spans_push_joined(@mutable exp_state, @mutable exp_segs[..], @mutable exp_spans[..], @prefix[..], @suf_b[..]);
+    |entry|::flat_claim_spans_push_joined(@mutable exp_state, @mutable exp_segs[..], @mutable exp_spans[..], @prefix[..], @suf_a[..]);
+    require_true(exp_state.ok && exp_state.span_count == 3u64 && exp_state.segment_count == 9u64);
+
+    mutable act_segs: [|dar|::ActivationPathSegment; 16];
+    mutable act_spans: [|dar|::ActivationPathSpan; 8];
+    mutable act_state: |dar|::FlatClaimSpansState = |entry|::flat_claim_spans_new();
+    |entry|::flat_claim_spans_push(@mutable act_state, @mutable act_segs[..], @mutable act_spans[..], @whole_b[..]);
+    |entry|::flat_claim_spans_push(@mutable act_state, @mutable act_segs[..], @mutable act_spans[..], @whole_a[..]);
+    |entry|::flat_claim_spans_push(@mutable act_state, @mutable act_segs[..], @mutable act_spans[..], @whole_a[..]);
+    require_true(act_state.ok && act_state.span_count == 3u64 && act_state.segment_count == 9u64);
+
+    // Out-of-order multiset match succeeds and leaves both span slices sorted.
+    require_true(!|dar|::flat_claim_spans_is_sorted(@exp_segs[..], @exp_spans[..], 3u64));
+    require_true(|entry|::claim_paths_match_csr(@exp_segs[..], @mutable exp_spans[..], 3u64, @act_segs[..], @mutable act_spans[..], 3u64));
+    require_true(|dar|::flat_claim_spans_is_sorted(@exp_segs[..], @exp_spans[..], 3u64));
+    require_true(|dar|::flat_claim_spans_is_sorted(@act_segs[..], @act_spans[..], 3u64));
+
+    // Lockstep fast path on already-sorted pools also succeeds.
+    require_true(|entry|::claim_paths_match_csr(@exp_segs[..], @mutable exp_spans[..], 3u64, @act_segs[..], @mutable act_spans[..], 3u64));
+
+    // Negative twin 1: wrong duplicate multiplicity ([A, A, B] vs [A, B, B]) fails closed.
+    act_spans[1u64] = act_spans[2u64];
+    require_true(!|entry|::claim_paths_match_csr(@exp_segs[..], @mutable exp_spans[..], 3u64, @act_segs[..], @mutable act_spans[..], 3u64));
+
+    // Negative twin 2: count mismatch and out-of-bounds span fail closed.
+    require_true(!|entry|::claim_paths_match_csr(@exp_segs[..], @mutable exp_spans[..], 3u64, @act_segs[..], @mutable act_spans[..], 2u64));
+    act_spans[0u64] = |dar|::ActivationPathSpan { start: 15u64, len: 3u64 };
+    require_true(!|entry|::claim_paths_match_csr(@exp_segs[..], @mutable exp_spans[..], 3u64, @act_segs[..], @mutable act_spans[..], 3u64));
+
+    // Negative twin 3: `push_joined` fails closed with sticky `ok = false` on segment or span overflow.
+    mutable tiny_segs: [|dar|::ActivationPathSegment; 2];
+    mutable tiny_spans: [|dar|::ActivationPathSpan; 2];
+    mutable ovf_seg_state: |dar|::FlatClaimSpansState = |entry|::flat_claim_spans_new();
+    |entry|::flat_claim_spans_push_joined(@mutable ovf_seg_state, @mutable tiny_segs[..], @mutable tiny_spans[..], @prefix[..], @suf_a[..]);
+    require_true(!ovf_seg_state.ok && ovf_seg_state.span_count == 0u64);
+
+    mutable ok_segs: [|dar|::ActivationPathSegment; 4];
+    mutable zero_spans: [|dar|::ActivationPathSpan; 0];
+    mutable ovf_span_state: |dar|::FlatClaimSpansState = |entry|::flat_claim_spans_new();
+    |entry|::flat_claim_spans_push_joined(@mutable ovf_span_state, @mutable ok_segs[..], @mutable zero_spans[..], @prefix[..], @suf_a[..]);
+    require_true(!ovf_span_state.ok && ovf_span_state.segment_count == 0u64);
+}
