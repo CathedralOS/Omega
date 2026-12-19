@@ -171,7 +171,7 @@ impl Source {
                 let actual = &instruction.provenance;
                 if actual.operations.as_slice() != [enclosing]
                     || actual.edges.as_slice() != [edge]
-                    || !actual.obligations.is_empty()
+                    || actual.has_any_obligations()
                     || !actual.work.iter().eq(expected)
                 {
                     return Err("changed tail exit provenance");

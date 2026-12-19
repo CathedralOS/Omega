@@ -35,7 +35,7 @@ impl Source {
             if instruction.kind == Kind::Jump
                 && instruction.provenance.operations.as_slice() == [operation]
                 && instruction.provenance.work.is_empty()
-                && instruction.provenance.obligations.is_empty()
+                && !instruction.provenance.has_any_obligations()
                 && instruction.provenance.edges.is_empty()
                 && successor.block == destination.id && successor.source_target == self.source_block
                 && successor.role == selected_instructions::SelectedSuccessorRole::OperationContinuation { operation }
