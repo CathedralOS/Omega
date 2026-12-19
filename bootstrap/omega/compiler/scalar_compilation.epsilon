@@ -12772,7 +12772,7 @@ machine OmegaScalarCompiler::prove_assigned_place_bound(
     machine inspect(base: i32, cursor: i32, row: OmegaStatementSyntax) {
         transition row.kind {
             OmegaStatementKind::LocalData -> step(base, cursor - 1)
-            OmegaStatementKind::Call -> step(base, cursor - 1)
+            OmegaStatementKind::Call -> check_call(base, cursor, self.call_targets[base + cursor])
             OmegaStatementKind::UnitExpression -> step(base, cursor - 1)
             OmegaStatementKind::Discard -> step(base, cursor - 1)
             OmegaStatementKind::MatchTest -> step(base, cursor - 1)
@@ -12812,6 +12812,48 @@ machine OmegaScalarCompiler::prove_assigned_place_bound(
             (self.call_effects.preserves_range_since(state_index, cursor + 1, before, root, offset, 8) == 1) {
             true -> check_rhs(cursor, row.value)
             _ -> 0
+        }
+    }
+    machine check_call(base: i32, cursor: i32, callee: i32) {
+        transition (field >= 0) && (callee >= 0) && (callee < self.program_state_count()) &&
+            (self.result_field_bound_count[callee] > 0) &&
+            (self.call_effects.preserves_range_since(state_index, cursor + 1, before, root, offset, 8) == 1) {
+            true -> call_effect_scan(base, cursor, callee, self.call_effects.latest[state_index])
+            _ -> step(base, cursor - 1)
+        }
+    }
+    machine call_effect_scan(base: i32, cursor: i32, callee: i32, link: i32) {
+        transition link > 0 {
+            true -> call_effect_item(base, cursor, callee, self.call_effects.events[link - 1])
+            _ -> step(base, cursor - 1)
+        }
+    }
+    machine call_effect_item(base: i32, cursor: i32, callee: i32, effect: OmegaCallEffect) {
+        transition (effect.rewound == 0) && (effect.before == cursor) && (effect.root == root) &&
+            (effect.size > 0) && (effect.offset < offset + 8) && (offset < effect.offset + effect.size) &&
+            (effect.callee_param >= self.state_first_parameter(callee)) && (offset >= effect.arg_offset) {
+            true -> call_bound_scan(base, cursor, callee, effect.previous,
+                effect.callee_param - self.state_first_parameter(callee), offset - effect.arg_offset,
+                0, self.result_field_bound_count[callee])
+            _ -> call_effect_scan(base, cursor, callee, effect.previous)
+        }
+    }
+    machine call_bound_scan(base: i32, cursor: i32, callee: i32, prev_link: i32,
+        poff: i32, foff: i32, idx: i32, count: i32) {
+        transition idx < count {
+            true -> call_bound_item(base, cursor, callee, prev_link, poff, foff, idx, count,
+                self.result_field_bounds[self.result_field_bound_first[callee] + idx])
+            _ -> call_effect_scan(base, cursor, callee, prev_link)
+        }
+    }
+    machine call_bound_item(base: i32, cursor: i32, callee: i32, prev_link: i32,
+        poff: i32, foff: i32, idx: i32, count: i32, b: OmegaResultFieldBound) {
+        transition (b.is_slice_len == 14) && (b.param_offset == poff) &&
+            (b.outer_field == foff) && (b.field == field) &&
+            ((minimum <= 0) || ((b.strict >= 0) && (b.strict >= minimum))) &&
+            ((maximum < 0) || ((b.guard_value >= 0) && (b.guard_value <= maximum))) {
+            true -> 1
+            _ -> call_bound_scan(base, cursor, callee, prev_link, poff, foff, idx + 1, count)
         }
     }
     machine check_rhs(cursor: i32, rhs: i32) {

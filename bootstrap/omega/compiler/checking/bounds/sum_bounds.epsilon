@@ -1685,6 +1685,15 @@ machine OmegaScalarCompiler::prove_sum_ceiling(@mutable self, source: @[u8], sta
     return self.prove_sum_ceiling_at(source, state, before, left, 0, -1, right, 0, -1, maximum, 0, guard, truth);
 }
 
+machine OmegaScalarCompiler::prove_sum_match_arm(@mutable self, source: @[u8], state: i32, before: i32,
+    arm_expr: i32, other: i32, maximum: i32, cap_high: i32, guard: i32, truth: i32) -> i32 {
+    self.derived_order_depth = self.derived_order_depth + 1;
+    let ok: i32 = self.prove_sum_ceiling_at(source, state, before, arm_expr, 0, -1, other, 0, -1,
+        maximum, cap_high, guard, truth);
+    self.derived_order_depth = self.derived_order_depth - 1;
+    return ok;
+}
+
 machine OmegaScalarCompiler::prove_sum_ceiling_at(@mutable self, source: @[u8], state: i32, before: i32,
     left: i32, left_off: i32, left_field: i32, right: i32, right_off: i32, right_field: i32,
     maximum: i32, cap_high: i32, guard: i32, truth: i32) -> i32 {
@@ -1728,7 +1737,127 @@ machine OmegaScalarCompiler::prove_sum_ceiling_at(@mutable self, source: @[u8], 
         }
     }
     machine alternate(swap: i32) {
-        transition swap { 1 -> amount(right, right_off, right_field, left, left_off, left_field, 0) _ -> 0 }
+        transition swap {
+            1 -> amount(right, right_off, right_field, left, left_off, left_field, 0)
+            _ -> joined_match_split()
+        }
+    }
+    machine joined_match_split() {
+        transition (left_off <= 0) && (left_field < 0) && (right_off <= 0) && (right_field < 0) &&
+            (self.derived_order_depth < 4) {
+            true -> try_joined_side(left, right, 1)
+            _ -> 0
+        }
+    }
+    machine try_joined_side(cand: i32, other: i32, retry: i32) {
+        let orig: i32 = self.immutable_value_source(cand);
+        transition (orig >= 0) && (self.stable_predicate(state, other) == 1) {
+            true -> try_joined_kind(orig, other, retry)
+            _ -> next_joined_side(retry)
+        }
+    }
+    machine try_joined_kind(orig: i32, other: i32, retry: i32) {
+        transition self.value_kinds[orig] {
+            OmegaCheckedValueKind::JoinedMatchValue -> run_joined(self.value_payloads[orig], other, retry)
+            OmegaCheckedValueKind::MatchExpr -> run_match_expr(self.parser.expressions[orig], other, retry)
+            _ -> next_joined_side(retry)
+        }
+    }
+    machine run_match_expr(mrow: OmegaExpressionSyntax, other: i32, retry: i32) {
+        transition (mrow.payload2 < 0) || (self.pure_value(mrow.payload2) == 1) ||
+            (self.read_only_value(mrow.payload2, 16) == 1) {
+            true -> walk_match_arms(mrow, other, retry, mrow.payload0)
+            _ -> next_joined_side(retry)
+        }
+    }
+    machine walk_match_arms(mrow: OmegaExpressionSyntax, other: i32, retry: i32, idx: i32) {
+        transition idx >= 0 {
+            true -> check_match_arm(mrow, other, retry, self.parser.match_arms[idx])
+            _ -> check_match_fallback(mrow.payload1, other, retry)
+        }
+    }
+    machine check_match_arm(mrow: OmegaExpressionSyntax, other: i32, retry: i32, arm: OmegaValueMatchArm) {
+        transition ((self.stable_predicate(state, arm.value) == 1) || (self.immutable_integer_place(state, arm.value) == 1)) &&
+            (self.prove_sum_match_arm(source, state, before, arm.value, other, maximum, cap_high, guard, truth) == 1) {
+            true -> walk_match_arms(mrow, other, retry, arm.next_arm)
+            _ -> next_joined_side(retry)
+        }
+    }
+    machine check_match_fallback(fallback: i32, other: i32, retry: i32) {
+        transition (fallback >= 0) &&
+            ((self.stable_predicate(state, fallback) == 1) || (self.immutable_integer_place(state, fallback) == 1)) &&
+            (self.prove_sum_match_arm(source, state, before, fallback, other, maximum, cap_high, guard, truth) == 1) {
+            true -> 1
+            _ -> next_joined_side(retry)
+        }
+    }
+    machine next_joined_side(retry: i32) {
+        transition retry {
+            1 -> try_joined_side(right, left, 0)
+            _ -> 0
+        }
+    }
+    machine run_joined(test: i32, other: i32, retry: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        let end: i32 = self.parser.match_ends[test];
+        transition (test >= body.first_statement) && (end > test) &&
+            (end < body.first_statement + body.statement_count) {
+            true -> walk_joined(test, other, retry, test + 1, end, 0)
+            _ -> next_joined_side(retry)
+        }
+    }
+    machine walk_joined(test: i32, other: i32, retry: i32, cursor: i32, limit: i32, found: i32) {
+        transition cursor < limit {
+            true -> inspect_joined(test, other, retry, cursor, limit, found, self.parser.statements[cursor])
+            _ -> finish_joined(retry, found)
+        }
+    }
+    machine finish_joined(retry: i32, found: i32) {
+        transition found {
+            1 -> 1
+            _ -> next_joined_side(retry)
+        }
+    }
+    machine inspect_joined(test: i32, other: i32, retry: i32, cursor: i32, limit: i32, found: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::CaseArmBody -> walk_joined(test, other, retry, self.parser.arm_scope_ends[cursor], limit, found)
+            OmegaStatementKind::ArmResult -> check_joined_arm(test, other, retry, cursor, limit, found, row.item_index)
+            _ -> walk_joined(test, other, retry, cursor + 1, limit, found)
+        }
+    }
+    machine check_joined_arm(test: i32, other: i32, retry: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition self.arm_belongs_to_match(cursor, test) {
+            1 -> prove_joined_arm(test, other, retry, cursor, limit, found, expr)
+            _ -> walk_joined(test, other, retry, cursor + 1, limit, found)
+        }
+    }
+    machine prove_joined_arm(test: i32, other: i32, retry: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition expr >= 0 {
+            true -> prove_joined_arm_expr(test, other, retry, cursor, limit, expr)
+            _ -> prove_joined_arm_close(test, other, retry, cursor, limit, found)
+        }
+    }
+    machine prove_joined_arm_expr(test: i32, other: i32, retry: i32, cursor: i32, limit: i32, expr: i32) {
+        transition (self.stable_predicate(state, expr) == 1) || (self.immutable_integer_place(state, expr) == 1) {
+            true -> prove_joined_arm_call(test, other, retry, cursor, limit, expr)
+            _ -> next_joined_side(retry)
+        }
+    }
+    machine prove_joined_arm_call(test: i32, other: i32, retry: i32, cursor: i32, limit: i32, expr: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_sum_ceiling_at(source, state, before, expr, 0, -1, other, 0, -1,
+            maximum, cap_high, guard, truth);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> walk_joined(test, other, retry, cursor + 1, limit, 1)
+            _ -> next_joined_side(retry)
+        }
+    }
+    machine prove_joined_arm_close(test: i32, other: i32, retry: i32, cursor: i32, limit: i32, found: i32) {
+        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+            true -> walk_joined(test, other, retry, cursor + 1, limit, found)
+            _ -> next_joined_side(retry)
+        }
     }
     machine remaining_wide(vlow: i32, vhigh: i32, other: i32, other_off: i32, other_fld: i32) {
         transition omega_word_at_most(vlow, vhigh, maximum, cap_high) == 1 {
