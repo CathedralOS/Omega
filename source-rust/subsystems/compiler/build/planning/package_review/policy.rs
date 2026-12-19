@@ -971,6 +971,30 @@ pub(super) fn project(
         )?;
         Ok::<_, String>((program, reachable, called_internally))
     });
+    let private_service_ids: Vec<semantic_vocabulary::ServiceId> = module
+        .interfaces
+        .services
+        .iter()
+        .filter_map(|service| {
+            let owner_raw = declarations
+                .service_owners
+                .get((service.id.get() - 1) as usize)
+                .copied()
+                .flatten()?;
+            let handle = ast.root_item_handles().iter().copied().find(|&handle| {
+                syntax
+                    .resolved
+                    .item_symbol(&syntax.dense_index, handle)
+                    .map(|symbol| symbol.raw())
+                    == Some(owner_raw)
+            })?;
+            let Item::Trait(definition) = ast.root_item(handle) else {
+                return None;
+            };
+            let file = files.file_at(definition.name.source_span())?;
+            (!definition.is_public && !file.origin.is_toolchain()).then_some(service.id)
+        })
+        .collect();
     // Fail closed on any inventory category that this side-table policy projection
     // does not yet emit into `PackagePolicyBaseline`, so nothing silently drops out.
     let unsupported = [
@@ -987,10 +1011,7 @@ pub(super) fn project(
         ),
         (!policy.grants.is_empty(), "grants"),
         (!policy.exclusions.is_empty(), "exclusions"),
-        (
-            !policy.declarations.service_audits.is_empty(),
-            "service audits",
-        ),
+
         (!all_native_bindings_covered, "native bindings"),
         (
             !policy.native_export_machines.is_empty(),
@@ -1058,7 +1079,7 @@ pub(super) fn project(
                     matches!(
                         operation,
                         terminal_psi::UnoptimizedBehaviorOperation::BoundaryInvocation { boundary, .. }
-                            if !reviewed_boundary(module, *boundary, &provided_boundaries, &reviewed_services)
+                            if !reviewed_boundary(module, *boundary, &provided_boundaries, &reviewed_services, &private_service_ids)
                     )
                 })
             }) || module.machines.iter().any(|body| {
@@ -1111,12 +1132,13 @@ pub(super) fn project(
                                     })
                                 });
                         }
-                        unreviewed_reach(module, operation.kind.external_reach(), &provided_boundaries, &reviewed_services)
+                        unreviewed_reach(module, operation.kind.external_reach(), &provided_boundaries, &reviewed_services, &private_service_ids)
                     }) || unreviewed_reach(
                         module,
                         block.terminator.external_reach().map(|(_, reach)| reach),
                         &provided_boundaries,
                         &reviewed_services,
+                        &private_service_ids,
                     )
                 })
             }),
@@ -1159,7 +1181,7 @@ pub(super) fn project(
         data: public_data,
         type_aliases,
     };
-    let policy = PackagePolicyBaseline {
+    let mut policy = PackagePolicyBaseline {
         schema_version: review_evidence::encoding::PACKAGE_POLICY_BASELINE_VERSION,
         package,
         target,
@@ -1205,6 +1227,25 @@ pub(super) fn project(
             .collect(),
         component_assumptions: providers.component_assumptions.clone(),
     };
+
+    let unsafe_service_atoms: Vec<_> = checked
+        .unsafe_services()
+        .iter()
+        .filter_map(|(service_id, atom)| atom.map(|atom| (service_id, atom)))
+        .collect();
+    let service_classes =
+        classify_reviewed_service_authorities(&reviewed_services, &unsafe_service_atoms);
+    policy.apply_service_classes(&service_classes);
+    let audited_services = reviewed_service_audits(
+        &build.config.service_audits,
+        checked,
+        declarations,
+        files,
+        input.sources().exact_toolchain_sources(),
+    )?;
+    if !audited_services.is_empty() {
+        policy.apply_service_audit_policy(&audited_services);
+    }
     policy.validate_canonical_structure().map_err(unavailable)?;
     let mut enabled_atoms: Vec<_> = build.enabled_unsafe_atoms.iter().copied().collect();
     enabled_atoms.sort_unstable();
@@ -1233,20 +1274,16 @@ pub(super) fn project(
                 .and_then(|d| module.identities.text(d.machine.identity()))
                 .ok_or_else(|| unavailable("the callable identity of a native borrow use"))?;
             unsafe_uses.push(super::ReviewedUnsafeUse {
-                callable: PackageReviewNominalIdentity {
-                    owner: PackageReviewNominalOwner::Package(package),
-                    path: name.to_owned(),
-                },
+                callable:
+                    super::authority_review::unsafe_authority::parse_nominal_identity_or_package(
+                        package, name,
+                    ),
                 origins,
                 paths: Vec::new(),
             });
         }
     }
-    let unsafe_service_atoms: Vec<_> = checked
-        .unsafe_services()
-        .iter()
-        .filter_map(|(service_id, atom)| atom.map(|atom| (service_id, atom)))
-        .collect();
+
     if !unsafe_service_atoms.is_empty() {
         for boundary in &module.interfaces.boundary_machines {
             let mut atoms: Vec<_> = boundary
@@ -1283,16 +1320,448 @@ pub(super) fn project(
         &mut unsafe_uses,
     )?;
     unsafe_uses.sort_by(|left, right| left.callable.cmp(&right.callable));
+    let unsafe_dependencies = reviewed_unsafe_dependencies(inputs, module, &unsafe_service_atoms);
+    let native_execution = reviewed_native_execution(
+        module,
+        package,
+        &reviewed_services,
+        &unsafe_service_atoms,
+        &public_retained_ids,
+    )?;
     Ok((
         policy,
         ReviewedUnsafeAuthority {
             enabled: enabled_atoms,
             uses: unsafe_uses,
-            dependencies: Vec::new(),
+            dependencies: unsafe_dependencies,
         },
-        ReviewedNativeExecution::default(),
+        native_execution,
         selected.callable_identity.clone(),
     ))
+}
+
+fn core_dangerous_authority_class(
+    identity: &PackageReviewServiceIdentity,
+) -> Option<PackageReviewDangerousAuthorityClass> {
+    if !matches!(
+        identity.declaration.owner,
+        PackageReviewNominalOwner::ToolchainSource(_)
+    ) || identity.application.is_some()
+    {
+        return None;
+    }
+    let leaf = identity
+        .declaration
+        .path
+        .rsplit("::")
+        .next()
+        .unwrap_or(identity.declaration.path.as_str());
+    match leaf {
+        "FilesystemContentRead"
+        | "FilesystemContentWrite"
+        | "FilesystemMetadataQuery"
+        | "FilesystemMetadataMutation"
+        | "DirectoryEnumeration"
+        | "FilesystemNamespaceMutation" => Some(PackageReviewDangerousAuthorityClass::Filesystem),
+        "MachineControl" => Some(PackageReviewDangerousAuthorityClass::MachineControl),
+        "PortIo" => Some(PackageReviewDangerousAuthorityClass::PortIo),
+        "InterruptControl" => Some(PackageReviewDangerousAuthorityClass::InterruptControl),
+        "InterruptEntry" => Some(PackageReviewDangerousAuthorityClass::InterruptEntry),
+        "RootMemoryAccess" => Some(PackageReviewDangerousAuthorityClass::RootMemory),
+        "StandardInput" | "StandardOutput" | "StandardError" | "ProcessArguments" => {
+            Some(PackageReviewDangerousAuthorityClass::Process)
+        }
+        "Network" => Some(PackageReviewDangerousAuthorityClass::Network),
+        "NativeImageLoad" => Some(PackageReviewDangerousAuthorityClass::NativeImageLoad),
+        _ => None,
+    }
+}
+
+fn classify_reviewed_service_authorities(
+    reviewed_services: &[super::services::ReviewedService],
+    unsafe_service_atoms: &[(
+        semantic_vocabulary::ServiceId,
+        language_core::core_vocabulary::UnsafeAtom,
+    )],
+) -> Vec<(
+    PackageReviewServiceIdentity,
+    PackageReviewDangerousAuthorityClass,
+)> {
+    let mut classes = Vec::new();
+    for service in reviewed_services {
+        if let Some(class) = core_dangerous_authority_class(&service.identity) {
+            classes.push((service.identity.clone(), class));
+        }
+        if unsafe_service_atoms.iter().any(|&(id, atom)| {
+            id == service.id
+                && atom == language_core::core_vocabulary::UnsafeAtom::ForeignCodeExecution
+        }) {
+            classes.push((
+                service.identity.clone(),
+                PackageReviewDangerousAuthorityClass::ForeignCodeExecution,
+            ));
+        }
+    }
+    classes
+}
+
+fn reviewed_service_audits(
+    registrations: &[source_declarations::source_selections::ServiceAuditRegistration],
+    checked: &ReviewedProduct,
+    declarations: &PackageDeclarations,
+    files: &source_compiler::representations::source_inputs::SourceMap,
+    exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+) -> Result<Vec<PackageReviewServiceIdentity>, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let admitted_symbols = &checked.prepared.policy.declarations.service_audits;
+    let mut audited = Vec::with_capacity(registrations.len() + admitted_symbols.len());
+    for &symbol in admitted_symbols {
+        let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+            syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
+        });
+        let (Some(handle), None) = (matches.next(), matches.next()) else {
+            return Err(unavailable("a registered service audit declaration"));
+        };
+        let Item::Trait(definition) = ast.root_item(handle) else {
+            return Err(unavailable("a registered service audit declaration"));
+        };
+        let file = files
+            .file_at(definition.name.source_span())
+            .filter(|file| files.source_is_selected(file.source_id))
+            .ok_or_else(|| unavailable("a registered service audit declaration"))?;
+        let path = if file.origin.is_toolchain() {
+            definition.name.as_str(ast).to_owned()
+        } else {
+            format!(
+                "{}::{}",
+                file.logical_filename().map_err(unavailable)?,
+                definition.name.as_str(ast)
+            )
+        };
+        let declaration =
+            declarations::nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
+        audited.push(PackageReviewServiceIdentity {
+            declaration,
+            application: None,
+        });
+    }
+    for registration in registrations {
+        let retained = &registration.declaration;
+        let span = retained.span();
+        let source = retained.source();
+        let Some(name) = source.source.get(span.start..span.end) else {
+            return Err(unavailable("a registered service audit declaration"));
+        };
+        let matched_file = files
+            .files()
+            .find(|file| {
+                files.source_is_selected(file.source_id)
+                    && (file.continues_capture_of(source)
+                        || (file.origin.is_toolchain()
+                            && source.origin.is_toolchain()
+                            && file.path == source.path
+                            && file.source == source.source))
+            })
+            .unwrap_or(source);
+        let path = match matched_file.logical_filename() {
+            Ok(logical) => format!("{logical}::{name}"),
+            Err(_) if matched_file.origin.is_toolchain() => name.to_owned(),
+            Err(reason) => return Err(unavailable(reason)),
+        };
+        let declaration = declarations::nominal_identity_from_parts(
+            matched_file,
+            &path,
+            exact_toolchain_sources,
+        )?;
+        audited.push(PackageReviewServiceIdentity {
+            declaration,
+            application: None,
+        });
+    }
+    audited.sort();
+    audited.dedup();
+    Ok(audited)
+}
+
+fn reviewed_unsafe_dependencies(
+    inputs: &PackageCompilationInputs,
+    module: &terminal_psi::TerminalModule,
+    unsafe_service_atoms: &[(
+        semantic_vocabulary::ServiceId,
+        language_core::core_vocabulary::UnsafeAtom,
+    )],
+) -> Vec<super::ReviewedUnsafeDependency> {
+    let mut dependencies = Vec::new();
+    for acquisition in inputs.dependency_acquisitions() {
+        let package_compilation::build_declarations::BuildRequest::Dependency {
+            purpose,
+            alias,
+            max_reach,
+            ..
+        } = &acquisition.request
+        else {
+            continue;
+        };
+        if !purpose.is_product() {
+            continue;
+        }
+        let alias = alias.as_ref().map_or_else(
+            || {
+                inputs
+                    .package_name(acquisition.package)
+                    .unwrap_or("")
+                    .to_owned()
+            },
+            |name| name.as_str().to_owned(),
+        );
+        let mut admits = Vec::new();
+        for &(service_id, atom) in unsafe_service_atoms {
+            if let Some(service_text) = module
+                .service(service_id)
+                .and_then(|decl| module.identities.text(decl.identity))
+                && max_reach.admits(service_text)
+            {
+                admits.push(atom);
+            }
+        }
+        for service in max_reach
+            .services()
+            .chain(max_reach.deferred_service_paths())
+        {
+            for atom in language_core::core_vocabulary::UnsafeAtom::ALL {
+                if service == atom.name()
+                    || service.ends_with(&format!("::{}", atom.name()))
+                    || service.contains(&format!("path\\({}\\)", atom.name()))
+                    || service.contains(&format!("path({})", atom.name()))
+                {
+                    admits.push(atom);
+                }
+            }
+        }
+        admits.sort_unstable();
+        admits.dedup();
+        dependencies.push(super::ReviewedUnsafeDependency {
+            alias,
+            target: acquisition.package,
+            admits,
+        });
+    }
+    dependencies.sort_by(|left, right| {
+        left.alias
+            .cmp(&right.alias)
+            .then_with(|| left.target.cmp(&right.target))
+    });
+    dependencies
+}
+
+fn reviewed_native_execution(
+    module: &terminal_psi::TerminalModule,
+    package: semantic_vocabulary::PackageKeyIdentity,
+    reviewed_services: &[super::services::ReviewedService],
+    unsafe_service_atoms: &[(
+        semantic_vocabulary::ServiceId,
+        language_core::core_vocabulary::UnsafeAtom,
+    )],
+    public_roots: &[semantic_vocabulary::MachineId],
+) -> Result<ReviewedNativeExecution, Vec<Diagnostic>> {
+    use semantic_vocabulary::ServiceId;
+    let mut load_services: Vec<ServiceId> = reviewed_services
+        .iter()
+        .filter(|service| {
+            core_dangerous_authority_class(&service.identity)
+                == Some(PackageReviewDangerousAuthorityClass::NativeImageLoad)
+        })
+        .map(|service| service.id)
+        .collect();
+    // Propagate NativeImageLoad to child services that inherit it.
+    loop {
+        let before = load_services.len();
+        for service in &module.interfaces.services {
+            if !load_services.contains(&service.id)
+                && service
+                    .parents
+                    .iter()
+                    .any(|parent| load_services.contains(parent))
+            {
+                load_services.push(service.id);
+            }
+        }
+        if load_services.len() == before {
+            break;
+        }
+    }
+    let foreign_services: Vec<ServiceId> = unsafe_service_atoms
+        .iter()
+        .filter_map(|&(id, atom)| {
+            (atom == language_core::core_vocabulary::UnsafeAtom::ForeignCodeExecution).then_some(id)
+        })
+        .collect();
+    if load_services.is_empty() && foreign_services.is_empty() {
+        return Ok(ReviewedNativeExecution::default());
+    }
+    let mut operations = Vec::new();
+    for boundary in &module.interfaces.boundary_machines {
+        let loads_native_image = boundary
+            .published_service_ceiling
+            .iter()
+            .any(|id| load_services.contains(id));
+        let executes_foreign_code = boundary
+            .published_service_ceiling
+            .iter()
+            .any(|id| foreign_services.contains(id));
+        if !loads_native_image && !executes_foreign_code {
+            continue;
+        }
+        let callable =
+            reviewed_boundary_nominal_identity(module, package, boundary.id, reviewed_services)?;
+        let mut call_paths = Vec::new();
+        for &root in public_roots {
+            if let Some(path) =
+                shortest_callable_path(module, package, reviewed_services, root, boundary.id)?
+            {
+                call_paths.push(path);
+            }
+        }
+        call_paths.sort();
+        call_paths.dedup();
+        operations.push(super::ReviewedNativeExecutionOperation {
+            callable,
+            loads_native_image,
+            executes_foreign_code,
+            call_paths,
+        });
+    }
+    operations.sort_by(|left, right| left.callable.cmp(&right.callable));
+    Ok(ReviewedNativeExecution { operations })
+}
+
+fn unwrap_nominal_path(identity: &str) -> &str {
+    if let Some((_, tail)) = identity.split_once(",path(")
+        && let Some(inner) = tail.strip_suffix("))")
+    {
+        return inner;
+    }
+    identity
+}
+
+fn reviewed_boundary_nominal_identity(
+    module: &terminal_psi::TerminalModule,
+    package: semantic_vocabulary::PackageKeyIdentity,
+    boundary_id: semantic_vocabulary::BoundaryMachineId,
+    reviewed_services: &[super::services::ReviewedService],
+) -> Result<PackageReviewNominalIdentity, Vec<Diagnostic>> {
+    let boundary = module
+        .boundary_machine(boundary_id)
+        .ok_or_else(|| unavailable("the boundary identity of a native execution operation"))?;
+    let raw_name = module
+        .identities
+        .text(boundary.identity)
+        .ok_or_else(|| unavailable("the boundary identity of a native execution operation"))?;
+    let unwrapped = unwrap_nominal_path(raw_name);
+    if let Some(owning_service) = boundary.owning_service
+        && let Some(service) = reviewed_services.iter().find(|s| s.id == owning_service)
+        && let Some((file_prefix, _)) = service.identity.declaration.path.rsplit_once("::")
+        && !unwrapped.starts_with(file_prefix)
+    {
+        return Ok(PackageReviewNominalIdentity {
+            owner: service.identity.declaration.owner,
+            path: format!("{file_prefix}::{unwrapped}"),
+        });
+    }
+    Ok(PackageReviewNominalIdentity {
+        owner: PackageReviewNominalOwner::Package(package),
+        path: unwrapped.to_owned(),
+    })
+}
+
+fn shortest_callable_path(
+    module: &terminal_psi::TerminalModule,
+    package: semantic_vocabulary::PackageKeyIdentity,
+    reviewed_services: &[super::services::ReviewedService],
+    root: semantic_vocabulary::MachineId,
+    target: semantic_vocabulary::BoundaryMachineId,
+) -> Result<Option<Vec<PackageReviewNominalIdentity>>, Vec<Diagnostic>> {
+    use semantic_vocabulary::TargetMachineCallable;
+    use std::collections::VecDeque;
+    let mut visited = vec![TargetMachineCallable::Machine(root)];
+    let mut parents: Vec<Option<usize>> = vec![None];
+    let mut queue = VecDeque::new();
+    queue.push_back(0usize);
+    let mut found = None;
+    while let Some(index) = queue.pop_front() {
+        let TargetMachineCallable::Machine(machine_id) = visited[index] else {
+            continue;
+        };
+        let Some(body) = module.machine(machine_id) else {
+            continue;
+        };
+        let mut next_nodes = Vec::new();
+        for call in body.module_invocations() {
+            next_nodes.push(TargetMachineCallable::Machine(call.inputs.callee));
+        }
+        for call in body.boundary_invocations() {
+            next_nodes.push(TargetMachineCallable::Boundary(call.boundary));
+        }
+        for block in &body.blocks {
+            match block.terminator.external_reach() {
+                Some((_, terminal_psi::ExternalReach::Machine(callee))) => {
+                    next_nodes.push(TargetMachineCallable::Machine(callee));
+                }
+                Some((_, terminal_psi::ExternalReach::Boundary(callee))) => {
+                    next_nodes.push(TargetMachineCallable::Boundary(callee));
+                }
+                _ => {}
+            }
+        }
+        for node in next_nodes {
+            if node == TargetMachineCallable::Boundary(target) {
+                visited.push(node);
+                parents.push(Some(index));
+                found = Some(visited.len() - 1);
+                break;
+            }
+            if !visited.contains(&node) {
+                visited.push(node);
+                parents.push(Some(index));
+                queue.push_back(visited.len() - 1);
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+    }
+    let Some(mut cursor) = found else {
+        return Ok(None);
+    };
+    let mut chain = Vec::new();
+    loop {
+        let identity = match visited[cursor] {
+            TargetMachineCallable::Machine(id) => {
+                let name = module
+                    .machine(id)
+                    .and_then(|body| body.declaration.as_ref())
+                    .and_then(|decl| module.identities.text(decl.machine.identity()))
+                    .ok_or_else(|| {
+                        unavailable("a callable identity in a native execution call path")
+                    })?;
+                PackageReviewNominalIdentity {
+                    owner: PackageReviewNominalOwner::Package(package),
+                    path: unwrap_nominal_path(name).to_owned(),
+                }
+            }
+            TargetMachineCallable::Boundary(id) => {
+                reviewed_boundary_nominal_identity(module, package, id, reviewed_services)?
+            }
+        };
+        chain.push(identity);
+        let Some(parent) = parents[cursor] else {
+            break;
+        };
+        cursor = parent;
+    }
+    chain.reverse();
+    Ok(Some(chain))
 }
 /// A boundary or computed call needs policy evidence this review does not
 /// produce, unless it is an effect-free numeric intrinsic or belongs to a
@@ -1302,11 +1771,16 @@ fn unreviewed_reach(
     reach: Option<terminal_psi::ExternalReach>,
     provided_boundaries: &[semantic_vocabulary::BoundaryMachineId],
     reviewed_services: &[super::services::ReviewedService],
+    private_service_ids: &[semantic_vocabulary::ServiceId],
 ) -> bool {
     match reach {
-        Some(terminal_psi::ExternalReach::Boundary(boundary)) => {
-            !reviewed_boundary(module, boundary, provided_boundaries, reviewed_services)
-        }
+        Some(terminal_psi::ExternalReach::Boundary(boundary)) => !reviewed_boundary(
+            module,
+            boundary,
+            provided_boundaries,
+            reviewed_services,
+            private_service_ids,
+        ),
         Some(terminal_psi::ExternalReach::ComputedCall) => true,
         _ => false,
     }
@@ -1317,6 +1791,7 @@ fn reviewed_boundary(
     boundary: semantic_vocabulary::BoundaryMachineId,
     provided_boundaries: &[semantic_vocabulary::BoundaryMachineId],
     reviewed_services: &[super::services::ReviewedService],
+    private_service_ids: &[semantic_vocabulary::ServiceId],
 ) -> bool {
     if effect_free_numeric_intrinsic(module, boundary)
         || terminal_semantics::static_reach::is_generated_accessor_boundary(module, boundary)
@@ -1344,8 +1819,8 @@ fn reviewed_boundary(
     if !all_services_reviewed {
         return false;
     }
-    if header.owning_service.is_some() {
-        return true;
+    if let Some(owning_service) = header.owning_service {
+        return !private_service_ids.contains(&owning_service);
     }
     // Effect-free compiler/sealed intrinsics, toolchain-owned primitives
     // (such as `ProcessExitPrimitive`), and checked boundary declarations
@@ -1436,37 +1911,175 @@ fn domain_shape(
     definition: &syntax_trees::item::DomainDefinition,
 ) -> Result<PackagePolicyDomainShape, Vec<Diagnostic>> {
     use syntax_trees::types::TypeReferenceNode;
-    let ast = &declarations.syntax.ast;
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let domain_err = || unavailable(format!("the public domain contract of {}", identity.path));
     if !definition.is_public
         || !definition.type_parameters.is_empty()
         || !definition.index_arguments.is_empty()
-        || definition.alias.is_some()
         || definition.cleanup_selection.is_some()
-        || !definition.target_type.is_valid()
-        || matches!(
-            ast.type_references.type_reference(definition.target_type),
-            TypeReferenceNode::Constrained { .. }
-        )
+        || (definition.alias.is_none() && !definition.target_type.is_valid())
     {
-        return Err(unavailable(format!(
-            "the public domain contract of {}",
-            identity.path
-        )));
+        return Err(domain_err());
     }
-    let canonical = callables::declared_type(
-        declarations,
-        files,
-        definition.target_type,
-        Some(&identity.path),
-    )?;
+    let (canonical, requirements) = if let Some(alias_def) = definition.alias.as_deref() {
+        let mut atoms = Vec::new();
+        let mut visited = Vec::new();
+        let owner_file = files
+            .file_at(definition.name.source_span())
+            .ok_or_else(domain_err)?;
+        let mut canonical = if definition.target_type.is_valid() {
+            let base_target_type = if let TypeReferenceNode::Constrained { base_type, .. } =
+                ast.type_references.type_reference(definition.target_type)
+            {
+                *base_type
+            } else {
+                definition.target_type
+            };
+            Some(callables::declared_type(
+                declarations,
+                files,
+                base_target_type,
+                Some(&identity.path),
+            )?)
+        } else {
+            None
+        };
+        for constituent in &alias_def.constituents {
+            let parts = ast.items.identifier_path_members(*constituent);
+            let Some(leaf) = parts.last() else {
+                return Err(domain_err());
+            };
+            let leaf_name = leaf.as_str(ast);
+            let full_path = parts
+                .iter()
+                .map(|part| part.as_str(ast))
+                .collect::<Vec<_>>()
+                .join("::");
+            let mut matched = ast.root_item_handles().iter().copied().filter(|&handle| {
+                let Item::Domain(other) = ast.root_item(handle) else {
+                    return false;
+                };
+                let other_name = other.name.as_str(ast);
+                (other_name == full_path || other_name == leaf_name)
+                    && files
+                        .file_at(other.name.source_span())
+                        .is_some_and(|f| f.source_id == owner_file.source_id)
+            });
+            let (Some(target_handle), None) = (matched.next(), matched.next()) else {
+                return Err(domain_err());
+            };
+            if canonical.is_none()
+                && let Item::Domain(other) = ast.root_item(target_handle)
+                && other.target_type.is_valid()
+            {
+                let base_target_type = if let TypeReferenceNode::Constrained { base_type, .. } =
+                    ast.type_references.type_reference(other.target_type)
+                {
+                    *base_type
+                } else {
+                    other.target_type
+                };
+                canonical = Some(callables::declared_type(
+                    declarations,
+                    files,
+                    base_target_type,
+                    Some(&identity.path),
+                )?);
+            }
+            let base_canonical = canonical.as_deref().ok_or_else(domain_err)?;
+            collect_domain_requirement_atoms(
+                declarations,
+                files,
+                target_handle,
+                base_canonical,
+                &mut visited,
+                &mut atoms,
+            )?;
+        }
+        atoms.sort();
+        atoms.dedup();
+        (
+            canonical.ok_or_else(domain_err)?,
+            PackageReviewDomainRequirements::Alias(atoms),
+        )
+    } else {
+        let base_target_type = if let TypeReferenceNode::Constrained { base_type, .. } =
+            ast.type_references.type_reference(definition.target_type)
+        {
+            *base_type
+        } else {
+            definition.target_type
+        };
+        let canonical =
+            callables::declared_type(declarations, files, base_target_type, Some(&identity.path))?;
+        let req = if let TypeReferenceNode::Constrained { constraints, .. } =
+            ast.type_references.type_reference(definition.target_type)
+        {
+            let mut atoms = Vec::new();
+            let mut visited = Vec::new();
+            let constraint_count = ast.type_references.constraints(*constraints).len();
+            for index in 0..constraint_count {
+                let Some(symbol) = syntax.resolved.constraint_domain(
+                    &syntax.dense_index,
+                    definition.target_type,
+                    index,
+                ) else {
+                    return Err(domain_err());
+                };
+                let mut matched = ast.root_item_handles().iter().copied().filter(|&handle| {
+                    syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
+                });
+                let (Some(target_handle), None) = (matched.next(), matched.next()) else {
+                    return Err(domain_err());
+                };
+                collect_domain_requirement_atoms(
+                    declarations,
+                    files,
+                    target_handle,
+                    &canonical,
+                    &mut visited,
+                    &mut atoms,
+                )?;
+            }
+            atoms.sort();
+            atoms.dedup();
+            PackageReviewDomainRequirements::Inherited(atoms)
+        } else if let Some((parent_name, _)) = definition.name.as_str(ast).rsplit_once("::")
+            && let Some(owner_file) = files.file_at(definition.name.source_span())
+            && let Some(parent_handle) = ast.root_item_handles().iter().copied().find(|&handle| {
+                let Item::Domain(other) = ast.root_item(handle) else {
+                    return false;
+                };
+                other.name.as_str(ast) == parent_name
+                    && files
+                        .file_at(other.name.source_span())
+                        .is_some_and(|f| f.source_id == owner_file.source_id)
+            })
+        {
+            let mut atoms = Vec::new();
+            let mut visited = Vec::new();
+            collect_domain_requirement_atoms(
+                declarations,
+                files,
+                parent_handle,
+                &canonical,
+                &mut visited,
+                &mut atoms,
+            )?;
+            atoms.sort();
+            atoms.dedup();
+            PackageReviewDomainRequirements::Inherited(atoms)
+        } else {
+            PackageReviewDomainRequirements::Inherited(Vec::new())
+        };
+        (canonical, req)
+    };
     let predicate_facts = super::contracts::domain_facts(declarations, files, definition)?;
     if definition.predicate_presence == language_core::DomainPredicatePresence::Absent
         && !predicate_facts.is_empty()
     {
-        return Err(unavailable(format!(
-            "the public domain contract of {}",
-            identity.path
-        )));
+        return Err(domain_err());
     }
     let (issuance, access_plan) =
         super::domains::issuance_and_access(declarations, files, &identity.path, definition)?;
@@ -1477,13 +2090,123 @@ fn domain_shape(
         index_arguments: Vec::new(),
         predicate_presence: definition.predicate_presence,
         predicate_facts,
-        requirements: PackageReviewDomainRequirements::Inherited(Vec::new()),
+        requirements,
         classification: definition.classification,
         semantic_roles: Vec::new(),
         issuance,
         access_plan,
         uses: Vec::new(),
     })
+}
+
+fn collect_domain_requirement_atoms(
+    declarations: &PackageDeclarations,
+    files: &source_compiler::representations::source_inputs::SourceMap,
+    handle: syntax_trees::item::ItemHandle,
+    base_canonical: &str,
+    visited: &mut Vec<syntax_trees::item::ItemHandle>,
+    atoms: &mut Vec<PackageReviewDomainAtom>,
+) -> Result<(), Vec<Diagnostic>> {
+    use syntax_trees::types::TypeReferenceNode;
+    if visited.contains(&handle) {
+        return Ok(());
+    }
+    visited.push(handle);
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let Item::Domain(definition) = ast.root_item(handle) else {
+        return Err(unavailable("a domain requirement constituent"));
+    };
+    let file = files
+        .file_at(definition.name.source_span())
+        .filter(|file| files.source_is_selected(file.source_id))
+        .ok_or_else(|| unavailable("a domain requirement constituent"))?;
+    let path = declarations::domain_path(declarations, files, file, definition)?;
+    let declaration = declarations::nominal_identity_from_parts(
+        file,
+        &path,
+        files.toolchain_source_identities().map_err(unavailable)?,
+    )?;
+    if let Some(alias_def) = definition.alias.as_deref() {
+        for constituent in &alias_def.constituents {
+            let parts = ast.items.identifier_path_members(*constituent);
+            let Some(leaf) = parts.last() else {
+                return Err(unavailable("a domain alias constituent"));
+            };
+            let leaf_name = leaf.as_str(ast);
+            let mut matched = ast
+                .root_item_handles()
+                .iter()
+                .copied()
+                .filter(|&other_handle| {
+                    let Item::Domain(other) = ast.root_item(other_handle) else {
+                        return false;
+                    };
+                    other.name.as_str(ast) == leaf_name
+                        && files
+                            .file_at(other.name.source_span())
+                            .is_some_and(|f| f.source_id == file.source_id)
+                });
+            let (Some(target_handle), None) = (matched.next(), matched.next()) else {
+                return Err(unavailable("a domain alias constituent"));
+            };
+            collect_domain_requirement_atoms(
+                declarations,
+                files,
+                target_handle,
+                base_canonical,
+                visited,
+                atoms,
+            )?;
+        }
+        return Ok(());
+    }
+    if let TypeReferenceNode::Constrained { constraints, .. } =
+        ast.type_references.type_reference(definition.target_type)
+    {
+        let constraint_count = ast.type_references.constraints(*constraints).len();
+        for index in 0..constraint_count {
+            let Some(symbol) = syntax.resolved.constraint_domain(
+                &syntax.dense_index,
+                definition.target_type,
+                index,
+            ) else {
+                return Err(unavailable("an inherited domain requirement"));
+            };
+            let mut matched = ast
+                .root_item_handles()
+                .iter()
+                .copied()
+                .filter(|&other_handle| {
+                    syntax
+                        .resolved
+                        .item_symbol(&syntax.dense_index, other_handle)
+                        == Some(symbol)
+                });
+            let (Some(target_handle), None) = (matched.next(), matched.next()) else {
+                return Err(unavailable("an inherited domain requirement"));
+            };
+            collect_domain_requirement_atoms(
+                declarations,
+                files,
+                target_handle,
+                base_canonical,
+                visited,
+                atoms,
+            )?;
+        }
+    }
+    let (issuance, access_plan) =
+        super::domains::issuance_and_access(declarations, files, &path, definition)?;
+    atoms.push(PackageReviewDomainAtom {
+        declaration,
+        arguments: vec![PackageReviewTypeIdentity {
+            canonical: base_canonical.to_owned(),
+        }],
+        issuance,
+        access_plan,
+    });
+    Ok(())
 }
 
 fn data_shape(
