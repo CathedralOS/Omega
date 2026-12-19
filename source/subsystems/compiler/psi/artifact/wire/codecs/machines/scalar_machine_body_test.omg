@@ -5765,6 +5765,9 @@ public machine test_nested_requirement_selects_the_complete_field_path()
     fields[1].key = fields[0].key;
     fields[1].key.ids[0] = 2;
     fields[1].value = |body|::literal_range(60, word);
+    require_true(!|record_rules|::proves(@bound[..], 0, @fields[..0]));
+    require_true(!|record_rules|::proves(@bound[..], 0, @fields[..1]));
+    require_true(|record_rules|::proves(@bound[..], 0, @fields[1..]));
     require_true(|record_rules|::proves(@bound[..], 0, @fields[..]));
     fields[0].value = |body|::literal_range(60, word);
     fields[1].value = |body|::literal_range(61, word);
