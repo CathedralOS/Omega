@@ -507,13 +507,32 @@ pub fn resolve_path<'types>(
                     Some(fields) => fields,
                     None => match shape {
                         terminal_psi::record_or_mixed_shape_pattern!(fields) => fields.as_slice(),
-                        _ => return None,
+                        terminal_psi::StructuralTypeShape::Opaque
+                        | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                        | terminal_psi::StructuralTypeShape::Reference { .. }
+                        | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                        | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                        | terminal_psi::StructuralTypeShape::ElementView { .. }
+                        | terminal_psi::StructuralTypeShape::FixedArray { .. }
+                        | terminal_psi::StructuralTypeShape::Sum { .. }
+                        | terminal_psi::StructuralTypeShape::AtomicCell(_)
+                        | terminal_psi::StructuralTypeShape::TypeParameter => return None,
                     },
                 };
                 let field = terminal_psi::live_field_by_identity(fields, *identity)?;
                 match &field.field_type {
                     terminal_psi::StructuralFieldType::Structural(next) => *next,
-                    leaf => field_type(leaf)?.leaf_declaration(declarations.clone())?.id,
+                    leaf @ (terminal_psi::StructuralFieldType::Scalar(_)
+                    | terminal_psi::StructuralFieldType::Atomic(_)
+                    | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+                    | terminal_psi::StructuralFieldType::BoundedInteger(_)
+                    | terminal_psi::StructuralFieldType::RefinedScalar(_)
+                    | terminal_psi::StructuralFieldType::IeeeFloat(_)
+                    | terminal_psi::StructuralFieldType::ByteSequence(_)
+                    | terminal_psi::StructuralFieldType::PredicateByteSequence { .. }
+                    | terminal_psi::StructuralFieldType::Erased { .. }) => {
+                        field_type(leaf)?.leaf_declaration(declarations.clone())?.id
+                    }
                 }
             }
             (

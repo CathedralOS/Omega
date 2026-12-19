@@ -80,7 +80,110 @@ pub fn root_producer(
             } if *psi_operation == producer && result.place == declaration.id => {
                 return RootProducer::Zeroed(producer);
             }
-            _ => {}
+            O::EstablishActivationClaim { .. }
+            | O::ReleaseActivationClaim { .. }
+            | O::SplitActivationClaim { .. }
+            | O::MergeActivationClaim { .. }
+            | O::EstablishNativeCodeLayout { .. }
+            | O::MachineAddress { .. }
+            | O::ActivateTaskRegister { .. }
+            | O::ReloadSegmentDescriptors { .. }
+            | O::ReadSegmentSelector { .. }
+            | O::ReadTaskRegister { .. }
+            | O::GlobalDescriptorTable { .. }
+            | O::FxState { .. }
+            | O::ObserveStorageLocation { .. }
+            | O::EstablishScalarArray { .. }
+            | O::EstablishStructuralArray { .. }
+            | O::EstablishPrimitiveLocal { .. }
+            | O::PrimitiveLocalStore { .. }
+            | O::PrimitiveScalarRead { .. }
+            | O::StructuralCaseMembership { .. }
+            | O::ByteSequenceSubslice { .. }
+            | O::ByteSequenceRead { .. }
+            | O::ByteSequencePredicate { .. }
+            | O::ByteSequenceEqual { .. }
+            | O::ByteSequenceWrite { .. }
+            | O::StructuralByteSequenceFieldByteStore { .. }
+            | O::ByteSequenceStore { .. }
+            | O::StructuralByteSequenceFieldStore { .. }
+            | O::StructuralByteViewFieldStore { .. }
+            | O::StructuralByteSequenceFieldRead { .. }
+            | O::StructuralByteSequenceFieldLength { .. }
+            | O::ByteSequenceLength { .. }
+            | O::EstablishElementView { .. }
+            | O::ElementViewLength { .. }
+            | O::ElementViewRead { .. }
+            | O::ElementViewWrite { .. }
+            | O::ElementViewSubslice { .. }
+            | O::ElementViewFixedArray { .. }
+            | O::WriteOnlyPrimitiveStore { .. }
+            | O::StructuralScalarFieldStore { .. }
+            | O::MoveStructuralField { .. }
+            | O::MoveStructuralValue { .. }
+            | O::DecomposeStructuralValue { .. }
+            | O::TransformContent { .. }
+            | O::PackedIntegerUnary { .. }
+            | O::PackedIntegerBinary { .. }
+            | O::PackedFloatUnary { .. }
+            | O::PackedFloatBinary { .. }
+            | O::PackedIntegerTernary { .. }
+            | O::PackedFloatTernary { .. }
+            | O::StructuralLeafCopy { .. }
+            | O::StoreStructuralField { .. }
+            | O::AtomicEvent { .. }
+            | O::EstablishCase { .. }
+            | O::EstablishByteSequenceConcatenation { .. }
+            | O::EstablishByteSequenceLiteral { .. }
+            | O::EstablishTrivialAffineLocal { .. }
+            | O::EstablishZeroedStructural { .. }
+            | O::EstablishStructuralLocal { .. }
+            | O::EstablishRecord { .. }
+            | O::CallStructural { .. }
+            | O::SelectMachine { .. }
+            | O::BoundaryCall { .. }
+            | O::PortWrite { .. }
+            | O::RegisterAccess { .. }
+            | O::Call { .. }
+            | O::IntegerConstant { .. }
+            | O::IeeeFloatConstant { .. }
+            | O::FloatResultPolicy { .. }
+            | O::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | O::IeeeFloatCompare { .. }
+            | O::BooleanConstant { .. }
+            | O::StructuralScalarFieldRead { .. }
+            | O::BooleanNot { .. }
+            | O::BooleanEqual { .. }
+            | O::IntegerEqual { .. }
+            | O::IntegerLessThan { .. }
+            | O::IntegerLessOrEqual { .. }
+            | O::IntegerBitwiseNot { .. }
+            | O::IntegerBitOp { .. }
+            | O::IntegerWiden { .. }
+            | O::IntegerExactCast { .. }
+            | O::ScalarRepresentationView { .. }
+            | O::IntegerBitwiseAnd { .. }
+            | O::IntegerBitwiseOr { .. }
+            | O::IntegerBitwiseXor { .. }
+            | O::IntegerShift { .. }
+            | O::IntegerArithmetic { .. }
+            | O::TrappingInteger { .. }
+            | O::Jump { .. }
+            | O::Conditional { .. }
+            | O::StructuralCase { .. }
+            | O::Return { .. }
+            | O::ReturnUnit { .. }
+            | O::ReturnStructural { .. }
+            | O::EstablishAccessReference { .. }
+            | O::BorrowAt { .. }
+            | O::UpgradeMutability { .. }
+            | O::EstablishReference { .. }
+            | O::ReleaseReference { .. }
+            | O::EliminateEmpty { .. }
+            | O::InvokeNoNormal { .. }
+            | O::ExternalCompletion { .. }
+            | O::Crash { .. }
+            | O::PrivilegeExit { .. } => {}
         }
     }
     RootProducer::None
@@ -138,7 +241,16 @@ fn record_fields(
 ) -> Option<&[StructuralFieldDeclaration]> {
     match shape(unit, current)? {
         record_or_mixed_shape_pattern!(fields) => Some(fields),
-        _ => None,
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => None,
     }
 }
 
@@ -159,7 +271,15 @@ pub(crate) fn descended_field_matching(
     let field = fields.iter().find(|field| matching(field))?;
     match field.field_type {
         StructuralFieldType::Structural(next) => Some((field.id, next)),
-        _ => None,
+        StructuralFieldType::Scalar(_)
+        | StructuralFieldType::Atomic(_)
+        | StructuralFieldType::AtomicBoundedInteger(_)
+        | StructuralFieldType::BoundedInteger(_)
+        | StructuralFieldType::RefinedScalar(_)
+        | StructuralFieldType::IeeeFloat(_)
+        | StructuralFieldType::ByteSequence(_)
+        | StructuralFieldType::PredicateByteSequence { .. }
+        | StructuralFieldType::Erased { .. } => None,
     }
 }
 
@@ -183,7 +303,19 @@ impl<'a> Position<'a> {
                     {
                         Some(Self::Type(*referent))
                     }
-                    _ => None,
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => None,
                 }
             }
             (Self::Type(current), CanonicalStructuralPathSegment::Field(identity)) => {
@@ -192,7 +324,18 @@ impl<'a> Position<'a> {
             (Self::Type(current), CanonicalStructuralPathSegment::FixedIndex(_)) => {
                 match shape(unit, current)? {
                     StructuralTypeShape::FixedArray { element, .. } => Some(Self::Type(*element)),
-                    _ => None,
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => None,
                 }
             }
             (Self::Type(current), CanonicalStructuralPathSegment::Case(identity)) => {
@@ -209,7 +352,15 @@ impl<'a> Position<'a> {
                     .field_type
                 {
                     StructuralFieldType::Structural(next) => Some(Self::Type(next)),
-                    _ => None,
+                    StructuralFieldType::Scalar(_)
+                    | StructuralFieldType::Atomic(_)
+                    | StructuralFieldType::AtomicBoundedInteger(_)
+                    | StructuralFieldType::BoundedInteger(_)
+                    | StructuralFieldType::RefinedScalar(_)
+                    | StructuralFieldType::IeeeFloat(_)
+                    | StructuralFieldType::ByteSequence(_)
+                    | StructuralFieldType::PredicateByteSequence { .. }
+                    | StructuralFieldType::Erased { .. } => None,
                 }
             }
             (Self::CasePayload(_), _) => None,

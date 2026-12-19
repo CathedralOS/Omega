@@ -105,7 +105,97 @@ impl AbstractOperation {
                 field,
                 ..
             } => visit_one(source.place(), path, *field, &mut predicate),
-            _ => visit_exclusive(self.invocation_arguments(), &mut predicate),
+            Self::EstablishActivationClaim { .. }
+            | Self::ReleaseActivationClaim { .. }
+            | Self::SplitActivationClaim { .. }
+            | Self::MergeActivationClaim { .. }
+            | Self::EstablishNativeCodeLayout { .. }
+            | Self::MachineAddress { .. }
+            | Self::ActivateTaskRegister { .. }
+            | Self::ReloadSegmentDescriptors { .. }
+            | Self::ReadSegmentSelector { .. }
+            | Self::ReadTaskRegister { .. }
+            | Self::GlobalDescriptorTable { .. }
+            | Self::FxState { .. }
+            | Self::ObserveStorageLocation { .. }
+            | Self::EstablishScalarArray { .. }
+            | Self::EstablishStructuralArray { .. }
+            | Self::EstablishPrimitiveLocal { .. }
+            | Self::PrimitiveScalarRead { .. }
+            | Self::StructuralCaseMembership { .. }
+            | Self::ByteSequenceSubslice { .. }
+            | Self::ByteSequenceRead { .. }
+            | Self::ByteSequencePredicate { .. }
+            | Self::ByteSequenceEqual { .. }
+            | Self::StructuralByteSequenceFieldRead { .. }
+            | Self::StructuralByteSequenceFieldLength { .. }
+            | Self::ByteSequenceLength { .. }
+            | Self::ElementViewLength { .. }
+            | Self::ElementViewRead { .. }
+            | Self::ElementViewSubslice { .. }
+            | Self::ElementViewFixedArray { .. }
+            | Self::MoveStructuralValue { .. }
+            | Self::DecomposeStructuralValue { .. }
+            | Self::TransformContent { .. }
+            | Self::PackedIntegerUnary { .. }
+            | Self::PackedIntegerBinary { .. }
+            | Self::PackedFloatUnary { .. }
+            | Self::PackedFloatBinary { .. }
+            | Self::PackedIntegerTernary { .. }
+            | Self::PackedFloatTernary { .. }
+            | Self::StructuralLeafCopy { .. }
+            | Self::AtomicEvent { .. }
+            | Self::EstablishCase { .. }
+            | Self::EstablishByteSequenceConcatenation { .. }
+            | Self::EstablishByteSequenceLiteral { .. }
+            | Self::EstablishTrivialAffineLocal { .. }
+            | Self::EstablishZeroedStructural { .. }
+            | Self::EstablishStructuralLocal { .. }
+            | Self::EstablishRecord { .. }
+            | Self::CallStructural { .. }
+            | Self::SelectMachine { .. }
+            | Self::BoundaryCall { .. }
+            | Self::PortWrite { .. }
+            | Self::RegisterAccess { .. }
+            | Self::Call { .. }
+            | Self::IntegerConstant { .. }
+            | Self::IeeeFloatConstant { .. }
+            | Self::FloatResultPolicy { .. }
+            | Self::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | Self::IeeeFloatCompare { .. }
+            | Self::BooleanConstant { .. }
+            | Self::StructuralScalarFieldRead { .. }
+            | Self::BooleanNot { .. }
+            | Self::BooleanEqual { .. }
+            | Self::IntegerEqual { .. }
+            | Self::IntegerLessThan { .. }
+            | Self::IntegerLessOrEqual { .. }
+            | Self::IntegerBitwiseNot { .. }
+            | Self::IntegerBitOp { .. }
+            | Self::IntegerWiden { .. }
+            | Self::IntegerExactCast { .. }
+            | Self::ScalarRepresentationView { .. }
+            | Self::IntegerBitwiseAnd { .. }
+            | Self::IntegerBitwiseOr { .. }
+            | Self::IntegerBitwiseXor { .. }
+            | Self::IntegerShift { .. }
+            | Self::IntegerArithmetic { .. }
+            | Self::TrappingInteger { .. }
+            | Self::Jump { .. }
+            | Self::Conditional { .. }
+            | Self::StructuralCase { .. }
+            | Self::Return { .. }
+            | Self::ReturnUnit { .. }
+            | Self::ReturnStructural { .. }
+            | Self::BorrowAt { .. }
+            | Self::ReleaseReference { .. }
+            | Self::EliminateEmpty { .. }
+            | Self::InvokeNoNormal { .. }
+            | Self::ExternalCompletion { .. }
+            | Self::Crash { .. }
+            | Self::PrivilegeExit { .. } => {
+                visit_exclusive(self.invocation_arguments(), &mut predicate)
+            }
         }
     }
 }

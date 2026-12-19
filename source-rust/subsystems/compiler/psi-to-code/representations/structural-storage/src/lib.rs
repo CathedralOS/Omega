@@ -1,5 +1,6 @@
 //! Native forms carry the same structural declarations, view plans and sequence bounds through compilation.
 
+#![deny(clippy::wildcard_enum_match_arm)]
 // We package the shared structural type catalog that travels through every
 // native lowering stage: type declarations, referent identities, access view
 // plans and inputs, optional canonicalized quotient/lifecycle tables, and
@@ -13,7 +14,6 @@
 // byte offsets, validate access backings, or resolve field projections. Those
 // queries live in `structural-storage-queries` and the downstream ABI/layout
 // stages.
-
 #![forbid(unsafe_code)]
 
 pub mod structural_type_catalog;

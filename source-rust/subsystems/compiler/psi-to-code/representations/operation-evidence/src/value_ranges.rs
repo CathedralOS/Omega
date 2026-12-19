@@ -1192,19 +1192,24 @@ fn math_literal_to_i128(lit: IntegerMathLiteral) -> Option<i128> {
 }
 
 fn scalar_term_value(term: &ScalarTerm) -> Option<ValueId> {
-    match term {
-        ScalarTerm::Value { id, .. } => Some(*id),
-        ScalarTerm::IntegerWiden { operand, .. } => scalar_term_value(operand),
-        _ => None,
+    if let ScalarTerm::Value { id, .. } = term {
+        Some(*id)
+    } else if let ScalarTerm::IntegerWiden { operand, .. } = term {
+        scalar_term_value(operand)
+    } else {
+        None
     }
 }
 
 fn scalar_term_const(term: &ScalarTerm) -> Option<i128> {
-    match term {
-        ScalarTerm::Integer { value, .. } => integer_value_to_i128(*value),
-        ScalarTerm::Boolean(b) => Some(i128::from(*b)),
-        ScalarTerm::IntegerWiden { operand, .. } => scalar_term_const(operand),
-        _ => None,
+    if let ScalarTerm::Integer { value, .. } = term {
+        integer_value_to_i128(*value)
+    } else if let ScalarTerm::Boolean(b) = term {
+        Some(i128::from(*b))
+    } else if let ScalarTerm::IntegerWiden { operand, .. } = term {
+        scalar_term_const(operand)
+    } else {
+        None
     }
 }
 
@@ -1212,7 +1217,13 @@ fn math_term_value(term: &IntegerMathTerm) -> Option<ValueId> {
     match term {
         IntegerMathTerm::MathValue { value, .. } => Some(*value),
         IntegerMathTerm::Embed(inner) => scalar_term_value(inner),
-        _ => None,
+        IntegerMathTerm::IntegerLiteral(_)
+        | IntegerMathTerm::Add(_, _)
+        | IntegerMathTerm::Subtract(_, _)
+        | IntegerMathTerm::Multiply(_, _)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(_, _)
+        | IntegerMathTerm::Remainder(_, _) => None,
     }
 }
 
@@ -1220,7 +1231,13 @@ fn math_term_const(term: &IntegerMathTerm) -> Option<i128> {
     match term {
         IntegerMathTerm::IntegerLiteral(lit) => math_literal_to_i128(*lit),
         IntegerMathTerm::Embed(inner) => scalar_term_const(inner),
-        _ => None,
+        IntegerMathTerm::MathValue { .. }
+        | IntegerMathTerm::Add(_, _)
+        | IntegerMathTerm::Subtract(_, _)
+        | IntegerMathTerm::Multiply(_, _)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(_, _)
+        | IntegerMathTerm::Remainder(_, _) => None,
     }
 }
 
@@ -1298,16 +1315,16 @@ fn apply_bool_scalar_term(
     orders: &mut Vec<ParameterOrder>,
 ) {
     // Other predicates cannot supply an integer ordering.
-    let (left, right, order) = match term {
-        ScalarTerm::BooleanNot { operand } => {
-            return apply_bool_scalar_term(operand, !expected, bounds, orders);
-        }
-        ScalarTerm::IntegerLessThan { left, right, .. } => (left, right, ValueOrder::LESS),
-        ScalarTerm::IntegerLessOrEqual { left, right, .. } => {
-            (left, right, ValueOrder::LESS_OR_EQUAL)
-        }
-        ScalarTerm::IntegerEqual { left, right, .. } => (left, right, ValueOrder::EQUAL),
-        _ => return,
+    let (left, right, order) = if let ScalarTerm::BooleanNot { operand } = term {
+        return apply_bool_scalar_term(operand, !expected, bounds, orders);
+    } else if let ScalarTerm::IntegerLessThan { left, right, .. } = term {
+        (left, right, ValueOrder::LESS)
+    } else if let ScalarTerm::IntegerLessOrEqual { left, right, .. } = term {
+        (left, right, ValueOrder::LESS_OR_EQUAL)
+    } else if let ScalarTerm::IntegerEqual { left, right, .. } = term {
+        (left, right, ValueOrder::EQUAL)
+    } else {
+        return;
     };
     apply_comparison(
         Operand::scalar(left),
@@ -1365,7 +1382,26 @@ fn apply_proposition(
             Operand::math(right),
             ValueOrder::LESS_OR_EQUAL,
         ),
-        _ => return,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => return,
     };
     apply_comparison(left, right, order, bounds, orders);
 }

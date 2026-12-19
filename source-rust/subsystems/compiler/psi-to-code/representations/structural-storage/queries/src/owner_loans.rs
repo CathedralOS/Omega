@@ -134,7 +134,21 @@ fn view_carrier_shape<'a>(
                     | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                         ..
                     }) => true,
-                    _ => {
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(
+                        ByteSequenceCarrier::BoundedView { .. }
+                        | ByteSequenceCarrier::BoundedOwned { .. },
+                    )
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => {
                         active.push(child_declaration.id);
                         let valid = view_carrier_shape(child_declaration, lookup, active);
                         active.pop();
@@ -143,21 +157,27 @@ fn view_carrier_shape<'a>(
                 }
             }
             terminal_psi::StructuralFieldType::ByteSequence(
-                ByteSequenceCarrier::BoundedOwned { .. },
+                ByteSequenceCarrier::BoundedOwned { .. } | ByteSequenceCarrier::BorrowedView { .. },
             )
             | terminal_psi::StructuralFieldType::PredicateByteSequence {
-                carrier: ByteSequenceCarrier::BoundedOwned { .. },
+                carrier:
+                    ByteSequenceCarrier::BoundedOwned { .. } | ByteSequenceCarrier::BorrowedView { .. },
                 ..
             } => true,
-            terminal_psi::StructuralFieldType::ByteSequence(
-                ByteSequenceCarrier::BorrowedView { .. },
-            )
+            terminal_psi::StructuralFieldType::ByteSequence(ByteSequenceCarrier::BoundedView {
+                ..
+            })
             | terminal_psi::StructuralFieldType::PredicateByteSequence {
-                carrier: ByteSequenceCarrier::BorrowedView { .. },
+                carrier: ByteSequenceCarrier::BoundedView { .. },
                 ..
-            } => true,
-            terminal_psi::StructuralFieldType::Erased { .. } => true,
-            _ => field_type.scalar_type().is_some(),
+            } => false,
+            terminal_psi::StructuralFieldType::Erased { .. }
+            | terminal_psi::StructuralFieldType::Scalar(_)
+            | terminal_psi::StructuralFieldType::Atomic(_)
+            | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+            | terminal_psi::StructuralFieldType::BoundedInteger(_)
+            | terminal_psi::StructuralFieldType::RefinedScalar(_)
+            | terminal_psi::StructuralFieldType::IeeeFloat(_) => true,
         }
     }
     match &declaration.shape {
@@ -170,6 +190,15 @@ fn view_carrier_shape<'a>(
                 || (field.relevance == terminal_psi::BindingRelevance::Relevant
                     && member_valid(&field.field_type, lookup, active))
         }),
-        _ => false,
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => false,
     }
 }

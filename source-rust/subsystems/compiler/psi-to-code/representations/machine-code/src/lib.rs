@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Machine-code representation crate for native instruction encoding, layout,
 // and placement.
 //

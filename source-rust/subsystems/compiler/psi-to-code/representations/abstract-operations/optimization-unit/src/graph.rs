@@ -231,7 +231,13 @@ impl PsiOptimizationFunction {
                         .block(block)
                         .and_then(|block| block.structural_parameters.get(position as usize))
                         .is_some_and(|row| row.place == place) => {}
-            _ => return None,
+            StructuralPlaceKind::Parameter { .. }
+            | StructuralPlaceKind::BlockParameter { .. }
+            | StructuralPlaceKind::OperationResult { .. }
+            | StructuralPlaceKind::ByteSequenceLiteral { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. }
+            | StructuralPlaceKind::ProviderAttachment { .. }
+            | StructuralPlaceKind::Result => return None,
         }
         Some(parameter)
     }

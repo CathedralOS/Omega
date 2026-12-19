@@ -93,13 +93,18 @@ pub(super) fn encode_proposition(bytes: &mut CanonicalBytes, proposition: &Propo
             encode_scalar_term(bytes, left);
             encode_scalar_term(bytes, right);
         }
-        semantic_vocabulary::integer_math_comparison_operands!(left, right) => {
-            bytes.u8(match proposition {
-                Proposition::IntegerMathEqual(_, _) => 14,
-                Proposition::IntegerMathLessThan(_, _) => 15,
-                Proposition::IntegerMathLessOrEqual(_, _) => 16,
-                _ => unreachable!(),
-            });
+        Proposition::IntegerMathEqual(left, right) => {
+            bytes.u8(14);
+            encode_integer_math_term(bytes, left);
+            encode_integer_math_term(bytes, right);
+        }
+        Proposition::IntegerMathLessThan(left, right) => {
+            bytes.u8(15);
+            encode_integer_math_term(bytes, left);
+            encode_integer_math_term(bytes, right);
+        }
+        Proposition::IntegerMathLessOrEqual(left, right) => {
+            bytes.u8(16);
             encode_integer_math_term(bytes, left);
             encode_integer_math_term(bytes, right);
         }
@@ -300,19 +305,28 @@ fn encode_integer_math_term(bytes: &mut CanonicalBytes, term: &IntegerMathTerm) 
             encode_integer_type(bytes, *source_type);
             bytes.id(*value);
         }
-        IntegerMathTerm::Add(left, right)
-        | IntegerMathTerm::Subtract(left, right)
-        | IntegerMathTerm::Multiply(left, right)
-        | IntegerMathTerm::Quotient(left, right)
-        | IntegerMathTerm::Remainder(left, right) => {
-            bytes.u8(match term {
-                IntegerMathTerm::Add(_, _) => 3,
-                IntegerMathTerm::Subtract(_, _) => 4,
-                IntegerMathTerm::Multiply(_, _) => 5,
-                IntegerMathTerm::Quotient(_, _) => 8,
-                IntegerMathTerm::Remainder(_, _) => 9,
-                _ => unreachable!(),
-            });
+        IntegerMathTerm::Add(left, right) => {
+            bytes.u8(3);
+            encode_integer_math_term(bytes, left);
+            encode_integer_math_term(bytes, right);
+        }
+        IntegerMathTerm::Subtract(left, right) => {
+            bytes.u8(4);
+            encode_integer_math_term(bytes, left);
+            encode_integer_math_term(bytes, right);
+        }
+        IntegerMathTerm::Multiply(left, right) => {
+            bytes.u8(5);
+            encode_integer_math_term(bytes, left);
+            encode_integer_math_term(bytes, right);
+        }
+        IntegerMathTerm::Quotient(left, right) => {
+            bytes.u8(8);
+            encode_integer_math_term(bytes, left);
+            encode_integer_math_term(bytes, right);
+        }
+        IntegerMathTerm::Remainder(left, right) => {
+            bytes.u8(9);
             encode_integer_math_term(bytes, left);
             encode_integer_math_term(bytes, right);
         }

@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Semantic provenance, work-settlement, ownership, provider-call, and proved
 // value-range / fact-transport evidence carried through native lowering.
 //
@@ -13,7 +14,6 @@
 // sound interval/order transfer functions only. It does not import
 // `selected-instructions` or `aegraph` types (physical carriers are represented
 // as tagged `u32` handles in `fact_transport`).
-
 #![forbid(unsafe_code)]
 
 pub mod completion_claims;

@@ -157,26 +157,22 @@ pub fn selected_layout_rules(
                 actual: architecture,
             });
         }
-        match optimization {
-            Optimization::X86RelaxConditionalBranchesToRel8 => {
-                rules.relax_conditional_branches = true;
-            }
-            Optimization::X86ThreadDirectBranches => {
-                rules.thread_direct_branches = true;
-            }
-            Optimization::X86ElideFallthroughJumps => {
-                rules.elide_fallthrough_jumps = true;
-            }
-            Optimization::PgoBlockLayout => {
-                rules.pgo_block_layout = true;
-            }
-            Optimization::PostAllocPeephole => {
-                rules.post_alloc_peephole = true;
-            }
-            Optimization::TailCallTrampolineBypass => {
-                rules.tail_call_trampoline_bypass = true;
-            }
-            _ => {}
+        if optimization == Optimization::X86RelaxConditionalBranchesToRel8 {
+            rules.relax_conditional_branches = true;
+        } else if optimization == Optimization::X86ThreadDirectBranches {
+            rules.thread_direct_branches = true;
+        } else if optimization == Optimization::X86ElideFallthroughJumps {
+            rules.elide_fallthrough_jumps = true;
+        } else if optimization == Optimization::PgoBlockLayout {
+            rules.pgo_block_layout = true;
+        } else if optimization == Optimization::PostAllocPeephole {
+            rules.post_alloc_peephole = true;
+        } else if optimization == Optimization::TailCallTrampolineBypass {
+            rules.tail_call_trampoline_bypass = true;
+        } else {
+            return Err(FunctionRelativeLayoutCatalogError::UnsupportedSelection(
+                optimization,
+            ));
         }
     }
     Ok(rules)
