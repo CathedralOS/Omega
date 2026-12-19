@@ -4094,7 +4094,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine guarded_place_direct(expr: i32) {
         transition (self.place_roots[expr] >= 0) && (self.place_offsets[expr] >= 0) &&
-            (self.place_extent[expr] == 8) {
+            ((self.place_extent[expr] == 8) || (omega_unsigned_width(self.place_types[expr]) > 0)) {
             true -> guarded_place_point(expr)
             _ -> subtraction(expr)
         }
@@ -4142,6 +4142,17 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             OmegaCheckedValueKind::ExactAddition -> midpoint_len_add(expr, self.parser.binary_expressions[self.value_payloads[expr]])
             OmegaCheckedValueKind::ExactWordArithmetic -> midpoint_len_word(expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> midpoint_len_word(expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
+            OmegaCheckedValueKind::RepresentationCast -> widened_cast_length(expr)
+            _ -> entry_minimum()
+        }
+    }
+    machine widened_cast_length(expr: i32) {
+        let inner: i32 = self.value_payloads[expr];
+        let src_w: i32 = omega_unsigned_width(self.cell_types[98304 + inner]);
+        let dst_w: i32 = omega_unsigned_width(self.cell_types[98304 + expr]);
+        transition (inner >= 0) && (src_w > 0) && (dst_w >= src_w) &&
+            (self.prove_index_at_length(source, state_index, before, inner, slot, guard, truth, strict) == 1) {
+            true -> 1
             _ -> entry_minimum()
         }
     }

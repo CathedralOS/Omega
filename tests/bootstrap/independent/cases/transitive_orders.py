@@ -35240,6 +35240,248 @@ public machine main() -> u8 { 42u8 }
     )
 
 
+
+def preserved_mut_bool_mt_and_cast_slice_index_cases():
+    """pr166: preserved @mutable bool modus tollens and RepresentationCast slice indexing."""
+
+    pos_mut_bool_mt = rb"""
+data TableState {
+    entry_count: u64;
+    promoted: bool;
+}
+
+machine probe_slot(
+    state: @mutable TableState,
+    entries: @mutable [u64],
+    slots: @mutable [u64],
+    key: u64
+) -> u64 {
+    let entry_count: u64 = state.entry_count;
+    match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
+        true -> 0u64,
+        false ->
+            match !state.promoted {
+                true -> 1u64,
+                false -> {
+                    let start: u64 = key % slots.length;
+                    slots[start]
+                }
+            }
+    }
+}
+
+public machine main() -> u8 {
+    mutable st: TableState = TableState { entry_count: 2u64, promoted: true };
+    mutable entries: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    mutable slots: [u64; 4] = [7u64, 42u64, 9u64, 11u64];
+    let got: u64 = probe_slot(@mutable st, @mutable entries[..], @mutable slots[..], 5u64);
+    match got == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    pos_widened_match_index = rb"""
+machine pick_val(
+    nodes: @[u64],
+    swap: bool,
+    left_root: u32,
+    right_root: u32
+) -> u64 {
+    match (left_root as u64) < nodes.length && (right_root as u64) < nodes.length {
+        false -> 0u64,
+        true -> {
+            let chosen: u32 = match swap {
+                true -> left_root,
+                false -> right_root
+            };
+            nodes[chosen as u64]
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let nodes: [u64; 2] = [19u64, 42u64];
+    let got: u64 = pick_val(@nodes[..], false, 0u32, 1u32);
+    match got == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    pos_narrowed_slice_len = rb"""
+machine read_at_u32(
+    items: @[u64],
+    idx: u32
+) -> u64
+    requires items.length <= 65536u64
+{
+    let n: u32 = items.length as u32;
+    match idx < n {
+        true -> items[idx as u64],
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let items: [u64; 3] = [10u64, 42u64, 99u64];
+    let got: u64 = read_at_u32(@items[..], 1u32);
+    match got == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    neg_mut_bool_mt_write_clobber = rb"""
+data TableState {
+    entry_count: u64;
+    promoted: bool;
+}
+
+machine bad_probe(
+    state: @mutable TableState,
+    entries: @mutable [u64],
+    slots: @mutable [u64],
+    key: u64
+) -> u64 {
+    let entry_count: u64 = state.entry_count;
+    match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
+        true -> 0u64,
+        false -> {
+            state.promoted = true;
+            match !state.promoted {
+                true -> 1u64,
+                false -> {
+                    let start: u64 = key % slots.length;
+                    slots[start]
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable st: TableState = TableState { entry_count: 0u64, promoted: false };
+    mutable entries: [u64; 1] = [0u64];
+    mutable slots: [u64; 1] = [0u64];
+    let _: u64 = bad_probe(@mutable st, @mutable entries[..], @mutable slots[0..0], 1u64);
+    0u8
+}
+"""
+
+    neg_mut_bool_mt_call_clobber = rb"""
+data TableState {
+    entry_count: u64;
+    promoted: bool;
+}
+
+machine clobber(state: @mutable TableState) {
+    state.promoted = true;
+}
+
+machine bad_probe(
+    state: @mutable TableState,
+    entries: @mutable [u64],
+    slots: @mutable [u64],
+    key: u64
+) -> u64 {
+    let entry_count: u64 = state.entry_count;
+    match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
+        true -> 0u64,
+        false -> {
+            clobber(state);
+            match !state.promoted {
+                true -> 1u64,
+                false -> {
+                    let start: u64 = key % slots.length;
+                    slots[start]
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable st: TableState = TableState { entry_count: 0u64, promoted: false };
+    mutable entries: [u64; 1] = [0u64];
+    mutable slots: [u64; 1] = [0u64];
+    let _: u64 = bad_probe(@mutable st, @mutable entries[..], @mutable slots[0..0], 1u64);
+    0u8
+}
+"""
+
+    neg_widened_match_unbounded_arm = rb"""
+machine bad_pick(
+    nodes: @[u64],
+    swap: bool,
+    left_root: u32,
+    bad_root: u32
+) -> u64 {
+    match (left_root as u64) < nodes.length {
+        false -> 0u64,
+        true -> {
+            let chosen: u32 = match swap {
+                true -> left_root,
+                false -> bad_root
+            };
+            nodes[chosen as u64]
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let nodes: [u64; 2] = [1u64, 2u64];
+    let _: u64 = bad_pick(@nodes[..], false, 0u32, 9u32);
+    0u8
+}
+"""
+
+    neg_narrowed_slice_len_non_strict = rb"""
+machine bad_read(
+    items: @[u64],
+    idx: u32
+) -> u64
+    requires items.length <= 65536u64
+{
+    let n: u32 = items.length as u32;
+    match idx <= n {
+        true -> items[idx as u64],
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let items: [u64; 2] = [1u64, 2u64];
+    let _: u64 = bad_read(@items[..], 2u32);
+    0u8
+}
+"""
+
+    return (
+        [
+            ("pr166-preserved-mut-bool-modus-tollens",
+             encode([("app", 0)], [], [(0, pos_mut_bool_mt)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("pr166-widened-cast-match-index",
+             encode([("app", 0)], [], [(0, pos_widened_match_index)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("pr166-narrowed-slice-len-index",
+             encode([("app", 0)], [], [(0, pos_narrowed_slice_len)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("pr166-preserved-mut-bool-mt-write-clobber-refused",
+             encode([("app", 0)], [], [(0, neg_mut_bool_mt_write_clobber)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("pr166-preserved-mut-bool-mt-call-clobber-refused",
+             encode([("app", 0)], [], [(0, neg_mut_bool_mt_call_clobber)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("pr166-widened-cast-match-unbounded-arm-refused",
+             encode([("app", 0)], [], [(0, neg_widened_match_unbounded_arm)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("pr166-narrowed-slice-len-non-strict-refused",
+             encode([("app", 0)], [], [(0, neg_narrowed_slice_len_non_strict)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -35750,6 +35992,9 @@ if __name__ == "__main__":
     ft_pr167_pos, ft_pr167_neg = fast_tail_mut_slice_wide_rank_and_const_requires_cases()
     programs.extend(ft_pr167_pos)
     refusals.extend(ft_pr167_neg)
+    ac_pr166_pos, ac_pr166_neg = preserved_mut_bool_mt_and_cast_slice_index_cases()
+    programs.extend(ac_pr166_pos)
+    refusals.extend(ac_pr166_neg)
     run_cases(__doc__, programs, refusals)
 
 
