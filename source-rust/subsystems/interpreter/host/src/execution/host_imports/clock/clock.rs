@@ -201,6 +201,15 @@ impl ClockImport {
         )
     }
 
+    // Clock reads observe only the admitted clock environment and write at most
+    // one validated output word/timespec without waiting or descriptor I/O.
+    pub(super) fn is_synchronous_read(&self) -> bool {
+        matches!(
+            self.operation,
+            ClockOperation::Read | ClockOperation::ReadTimespec(_) | ClockOperation::WindowsWord(_)
+        )
+    }
+
     pub(super) fn admit(
         program: &TerminalProgram,
         declaration: &BoundaryMachineDeclaration,
@@ -609,14 +618,60 @@ mod tests {
             ))),
         };
         assert!(make(ClockNamespace::Linux, ClockOperation::Poll).is_timer_wait());
+        assert!(!make(ClockNamespace::Linux, ClockOperation::Poll).is_synchronous_read());
         assert!(make(ClockNamespace::Windows, ClockOperation::WindowsSleep).is_timer_wait());
+        assert!(!make(ClockNamespace::Windows, ClockOperation::WindowsSleep).is_synchronous_read());
         assert!(!make(ClockNamespace::Darwin, ClockOperation::Read).is_timer_wait());
+        assert!(make(ClockNamespace::Darwin, ClockOperation::Read).is_synchronous_read());
         assert!(
             !make(
                 ClockNamespace::Windows,
                 ClockOperation::WindowsWord(windows::WindowsWord::Counter),
             )
             .is_timer_wait()
+        );
+        assert!(
+            make(
+                ClockNamespace::Windows,
+                ClockOperation::WindowsWord(windows::WindowsWord::Counter),
+            )
+            .is_synchronous_read()
+        );
+        let timespec_layout = NativeBorrowedStorageLayout::new(
+            semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+            16,
+            8,
+            [],
+            [],
+            [],
+        );
+        assert!(
+            !make(
+                ClockNamespace::Linux,
+                ClockOperation::ReadTimespec(timespec_layout.clone()),
+            )
+            .is_timer_wait()
+        );
+        assert!(
+            make(
+                ClockNamespace::Linux,
+                ClockOperation::ReadTimespec(timespec_layout.clone()),
+            )
+            .is_synchronous_read()
+        );
+        assert!(
+            !make(
+                ClockNamespace::Linux,
+                ClockOperation::Nanosleep(timespec_layout.clone()),
+            )
+            .is_timer_wait()
+        );
+        assert!(
+            !make(
+                ClockNamespace::Linux,
+                ClockOperation::Nanosleep(timespec_layout),
+            )
+            .is_synchronous_read()
         );
     }
 
