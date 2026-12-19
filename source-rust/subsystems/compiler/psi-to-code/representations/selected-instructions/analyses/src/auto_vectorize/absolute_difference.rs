@@ -357,7 +357,8 @@ pub(super) fn recognize(
         }
         for edge in terminator_successors(&block.terminator) {
             if edge.block == header.id
-                && (preheader.replace(block).is_some()
+                && (block.id == header.id
+                    || preheader.replace(block).is_some()
                     || !edge.bindings.is_empty()
                     || !edge.structural_bindings.is_empty()
                     || edge.structural_case.is_some()
@@ -379,7 +380,7 @@ pub(super) fn recognize(
         function,
         places,
         index,
-        values: VregTable::new(function.virtual_registers.len()),
+        values: VregTable::new(vreg_table_len(function)),
         reads: Vec::new(),
         lane,
         comparison: None,
@@ -448,7 +449,7 @@ pub(super) fn recognize(
     let mut result = body.store;
     let mut carried = None;
     let mut signed_term = false;
-    let mut updated = VregSet::new(function.virtual_registers.len());
+    let mut updated = VregSet::new(vreg_table_len(function));
     // A use before a definition is loop-carried. Only the induction and
     // one normalized reduction may feed themselves across iterations.
     for instruction in instructions.clone() {

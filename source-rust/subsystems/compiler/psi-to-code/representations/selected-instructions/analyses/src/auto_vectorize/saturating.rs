@@ -228,6 +228,12 @@ fn bits(value: IntegerValue) -> Option<i64> {
 // Walk backward through the unique entry, taking the reaching definition
 // at each copy. An older assignment to a copied register cannot replace it.
 pub(super) fn constant(entry: &SelectedBlock, mut register: VirtualRegisterId) -> Option<i64> {
+    if terminator_instruction(&entry.terminator)
+        .vreg_defs()
+        .any(|defined| defined == register)
+    {
+        return None;
+    }
     for instruction in entry.instructions.iter().rev() {
         if !instruction.vreg_defs().any(|defined| defined == register) {
             continue;
@@ -497,5 +503,34 @@ mod tests {
             clamp(word, &cmp_hi_i16, &mut iter_i16, lookup),
             Some((result, Range::SignedHalfword))
         );
+    }
+
+    #[test]
+    fn constant_rejects_register_redefined_by_entry_terminator() {
+        let reg = VirtualRegisterId(4);
+        let materialize = inst(
+            1,
+            Kind::MaterializeI64 {
+                value: IntegerValue::Unsigned(255),
+            },
+            vec![operand(reg.0, RegisterOperandAccess::Def, 0)],
+        );
+        let mut entry = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
+            instructions: vec![materialize],
+            terminator: SelectedTerminator::Return {
+                instruction: inst(2, Kind::ReturnUnit, Vec::new()),
+                psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+            },
+        };
+        assert_eq!(constant(&entry, reg), Some(255));
+
+        if let SelectedTerminator::Return { instruction, .. } = &mut entry.terminator {
+            instruction
+                .operands
+                .push(operand(reg.0, RegisterOperandAccess::Def, 0));
+        }
+        assert_eq!(constant(&entry, reg), None);
     }
 }

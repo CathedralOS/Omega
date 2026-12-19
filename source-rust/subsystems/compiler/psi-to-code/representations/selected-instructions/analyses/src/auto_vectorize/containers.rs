@@ -3,6 +3,44 @@
 
 use super::*;
 
+/// Exclusive upper bound (`max(id) + 1`) for dense tables indexed by `VirtualRegisterId`.
+pub(super) fn vreg_table_len(function: &SelectedFunction) -> usize {
+    function
+        .virtual_registers
+        .iter()
+        .map(|register| register.id.0 as usize + 1)
+        .max()
+        .unwrap_or(0)
+}
+
+/// First unused `SelectedBlockId` strictly above all existing blocks in `function`.
+pub(super) fn next_block_id(function: &SelectedFunction) -> Result<u32, VectorizationError> {
+    function
+        .blocks
+        .iter()
+        .map(|block| block.id.0)
+        .max()
+        .map_or(Ok(0), |max_id| {
+            max_id
+                .checked_add(1)
+                .ok_or(VectorizationError::MalformedLoop)
+        })
+}
+
+/// First unused `VirtualRegisterId` strictly above all existing virtual registers in `function`.
+pub(super) fn next_vreg_id(function: &SelectedFunction) -> Result<u32, VectorizationError> {
+    function
+        .virtual_registers
+        .iter()
+        .map(|register| register.id.0)
+        .max()
+        .map_or(Ok(0), |max_id| {
+            max_id
+                .checked_add(1)
+                .ok_or(VectorizationError::MalformedLoop)
+        })
+}
+
 /// Dense packed bitset indexed by `VirtualRegisterId`.
 pub(super) struct VregSet {
     words: Vec<u64>, // 64 vregs per word; bits at `index >= len` are ignored.

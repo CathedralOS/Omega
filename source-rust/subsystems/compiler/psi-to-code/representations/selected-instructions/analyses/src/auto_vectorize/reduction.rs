@@ -127,8 +127,8 @@ impl Recurrence {
             if let (Kind::CopyI64, [source, destination]) =
                 (instruction.kind, instruction.operands.as_slice())
             {
-                let table = originals
-                    .get_or_insert_with(|| VregTable::new(function.virtual_registers.len()));
+                let table =
+                    originals.get_or_insert_with(|| VregTable::new(vreg_table_len(function)));
                 let original = table
                     .get(&source.virtual_register)
                     .copied()
