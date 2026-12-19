@@ -452,7 +452,8 @@ fn side_table_demand(
         }
     }
     roots.extend_from_slice(cohort_extra_roots);
-    let mut requested_boundaries = Vec::new();
+    let mut requested_boundaries =
+        target_bound_program::NativeScopeSource::cohort_exit_boundaries(module, cohort_extra_roots);
     if let Ok(contract) = module.program_entry_contract(target_name)
         && let Ok(schema) =
             module.service_schema(contract.schema_declaration, contract.schema_application)
