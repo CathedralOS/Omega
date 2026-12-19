@@ -24,6 +24,7 @@ public const TXN_ERR_BACKUP_INDEX_RANGE: u8 = 6u8;
 public const TXN_ERR_WRITE_FAILED: u8 = 7u8;
 public const TXN_ERR_ROLLBACK_FAILED: u8 = 8u8;
 public const TXN_ERR_INVALID_PHASE: u8 = 9u8;
+public const TXN_ERR_READ_FAILED: u8 = 10u8;
 
 public const PHASE_IDLE: u8 = 0u8;
 public const PHASE_STAGING_BACKUPS: u8 = 1u8;
@@ -159,6 +160,21 @@ public machine verify_no_concurrent_edit(
         original_bytes,
         |st|::SourceByteRange { start: 0u64, end: original_bytes.length }
     )
+}
+
+// Each nonempty read must match the next part of the snapshot. Only an
+// empty read confirms EOF, including when the file fills the buffer exactly.
+public machine matches_original_chunk(
+    original: @[u8],
+    offset: u64,
+    chunk: @[u8]
+) -> bool {
+    match {
+        offset > original.length -> false,
+        chunk.length == 0u64 -> offset == original.length,
+        chunk.length <= original.length - offset -> verify_no_concurrent_edit(chunk, @original[offset..offset + chunk.length]),
+        _ -> false
+    }
 }
 
 machine ascii_decimal_digit(

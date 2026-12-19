@@ -1060,9 +1060,8 @@ machine scan_tokens_for_rewrite_candidates(
     }
 }
 
-// Hosted CLI preflight for `omega source rewrite`: validates target path,
-// UTF-8 encoding, token stream, empty-plan invariants, concurrent-edit check,
-// and whether any token matching `rule_mask` exists in `source_bytes`.
+// Preflight sees only the planned snapshot. The hosted commit checks the
+// current file after the edited source has passed its staged recheck.
 public machine preflight_source_rewrite(
     target_path: @[u8],
     source_bytes: @[u8],
@@ -1122,14 +1121,11 @@ public machine preflight_source_rewrite(
                                         token_count,
                                         rule_mask
                                     );
-                                    let unchanged_ok: bool = verify_rewrite_unchanged(source_bytes, source_bytes);
-                                    mutable txn_state: |rewrite_transaction|::RewriteTransactionState;
-                                    let txn_status: u8 = begin_rewrite_transaction(@mutable txn_state, false, true, unchanged_ok, 0u64);
                                     RewritePreflightOutcome {
                                         status: REWRITE_EXEC_OK,
                                         has_candidates: has_candidates,
                                         token_count: token_count,
-                                        transaction_status: txn_status
+                                        transaction_status: |rewrite_transaction|::TXN_OK
                                     }
                                 }
                             }

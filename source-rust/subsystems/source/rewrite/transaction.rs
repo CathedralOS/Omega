@@ -26,11 +26,26 @@ fn format_backup_name_stack(backup_index: usize) -> Option<[u8; 18]> {
     Some(name)
 }
 
-fn read_file_into(path: &Path, buffer: &mut Vec<u8>) -> std::io::Result<()> {
-    buffer.clear();
+// A short read is not EOF. After matching the last expected byte, one more
+// read distinguishes an unchanged file from one that grew during analysis.
+fn matches_original(
+    path: &Path,
+    mut remaining: &[u8],
+    scratch: &mut [u8; 8192],
+) -> std::io::Result<bool> {
     let mut file = File::open(path)?;
-    file.read_to_end(buffer)?;
-    Ok(())
+    loop {
+        let count = match file.read(scratch) {
+            Ok(0) => return Ok(remaining.is_empty()),
+            Ok(count) => count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        let Some(rest) = remaining.strip_prefix(&scratch[..count]) else {
+            return Ok(false);
+        };
+        remaining = rest;
+    }
 }
 
 /// One file participating in a logical rewrite commit.
@@ -195,14 +210,12 @@ fn read_regular_backup(path: &Path) -> Result<Vec<u8>, String> {
             path.display()
         ));
     }
-    let mut bytes = Vec::new();
-    read_file_into(path, &mut bytes).map_err(|error| {
+    fs::read(path).map_err(|error| {
         format!(
             "cannot read rewrite recovery backup {}: {error}",
             path.display()
         )
-    })?;
-    Ok(bytes)
+    })
 }
 
 /// Roll back an interrupted rewrite transaction from its durable journal,
@@ -322,7 +335,7 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
     let mut validated_targets: Vec<(PathBuf, &str)> = Vec::with_capacity(commits.len());
     let mut seen_targets: HashSet<PathBuf> = HashSet::with_capacity(commits.len());
     let mut manifest_byte_capacity = 0usize;
-    let mut current_bytes = Vec::new();
+    let mut scratch = [0u8; 8192];
     for file_edit in commits {
         let target_path_text = validate_manifest_target_path(&file_edit.path)?;
         let canonical_target =
@@ -333,13 +346,16 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
                 file_edit.path.display()
             ));
         }
-        read_file_into(&canonical_target, &mut current_bytes).map_err(|error| {
-            format!(
-                "cannot verify current contents of {} before rewrite commit: {error}",
-                file_edit.path.display()
-            )
-        })?;
-        if current_bytes != file_edit.original_bytes {
+        let unchanged =
+            matches_original(&canonical_target, &file_edit.original_bytes, &mut scratch).map_err(
+                |error| {
+                    format!(
+                        "cannot verify current contents of {} before rewrite commit: {error}",
+                        file_edit.path.display()
+                    )
+                },
+            )?;
+        if !unchanged {
             return Err(format!(
                 "concurrent edit detected in {}; refusing to overwrite modified file",
                 file_edit.path.display()
