@@ -3,6 +3,7 @@
 // provenance, removing folded literals and victim registers, shifting
 // `boundary_settlements`, and redensifying instruction and vreg IDs.
 
+use operation_evidence::provenance::WorkSettlement;
 use register_model::RegisterOperandAccess;
 #[cfg(test)]
 use selected_instructions::SelectedInstructionProvenance;
@@ -157,10 +158,34 @@ pub(crate) fn rewritten_consumer(
 
     let literal_inlined_obligations: Vec<_> = literal_provenance.inlined_obligations().to_vec();
     let literal_provenance = literal_provenance.into_data();
-    let mut operations = literal_provenance.operations;
-    operations.extend_from_slice(&consumer.provenance.operations);
-    let mut work = literal_provenance.work;
-    work.extend_from_slice(&consumer.provenance.work);
+    let mut operations = Vec::with_capacity(
+        literal_provenance.operations.len() + consumer.provenance.operations.len(),
+    );
+    for operation in literal_provenance
+        .operations
+        .into_iter()
+        .chain(consumer.provenance.operations.iter().copied())
+    {
+        if !operations.contains(&operation) {
+            operations.push(operation);
+        }
+    }
+    let mut work: Vec<WorkSettlement> =
+        Vec::with_capacity(literal_provenance.work.len() + consumer.provenance.work.len());
+    for settlement in literal_provenance
+        .work
+        .into_iter()
+        .chain(consumer.provenance.work.iter().copied())
+    {
+        if let Some(existing) = work
+            .iter_mut()
+            .find(|existing| existing.site == settlement.site)
+        {
+            existing.units = existing.units.saturating_add(settlement.units);
+        } else {
+            work.push(settlement);
+        }
+    }
     let operands = row
         .operands
         .iter()
@@ -189,9 +214,24 @@ pub(crate) fn rewritten_consumer(
     consumer.clobbers = row.clobbers.clone();
     consumer.provenance.operations = operations;
     consumer.provenance.work = work;
+    for edge in literal_provenance.edges {
+        if !consumer.provenance.edges.contains(&edge) {
+            consumer.provenance.edges.push(edge);
+        }
+    }
+    for obligation in literal_provenance.obligations {
+        if !consumer.provenance.obligations.contains(&obligation) {
+            consumer.provenance.obligations.push(obligation);
+        }
+    }
     consumer
         .provenance
         .extend_inlined_obligations(literal_inlined_obligations);
+    if !consumer.provenance.work_settles_only_claimed_sites() {
+        return Err(LiteralFoldError::ConsumerMismatch {
+            function: function_index,
+        });
+    }
     Ok(consumer)
 }
 
@@ -528,5 +568,165 @@ mod tests {
                 byte_offset: 0,
             }
         );
+    }
+
+    #[test]
+    fn rewritten_consumer_coalesces_duplicate_work_and_rejects_unclaimed_work() {
+        use operation_evidence::provenance::PsiProvenance;
+        use selected_instructions::{
+            SelectedBlockId, SelectedInstructionProvenanceData, SelectedOperand,
+        };
+        use semantic_vocabulary::{IntegerValue, OperationId, ValueId};
+
+        let environment =
+            baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+        let effect_catalog = crate::selected_rewrites::analyses::prepared_machine_effect_catalog(
+            environment.target(),
+            environment.constraints(),
+        )
+        .unwrap();
+        let rows = super::super::constraints::select_admitted_pairs(
+            environment.constraints(),
+            &environment.selected_keys(),
+            crate::selected_rewrites::LiteralFoldPolicy::WRAPPING_ADD_ZERO,
+            &effect_catalog,
+        )
+        .unwrap();
+        let mut func = caller_and_callee(&environment).caller;
+        let template = func.virtual_registers[0].clone();
+        let gpr_class = template.class;
+        while func.virtual_registers.len() < 3 {
+            let id = VirtualRegisterId(func.virtual_registers.len() as u32);
+            func.virtual_registers
+                .push(selected_instructions::VirtualRegister {
+                    id,
+                    ..template.clone()
+                });
+        }
+        let shared_op = OperationId::new(10).unwrap();
+        let unclaimed_op = OperationId::new(99).unwrap();
+        let val_lit = ValueId::new(1).unwrap();
+        let val_res = ValueId::new(2).unwrap();
+
+        let literal = SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(0),
+            },
+            constraint: environment.selected_keys().materialize_i64,
+            operands: vec![SelectedOperand {
+                operand: 0,
+                virtual_register: VirtualRegisterId(1),
+                access: RegisterOperandAccess::Def,
+                class: gpr_class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::from_data(
+                SelectedInstructionProvenanceData {
+                    operations: vec![shared_op],
+                    values: vec![val_lit],
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Operation(shared_op),
+                        units: 2,
+                    }],
+                    ..Default::default()
+                },
+            ),
+        };
+        let consumer = SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::WrappingAddI64,
+            constraint: environment.selected_keys().add_i64,
+            operands: vec![
+                SelectedOperand {
+                    operand: 0,
+                    virtual_register: VirtualRegisterId(0),
+                    access: RegisterOperandAccess::Use,
+                    class: gpr_class,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                },
+                SelectedOperand {
+                    operand: 1,
+                    virtual_register: VirtualRegisterId(1),
+                    access: RegisterOperandAccess::Use,
+                    class: gpr_class,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                },
+                SelectedOperand {
+                    operand: 2,
+                    virtual_register: VirtualRegisterId(2),
+                    access: RegisterOperandAccess::Def,
+                    class: gpr_class,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                },
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::from_data(
+                SelectedInstructionProvenanceData {
+                    operations: vec![shared_op],
+                    values: vec![val_res],
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Operation(shared_op),
+                        units: 3,
+                    }],
+                    ..Default::default()
+                },
+            ),
+        };
+
+        func.calls.clear();
+        func.memory_accesses.clear();
+        func.blocks.truncate(1);
+        func.blocks[0].id = SelectedBlockId(0);
+        func.blocks[0].instructions = vec![literal, consumer];
+
+        let action = LiteralFoldAction {
+            block: SelectedBlockId(0),
+            literal_instruction: SelectedInstructionId(0),
+            consumer_instruction: SelectedInstructionId(1),
+            victim: VirtualRegisterId(1),
+            surviving: VirtualRegisterId(0),
+            result: Some(VirtualRegisterId(2)),
+            immediate: 0,
+            immediate_constraint: environment.selected_keys().copy_i64,
+        };
+
+        let merged =
+            rewritten_consumer(0, &func, &action, &rows).expect("shared op should coalesce");
+        assert_eq!(merged.provenance.operations, vec![shared_op]);
+        assert_eq!(
+            merged.provenance.work,
+            vec![WorkSettlement {
+                site: PsiProvenance::Operation(shared_op),
+                units: 5,
+            }]
+        );
+        assert!(merged.provenance.work_settles_only_claimed_sites());
+
+        // Negative case: unclaimed work site must be rejected rather than silently admitted.
+        func.blocks[0].instructions[0]
+            .provenance
+            .work
+            .push(WorkSettlement {
+                site: PsiProvenance::Operation(unclaimed_op),
+                units: 1,
+            });
+        assert!(matches!(
+            rewritten_consumer(0, &func, &action, &rows),
+            Err(LiteralFoldError::ConsumerMismatch { function: 0 })
+        ));
     }
 }
