@@ -16,7 +16,7 @@ use storage/paged.omg as pg;
 use tables/interners.omg as itxt;
 use storage/rooted.omg as rt;
 use arena_slab.omg as slab;
-use arena_entrypoints.omg as ae;
+use arena.omg as ae;
 
 public data ArenaTestBufs {
     hset_a: |hs|::HandleSet;
@@ -1448,7 +1448,7 @@ public machine test_wired_all_arena_entrypoints(
     satisfies ArenaTests::run
     crashes? Trap
 {
-    // 0. {wire}/wire_entrypoints.omg
+    // 0. {wire}/wire.omg
     require_true(|ae|::arena_wire_accessor_kind_is_valid(1u8));
     require_true(!|ae|::arena_wire_accessor_kind_is_valid(255u8));
 

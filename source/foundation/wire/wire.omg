@@ -1,5 +1,13 @@
-// Unified entrypoints for `wire` across codecs, cursor, error display,
-// record views, tagged vocabulary, and cryptographic/non-cryptographic hashes.
+// Package entry point for `wire` (`source/foundation/wire`).
+//
+// Directory map:
+// - `codec.omg`             — legacy byte codec helpers
+// - `codec_bytes.omg`       — little-endian scalar byte codecs
+// - `cursor.omg`            — bounded read cursor
+// - `error_display.omg`     — fixed-size error formatting helpers
+// - `record_views.omg`      — record view accessor tags
+// - `tagged_vocabulary.omg` — tagged variant descriptors
+// - `hashes/`               — BLAKE3, SHA-256, checked SHA-1, FNV-1a, and domain digest encoders
 
 use codec.omg as legacy_codec;
 use codec_bytes.omg as cb;

@@ -8,7 +8,7 @@ use bignum_ops.omg as bo;
 use bignum_text.omg as bt;
 use float_bits.omg as fb;
 use bignum_spill.omg as bs;
-use bignum_entrypoints.omg as be;
+use bignum.omg as be;
 
 public data BignumTestBufs {
     out: [u8; 512];

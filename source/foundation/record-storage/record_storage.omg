@@ -1,4 +1,11 @@
-// Unified package entrypoints for foundation record storage.
+// Package entry point for `record_storage` (`source/foundation/record-storage`).
+//
+// Directory map:
+// - `limits.omg` — record storage limits and status codes
+// - `reader.omg` — bounded record reader and shared-slot/generation remapping
+// - `writer.omg` — bounded record writer and renumbering
+// - `values.omg` — typed slice read/write codecs
+
 use limits.omg;
 use reader.omg;
 use values.omg;
