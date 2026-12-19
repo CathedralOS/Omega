@@ -14,13 +14,29 @@ use types/type_declarations.omg;
 
 const INVALID: u32 = 4294967295u32;
 
-// These binary signatures have one carrier parameter. Arithmetic and
-// bitwise operations return it qualified. Comparisons return plain bool.
-// Shifts have a separately bound count and cannot use this signature.
+// Arithmetic, bitwise, and comparison signatures bind one carrier parameter.
+// Shift signatures bind two carrier parameters (<T, U>), returning T with the
+// left operand's policy qualification (or plain T when the left operand is plain).
 machine comparison(
     spelling: u8
 ) -> bool {
     spelling >= |semantics|::OP_EQUAL && spelling <= |semantics|::OP_GREATER_EQUAL
+}
+
+machine is_shift(
+    spelling: u8
+) -> bool {
+    spelling == |semantics|::OP_SHIFT_LEFT || spelling == |semantics|::OP_SHIFT_RIGHT
+}
+
+machine operator_spelling(
+    operator: |exprs|::BinaryOperator
+) -> u8 {
+    match operator {
+        |exprs|::BinaryOperator::ShiftLeft -> |semantics|::OP_SHIFT_LEFT,
+        |exprs|::BinaryOperator::ShiftRight -> |semantics|::OP_SHIFT_RIGHT,
+        _ -> |exprs|::binary_spelling(operator)
+    }
 }
 
 // The ordinary signature already checked the generic binder. Retain the
@@ -38,36 +54,83 @@ public machine retain(
     let first: u64 = declaration.parameters.start.arena_index as u64;
     let index: u64 = target as u64;
     let spelling: |semantics|::OperatorSpellingResult = declaration.spelling;
+    let shift: bool = spelling.found && is_shift(spelling.op);
+    let single_carrier: bool = spelling.found && (spelling.op <= |semantics|::OP_BIT_XOR || comparison(spelling.op));
     transition {
         owner == 0 || index == 0 || index > typed.sym_types.length || index > typed.policy_operators.length || index > resolved.symbol_parent.length -> {},
-        !spelling.found || (spelling.op > |semantics|::OP_BIT_XOR && !comparison(spelling.op)) || !declaration.is_public || declaration.generics.type_parameters.count != 1 -> {},
-        declaration.parameters.count != 2 || first == 0 || first >= parameters.items.length || first >= (parameters.used as u64) -> {},
+        !declaration.is_public || declaration.parameters.count != 2 || first == 0 || first >= parameters.items.length || first >= (parameters.used as u64) -> {},
+        (!single_carrier || declaration.generics.type_parameters.count != 1) && (!shift || declaration.generics.type_parameters.count != 2) -> {},
         _ -> {
             let lhs: |machines|::StateParameterNode = parameters.items[first - 1];
             let rhs: |machines|::StateParameterNode = parameters.items[first];
             let left: u32 = qualification(source, references, lhs.type_reference, resolved);
             let right: u32 = qualification(source, references, rhs.type_reference, resolved);
             let result: u32 = qualification(source, references, declaration.return_type, resolved);
-            let returns_bool: bool = comparison(spelling.op);
-            let expected: u32 = match returns_bool {
-                true -> 0,
-                false -> owner
-            };
             let signature: u32 = typed.sym_types[index - 1];
-            match {
+            transition {
                 resolved.symbol_parent[index - 1] != resolved.active_module || !|type_declarations|::installed_numeric_policy(typed, resolved.active_module) -> {},
                 lhs.is_const || lhs.is_mutable || lhs.is_erased || rhs.is_const || rhs.is_mutable || rhs.is_erased -> {},
-                result != expected || (left != owner && right != owner) || (left != 0 && left != owner) || (right != 0 && right != owner) -> {},
-                same_binder(@typed.pool, signature, returns_bool) -> {
-                    typed.policy_operators[index - 1] = |side|::PolicyOperator {
-                        owner: owner,
-                        spelling: spelling.op,
-                        left: left != 0,
-                        right: right != 0
+                shift -> {
+                    // Generic shifts <T, U> allow distinct policy domains on left and right,
+                    // returning T with the left operand's policy qualification.
+                    let shift_owner: u32 = match left != 0 {
+                        true -> left,
+                        false -> right
+                    };
+                    match {
+                        left == INVALID || right == INVALID || result == INVALID || (left == 0 && right == 0) || result != left -> {},
+                        shift_owner != owner -> {},
+                        distinct_shift_binders(@typed.pool, signature) -> {
+                            typed.policy_operators[index - 1] = |side|::PolicyOperator {
+                                owner: owner,
+                                right_owner: right,
+                                spelling: spelling.op,
+                                left: left != 0,
+                                right: right != 0
+                            };
+                        },
+                        _ -> {}
                     };
                 },
-                _ -> {}
-            };
+                _ -> {
+                    let returns_bool: bool = comparison(spelling.op);
+                    let expected: u32 = match returns_bool {
+                        true -> 0,
+                        false -> owner
+                    };
+                    match {
+                        result != expected || (left != owner && right != owner) || (left != 0 && left != owner) || (right != 0 && right != owner) -> {},
+                        same_binder(@typed.pool, signature, returns_bool) -> {
+                            typed.policy_operators[index - 1] = |side|::PolicyOperator {
+                                owner: owner,
+                                right_owner: 0,
+                                spelling: spelling.op,
+                                left: left != 0,
+                                right: right != 0
+                            };
+                        },
+                        _ -> {}
+                    };
+                }
+            }
+        }
+    }
+}
+
+machine distinct_shift_binders(
+    pool: @|side|::TypePool,
+    signature: u32
+) -> bool {
+    let first: u64 = |side|::type_data_a(pool, signature) as u64;
+    let result: u32 = |side|::type_data_c(pool, signature);
+    transition {
+        |side|::type_kind(pool, signature) != |side|::TY_KIND_MACHINE || |side|::type_data_b(pool, signature) != 2 -> false,
+        first >= pool.args.length || first + 1 >= pool.args.length || first + 1 >= (pool.args_count as u64) -> false,
+        _ -> {
+            let left_binder: u32 = pool.args[first];
+            let right_binder: u32 = pool.args[first + 1];
+            left_binder != right_binder && |side|::type_kind(pool, left_binder) == |side|::TY_KIND_GENERIC_PARAM && |side|::type_kind(pool, right_binder) == |side|::TY_KIND_GENERIC_PARAM
+                && result == left_binder
         }
     }
 }
@@ -154,8 +217,71 @@ public machine select(
 ) -> u32 {
     let lhs: bool = |side|::type_kind(@typed.pool, left) == |side|::TY_KIND_POLICY_INTEGER;
     let rhs: bool = |side|::type_kind(@typed.pool, right) == |side|::TY_KIND_POLICY_INTEGER;
+    let op: u8 = operator_spelling(expression.operator);
+    let shift: bool = is_shift(op);
     transition {
-        (!lhs && !rhs) || expression.policy != |numeric|::ARITH_EXACT || slot >= typed.call_targets.length || slot >= typed.inferred_calls.length -> 0,
+        (!lhs && !rhs) || expression.policy != |numeric|::ARITH_EXACT || op == 255 || slot >= typed.call_targets.length || slot >= typed.inferred_calls.length ->
+            0,
+        shift -> {
+            let left_carrier: u32 = match lhs {
+                true -> |side|::type_data_a(@typed.pool, left),
+                false -> left
+            };
+            let right_carrier: u32 = match rhs {
+                true -> |side|::type_data_a(@typed.pool, right),
+                false -> right
+            };
+            let left_owner: u32 = match lhs {
+                true -> |side|::type_data_b(@typed.pool, left),
+                false -> 0
+            };
+            let right_owner: u32 = match rhs {
+                true -> |side|::type_data_b(@typed.pool, right),
+                false -> 0
+            };
+            let owner: u32 = match lhs {
+                true -> left_owner,
+                false -> right_owner
+            };
+            match owner != 0 && |side|::type_kind(@typed.pool, left_carrier) == |side|::TY_KIND_INT && |side|::type_data_b(@typed.pool, left_carrier) != 0
+                    && |side|::type_kind(@typed.pool, right_carrier) == |side|::TY_KIND_INT && |side|::type_data_b(@typed.pool, right_carrier) != 0 {
+                false -> 0,
+                true -> {
+                    let pattern: |side|::PolicyOperator = |side|::PolicyOperator {
+                        owner: owner,
+                        right_owner: right_owner,
+                        spelling: op,
+                        left: lhs,
+                        right: rhs
+                    };
+                    let target: u32 = candidate(@typed.policy_operators[..], pattern, 0, 0);
+                    match target != 0 {
+                        false -> 0,
+                        true -> {
+                            // Specialize <T, U> on the left and right fixed-width carriers.
+                            let start: u32 = typed.pool.args_count;
+                            transition |side|::append_type_arg(@mutable typed.pool, left_carrier) && |side|::append_type_arg(@mutable typed.pool, right_carrier) {
+                                false -> {
+                                    |side|::record_refusal(typed, |side|::TYPE_REFUSAL_CAPACITY, 0, 0, target, left_carrier);
+                                    0
+                                },
+                                true -> {
+                                    let applied: u32 = |type_declarations|::finish_instance(target, start, 2, typed);
+                                    match applied != |side|::TYPE_NONE {
+                                        true -> {
+                                            typed.inferred_calls[slot] = applied;
+                                            typed.call_targets[slot] = target;
+                                            left
+                                        },
+                                        false -> 0
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         _ -> {
             let qualified: u32 = match lhs {
                 true -> left,
@@ -163,7 +289,6 @@ public machine select(
             };
             let carrier: u32 = |side|::type_data_a(@typed.pool, qualified);
             let owner: u32 = |side|::type_data_b(@typed.pool, qualified);
-            let op: u8 = |exprs|::binary_spelling(expression.operator);
             let other: u32 = match lhs {
                 true -> right,
                 false -> left
@@ -172,10 +297,16 @@ public machine select(
                 true -> qualified,
                 false -> carrier
             };
-            match op != 255 && other == required && owner != 0 && |side|::type_data_b(@typed.pool, carrier) != 0 && |side|::type_kind(@typed.pool, carrier) == |side|::TY_KIND_INT {
+            match other == required && owner != 0 && |side|::type_data_b(@typed.pool, carrier) != 0 && |side|::type_kind(@typed.pool, carrier) == |side|::TY_KIND_INT {
                 false -> 0,
                 true -> {
-                    let pattern: |side|::PolicyOperator = |side|::PolicyOperator { owner: owner, spelling: op, left: lhs, right: rhs };
+                    let pattern: |side|::PolicyOperator = |side|::PolicyOperator {
+                        owner: owner,
+                        right_owner: 0,
+                        spelling: op,
+                        left: lhs,
+                        right: rhs
+                    };
                     let target: u32 = candidate(@typed.policy_operators[..], pattern, 0, 0);
                     match target != 0 {
                         true -> {
@@ -223,7 +354,8 @@ machine candidate(
         index == rows.length -> found,
         _ -> {
             let row: |side|::PolicyOperator = rows[index];
-            let matches: bool = row.owner == pattern.owner && row.left == pattern.left && row.right == pattern.right && row.spelling == pattern.spelling;
+            let matches: bool = row.owner == pattern.owner && row.right_owner == pattern.right_owner && row.left == pattern.left && row.right == pattern.right
+                && row.spelling == pattern.spelling;
             match {
                 !matches -> candidate(rows, pattern, index + 1, found),
                 index >= 4294967295 -> 0,

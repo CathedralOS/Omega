@@ -4869,3 +4869,142 @@ public machine test_standalone_ranking_requires_current_unshadowed_catalog_path(
     require_ok(shadow != 0);
     require_ok(|ranking_inputs|::refusal(source, true, false, @tables, @resolved, @typed, @prepared, @declaration, owner as u64) == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 }
+
+public machine test_file_selected_bounded_distance_and_proof_only_inductive_twins()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    // 1. Unqualified `Nat::BoundedDistance` is admitted even under `has_file_selection = true`
+    //    when unshadowed, while qualified `|nat|::Nat::BoundedDistance` still fails closed.
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    resolved.has_file_selection = true;
+    let owner: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "search"),
+        true,
+        0,
+        0,
+        6
+    );
+    let source: @[u8] = "Nat::BoundedDistance";
+    _ = |rside|::intern_name(@mutable resolved.names, source);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    tables.expressions.path_members[0] = |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0, end: 3 },.. });
+    tables.expressions.path_members[1] = |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 5, end: 20 },.. });
+    tables.expressions.path_count = 2;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: |ids|::ident_missing(), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: |ids|::ident_missing(), .. };
+    tables.expressions.count = 2;
+    tables.expressions.expression_handles[0] = make_handle(0);
+    tables.expressions.expression_handles[1] = make_handle(1);
+    tables.expressions.handle_count = 2;
+    typed.expr_types[0] = |tside|::TYPE_U64;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    let rank_decl: |machines|::Machine = |machines|::Machine {
+        ranking_view: make_span(0, 2),
+        ranking_subjects: make_span(0, 2),
+        ..
+    };
+    require_ok(owner > 0 && owner as u64 <= typed.ranking_expression_custody.length);
+    typed.ranking_expression_custody[(owner - 1) as u64] = |tside|::RankingExpressionCustody {
+        subjects: rank_decl.ranking_subjects,
+        view: |rside|::RankingViewSelection::Unresolved,
+        ..
+    };
+    require_ok(|ranking_inputs|::refusal(source, true, false, @tables, @resolved, @typed, @prepared, @rank_decl, owner as u64) == |lpir|::LOWER_REFUSAL_NONE);
+
+    // Negative twin: qualified `|nat|::Nat::BoundedDistance` under `has_file_selection = true` must fail closed.
+    let qual_source: @[u8] = "|nat|::Nat::BoundedDistance";
+    _ = |rside|::intern_name(@mutable resolved.names, qual_source);
+    tables.expressions.path_members[0] = |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0, end: 10 },.. });
+    tables.expressions.path_members[1] = |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 12, end: 27 },.. });
+    require_ok(|ranking_inputs|::refusal(qual_source, true, true, @tables, @resolved, @typed, @prepared, @rank_decl, owner as u64) == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // 2. Proof-only recursive inductive `boundary machine` (like `mul_comm_axiom(...) -> Nat`)
+    //    emits no runtime code without LOWER_REFUSAL_MACHINE_SUPPLY, whereas a runtime
+    //    `boundary machine` returning `u64` still refuses with LOWER_REFUSAL_MACHINE_SUPPLY.
+    let nat_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "Nat"),
+        true,
+        0,
+        0,
+        3
+    );
+    let succ_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_VARIANT,
+        nat_sym,
+        |rside|::intern_name(@mutable resolved.names, "Succ"),
+        true,
+        0,
+        0,
+        4
+    );
+    let prev_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_FIELD,
+        succ_sym,
+        |rside|::intern_name(@mutable resolved.names, "prev"),
+        true,
+        0,
+        0,
+        4
+    );
+    let nat_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, nat_sym, 0u32, 0u32);
+    require_ok(nat_sym > 0u32 && (nat_sym as u64) <= typed.sym_types.length);
+    require_ok(prev_sym > 0u32 && (prev_sym as u64) <= typed.sym_types.length);
+    typed.sym_types[(nat_sym - 1u32) as u64] = nat_ty;
+    typed.sym_types[(prev_sym - 1u32) as u64] = nat_ty;
+
+    let axiom_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "mul_comm_axiom"),
+        false,
+        0,
+        0,
+        14
+    );
+    let axiom_sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, nat_ty);
+    require_ok(axiom_sym > 0u32 && (axiom_sym as u64) <= typed.sym_types.length);
+    typed.sym_types[(axiom_sym - 1u32) as u64] = axiom_sig;
+
+    let runtime_boundary_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "runtime_boundary"),
+        false,
+        0,
+        0,
+        16
+    );
+    let runtime_sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_U64);
+    require_ok(runtime_boundary_sym > 0u32 && (runtime_boundary_sym as u64) <= typed.sym_types.length);
+    typed.sym_types[(runtime_boundary_sym - 1u32) as u64] = runtime_sig;
+
+    mutable params: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    let boundary_decl: |machines|::Machine = |machines|::Machine { boundary: true, bodyless: true, .. };
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, boundary_decl, axiom_sym, @mutable program);
+    require_ok(|lpir|::is_ok(@program) && program.machine_count == 0u32);
+
+    // Negative twin: non-recursive runtime boundary machine still refuses with LOWER_REFUSAL_MACHINE_SUPPLY.
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, boundary_decl, runtime_boundary_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_MACHINE_SUPPLY && program.refusal.related_symbol == runtime_boundary_sym);
+}

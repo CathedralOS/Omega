@@ -262,7 +262,7 @@ machine standalone_view(
     let first: u64 = path.start.arena_index as u64;
     let generation: u32 = tables.text.sources[0].generation;
     transition {
-        resolved.has_file_selection || generation == 0 || path.start.generation != generation || path.count != 2 || first == 0 || first >= tables.expressions.path_members.length || first >= tables.expressions.path_count as u64 ->
+        generation == 0 || path.start.generation != generation || path.count != 2 || first == 0 || first >= tables.expressions.path_members.length || first >= tables.expressions.path_count as u64 ->
             0,
         _ -> {
             let head: |ids|::Identifier = tables.expressions.path_members[first - 1];
@@ -298,7 +298,9 @@ machine standalone_view(
         let name: u32 = |rside|::lookup_name_id(@resolved.names, spelling);
         transition {
             name == 0 || |rside|::lexical_candidate(resolved, owner, name, |rside|::NS_VALUE) != |rside|::SYMBOL_NONE -> 0,
-            qualified && spelling.length > 7 && |spelling_bytes|::policy_bytes_eq(@spelling[..7], "|nat|::") -> natural(@spelling[7..]),
+            !resolved.has_file_selection && qualified && spelling.length > 7 && |spelling_bytes|::policy_bytes_eq(@spelling[..7], "|nat|::") ->
+                natural(@spelling[7..]),
+            spelling.length > 0 && spelling[0] == 124u8 -> 0,
             _ -> natural(spelling)
         }
     }

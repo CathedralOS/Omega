@@ -229,8 +229,104 @@ machine check_predicate_work(
                                 _ -> false
                             }
                         },
+                        |exprs|::ExpressionNode::Call { value } -> {
+                            let target: u32 = match root < resolved.expr_syms.length {
+                                true -> resolved.expr_syms[root],
+                                false -> 0u32
+                            };
+                            transition is_strict_predicate(resolved, typed, target) && check_predicate_call(tables, resolved, owner, target, value, typed) {
+                                true -> {
+                                    typed.expr_types[root] = result;
+                                    match root < typed.call_targets.length {
+                                        true -> {
+                                            typed.call_targets[root] = target;
+                                        },
+                                        false -> {}
+                                    };
+                                    check_predicate_work(tables, resolved, owner, result, typed, work, top - 1u64, fuel - 1u64)
+                                },
+                                false -> false
+                            }
+                        },
                         _ -> false
                     }
+                }
+            }
+        }
+    }
+}
+
+machine check_predicate_call(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    callee: u32,
+    call: |exprs|::TableCallExpression,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> bool {
+    let callee_slot: u64 = slot_of(callee);
+    transition {
+        callee_slot >= resolved.type_parameters.length || callee_slot >= resolved.data_lifetime_count.length -> false,
+        call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
+            false,
+        resolved.data_lifetime_count[callee_slot] != 0 || call.machine_arguments.count != resolved.type_parameters[callee_slot].count -> false,
+        !check_call_args(tables, resolved, owner, callee, call.arguments, 0u32, typed) -> false,
+        _ -> true
+    }
+
+    machine check_call_args(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        callee: u32,
+        args: |rel|::PageHandleSpan,
+        offset: u32,
+        typed: @mutable |side|::TypedSyntaxSideTable
+    ) -> bool
+        requires offset <= args.count
+        terminates by args.count - offset
+    {
+        let formal: u32 = |symbols|::find_child_by_decl_and_kind(resolved, callee, offset, |symbols|::KIND_PARAMETER);
+        let at: u64 = (args.start.arena_index as u64) + (offset as u64);
+        let slot: u64 = match at > 0 {
+            true -> at - 1,
+            false -> 0
+        };
+        transition {
+            offset == args.count && formal == 0 -> true,
+            offset == args.count || formal == 0 -> false,
+            at == 0 || at >(tables.expressions.handle_count as u64) || slot >= tables.expressions.expression_handles.length -> false,
+            _ -> {
+                let expr_slot: u64 = slot_of(tables.expressions.expression_handles[slot].arena_index);
+                transition expr_slot >= tables.expressions.count || expr_slot >= tables.expressions.nodes.length || expr_slot >= resolved.expr_syms.length
+                        || expr_slot >= typed.expr_types.length {
+                    true -> false,
+                    false ->
+                        match tables.expressions.nodes[expr_slot] {
+                            |exprs|::ExpressionNode::Name { members, application,.. } -> {
+                                let arg_sym: u32 = resolved.expr_syms[expr_slot];
+                                let arg_slot: u64 = slot_of(arg_sym);
+                                transition members.count <= 1 && !|exprs|::has_application(application) && application.member.arena_index == 0
+                                        && arg_sym > 0 && arg_sym <= resolved.symbol_count && arg_slot < resolved.symbol_parent.length && arg_slot < resolved.symbol_kind.length
+                                        && arg_slot < typed.sym_types.length && resolved.symbol_parent[arg_slot] == owner && (resolved.symbol_kind[arg_slot] == |symbols|::KIND_PARAMETER
+                                        || resolved.symbol_kind[arg_slot] == |symbols|::KIND_GENERIC_PARAM) {
+                                    true -> {
+                                        typed.expr_types[expr_slot] = typed.sym_types[arg_slot];
+                                        check_call_args(tables, resolved, owner, callee, args, offset + 1u32, typed)
+                                    },
+                                    false -> false
+                                }
+                            },
+                            |exprs|::ExpressionNode::Integer { .. } -> {
+                                typed.expr_types[expr_slot] = |side|::TYPE_UNTYPED_INT;
+                                check_call_args(tables, resolved, owner, callee, args, offset + 1u32, typed)
+                            },
+                            |exprs|::ExpressionNode::Boolean { .. } -> {
+                                typed.expr_types[expr_slot] = |side|::TYPE_BOOL;
+                                check_call_args(tables, resolved, owner, callee, args, offset + 1u32, typed)
+                            },
+                            _ -> false
+                        }
                 }
             }
         }
@@ -329,8 +425,8 @@ machine visit_integer(
         |exprs|::ExpressionNode::Name { application,.. } -> {
             let sym_slot: u64 = slot_of(symbol);
             let is_int_param: bool = symbol > 0 && symbol <= resolved.symbol_count && sym_slot < resolved.symbol_parent.length && sym_slot < resolved.symbol_kind.length
-                && sym_slot < typed.sym_types.length && resolved.symbol_parent[sym_slot] == context.owner && resolved.symbol_kind[sym_slot] == |symbols|::KIND_PARAMETER
-                && |side|::type_kind(@typed.pool, typed.sym_types[sym_slot]) == |side|::TY_KIND_INT;
+                && sym_slot < typed.sym_types.length && resolved.symbol_parent[sym_slot] == context.owner && (resolved.symbol_kind[sym_slot] == |symbols|::KIND_PARAMETER
+                || resolved.symbol_kind[sym_slot] == |symbols|::KIND_GENERIC_PARAM) && |side|::type_kind(@typed.pool, typed.sym_types[sym_slot]) == |side|::TY_KIND_INT;
             match ((context.bound != 0 && symbol == context.bound) || is_int_param) && !|exprs|::has_application(application) && application.member.arena_index == 0 {
                 true -> top - 1,
                 false -> top

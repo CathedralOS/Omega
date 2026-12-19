@@ -238,6 +238,7 @@ public data RankingExpressionCustody [copy] {
 // Indexed by the declared operator machine, not by its unqualified spelling.
 public data PolicyOperator [copy] {
     owner: u32;
+    right_owner: u32;
     spelling: u8;
     left: bool;
     right: bool;

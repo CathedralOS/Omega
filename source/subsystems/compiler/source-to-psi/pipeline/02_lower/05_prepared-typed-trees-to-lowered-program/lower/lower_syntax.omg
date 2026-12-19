@@ -4717,6 +4717,138 @@ machine instance_type(
     result
 }
 
+// Recursive inductive data types (such as core `Nat` and `Seq<T>`) have no
+// finite runtime storage layout. Proof-only machines and boundary axioms that
+// carry recursive inductive parameters or results emit no runtime code.
+machine is_recursive_inductive_type(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    mutable visiting: [u32; 16];
+    let total: u64 = match (resolved.symbol_count as u64) <= resolved.symbol_kind.length {
+        true -> resolved.symbol_count as u64,
+        false -> resolved.symbol_kind.length
+    };
+    let budget: u64 = (total +| 1u64) *| 17u64;
+    check_recursive_type(resolved, typed, ty, @mutable visiting[..], 0u64, total, budget)
+
+    machine check_recursive_type(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        ty: u32,
+        visiting: @mutable [u32],
+        depth: u64,
+        total: u64,
+        fuel: u64
+    ) -> bool
+        requires depth <= visiting.length && total <= resolved.symbol_kind.length
+        terminates by fuel
+    {
+        let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+        transition {
+            fuel == 0u64 || depth >= visiting.length -> false,
+            kind != |tside|::TY_KIND_DATA && kind != |tside|::TY_KIND_GENERIC_INSTANCE -> false,
+            _ -> {
+                let data_sym: u32 = |tside|::type_data_a(@typed.pool, ty);
+                transition {
+                    data_sym == 0u32 || data_sym > resolved.symbol_count -> false,
+                    already_visiting(visiting, data_sym, 0u64, depth) -> true,
+                    _ -> {
+                        visiting[depth] = data_sym;
+                        scan_data_fields(resolved, typed, data_sym, visiting, depth + 1u64, 0u64, total, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine already_visiting(
+        visiting: @[u32],
+        target: u32,
+        index: u64,
+        count: u64
+    ) -> bool
+        requires index <= count && count <= visiting.length
+        terminates by count - index
+    {
+        transition {
+            index == count -> false,
+            visiting[index] == target -> true,
+            _ -> already_visiting(visiting, target, index + 1u64, count)
+        }
+    }
+
+    machine scan_data_fields(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        data_sym: u32,
+        visiting: @mutable [u32],
+        depth: u64,
+        slot: u64,
+        total: u64,
+        fuel: u64
+    ) -> bool
+        requires depth <= visiting.length && slot <= total && total <= resolved.symbol_kind.length
+        terminates by fuel
+    {
+        transition {
+            fuel == 0u64 || slot == total || slot >= resolved.symbol_parent.length || slot >= typed.sym_types.length -> false,
+            resolved.symbol_kind[slot] != |rside|::KIND_FIELD -> scan_data_fields(resolved, typed, data_sym, visiting, depth, slot + 1u64, total, fuel - 1u64),
+            _ -> {
+                let parent: u32 = resolved.symbol_parent[slot];
+                let belongs: bool = parent == data_sym || (parent > 0u32 && (parent as u64) <= resolved.symbol_parent.length && (parent as u64) <= resolved.symbol_kind.length
+                    && resolved.symbol_kind[(parent - 1u32) as u64] == |rside|::KIND_VARIANT && resolved.symbol_parent[(parent - 1u32) as u64] == data_sym);
+                transition belongs && check_recursive_type(resolved, typed, typed.sym_types[slot], visiting, depth, total, fuel - 1u64) {
+                    true -> true,
+                    false -> scan_data_fields(resolved, typed, data_sym, visiting, depth, slot + 1u64, total, fuel - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine is_proof_only_inductive_machine(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    machine_sym: u32
+) -> bool {
+    let sig: u32 = get_sym_type(typed, machine_sym);
+    transition |tside|::type_kind(@typed.pool, sig) != |tside|::TY_KIND_MACHINE {
+        true -> false,
+        false -> {
+            let ret_ty: u32 = |tside|::type_data_c(@typed.pool, sig);
+            transition is_recursive_inductive_type(resolved, typed, ret_ty) {
+                true -> true,
+                false -> {
+                    let first: u64 = |tside|::type_data_a(@typed.pool, sig) as u64;
+                    let count: u64 = |tside|::type_data_b(@typed.pool, sig) as u64;
+                    check_params(resolved, typed, first, 0u64, count)
+                }
+            }
+        }
+    }
+
+    machine check_params(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        first: u64,
+        offset: u64,
+        count: u64
+    ) -> bool
+        requires offset <= count
+        terminates by count - offset
+    {
+        transition {
+            offset == count -> false,
+            first >= typed.pool.args.length || offset >= typed.pool.args.length - first -> false,
+            first + offset >= (typed.pool.args_count as u64) -> false,
+            is_recursive_inductive_type(resolved, typed, typed.pool.args[first + offset]) -> true,
+            _ -> check_params(resolved, typed, first, offset + 1u64, count)
+        }
+    }
+}
+
 machine lower_single_machine(
     core: CoreRankings,
     source: @[u8],
@@ -4734,6 +4866,7 @@ machine lower_single_machine(
     let count: u64 = prepared.specs.count as u64;
     transition {
         !|lpir|::is_ok(program) -> {},
+        is_proof_only_inductive_machine(resolved, typed, machine_sym) -> {},
         // Check the declaration even if this generic has no applications.
         // An installed header is available to its own intrinsic reader. It
         // never supplies an empty implementation for OP_CALL.
@@ -5560,11 +5693,29 @@ public machine lower_machine_with_core(
     machine_sym: u32,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    lower_single_machine(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, program);
-    mutable nested_stack: MachineLowerStack;
-    nested_stack.len = 0u64;
-    enqueue_nested_lower(tables, resolved, declaration.nested_machines, machine_sym, @mutable nested_stack, program);
-    drain_nested(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, @mutable nested_stack, program, |lpir|::MAX_LOWERED_MACHINES);
+    match is_proof_only_inductive_machine(resolved, typed, machine_sym) {
+        true -> {},
+        false -> {
+            lower_single_machine(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, program);
+            mutable nested_stack: MachineLowerStack;
+            nested_stack.len = 0u64;
+            enqueue_nested_lower(tables, resolved, declaration.nested_machines, machine_sym, @mutable nested_stack, program);
+            drain_nested(
+                core,
+                source,
+                decoded,
+                tables,
+                resolved,
+                typed,
+                prepared,
+                parameters,
+                clauses,
+                @mutable nested_stack,
+                program,
+                |lpir|::MAX_LOWERED_MACHINES
+            );
+        }
+    };
     |prelude_lower|::ensure_called_prelude_machines(resolved, typed, prepared, program);
 
     machine drain_nested(

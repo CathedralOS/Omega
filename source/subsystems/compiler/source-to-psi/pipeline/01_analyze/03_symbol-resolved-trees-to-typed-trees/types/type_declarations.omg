@@ -2509,7 +2509,7 @@ public machine type_mathematical_definition(
                 let binder: |decl|::TypeParameter = tables.generics.types[slot];
                 // As in named_binders, ownership bounds constrain applications,
                 // while the type variable itself stays rigid in a definition.
-                transition binder.kind in |decl|::TypeParameterKind::Type || binder.kind in |decl|::TypeParameterKind::Value {
+                transition binder.kind in |decl|::TypeParameterKind::Type || binder.kind in |decl|::TypeParameterKind::Value || binder.kind in |decl|::TypeParameterKind::Const {
                     true -> plain_binders(tables, binders, offset + 1),
                     false -> false
                 }

@@ -283,7 +283,7 @@ machine emit(
                             let before: u32 = program.machine_count;
                             |stage05|::lower_machine_with_core(
                                 |stage05|::CoreRankings {
-                                    implicit: !resolved.has_file_selection && symbols.length == 0,
+                                    implicit: true,
                                     qualified: !resolved.has_file_selection && symbols.length == 0 && bundled_module(
                                         "math",
                                         "nat",
