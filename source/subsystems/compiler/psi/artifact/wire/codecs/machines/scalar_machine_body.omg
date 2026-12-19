@@ -391,8 +391,8 @@ public data FieldLayout [copy] {
     // result fields. Reserve their ranges after ordinary record layouts.
     field_count: u64;
     array_elements: [ScalarType; |sets|::CAPACITY];
-    // Materialize at construction so the frame dominates every indexed load.
-    array_storage: [bool; |sets|::CAPACITY];
+    // Materialize at construction so the address dominates every indexed load and conditional borrow.
+    frame_required: [bool; |sets|::CAPACITY];
     byte_views: |sets|::PlaceSet;
     fields: [ScalarType; 64];
     field_keys: [|local_records|::FieldKey; 64];
@@ -4612,7 +4612,7 @@ machine dominates(
     }
 }
 
-data ArrayDefinitions {
+data StorageDefinitions {
     blocks: [u64; |sets|::CAPACITY];
     storage: [bool; |sets|::CAPACITY];
 }
@@ -4622,7 +4622,7 @@ data ArrayDefinitions {
 machine array_use(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
-    definitions: @mutable ArrayDefinitions,
+    definitions: @mutable StorageDefinitions,
     slot: u64,
     place: u64,
     needs_storage: bool
@@ -4645,10 +4645,10 @@ machine array_use(
     }
 }
 
-machine array_arguments(
+machine storage_arguments(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
-    definitions: @mutable ArrayDefinitions,
+    definitions: @mutable StorageDefinitions,
     slot: u64,
     row: u64,
     remaining: u64
@@ -4660,8 +4660,17 @@ machine array_arguments(
         row >= table.records.count || row >= table.records.rows.length -> false,
         _ -> {
             let input: |inputs|::Input = table.records.rows[row];
+            // An address first taken on one arm must still name the
+            // same frame after the join. Plan storage at the definition.
+            match input.array_extent == 0 && slot < table.rows.length && table.rows[slot].id != body.entry_block && |inputs|::writable(input.access)
+                    && input.place >(body.layout.parameters.span.count as u64) && input.place <= definitions.storage.length {
+                true -> {
+                    definitions.storage[input.place - 1] = true;
+                },
+                false -> {}
+            };
             transition input.array_extent == 0 || array_use(table, body, definitions, slot, input.place, true) {
-                true -> array_arguments(table, body, definitions, slot, row + 1, remaining - 1),
+                true -> storage_arguments(table, body, definitions, slot, row + 1, remaining - 1),
                 false -> false
             }
         }
@@ -4684,7 +4693,7 @@ machine define_array_parameters(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
     locals: @|local_records|::Locals,
-    definitions: @mutable ArrayDefinitions,
+    definitions: @mutable StorageDefinitions,
     remaining: u64
 ) -> bool
     terminates by remaining
@@ -4718,7 +4727,7 @@ machine register_array(
 machine array_rows(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
-    definitions: @mutable ArrayDefinitions,
+    definitions: @mutable StorageDefinitions,
     slot: u64,
     place: u64,
     remaining: u64
@@ -4751,7 +4760,7 @@ machine check_array_reads(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
     ops: @mutable [ScalarOperation],
-    definitions: @mutable ArrayDefinitions,
+    definitions: @mutable StorageDefinitions,
     index: u64
 ) -> bool
     requires index <= ops.length
@@ -4783,7 +4792,7 @@ machine check_array_reads(
             let ok: bool = match {
                 slot >= MAX_BLOCKS -> false,
                 rows && !array_rows(table, body, definitions, slot, place, operation.constant) -> false,
-                call && !array_arguments(table, body, definitions, slot, args.first as u64, args.count as u64) -> false,
+                call && !storage_arguments(table, body, definitions, slot, args.first as u64, args.count as u64) -> false,
                 operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && operation.right > 0 && operation.right <= body.layout.array_elements.length && body.layout.array_elements[operation.right - 1].tag != 0 && !array_use(table, body, definitions, slot, operation.right, register_array(@body.layout, operation.right)) ->
                     false,
                 construct -> {
@@ -4832,7 +4841,7 @@ machine check_array_reads(
 machine array_exits(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
-    definitions: @mutable ArrayDefinitions,
+    definitions: @mutable StorageDefinitions,
     remaining: u64
 ) -> bool
     terminates by remaining
@@ -4857,7 +4866,7 @@ machine array_exits(
             };
             let taken: |inputs|::Span = table.transfers[slot].taken;
             let other: |inputs|::Span = table.transfers[slot].other;
-            transition valid && array_arguments(table, body, definitions, slot, taken.first as u64, taken.count as u64) && array_arguments(
+            transition valid && storage_arguments(table, body, definitions, slot, taken.first as u64, taken.count as u64) && storage_arguments(
                     table,
                     body,
                     definitions,
@@ -5066,7 +5075,7 @@ machine branch_fact(
     terminates by remaining
 {
     let unknown: BooleanGuard = BooleanGuard { .. };
-    let source: u64 = unique_predecessor(table, body, target, body.block_count, MAX_BLOCKS);
+    let source: u64 = unique_predecessor(table, body, target);
     transition {
         remaining == 0 || target == body.entry_block || source >= MAX_BLOCKS -> unknown,
         _ -> {
@@ -5093,17 +5102,18 @@ machine branch_fact(
     }
 }
 
-public machine unique_predecessor(
+// Enumerate incoming blocks backwards. A structural proof needs a
+// unique predecessor in the graph. A value proof may exclude dead arms.
+public machine predecessor(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
     target: u64,
-    count: u64,
-    found: u64
+    count: u64
 ) -> u64
     terminates by count
 {
     transition {
-        count == 0 -> found,
+        count == 0 -> MAX_BLOCKS,
         body.first_block >= MAX_BLOCKS || count > MAX_BLOCKS - body.first_block -> MAX_BLOCKS,
         _ -> {
             let index: u64 = body.first_block + count - 1;
@@ -5115,11 +5125,22 @@ public machine unique_predecessor(
                 _ -> false
             };
             transition {
-                incoming && found != MAX_BLOCKS -> MAX_BLOCKS,
-                incoming -> unique_predecessor(table, body, target, count - 1, index),
-                _ -> unique_predecessor(table, body, target, count - 1, found)
+                incoming -> index,
+                _ -> predecessor(table, body, target, count - 1)
             }
         }
+    }
+}
+
+public machine unique_predecessor(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    target: u64
+) -> u64 {
+    let last: u64 = predecessor(table, body, target, body.block_count);
+    transition {
+        last >= MAX_BLOCKS || predecessor(table, body, target, last -| body.first_block) != MAX_BLOCKS -> MAX_BLOCKS,
+        _ -> last
     }
 }
 
@@ -5369,7 +5390,7 @@ public machine proves_dispatch_arrival(
         edge: u64
     ) -> bool {
         let source: u64 = unique_edge_source(table, body, edge, 0, MAX_BLOCKS);
-        transition source < MAX_BLOCKS && source == unique_predecessor(table, body, header, body.block_count, MAX_BLOCKS) {
+        transition source < MAX_BLOCKS && source == unique_predecessor(table, body, header) {
             false -> false,
             true -> {
                 let row: ScalarBlock = table.rows[source];
@@ -6062,7 +6083,7 @@ public machine read_with_records(
     };
     mutable bindings: |policies|::Bindings;
     mutable tails: TailSites;
-    mutable arrays: ArrayDefinitions;
+    mutable arrays: StorageDefinitions;
     mutable locals: |local_records|::Locals;
     let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
     transition {
@@ -6094,7 +6115,7 @@ public machine read_with_records(
         body.first_call_obligation != 0 && body.first_call_obligation <= body.result_bound.count -> body,
         !validate_tails(table, @body, parameters, @tails, machine_id, heads) -> body,
         _ -> {
-            body.layout.array_storage = arrays.storage;
+            body.layout.frame_required = arrays.storage;
             body.tail_count = tails.count;
             body.ok = true;
             body.next_offset = pos.offset;
@@ -7078,7 +7099,7 @@ public machine guarded_range(
             remaining == 0 || block >= MAX_BLOCKS || table.rows[block].id == body.entry_block -> current,
             _ -> {
                 let row: ScalarBlock = table.rows[block];
-                let from: u64 = unique_predecessor(table, body, row.id, body.block_count, MAX_BLOCKS);
+                let from: u64 = unique_predecessor(table, body, row.id);
                 transition from < MAX_BLOCKS {
                     false -> current,
                     true -> {

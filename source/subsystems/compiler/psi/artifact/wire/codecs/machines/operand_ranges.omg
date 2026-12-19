@@ -179,51 +179,6 @@ public machine of_value(
         }
     }
 
-    machine decided(
-        guard: |ranges|::ScalarInterval,
-        value: i128
-    ) -> bool {
-        guard.valid && |scalar|::is_boolean(guard.ty) && guard.lo == value && guard.hi == value
-    }
-
-    // A match arm can jump to the join through intermediate blocks.
-    // Exclude its input only when the sole path into that arm contradicts
-    // a proved Boolean. Stop at joins and never assume a loop invariant.
-    machine excluded(
-        body: @|scalar|::ScalarBodyResult,
-        table: @|scalar|::ScalarBlocks,
-        params: @[|scalar|::ScalarValue],
-        prior: @[|scalar|::ScalarOperation],
-        target: u64,
-        remaining: u64
-    ) -> bool
-        terminates by remaining
-    {
-        transition {
-            remaining == 0 || target == body.entry_block || body.cyclic -> false,
-            _ -> {
-                let index: u64 = |scalar|::unique_predecessor(table, body, target, body.block_count, |scalar|::MAX_BLOCKS);
-                transition {
-                    index >= table.rows.length -> false,
-                    _ -> {
-                        let source: |scalar|::ScalarBlock = table.rows[index];
-                        let impossible: bool = match source.exit {
-                            |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
-                                let guard: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, params, prior, condition);
-                                (when_true.target != target && decided(guard, 1)) || (when_false.target != target && decided(guard, 0))
-                            },
-                            _ -> false
-                        };
-                        transition impossible {
-                            true -> true,
-                            false -> excluded(body, table, params, prior, source.id, remaining - 1)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     machine include(
         body: @|scalar|::ScalarBodyResult,
         table: @|scalar|::ScalarBlocks,
@@ -292,6 +247,105 @@ public machine of_value(
                     false -> value
                 };
                 true
+            }
+        }
+    }
+}
+
+machine decided(
+    guard: |ranges|::ScalarInterval,
+    value: i128
+) -> bool {
+    guard.valid && |scalar|::is_boolean(guard.ty) && guard.lo == value && guard.hi == value
+}
+
+// A match arm can jump to the join through intermediate blocks.
+// Exclude its input only when the sole path into that arm contradicts
+// a proved Boolean. Stop at joins and never assume a loop invariant.
+machine excluded(
+    body: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    params: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    target: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 || target == body.entry_block || body.cyclic -> false,
+        _ -> {
+            let index: u64 = |scalar|::unique_predecessor(table, body, target);
+            transition {
+                index >= table.rows.length -> false,
+                _ -> {
+                    let source: |scalar|::ScalarBlock = table.rows[index];
+                    transition blocked(body, params, prior, source, target) {
+                        true -> true,
+                        false -> excluded(body, table, params, prior, source.id, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine blocked(
+    body: @|scalar|::ScalarBodyResult,
+    params: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    source: |scalar|::ScalarBlock,
+    target: u64
+) -> bool {
+    match source.exit {
+        |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+            let guard: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, params, prior, condition);
+            (when_true.target != target && decided(guard, 1)) || (when_false.target != target && decided(guard, 0))
+        },
+        _ -> false
+    }
+}
+
+// A field origin can cross a join only if one incoming block remains.
+// Use the same proved Boolean facts as scalar block arguments. Without
+// parameter types only results computed before the read can decide it.
+public machine reaching_predecessor(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    prior: @[|scalar|::ScalarOperation],
+    target: u64
+) -> u64 {
+    mutable none: [|scalar|::ScalarValue; 0];
+    let single: u64 = |scalar|::unique_predecessor(table, body, target);
+    transition single != |scalar|::MAX_BLOCKS || body.cyclic || target == body.entry_block {
+        true -> single,
+        false -> search(table, body, @none[..], prior, target, body.block_count, |scalar|::MAX_BLOCKS)
+    }
+
+    machine search(
+        table: @|scalar|::ScalarBlocks,
+        body: @|scalar|::ScalarBodyResult,
+        params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        target: u64,
+        remaining: u64,
+        found: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let index: u64 = |scalar|::predecessor(table, body, target, remaining);
+        let next: u64 = index -| body.first_block;
+        transition {
+            index == |scalar|::MAX_BLOCKS -> found,
+            index >= table.rows.length || next >= remaining -> |scalar|::MAX_BLOCKS,
+            _ -> {
+                let row: |scalar|::ScalarBlock = table.rows[index];
+                transition {
+                    blocked(body, params, prior, row, target) || excluded(body, table, params, prior, row.id, body.block_count) ->
+                        search(table, body, params, prior, target, next, found),
+                    found != |scalar|::MAX_BLOCKS -> |scalar|::MAX_BLOCKS,
+                    _ -> search(table, body, params, prior, target, next, index)
+                }
             }
         }
     }

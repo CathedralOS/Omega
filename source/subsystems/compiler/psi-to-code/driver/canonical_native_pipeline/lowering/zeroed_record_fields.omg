@@ -672,13 +672,17 @@ machine materialize(
 ) -> bool {
     transition {
         place == 0 || count > locals.layout.fields.length -> false,
-        place > locals.layout.array_elements.length || place > locals.layout.array_storage.length || place > locals.arrays.length -> false,
-        locals.layout.array_elements[place - 1].tag == 0 -> true,
+        place > locals.layout.array_elements.length || place > locals.layout.frame_required.length || place > locals.arrays.length -> false,
         _ -> {
-            locals.arrays[place - 1] = ArrayHome { live: true, extent: count as u32, .. };
-            // Admission verified that this definition dominates every
-            // use. Install the frame address here, before the next use.
-            !locals.layout.array_storage[place - 1] || record_address(locals, place, true, operations, cursor) != 0
+            match locals.layout.array_elements[place - 1].tag != 0 {
+                true -> {
+                    locals.arrays[place - 1] = ArrayHome { live: true, extent: count as u32, .. };
+                },
+                false -> {}
+            };
+            // Install the frame address at the definition so it dominates
+            // every conditional borrow or indexed load.
+            !locals.layout.frame_required[place - 1] || record_address(locals, place, true, operations, cursor) != 0
         }
     }
 }
@@ -1431,12 +1435,12 @@ machine install_array(
     cursor: @mutable u64
 ) -> bool {
     transition {
-        place == 0 || place > locals.arrays.length || place > locals.homes.length || place > locals.layout.array_storage.length -> false,
+        place == 0 || place > locals.arrays.length || place > locals.homes.length || place > locals.layout.frame_required.length -> false,
         locals.arrays[place - 1].live || locals.homes[place - 1].count != 0 || locals.homes[place - 1].address != 0 -> false,
         _ -> {
             locals.arrays[place - 1] = array;
             let stride: u64 = location(locals, place, 0).stride;
-            (from == 0 && !locals.layout.array_storage[place - 1]) || array_address(locals, place, stride, arguments, true, from, operations, cursor) != 0
+            (from == 0 && !locals.layout.frame_required[place - 1]) || array_address(locals, place, stride, arguments, true, from, operations, cursor) != 0
         }
     }
 }
@@ -2014,15 +2018,24 @@ public machine lower(
                 !establish(locals, op.left, op.constant) -> rejected,
                 !initialize_record(locals, @mutable out_input.operations[..], @mutable cursor, @op, @arguments[base..base + count], records, 0, 0, 0, count +| (op.record_arguments.count as u64)) ->
                     rejected,
-                !tagged -> FieldStep { ok: true, next_dest: cursor },
+                !tagged -> {
+                    let ok: bool = materialize(locals, op.left, op.constant, @mutable out_input.operations[..], @mutable cursor);
+                    FieldStep { ok: ok, next_dest: cursor }
+                },
                 _ -> discriminant(locals, op.left, op.right, true, op.id, op.result.id, cursor, @mutable out_input.operations[..])
             }
         },
-        op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
-            FieldStep {
-                ok: unit && op.right != 0u64 && establish(locals, op.left, op.constant),
-                next_dest: dest
-            },
+        op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
+            mutable cursor: u64 = dest;
+            let ok: bool = unit && op.right != 0u64 && establish(locals, op.left, op.constant) && materialize(
+                locals,
+                op.left,
+                op.constant,
+                @mutable out_input.operations[..],
+                @mutable cursor
+            );
+            FieldStep { ok: ok, next_dest: cursor }
+        },
         _ -> {
             let field: LocalField = field_at(locals, op.left, op.constant);
             transition {
