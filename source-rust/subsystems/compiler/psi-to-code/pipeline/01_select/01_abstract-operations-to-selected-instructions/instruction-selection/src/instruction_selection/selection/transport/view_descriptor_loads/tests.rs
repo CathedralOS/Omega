@@ -1377,10 +1377,9 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
         i
     };
 
-    // Positive: Store64 -> FrameAddress -> Load64 (with WorkSettlement) forwards
-    // `v0` and preserves work on the block terminator.
-    // Negative: a second Load64 after a CallUnit is NOT forwarded.
-    let instructions = vec![
+    // Positive 1 (call-free): Store64 -> FrameAddress -> Load64 (with WorkSettlement)
+    // forwards `v0` and preserves work on the block terminator.
+    let call_free_instructions = vec![
         inst(
             0,
             SelectedInstructionKind::MaterializeI64 {
@@ -1405,27 +1404,8 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
             vec![op(0, 1, RegisterOperandAccess::Def)],
         ),
         make_load(3, 1, 2, true),
-        inst(
-            4,
-            SelectedInstructionKind::CallUnit {
-                target: selected_instructions::SelectedCallTarget::Machine(
-                    MachineId::new(2).unwrap(),
-                ),
-            },
-            Vec::new(),
-        ),
-        make_load(5, 1, 3, false),
-        inst(
-            6,
-            SelectedInstructionKind::WrappingAddI64,
-            vec![
-                op(0, 2, RegisterOperandAccess::Use),
-                op(1, 3, RegisterOperandAccess::Use),
-                op(2, 4, RegisterOperandAccess::Def),
-            ],
-        ),
     ];
-    let vregs = vec![
+    let call_free_vregs = vec![
         vreg(
             0,
             VirtualRegisterOrigin::InstructionResult {
@@ -1447,38 +1427,136 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
                 source_value: ValueId::new(3).unwrap(),
             },
         ),
-        vreg(
-            3,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(5),
-                source_value: ValueId::new(4).unwrap(),
-            },
-        ),
-        vreg(
-            4,
-            VirtualRegisterOrigin::InstructionResult {
-                instruction: SelectedInstructionId(6),
-                source_value: ValueId::new(5).unwrap(),
-            },
-        ),
     ];
-    let mut function = make_view_function(instructions, vregs, Vec::new(), 4);
-    cleanup(&mut function);
-
-    let loads = function.blocks[0]
-        .instructions
-        .iter()
-        .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
-        .count();
+    let mut call_free_fn =
+        make_view_function(call_free_instructions, call_free_vregs, Vec::new(), 2);
+    cleanup(&mut call_free_fn);
     assert_eq!(
-        loads, 1,
-        "first Load64 should forward from Store64 while post-call Load64 stays"
+        call_free_fn.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
+            .count(),
+        0,
+        "call-free Load64 with WorkSettlement should forward from Store64"
     );
-    let term = selected_instructions::terminator_instruction(&function.blocks[0].terminator);
+    let term = selected_instructions::terminator_instruction(&call_free_fn.blocks[0].terminator);
     assert_eq!(
         term.provenance.work.len(),
         1,
         "forwarded load's WorkSettlement must be preserved on the terminator"
+    );
+
+    // Positive 2 + Negative: pure Load64 before CallUnit forwards while post-call Load64 stays;
+    // a work-bearing Load64 before CallUnit must NOT sink work across CallUnit.
+    let build_with_call = |first_load_has_work: bool| {
+        let instructions = vec![
+            inst(
+                0,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(42),
+                },
+                vec![op(0, 0, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                1,
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                vec![op(0, 0, RegisterOperandAccess::Use)],
+            ),
+            inst(
+                2,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                vec![op(0, 1, RegisterOperandAccess::Def)],
+            ),
+            make_load(3, 1, 2, first_load_has_work),
+            inst(
+                4,
+                SelectedInstructionKind::CallUnit {
+                    target: selected_instructions::SelectedCallTarget::Machine(
+                        MachineId::new(2).unwrap(),
+                    ),
+                },
+                Vec::new(),
+            ),
+            make_load(5, 1, 3, false),
+            inst(
+                6,
+                SelectedInstructionKind::WrappingAddI64,
+                vec![
+                    op(0, 2, RegisterOperandAccess::Use),
+                    op(1, 3, RegisterOperandAccess::Use),
+                    op(2, 4, RegisterOperandAccess::Def),
+                ],
+            ),
+        ];
+        let vregs = vec![
+            vreg(
+                0,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: ValueId::new(1).unwrap(),
+                },
+            ),
+            vreg(
+                1,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(2),
+                    source_value: ValueId::new(2).unwrap(),
+                },
+            ),
+            vreg(
+                2,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(3),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+            ),
+            vreg(
+                3,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(5),
+                    source_value: ValueId::new(4).unwrap(),
+                },
+            ),
+            vreg(
+                4,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(6),
+                    source_value: ValueId::new(5).unwrap(),
+                },
+            ),
+        ];
+        make_view_function(instructions, vregs, Vec::new(), 4)
+    };
+
+    let mut pure_pre_call = build_with_call(false);
+    cleanup(&mut pure_pre_call);
+    assert_eq!(
+        pure_pre_call.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
+            .count(),
+        1,
+        "pure first Load64 should forward from Store64 while post-call Load64 stays"
+    );
+
+    let mut work_pre_call = build_with_call(true);
+    cleanup(&mut work_pre_call);
+    assert_eq!(
+        work_pre_call.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
+            .count(),
+        2,
+        "work-bearing Load64 before CallUnit must not sink work across the call"
     );
 }
 
@@ -3393,4 +3471,348 @@ fn register_usage_counts_entry_defs_and_spill_address_uses() {
         }),
         "cleanup must preserve CopyI64 whose destination is referenced by SpillAddress"
     );
+}
+
+#[test]
+fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_and_settlements() {
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use optimization_core::AcceptedObligationFactIdentity;
+    use selected_instructions::{
+        SelectedBoundarySettlement, SelectedBoundarySettlementPayload, terminator_instruction,
+        terminator_instruction_mut,
+    };
+    use semantic_vocabulary::{BoundaryMachineId, EdgeId, ObligationId, OperationId};
+
+    let sample_settlement = |instruction_index: u32| SelectedBoundarySettlement {
+        block: SelectedBlockId(0),
+        instruction_index,
+        settlement: SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+            edge: EdgeId::new(10).unwrap(),
+            execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+            ),
+            boundary: BoundaryMachineId::new(1).unwrap(),
+            source: ValueId::new(1).unwrap(),
+        },
+    };
+
+    let build_cse_fn = |with_trap_after_second: bool| {
+        let vregs = vec![
+            vreg(
+                0,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+            ),
+            vreg(
+                1,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(2).unwrap(),
+                    parameter_index: 1,
+                },
+            ),
+            vreg(
+                2,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+            ),
+            vreg(
+                3,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(1),
+                    source_value: ValueId::new(4).unwrap(),
+                },
+            ),
+            vreg(
+                4,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(2),
+                    source_value: ValueId::new(5).unwrap(),
+                },
+            ),
+        ];
+        let mut instructions = vec![
+            inst(
+                0,
+                SelectedInstructionKind::WrappingAddI64,
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Use),
+                    op(2, 2, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                1,
+                SelectedInstructionKind::WrappingAddI64,
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Use),
+                    op(2, 3, RegisterOperandAccess::Def),
+                ],
+            ),
+        ];
+        if with_trap_after_second {
+            instructions.push(inst(
+                2,
+                SelectedInstructionKind::ExactRemainderI64 {
+                    obligation: ObligationId::new(1).unwrap(),
+                    accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
+                },
+                vec![
+                    op(0, 2, RegisterOperandAccess::Use),
+                    op(1, 3, RegisterOperandAccess::Use),
+                    op(2, 4, RegisterOperandAccess::Def),
+                ],
+            ));
+        } else {
+            instructions.push(inst(
+                2,
+                SelectedInstructionKind::WrappingAddI64,
+                vec![
+                    op(0, 2, RegisterOperandAccess::Use),
+                    op(1, 3, RegisterOperandAccess::Use),
+                    op(2, 4, RegisterOperandAccess::Def),
+                ],
+            ));
+        }
+        make_view_function(instructions, vregs, Vec::new(), 4)
+    };
+
+    // 1. Positive: pure expression reuse preserves inlined_obligations on both deleted inst and terminator, and sums work.
+    let mut ok_fn = build_cse_fn(false);
+    let op1 = OperationId::new(1).unwrap();
+    ok_fn.blocks[0].instructions[1]
+        .provenance
+        .operations
+        .push(op1);
+    ok_fn.blocks[0].instructions[1]
+        .provenance
+        .work
+        .push(WorkSettlement {
+            site: PsiProvenance::Operation(op1),
+            units: 2,
+        });
+    ok_fn.blocks[0].instructions[1]
+        .provenance
+        .push_inlined_obligation(MachineId::new(3).unwrap(), ObligationId::new(7).unwrap());
+    let term_prov = &mut terminator_instruction_mut(&mut ok_fn.blocks[0].terminator).provenance;
+    term_prov.operations.push(op1);
+    term_prov.work.push(WorkSettlement {
+        site: PsiProvenance::Operation(op1),
+        units: 4,
+    });
+    term_prov.push_inlined_obligation(MachineId::new(5).unwrap(), ObligationId::new(9).unwrap());
+    let mut cfg = None;
+    assert!(super::reuse_pure_expressions(&mut ok_fn, 8, &mut cfg, &[]));
+    assert_eq!(ok_fn.blocks[0].instructions.len(), 3);
+    let term = terminator_instruction(&ok_fn.blocks[0].terminator);
+    assert!(term.provenance.work_settles_only_claimed_sites());
+    assert_eq!(term.provenance.work.len(), 1);
+    assert_eq!(term.provenance.work[0].units, 6);
+    assert_eq!(term.provenance.inlined_obligations().len(), 2);
+
+    // 2. Negative: reused expression with inlined obligation must not sink past trapping ExactRemainderI64.
+    let mut trap_fn = build_cse_fn(true);
+    trap_fn.blocks[0].instructions[1]
+        .provenance
+        .push_inlined_obligation(MachineId::new(3).unwrap(), ObligationId::new(7).unwrap());
+    let mut cfg = None;
+    assert!(!super::reuse_pure_expressions(
+        &mut trap_fn,
+        8,
+        &mut cfg,
+        &[]
+    ));
+    assert_eq!(trap_fn.blocks[0].instructions.len(), 4);
+
+    // 3. Negative: reused expression anchored by boundary_settlement must not be deleted.
+    let mut settled_fn = build_cse_fn(false);
+    std::sync::Arc::make_mut(&mut settled_fn.contracts)
+        .boundary_settlements
+        .push(sample_settlement(1));
+    let mut cfg = None;
+    assert!(!super::reuse_pure_expressions(
+        &mut settled_fn,
+        8,
+        &mut cfg,
+        &[]
+    ));
+    assert_eq!(settled_fn.blocks[0].instructions.len(), 4);
+
+    // 4. Negative: reused expression with unclaimed work settlement site must not be deleted.
+    let mut unclaimed_fn = build_cse_fn(false);
+    unclaimed_fn.blocks[0].instructions[1]
+        .provenance
+        .work
+        .push(WorkSettlement {
+            site: PsiProvenance::Operation(OperationId::new(99).unwrap()),
+            units: 1,
+        });
+    let mut cfg = None;
+    assert!(!super::reuse_pure_expressions(
+        &mut unclaimed_fn,
+        8,
+        &mut cfg,
+        &[]
+    ));
+    assert_eq!(unclaimed_fn.blocks[0].instructions.len(), 4);
+
+    // 5. Negative: dead CopyI64 carrying inlined_obligation must NOT be deleted by cleanup.
+    let vregs = vec![
+        vreg(
+            0,
+            VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+        ),
+        vreg(
+            1,
+            VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: ValueId::new(2).unwrap(),
+            },
+        ),
+    ];
+    let mut dead_copy = inst(
+        0,
+        SelectedInstructionKind::CopyI64,
+        vec![
+            op(0, 0, RegisterOperandAccess::Use),
+            op(1, 1, RegisterOperandAccess::Def),
+        ],
+    );
+    dead_copy
+        .provenance
+        .push_inlined_obligation(MachineId::new(3).unwrap(), ObligationId::new(7).unwrap());
+    let mut copy_fn = make_view_function(vec![dead_copy], vregs, Vec::new(), 0);
+    cleanup(&mut copy_fn);
+    assert_eq!(copy_fn.blocks[0].instructions.len(), 2);
+}
+
+#[test]
+fn local_slot_forwarding_and_dse_guard_obligation_roles_and_inlined_obligations() {
+    use optimization_core::AcceptedObligationFactIdentity;
+    use selected_instructions::{
+        FrameStorageSlotId, LocalStorageSlotId, SelectedLocalStorageSlot, SelectedMemoryAccess,
+        SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
+    };
+    use semantic_vocabulary::{ObligationId, OperationId, PlaceId};
+
+    let slot = LocalStorageSlotId::Structural {
+        place: PlaceId::new(1).unwrap(),
+        operation: OperationId::new(1).unwrap(),
+    };
+    let vregs = vec![
+        vreg(
+            0,
+            VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+        ),
+        vreg(
+            1,
+            VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: ValueId::new(2).unwrap(),
+            },
+        ),
+        vreg(
+            2,
+            VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(2),
+                source_value: ValueId::new(3).unwrap(),
+            },
+        ),
+    ];
+    let instructions = vec![
+        inst(
+            0,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            vec![op(0, 1, RegisterOperandAccess::Def)],
+        ),
+        inst(
+            1,
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            vec![
+                op(0, 1, RegisterOperandAccess::Use),
+                op(1, 0, RegisterOperandAccess::Use),
+            ],
+        ),
+        inst(
+            2,
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            vec![
+                op(0, 1, RegisterOperandAccess::Use),
+                op(1, 2, RegisterOperandAccess::Def),
+            ],
+        ),
+    ];
+    let accesses = vec![
+        SelectedMemoryAccess {
+            instruction: SelectedInstructionId(0),
+            place: PlaceId::new(1).unwrap(),
+            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
+            role: SelectedMemoryAccessRole::AddressLocal { slot },
+            byte_offset: 0,
+            byte_count: 8,
+        },
+        SelectedMemoryAccess {
+            instruction: SelectedInstructionId(1),
+            place: PlaceId::new(1).unwrap(),
+            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
+            role: SelectedMemoryAccessRole::WriteElementView {
+                index: ValueId::new(1).unwrap(),
+                length: ValueId::new(2).unwrap(),
+                obligation: ObligationId::new(1).unwrap(),
+                accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
+            },
+            byte_offset: 0,
+            byte_count: 8,
+        },
+        SelectedMemoryAccess {
+            instruction: SelectedInstructionId(2),
+            place: PlaceId::new(1).unwrap(),
+            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(3).unwrap()),
+            role: SelectedMemoryAccessRole::ReadElementView {
+                index: ValueId::new(1).unwrap(),
+                length: ValueId::new(2).unwrap(),
+                obligation: ObligationId::new(2).unwrap(),
+                accepted_fact: AcceptedObligationFactIdentity::from_bytes([2; 32]),
+            },
+            byte_offset: 0,
+            byte_count: 8,
+        },
+    ];
+    let mut func = make_view_function(instructions, vregs, accesses, 2);
+    std::sync::Arc::make_mut(&mut func.contracts)
+        .local_storage_slots
+        .push(SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 8,
+            alignment: 8,
+        });
+
+    let mut cfg = None;
+    assert!(!super::local_slot_forwarding::forward_local_slot_loads(
+        &mut func, &mut cfg
+    ));
+    assert!(
+        !super::local_slot_forwarding::eliminate_dead_local_slot_stores(
+            &mut func,
+            cfg.as_ref(),
+            &[],
+        )
+    );
+    assert_eq!(func.blocks[0].instructions.len(), 4);
 }

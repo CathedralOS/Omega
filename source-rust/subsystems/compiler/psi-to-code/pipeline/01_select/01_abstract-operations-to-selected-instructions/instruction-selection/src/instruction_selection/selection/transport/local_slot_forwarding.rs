@@ -2,12 +2,12 @@
 // eliminate dead stores to non-escaping or pre-escape entry local slots.
 
 use super::{
-    CfgDominators, InstructionAccessIndex, RegisterUsage, append_merged_provenance,
-    apply_substitutions, collect_edge_transported_registers, entry_block_without_predecessors,
-    flush_merged_terminator_provenance, is_entry_fixed, is_non_writing_instruction,
-    is_plain_store_with_explicit_writes, remove_deleted_instructions, resolve_substitution,
-    same_register_class_and_type, terminator_accepts_merged_provenance,
-    terminator_is_pure_transfer,
+    CfgDominators, InstructionAccessIndex, RegisterUsage, apply_substitutions,
+    can_move_provenance_between, collect_edge_transported_registers,
+    entry_block_without_predecessors, flush_merged_terminator_provenance, is_entry_fixed,
+    is_non_writing_instruction, is_obligation_memory_role, is_plain_store_with_explicit_writes,
+    remove_deleted_instructions, resolve_substitution, same_register_class_and_type,
+    terminator_accepts_merged_provenance, terminator_is_pure_transfer, try_stage_merged_provenance,
 };
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
@@ -581,11 +581,12 @@ pub(super) fn forward_local_slot_loads(
     let cfg = shared_cfg.get_or_insert_with(|| CfgDominators::compute(function));
     let edge_pred_counts = &cfg.edge_pred_counts;
 
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
     let mut deleted: Vec<bool> = Vec::new();
-    let mut merged_term_prov: Vec<
-        Option<selected_instructions::SelectedInstructionProvenanceData>,
-    > = Vec::new();
+    let mut merged_term_prov: Vec<Option<selected_instructions::SelectedInstructionProvenance>> =
+        Vec::new();
     let mut any_forwarded = false;
 
     struct ForwardCtx<'a> {
@@ -593,6 +594,7 @@ pub(super) fn forward_local_slot_loads(
         inst_accesses: &'a InstructionAccessIndex,
         usage: &'a RegisterUsage,
         edge_transported: &'a [bool],
+        origin_index: &'a selected_instructions::compaction::OriginInstructionIndex,
         known_zero_ext_bytes: &'a [u8],
         non_return_fixed: &'a [bool],
         return_fixed_uses: &'a [u32],
@@ -604,15 +606,14 @@ pub(super) fn forward_local_slot_loads(
         edge_pred_counts: &'a [u32],
         substitutions: &'a mut Vec<Option<VirtualRegisterId>>,
         deleted: &'a mut Vec<bool>,
-        merged_term_prov:
-            &'a mut Vec<Option<selected_instructions::SelectedInstructionProvenanceData>>,
+        merged_term_prov: &'a mut Vec<Option<selected_instructions::SelectedInstructionProvenance>>,
         any_forwarded: &'a mut bool,
     }
 
     fn scan_block(block_idx: usize, stored: &mut Vec<TrackedLocalValue>, ctx: &mut ForwardCtx<'_>) {
         let block = &ctx.function.blocks[block_idx];
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
-        for inst in &block.instructions {
+        for (pos, inst) in block.instructions.iter().enumerate() {
             #[allow(
                 clippy::wildcard_enum_match_arm,
                 reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
@@ -722,12 +723,25 @@ pub(super) fn forward_local_slot_loads(
                         .copied()
                         .unwrap_or(true)
                         && dst_return_fixed_uses <= 1;
+                    let inst_has_work = !inst.provenance.work.is_empty();
+                    let inst_has_obl = inst.provenance.has_any_obligations();
+                    let has_obligation_access = ctx.inst_accesses.of(inst.id).iter().any(|&idx| {
+                        is_obligation_memory_role(&ctx.function.memory_accesses[idx as usize].role)
+                    });
                     let can_forward = inst.provenance.edges.is_empty()
-                        && (term_accepts_prov
-                            || (inst.provenance.work.is_empty()
-                                && inst.provenance.obligations.is_empty()))
+                        && !has_obligation_access
+                        && (term_accepts_prov || (!inst_has_work && !inst_has_obl))
+                        && can_move_provenance_between(
+                            block,
+                            &ctx.function.boundary_settlements,
+                            pos,
+                            block.instructions.len(),
+                            inst_has_work,
+                            inst_has_obl,
+                        )
                         && ctx.usage.is_ssa_value(dst)
                         && !is_entry_fixed(ctx.function, dst)
+                        && !ctx.origin_index.has_other(inst.id, dst)
                         && !ctx.usage.has_tied_use(dst)
                         && dst_only_unfixed_or_single_return_fixed
                         && !ctx
@@ -785,19 +799,24 @@ pub(super) fn forward_local_slot_loads(
                             ctx.deleted.resize(max_inst_id, false);
                             ctx.merged_term_prov.resize(ctx.function.blocks.len(), None);
                         }
-                        if needs_return_fixed
-                            && let Some(flag) =
-                                ctx.fixed_use_assigned.get_mut(entry.register.0 as usize)
+                        if !term_accepts_prov
+                            || try_stage_merged_provenance(
+                                &mut ctx.merged_term_prov[block_idx],
+                                &terminator_instruction(&block.terminator).provenance,
+                                inst,
+                            )
                         {
-                            *flag = true;
+                            if needs_return_fixed
+                                && let Some(flag) =
+                                    ctx.fixed_use_assigned.get_mut(entry.register.0 as usize)
+                            {
+                                *flag = true;
+                            }
+                            ctx.substitutions[dst.0 as usize] = Some(entry.register);
+                            ctx.deleted[inst.id.0 as usize] = true;
+                            *ctx.any_forwarded = true;
+                            continue;
                         }
-                        ctx.substitutions[dst.0 as usize] = Some(entry.register);
-                        ctx.deleted[inst.id.0 as usize] = true;
-                        *ctx.any_forwarded = true;
-                        if term_accepts_prov {
-                            append_merged_provenance(&mut ctx.merged_term_prov[block_idx], inst);
-                        }
-                        continue;
                     }
                     // Record unforwarded local loads so later identical reads in
                     // the same block or single-predecessor children reuse `dst`.
@@ -987,6 +1006,7 @@ pub(super) fn forward_local_slot_loads(
         inst_accesses: &inst_accesses,
         usage: &usage,
         edge_transported: &edge_transported,
+        origin_index: &origin_index,
         known_zero_ext_bytes: &known_zero_ext_bytes,
         non_return_fixed: &non_return_fixed,
         return_fixed_uses: &return_fixed_uses,
@@ -1960,11 +1980,10 @@ pub(super) fn eliminate_dead_local_slot_stores(
     }
 
     let mut deleted: Vec<bool> = Vec::new();
-    let mut merged_term_prov: Vec<
-        Option<selected_instructions::SelectedInstructionProvenanceData>,
-    > = Vec::new();
+    let mut merged_term_prov: Vec<Option<selected_instructions::SelectedInstructionProvenance>> =
+        Vec::new();
     let mut merged_host_prov: Vec<
-        Option<selected_instructions::SelectedInstructionProvenanceData>,
+        Option<(usize, selected_instructions::SelectedInstructionProvenance)>,
     > = Vec::new();
     let mut any_deleted = false;
 
@@ -1977,12 +1996,15 @@ pub(super) fn eliminate_dead_local_slot_stores(
             .map(|(_, first_escape)| first_escape.as_slice());
         // A surviving non-call instruction in the block (such as `FrameAddress`)
         // can host provenance if the terminator rejects merged provenance.
-        let has_host_inst = !term_accepts_prov
-            && block
-                .instructions
-                .iter()
-                .any(|inst| matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. }));
-        let can_merge_prov = term_accepts_prov || has_host_inst;
+        let host_pos = if term_accepts_prov {
+            None
+        } else {
+            block.instructions.iter().position(|inst| {
+                matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
+                    && !inst_belongs_to_foreign_call(sorted_foreign_ops, inst)
+            })
+        };
+        let can_merge_prov = term_accepts_prov || host_pos.is_some();
         written_after.clear();
         for (i_pos, inst) in block.instructions.iter().enumerate().rev() {
             if is_dse_call_or_barrier(inst.kind) {
@@ -2132,31 +2154,74 @@ pub(super) fn eliminate_dead_local_slot_stores(
                         .any(|&(r_start, r_end)| r_start < end && start < r_end));
             let dead_overwritten = is_range_covered(&written_after, slot, start, end);
             let clobbers_ok = inst.clobbers.is_empty() || is_zero_bytes;
+            let inst_has_work = !inst.provenance.work.is_empty();
+            let inst_has_obl = inst.provenance.has_any_obligations();
+            let has_obligation_access = inst_accesses.of(inst.id).iter().any(|&idx| {
+                is_obligation_memory_role(&function.memory_accesses[idx as usize].role)
+            });
+            let dest_pos = if term_accepts_prov {
+                block.instructions.len()
+            } else if let Some(h_pos) = host_pos {
+                h_pos
+            } else {
+                i_pos
+            };
             let can_delete = (dead_unread || dead_overwritten)
                 && clobbers_ok
                 && inst.implicit_defs.is_empty()
                 && inst.implicit_uses.is_empty()
                 && !has_protected_origin[inst.id.0 as usize]
+                && !has_obligation_access
                 && !inst_belongs_to_foreign_call(sorted_foreign_ops, inst)
                 && inst.provenance.edges.is_empty()
                 && (can_merge_prov
                     || (inst.provenance.operations.is_empty()
                         && inst.provenance.values.is_empty()
-                        && inst.provenance.work.is_empty()
-                        && inst.provenance.obligations.is_empty()));
-            if can_delete {
+                        && !inst_has_work
+                        && !inst_has_obl))
+                && can_move_provenance_between(
+                    block,
+                    &function.boundary_settlements,
+                    i_pos,
+                    dest_pos,
+                    inst_has_work,
+                    inst_has_obl,
+                );
+            let staged = if can_delete {
                 if deleted.is_empty() {
                     deleted.resize(max_inst_id, false);
                     merged_term_prov.resize(function.blocks.len(), None);
                     merged_host_prov.resize(function.blocks.len(), None);
                 }
+                if term_accepts_prov {
+                    try_stage_merged_provenance(
+                        &mut merged_term_prov[block_idx],
+                        &terminator_instruction(&block.terminator).provenance,
+                        inst,
+                    )
+                } else if let Some(h_pos) = host_pos {
+                    let mut slot = merged_host_prov[block_idx].as_ref().map(|(_, p)| p.clone());
+                    if try_stage_merged_provenance(
+                        &mut slot,
+                        &block.instructions[h_pos].provenance,
+                        inst,
+                    ) {
+                        if let Some(prov) = slot {
+                            merged_host_prov[block_idx] = Some((h_pos, prov));
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                }
+            } else {
+                false
+            };
+            if staged {
                 deleted[inst.id.0 as usize] = true;
                 any_deleted = true;
-                if term_accepts_prov {
-                    append_merged_provenance(&mut merged_term_prov[block_idx], inst);
-                } else if has_host_inst {
-                    append_merged_provenance(&mut merged_host_prov[block_idx], inst);
-                }
             } else {
                 written_after.push((slot, start, end));
             }
@@ -2206,15 +2271,18 @@ pub(super) fn eliminate_dead_local_slot_stores(
 
     for (block_idx, block) in function.blocks.iter().enumerate() {
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
-        let has_host_inst = !term_accepts_prov
-            && block.instructions.iter().any(|inst| {
+        let host_pos = if term_accepts_prov {
+            None
+        } else {
+            block.instructions.iter().position(|inst| {
                 !deleted[inst.id.0 as usize]
                     && is_provenance_host_instruction(inst.kind)
                     && matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
                     && !inst_belongs_to_foreign_call(sorted_foreign_ops, inst)
-            });
-        let can_merge_prov = term_accepts_prov || has_host_inst;
-        for inst in block.instructions.iter().rev() {
+            })
+        };
+        let can_merge_prov = term_accepts_prov || host_pos.is_some();
+        for (i_pos, inst) in block.instructions.iter().enumerate().rev() {
             if deleted[inst.id.0 as usize] || inst_belongs_to_foreign_call(sorted_foreign_ops, inst)
             {
                 continue;
@@ -2247,6 +2315,15 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 }
                 _ => continue,
             };
+            let inst_has_work = !inst.provenance.work.is_empty();
+            let inst_has_obl = inst.provenance.has_any_obligations();
+            let dest_pos = if term_accepts_prov {
+                block.instructions.len()
+            } else if let Some(h_pos) = host_pos {
+                h_pos
+            } else {
+                i_pos
+            };
             if live_usage.uses_of(def_reg) != 0
                 || !live_usage.is_ssa_value(def_reg)
                 || is_entry_fixed(function, def_reg)
@@ -2262,8 +2339,16 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 || !(can_merge_prov
                     || (inst.provenance.operations.is_empty()
                         && inst.provenance.values.is_empty()
-                        && inst.provenance.work.is_empty()
-                        && inst.provenance.obligations.is_empty()))
+                        && !inst_has_work
+                        && !inst_has_obl))
+                || !can_move_provenance_between(
+                    block,
+                    &function.boundary_settlements,
+                    i_pos,
+                    dest_pos,
+                    inst_has_work,
+                    inst_has_obl,
+                )
             {
                 continue;
             }
@@ -2280,12 +2365,33 @@ pub(super) fn eliminate_dead_local_slot_stores(
                 }),
             };
             if !other_origin_live {
-                deleted[inst.id.0 as usize] = true;
-                if term_accepts_prov {
-                    append_merged_provenance(&mut merged_term_prov[block_idx], inst);
-                } else if has_host_inst {
-                    append_merged_provenance(&mut merged_host_prov[block_idx], inst);
+                let staged = if term_accepts_prov {
+                    try_stage_merged_provenance(
+                        &mut merged_term_prov[block_idx],
+                        &terminator_instruction(&block.terminator).provenance,
+                        inst,
+                    )
+                } else if let Some(h_pos) = host_pos {
+                    let mut slot = merged_host_prov[block_idx].as_ref().map(|(_, p)| p.clone());
+                    if try_stage_merged_provenance(
+                        &mut slot,
+                        &block.instructions[h_pos].provenance,
+                        inst,
+                    ) {
+                        if let Some(prov) = slot {
+                            merged_host_prov[block_idx] = Some((h_pos, prov));
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                };
+                if !staged {
+                    continue;
                 }
+                deleted[inst.id.0 as usize] = true;
                 for op in &inst.operands {
                     if op.access == RegisterOperandAccess::Use {
                         live_usage.decrement_use(op.virtual_register);
@@ -2296,51 +2402,9 @@ pub(super) fn eliminate_dead_local_slot_stores(
     }
 
     flush_merged_terminator_provenance(function, merged_term_prov);
-    for (block_idx, extra_opt) in merged_host_prov.into_iter().enumerate() {
-        let Some(extra) = extra_opt else {
-            continue;
-        };
-        if let Some(host) = function.blocks[block_idx]
-            .instructions
-            .iter_mut()
-            .find(|inst| {
-                !deleted[inst.id.0 as usize]
-                    && matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
-                    && !inst_belongs_to_foreign_call(sorted_foreign_ops, inst)
-            })
-        {
-            let mut data = host.provenance.clone().into_data();
-            if !extra.operations.is_empty() {
-                data.operations.extend(extra.operations);
-                if data.operations.len() > 1 {
-                    if !data.operations.is_sorted() {
-                        data.operations.sort_unstable();
-                    }
-                    data.operations.dedup();
-                }
-            }
-            if !extra.values.is_empty() {
-                data.values.extend(extra.values);
-                if data.values.len() > 1 {
-                    if !data.values.is_sorted() {
-                        data.values.sort_unstable();
-                    }
-                    data.values.dedup();
-                }
-            }
-            if !extra.obligations.is_empty() {
-                data.obligations.extend(extra.obligations);
-                if data.obligations.len() > 1 {
-                    if !data.obligations.is_sorted() {
-                        data.obligations.sort_unstable();
-                    }
-                    data.obligations.dedup();
-                }
-            }
-            if !extra.work.is_empty() {
-                data.work.extend(extra.work);
-            }
-            host.provenance = selected_instructions::SelectedInstructionProvenance::from_data(data);
+    for (block_idx, host_opt) in merged_host_prov.into_iter().enumerate() {
+        if let Some((h_pos, prov)) = host_opt {
+            function.blocks[block_idx].instructions[h_pos].provenance = prov;
         }
     }
     remove_deleted_instructions(function, &deleted);
