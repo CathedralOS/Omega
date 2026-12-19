@@ -141,9 +141,19 @@ impl<'a> WideVectorKeys<'a> {
         let store_row = environment.constraint(store_key)?;
         let copy_row = environment.constraint(copy_key)?;
         let frame_address_row = environment.constraint(frame_address_key)?;
+        if !load_row.implicit_defs.is_empty()
+            || !load_row.clobbers.is_empty()
+            || !store_row.implicit_defs.is_empty()
+            || !store_row.clobbers.is_empty()
+            || !copy_row.implicit_defs.is_empty()
+            || !copy_row.clobbers.is_empty()
+        {
+            return None;
+        }
         let materialize_zero_256_key = keys.packed_materialize_zero_256;
-        let materialize_zero_256_row =
-            materialize_zero_256_key.and_then(|k| environment.constraint(k));
+        let materialize_zero_256_row = materialize_zero_256_key
+            .and_then(|k| environment.constraint(k))
+            .filter(|row| row.implicit_defs.is_empty() && row.clobbers.is_empty());
         if !use_zmm {
             environment.constraint(keys.packed_splat_f32x8_reg?)?;
             environment.constraint(keys.packed_add_f32x8_reg?)?;
@@ -1139,6 +1149,28 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     let cfg = analyze_cfg(function);
     let n = function.blocks.len();
     let entry_idx = function.block_index(function.entry_block).unwrap_or(0);
+    let flag_units: &[register_model::RegisterUnitId] = environment
+        .physical()
+        .model()
+        .view_named("condition_flags")
+        .map_or(&[], |view| view.units.as_slice());
+    let frame_address_clobbers_flags = !flag_units.is_empty()
+        && vector_keys
+            .frame_address_row
+            .clobbers
+            .iter()
+            .any(|unit| flag_units.contains(unit));
+    let flags_live_on_entry = if frame_address_clobbers_flags {
+        super::strength_reduce::compute_flags_live_on_entry(&function.blocks, flag_units)
+    } else {
+        vec![false; n]
+    };
+    let mut obligation_read_insts = InstSet::new();
+    for access in &function.memory_accesses {
+        if super::licm::is_obligation_read_role(&access.role) {
+            obligation_read_insts.insert(access.instruction);
+        }
+    }
 
     // Any reachable non-entry block with a single incoming edge (even from a
     // ConditionalBranch) is strictly dominated by its unique predecessor and can
@@ -1167,6 +1199,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                 && s != p
                 && cfg.incoming_edges(s).len() == 1
                 && structural_ok
+                && (!frame_address_clobbers_flags || !flags_live_on_entry[s])
                 && let Ok(p_u32) = u32::try_from(p)
                 && p_u32 != NO_INDEX
             {
@@ -1218,11 +1251,20 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             }
         }
         for b in 0..n {
+            let b_u32 = u32::try_from(b).unwrap_or(NO_INDEX);
+            let empty_pass_through = function.blocks[b].instructions.is_empty()
+                && !cfg.succs(b).is_empty()
+                && b_u32 != NO_INDEX
+                && cfg
+                    .succs(b)
+                    .iter()
+                    .all(|&(_, succ_idx)| inherits_from_pred[succ_idx] == b_u32);
             if !cfg.reachable[b]
                 || b == entry_idx
                 || inherits_from_pred[b] != NO_INDEX
                 || cfg.incoming_edges(b).is_empty()
                 || cfg.in_call_cycle[b]
+                || (frame_address_clobbers_flags && flags_live_on_entry[b] && !empty_pass_through)
             {
                 continue;
             }
@@ -1247,6 +1289,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             )
                         }));
                 if !cfg.reachable[p]
+                    || (frame_address_clobbers_flags && flags_live_on_entry[p])
                     || edge.psi_edge.is_none()
                     || matches!(edge.role, SelectedSuccessorRole::CaseDispatchContinuation)
                     || !structural_ok
@@ -1394,12 +1437,50 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             }
         }
 
-        let mut out: Vec<SelectedInstruction> =
-            Vec::with_capacity(function.blocks[block_idx].instructions.len());
+        let orig_instructions = std::mem::take(&mut function.blocks[block_idx].instructions);
+        let orig_len = orig_instructions.len();
+        let flags_live_before: Vec<bool> = if frame_address_clobbers_flags {
+            let mut live_before = vec![false; orig_len + 1];
+            let term = terminator_instruction(&function.blocks[block_idx].terminator);
+            let term_reads_flags = term.implicit_uses.iter().any(|u| flag_units.contains(u));
+            let term_kills_flags = term
+                .implicit_defs
+                .iter()
+                .chain(&term.clobbers)
+                .any(|u| flag_units.contains(u));
+            let mut live = term_reads_flags
+                || (!term_kills_flags
+                    && !super::strength_reduce::flags_dead_into_successors(
+                        &function.blocks[block_idx].terminator,
+                        &flags_live_on_entry,
+                    ));
+            live_before[orig_len] = live;
+            for idx in (0..orig_len).rev() {
+                let inst = &orig_instructions[idx];
+                if inst
+                    .implicit_defs
+                    .iter()
+                    .chain(&inst.clobbers)
+                    .any(|u| flag_units.contains(u))
+                {
+                    live = false;
+                }
+                if inst.implicit_uses.iter().any(|u| flag_units.contains(u)) {
+                    live = true;
+                }
+                live_before[idx] = live;
+            }
+            live_before
+        } else {
+            Vec::new()
+        };
+
+        let mut out: Vec<SelectedInstruction> = Vec::with_capacity(orig_len);
 
         let emit_local_addr =
             |slot: LocalStorageSlotId,
              offset: u32,
+             flags_live_here: bool,
              out: &mut Vec<SelectedInstruction>,
              local_addr: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
              next_inst_id: &mut u32,
@@ -1419,7 +1500,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     id,
                     0,
                 );
-                out.push(build_inst(
+                let frame_addr_inst = build_inst(
                     id,
                     SelectedInstructionKind::FrameAddress {
                         slot: FrameStorageSlotId::Local(slot),
@@ -1429,13 +1510,37 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     vector_keys.frame_address_row,
                     &[vreg],
                     SelectedInstructionProvenance::default(),
-                ));
+                );
+                if frame_address_clobbers_flags && flags_live_here {
+                    // `FrameAddress` has no input registers and may clobber
+                    // `condition_flags` (e.g. over-aligned 32/64-byte stack
+                    // slots on x86-64). Hoist it above the live flag producer
+                    // so we never clobber live flags before a branch/select.
+                    let mut insert_pos = 0usize;
+                    for pos in (1..=out.len()).rev() {
+                        let prev = &out[pos - 1];
+                        let kills_flags = prev
+                            .implicit_defs
+                            .iter()
+                            .chain(&prev.clobbers)
+                            .any(|u| flag_units.contains(u));
+                        let reads_flags = prev.implicit_uses.iter().any(|u| flag_units.contains(u));
+                        if kills_flags && !reads_flags {
+                            insert_pos = pos - 1;
+                            break;
+                        }
+                    }
+                    out.insert(insert_pos, frame_addr_inst);
+                } else {
+                    out.push(frame_addr_inst);
+                }
                 sorted_map_insert(local_addr, (slot, offset), vreg);
                 vreg
             };
 
         let flush_chunk = |slot: LocalStorageSlotId,
                            off: u32,
+                           flags_live_here: bool,
                            out: &mut Vec<SelectedInstruction>,
                            slot_vectors: &[((LocalStorageSlotId, u32), VirtualRegisterId)],
                            pending_flush: &mut Vec<(LocalStorageSlotId, u32)>,
@@ -1452,6 +1557,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             let address = emit_local_addr(
                 slot,
                 off,
+                flags_live_here,
                 out,
                 local_addr,
                 next_inst_id,
@@ -1478,6 +1584,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             |slot: LocalStorageSlotId,
              start: u32,
              len: u32,
+             flags_live_here: bool,
              out: &mut Vec<SelectedInstruction>,
              slot_vectors: &[((LocalStorageSlotId, u32), VirtualRegisterId)],
              pending_flush: &mut Vec<(LocalStorageSlotId, u32)>,
@@ -1499,6 +1606,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     flush_chunk(
                         slot,
                         off,
+                        flags_live_here,
                         out,
                         slot_vectors,
                         pending_flush,
@@ -1642,6 +1750,32 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             vreg
                         };
                         sorted_map_insert(slot_vectors, (slot, base_off), vector_register);
+                    } else {
+                        // Invalidate any cached vector, qword, pending flush, or other splat
+                        // run overlapping this lane write so subsequent loads never forward
+                        // stale pre-store contents.
+                        let end = total_off.saturating_add(u32::from(lane_bytes));
+                        slot_vectors.retain(|&((s, off), _)| {
+                            !(s == slot
+                                && off < end
+                                && total_off < off.saturating_add(vector_bytes))
+                        });
+                        slot_qwords.retain(|&((s, off), _)| {
+                            !(s == slot
+                                && off < end
+                                && total_off < off.saturating_add(vector_bytes))
+                        });
+                        slot_splats.retain(|&((s, off), _)| {
+                            !(s == slot
+                                && off != base_off
+                                && off < end
+                                && total_off < off.saturating_add(vector_bytes))
+                        });
+                        pending_flush.retain(|&(s, off)| {
+                            !(s == slot
+                                && off < end
+                                && total_off < off.saturating_add(vector_bytes))
+                        });
                     }
                 } else {
                     invalidate_overlapping(
@@ -1671,7 +1805,8 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                 }
             };
 
-        for mut inst in std::mem::take(&mut function.blocks[block_idx].instructions) {
+        for (orig_idx, mut inst) in orig_instructions.into_iter().enumerate() {
+            let flags_live_here = flags_live_before.get(orig_idx).copied().unwrap_or(false);
             if !has_fixed_or_tied(&inst) {
                 #[allow(clippy::wildcard_enum_match_arm)]
                 // Specialized wide vector fast paths; unmatched instructions fall through to general direct_frame_access/pointer_access/effect fallback below.
@@ -1727,10 +1862,14 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     {
                         let ptr = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
+                        let can_forward_load = !obligation_read_insts.contains(&inst.id)
+                            && inst.provenance.obligations.is_empty();
                         if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr)
                             && let Some(total_off) = base_off.checked_add(byte_offset)
                         {
-                            if let Some(&cached) = sorted_map_get(&slot_vectors, (slot, total_off))
+                            if can_forward_load
+                                && let Some(&cached) =
+                                    sorted_map_get(&slot_vectors, (slot, total_off))
                             {
                                 inst.kind = copy_kind;
                                 inst.constraint = vector_keys.copy_key;
@@ -1746,6 +1885,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                 slot,
                                 total_off,
                                 vector_bytes,
+                                flags_live_here,
                                 &mut out,
                                 &slot_vectors,
                                 &mut pending_flush,
@@ -1761,8 +1901,9 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             continue;
                         }
                         if !multi_def_vregs.contains(&ptr) {
-                            if let Some(&cached) =
-                                sorted_map_get(&external_vectors, (ptr, byte_offset))
+                            if can_forward_load
+                                && let Some(&cached) =
+                                    sorted_map_get(&external_vectors, (ptr, byte_offset))
                             {
                                 inst.kind = copy_kind;
                                 inst.constraint = vector_keys.copy_key;
@@ -1806,6 +1947,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                     flush_chunk(
                                         flush_slot,
                                         off,
+                                        flags_live_here,
                                         &mut out,
                                         &slot_vectors,
                                         &mut pending_flush,
@@ -1864,6 +2006,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                 slot,
                                 total_off,
                                 8,
+                                flags_live_here,
                                 &mut out,
                                 &slot_vectors,
                                 &mut pending_flush,
@@ -1889,6 +2032,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                 slot,
                                 total_off,
                                 u32::from(byte_size),
+                                flags_live_here,
                                 &mut out,
                                 &slot_vectors,
                                 &mut pending_flush,
@@ -1984,6 +2128,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                 slot,
                                 byte_offset,
                                 u32::from(byte_size),
+                                flags_live_here,
                                 &mut out,
                                 &slot_vectors,
                                 &mut pending_flush,
@@ -2046,6 +2191,9 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                 );
                             }
                         } else {
+                            // Direct frame stores to an escaped local slot may alias
+                            // pointers cached in `external_vectors`.
+                            external_vectors.clear();
                             out.push(inst);
                         }
                         continue;
@@ -2064,6 +2212,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         slot,
                         byte_offset,
                         width as u32,
+                        flags_live_here,
                         &mut out,
                         &slot_vectors,
                         &mut pending_flush,
@@ -2083,6 +2232,10 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             &mut pending_flush,
                         );
                     }
+                } else if writes {
+                    // Direct frame writes to an escaped local slot may alias
+                    // pointers cached in `external_vectors`.
+                    external_vectors.clear();
                 }
             } else if let Some((writes, byte_offset, width)) = pointer_access(&inst.kind) {
                 if let Some(op0) = inst.operands.first()
@@ -2094,6 +2247,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         slot,
                         total_off,
                         width as u32,
+                        flags_live_here,
                         &mut out,
                         &slot_vectors,
                         &mut pending_flush,
@@ -2144,6 +2298,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         flush_chunk(
                             slot,
                             off,
+                            flags_live_here,
                             &mut out,
                             &slot_vectors,
                             &mut pending_flush,
@@ -2172,6 +2327,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             slot,
                             0,
                             sz,
+                            flags_live_here,
                             &mut out,
                             &slot_vectors,
                             &mut pending_flush,
@@ -2232,6 +2388,8 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                 }
             }
         } else {
+            let flags_live_at_terminator =
+                flags_live_before.get(orig_len).copied().unwrap_or(false);
             // 1. Resolve incoming vector BlockParameter arguments for every promoted successor.
             resolved_edge_spans.clear();
             resolved_edge_pairs.clear();
@@ -2251,6 +2409,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         let address = emit_local_addr(
                             vp.slot,
                             vp.offset,
+                            flags_live_at_terminator,
                             &mut out,
                             &mut local_addr,
                             next_inst_id,
@@ -2323,6 +2482,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         flush_chunk(
                             slot,
                             offset,
+                            flags_live_at_terminator,
                             &mut out,
                             &slot_vectors,
                             &mut pending_flush,
