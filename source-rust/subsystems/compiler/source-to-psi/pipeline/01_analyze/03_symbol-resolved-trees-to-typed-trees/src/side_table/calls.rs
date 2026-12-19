@@ -1157,6 +1157,7 @@ impl<'input> SideTableTyper<'input> {
         if formal == actual
             || self.is_generic_parameter_type(formal)
             || self.typed.type_pool.types_compatible(formal, actual)
+            || self.same_atomic_carrier(formal, actual)
         {
             return true;
         }
@@ -1309,6 +1310,24 @@ impl<'input> SideTableTyper<'input> {
 
             // Builtin `Atomic*` methods (`.load`, `.store`, `.swap`, `.fetch_*`, `.compare_exchange*`).
             if let Some(element_ty) = self.atomic_element_type(carrier) {
+                let is_u128_carrier = self.typed.type_pool.row(element_ty).is_some_and(|row| {
+                    row.kind == TypeKind::Int
+                        && row.data_first == 0
+                        && row.data_second == 128
+                        && row.data_third == 0
+                });
+                if is_u128_carrier && method_name != "compare_exchange" {
+                    self.record_diagnostic(
+                        TypeRefusalKind::NotCallable,
+                        span,
+                        None,
+                        None,
+                        format!(
+                            "AtomicU128 admits only decisive `compare_exchange`, not `{method_name}`"
+                        ),
+                    );
+                    return None;
+                }
                 use language_core::atomic::AtomicCellMember;
                 let value_count = match AtomicCellMember::from_name(method_name) {
                     Some(AtomicCellMember::Load) => 0,

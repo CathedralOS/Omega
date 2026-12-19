@@ -970,6 +970,12 @@ impl<'a> SideTableContext<'a> {
             return existing_id;
         }
         let [suspends, blocks] = signature.operational.published([false; 2]);
+        let termination = match signature.termination {
+            Termination::Silent => terminal_psi::TerminalCallableTermination::NotGuaranteed,
+            Termination::Promised => terminal_psi::TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            },
+        };
         self.callables.contracts.push(CallableContract {
             identity,
             requires_origins,
@@ -980,9 +986,7 @@ impl<'a> SideTableContext<'a> {
                 invocations,
                 suspends,
                 blocks,
-                termination: terminal_psi::TerminalCallableTermination::Terminates {
-                    premises: Vec::new(),
-                },
+                termination,
             },
         })
     }

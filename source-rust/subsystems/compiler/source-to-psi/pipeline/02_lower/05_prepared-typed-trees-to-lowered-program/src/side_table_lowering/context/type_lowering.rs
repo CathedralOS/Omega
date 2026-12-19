@@ -713,6 +713,13 @@ impl<'a> SideTableContext<'a> {
                 Unserved::Type("Atomic<T> scalar carrier is not atomic-supported"),
             ));
         };
+        if cell.is_compare_exchange_only() && !qualification.is_none() {
+            return Err(refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Type("Atomic<u128> cannot carry domain qualifications"),
+            ));
+        }
         let shape = StorageShape::AtomicCell(cell, qualification);
         let record_id = if let Some((existing_id, _)) =
             self.records.iter().find(|(_, row)| row.shape == shape)
@@ -1919,6 +1926,11 @@ impl<'a> SideTableContext<'a> {
         let mut invocations = Vec::new();
         if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
             let state_sig = self.syntax.items.state_signature(sig_handle);
+            contract_sig.termination = if state_sig.terminates_guarantee {
+                Termination::Promised
+            } else {
+                Termination::Silent
+            };
             contract_sig.operational.suspension = Some(state_sig.suspends);
             contract_sig.operational.blocking = Some(state_sig.blocks);
             contract_sig.operational.must_suspend = state_sig.suspend_modality.is_guaranteed();

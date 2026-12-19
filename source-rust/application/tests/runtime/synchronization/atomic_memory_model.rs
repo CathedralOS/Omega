@@ -479,3 +479,195 @@ stderr: {}",
         );
     }
 }
+
+#[test]
+fn atomic_u128_stdlib_and_direct_cas_enforce_contract() {
+    let valid = r#"
+use {omega}/language/core/concurrency/atomic_u128.omg as a128;
+use {omega}/language/core/memory/layout.omg;
+
+data Box128 { pad: u8; cell: AtomicU128; }
+
+machine main() crashes? Trap {
+    mutable b: Box128;
+    let first: |layout|::AtomicCompareExchangeOutcome<u128> =
+        |a128|::compare_exchange_u128(@b.cell, 0u128, 0x0123_4567_89ab_cdef_fedc_ba98_7654_3210u128);
+    let ok1: bool = match first {
+        |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
+        |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false,
+    };
+    let second: |layout|::AtomicCompareExchangeOutcome<u128> =
+        b.cell.compare_exchange(0u128, 1u128, GlobalOrder, GlobalOrder);
+    let ok2: bool = match second {
+        |layout|::AtomicCompareExchangeOutcome::Exchanged -> false,
+        |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } ->
+            observed == 0x0123_4567_89ab_cdef_fedc_ba98_7654_3210u128,
+    };
+    transition ok1 && ok2 {
+        true -> ok(),
+        false -> fail()
+    }
+    machine ok() {}
+    machine fail() crashes Trap { crash Trap; }
+}
+"#;
+    let (check, check_diag) = program::invoke(valid, &["--check"]);
+    assert!(check.status.success(), "{check_diag}");
+    let (run, run_diag) = program::invoke(valid, &["run", "--psi-work-budget", "5000"]);
+    assert!(run.status.success(), "{run_diag}");
+
+    let illegal_load = r#"
+data Box128 { cell: AtomicU128; }
+machine main() {
+    mutable b: Box128;
+    let _: u128 = b.cell.load(GlobalOrder);
+}
+"#;
+    let (load_out, load_diag) = program::invoke(illegal_load, &["--check"]);
+    assert_eq!(load_out.status.code(), Some(1), "{load_diag}");
+    assert!(
+        load_diag.contains("AtomicU128 admits only decisive `compare_exchange`"),
+        "{load_diag}"
+    );
+
+    let qualified_u128 = r#"
+domain u128::Zero requires self == 0u128;
+data Box128 { cell: Atomic<u128 in u128::Zero>; }
+machine main() { mutable b: Box128; }
+"#;
+    let (qual_out, qual_diag) = program::invoke(qualified_u128, &["--check"]);
+    assert_eq!(qual_out.status.code(), Some(1), "{qual_diag}");
+    assert!(
+        qual_diag.contains("Atomic<u128> cannot carry domain qualifications"),
+        "{qual_diag}"
+    );
+}
+
+#[test]
+fn atomic_shorthand_equivalence_and_domain_diagnostics() {
+    let valid = r#"
+data Cell { generic: Atomic<u32>; shorthand: AtomicU32; }
+machine take_shorthand(cell: @AtomicU32) -> u32 { cell.load(Receive) }
+machine take_generic(cell: @Atomic<u32>) -> u32 { cell.load(Receive) }
+machine main() crashes? Trap {
+    mutable c: Cell;
+    c.generic.store(11u32, Publish);
+    c.shorthand.store(22u32, Publish);
+    let a: u32 = take_shorthand(@c.generic);
+    let b: u32 = take_generic(@c.shorthand);
+    transition a == 11u32 && b == 22u32 {
+        true -> ok(),
+        false -> fail()
+    }
+    machine ok() {}
+    machine fail() crashes Trap { crash Trap; }
+}
+"#;
+    let (check, check_diag) = program::invoke(valid, &["--check"]);
+    assert!(check.status.success(), "{check_diag}");
+    let (run, run_diag) = program::invoke(valid, &["run", "--psi-work-budget", "5000"]);
+    assert!(run.status.success(), "{run_diag}");
+
+    let strip_domain = r#"
+domain u32::Small requires self <= 100u32;
+data Bounded { cell: Atomic<u32 in u32::Small>; }
+machine smash(cell: @AtomicU32) { cell.store(999u32, Publish); }
+machine main() {
+    mutable b: Bounded;
+    smash(@b.cell);
+}
+"#;
+    let (strip_out, strip_diag) = program::invoke(strip_domain, &["--check"]);
+    assert_eq!(strip_out.status.code(), Some(1), "{strip_diag}");
+    assert!(
+        strip_diag.contains("atomic borrow resident domain does not match"),
+        "{strip_diag}"
+    );
+
+    let bad_zero_init = r#"
+domain u32::Pos requires self > 0u32;
+data Bounded { cell: Atomic<u32 in u32::Pos>; }
+machine main() {
+    mutable b: Bounded;
+    let _: u32 in u32::Pos = b.cell.load(Receive);
+}
+"#;
+    let (zero_out, zero_diag) = program::invoke(bad_zero_init, &["--check"]);
+    assert_eq!(zero_out.status.code(), Some(1), "{zero_diag}");
+    assert!(
+        zero_diag.contains("`Atomic<u32 in u32::Pos>`") && !zero_diag.contains("IntegerType"),
+        "{zero_diag}"
+    );
+}
+
+#[test]
+fn runtime_callable_terminates_maybe_and_unbounded_ranking_diagnostics() {
+    let valid_callable = r#"
+data Cb = machine(value: u32) -> u32 terminates? reaches none;
+machine loop_forever(value: u32) -> u32 terminates? reaches none { loop_forever(value) }
+machine increment(value: u32) -> u32 reaches none { value +% 1u32 }
+machine call_it(cb: Cb) -> u32 terminates? { cb(1u32) }
+machine main() terminates? crashes? Trap {
+    let _: Cb = loop_forever;
+    let f: Cb = increment;
+    let out: u32 = call_it(f);
+    transition out == 2u32 {
+        true -> ok(),
+        false -> fail()
+    }
+    machine ok() {}
+    machine fail() crashes Trap { crash Trap; }
+}
+"#;
+    let (check, check_diag) = program::invoke(valid_callable, &["--check"]);
+    assert!(check.status.success(), "{check_diag}");
+    let (run, run_diag) = program::invoke(valid_callable, &["run", "--psi-work-budget", "5000"]);
+    assert!(run.status.success(), "{run_diag}");
+
+    let strict_callable = r#"
+data StrictCb = machine(value: u32) -> u32 reaches none;
+machine loop_forever(value: u32) -> u32 terminates? reaches none { loop_forever(value) }
+machine main() terminates? {
+    let _: StrictCb = loop_forever;
+}
+"#;
+    let (strict_out, strict_diag) = program::invoke(strict_callable, &["--check"]);
+    assert_eq!(strict_out.status.code(), Some(1), "{strict_diag}");
+    assert!(
+        strict_diag.contains("no published callable termination guarantee"),
+        "{strict_diag}"
+    );
+
+    let terminating_caller = r#"
+data Cb = machine(value: u32) -> u32 terminates? reaches none;
+machine increment(value: u32) -> u32 reaches none { value +% 1u32 }
+machine strict_caller(cb: Cb) -> u32 { cb(1u32) }
+machine main() {
+    let f: Cb = increment;
+    let _: u32 = strict_caller(f);
+}
+"#;
+    let (caller_out, caller_diag) = program::invoke(terminating_caller, &["--check"]);
+    assert_eq!(caller_out.status.code(), Some(1), "{caller_diag}");
+    assert!(
+        caller_diag.contains("guarantees termination but calls"),
+        "{caller_diag}"
+    );
+
+    let unbounded_ranking = r#"
+machine infinite_countdown(remaining: i) terminates by remaining {
+    transition remaining == 100 {
+        true -> done(),
+        false -> infinite_countdown(remaining - 1)
+    }
+    machine done() {}
+}
+machine main() { infinite_countdown(0); }
+"#;
+    let (rank_out, rank_diag) = program::invoke(unbounded_ranking, &["--check"]);
+    assert_eq!(rank_out.status.code(), Some(1), "{rank_diag}");
+    assert!(
+        rank_diag.contains("termination ranking requires a finite-width integer carrier"),
+        "{rank_diag}"
+    );
+}

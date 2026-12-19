@@ -393,6 +393,7 @@ impl<'input> SideTableTyper<'input> {
                 && ((self.is_generic_parameter_type(exp_inner)
                     && !self.is_rigid_active_generic_parameter(exp_inner))
                     || self.typed.type_pool.types_compatible(exp_inner, act_inner)
+                    || self.same_atomic_carrier(exp_inner, act_inner)
                     || (self.typed.type_pool.row(exp_inner).is_some_and(|er| {
                         self.typed.type_pool.row(act_inner).is_some_and(|ar| {
                             er.kind == TypeKind::Array

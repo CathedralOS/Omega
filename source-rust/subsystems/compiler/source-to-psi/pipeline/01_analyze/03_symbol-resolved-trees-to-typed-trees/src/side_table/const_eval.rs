@@ -753,6 +753,7 @@ impl<'input> SideTableTyper<'input> {
                 .typed
                 .type_pool
                 .types_compatible(expected_ty, actual_ty)
+            || self.same_atomic_carrier(expected_ty, actual_ty)
         {
             return true;
         }
