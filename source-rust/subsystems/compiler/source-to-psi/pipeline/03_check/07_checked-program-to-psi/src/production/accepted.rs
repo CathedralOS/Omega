@@ -409,10 +409,91 @@ fn extract_build_companions(
                                     ));
                                 }
                             }
-                            if matches!(method, Selection::Prepare | Selection::PrepareTests) {
-                                companions.declarations.push(Arc::clone(&request));
+                            if *operation == BuildOperation::ProviderReadiness {
+                                let [requirement_operand, backing_operand] =
+                                    request.operands.as_ref()
+                                else {
+                                    return Err(refuse(
+                                        "Build provider readiness requires a requirement and a backing"
+                                            .into(),
+                                    ));
+                                };
+                                let trait_name = requirement_operand
+                                    .path
+                                    .rsplit("::")
+                                    .next()
+                                    .unwrap_or(&requirement_operand.path);
+                                let mut boundaries = Vec::new();
+                                for candidate in &elaboration.module.interfaces.boundary_machines {
+                                    if candidate.role
+                                        != terminal_psi::BoundaryDeclarationRole::Callable
+                                        || candidate.kind
+                                            != semantic_vocabulary::BoundaryRequirementKind::Trait
+                                        || !candidate.declaration.as_ref().is_some_and(|callable| {
+                                            callable.execution
+                                                == terminal_psi::CheckedBoundaryExecution::Provider
+                                        })
+                                    {
+                                        continue;
+                                    }
+                                    let Some(identity_text) =
+                                        elaboration.module.identities.text(candidate.identity)
+                                    else {
+                                        continue;
+                                    };
+                                    if identity_text.rsplit_once("::").is_some_and(
+                                        |(owner_part, _)| {
+                                            owner_part == trait_name
+                                                || owner_part.ends_with(&format!("::{trait_name}"))
+                                        },
+                                    ) {
+                                        boundaries.push(candidate.id);
+                                    }
+                                }
+                                boundaries.sort_unstable();
+                                boundaries.dedup();
+                                let (declaration, application) = elaboration
+                                    .module
+                                    .interfaces
+                                    .service_schemas
+                                    .iter()
+                                    .find(|schema| {
+                                        schema.surface.identities.text(schema.surface.trait_name)
+                                            == trait_name
+                                    })
+                                    .map(|schema| {
+                                        (
+                                            terminal_psi::NominalDeclarationIdentity::new(
+                                                schema.declaration,
+                                            ),
+                                            schema.application,
+                                        )
+                                    })
+                                    .unwrap_or_else(|| {
+                                        (
+                                            terminal_psi::NominalDeclarationIdentity::new(
+                                                terminal_psi::TerminalIdentityIndex(0),
+                                            ),
+                                            terminal_psi::TerminalIdentityIndex(0),
+                                        )
+                                    });
+                                BuildSelectionRequest::ProviderReadiness(
+                                    crate::declaration_selection::ProviderReadinessRequest {
+                                        source_span: *source_span,
+                                        requirement: crate::TerminalBuildProviderRequirement {
+                                            declaration,
+                                            application,
+                                            boundaries,
+                                        },
+                                        backing: backing_operand.clone(),
+                                    },
+                                )
+                            } else {
+                                if matches!(method, Selection::Prepare | Selection::PrepareTests) {
+                                    companions.declarations.push(Arc::clone(&request));
+                                }
+                                BuildSelectionRequest::Declaration(request)
                             }
-                            BuildSelectionRequest::Declaration(request)
                         }
                         LoweredBuildSelection::Entry {
                             source_span,
@@ -641,16 +722,25 @@ impl PreparedTerminalPublication {
     ) -> Result<Self, Vec<Diagnostic>> {
         let elaboration = closure.elaboration();
         let build_requests = checked_build_requests(elaboration, kind)?;
-        let prepared = if build_requests.is_empty() {
+        let companions = extract_build_companions(elaboration)?;
+        let mut waits: Vec<_> = build_requests
+            .iter()
+            .filter(|call| call.action == crate::TerminalBuildRequestOperation::PrepareDependency)
+            .map(|call| call.site)
+            .chain(
+                companions
+                    .bindings
+                    .iter()
+                    .filter(|call| {
+                        call.action == crate::TerminalBuildBindingOperation::AwaitProvider
+                    })
+                    .map(|call| call.site),
+            )
+            .collect();
+        waits.sort_unstable_by_key(|site| (site.machine, site.operation, site.boundary));
+        let prepared = if waits.is_empty() && build_requests.is_empty() {
             closure.prepare_publication()
         } else {
-            let waits: Vec<_> = build_requests
-                .iter()
-                .filter(|call| {
-                    call.action == crate::TerminalBuildRequestOperation::PrepareDependency
-                })
-                .map(|call| call.site)
-                .collect();
             closure.prepare_build_invocation(&waits)
         };
         let module = prepared.map_err(|error| {
@@ -666,7 +756,6 @@ impl PreparedTerminalPublication {
             _ => None,
         };
         let provenance = build_machine_provenance(elaboration, entry)?;
-        let companions = extract_build_companions(elaboration)?;
         Ok(Self {
             kind,
             module,

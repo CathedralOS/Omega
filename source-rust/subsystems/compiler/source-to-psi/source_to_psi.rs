@@ -21,8 +21,8 @@ mod inspection;
 pub use checked_program_to_psi::Section6InterfaceBundle;
 pub use driver::compile_build::{
     BuildSourceCheck, BuildStageSource, PendingBuildImport, ProductDeclarationFrontier,
-    ProductDeclarationSource, SideTableBuildInterval, SideTableBuildInvocation,
-    SideTableBuildJudgment,
+    ProductDeclarationSource, ResolvedBuildProviderBacking, SideTableBuildInterval,
+    SideTableBuildInvocation, SideTableBuildJudgment,
 };
 pub use driver::core_store::{
     CoreArtifactBackend, backend as core_artifact_backend, register_core_artifact_backend,

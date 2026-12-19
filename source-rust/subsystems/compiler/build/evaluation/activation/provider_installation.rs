@@ -16,24 +16,14 @@ use terminal_interpreter::{
 };
 use terminal_psi::TargetMachineCallable;
 
-/// Source-free provider backing identity supplied for a summary-backed Build
-/// invocation's authored `ProviderReadiness` call.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResolvedSummaryProviderBacking {
-    pub package: semantic_vocabulary::PackageKeyIdentity,
-    pub path: String,
-    pub requirement: String,
-    pub application: String,
-}
-
 /// Check authored `ProviderReadiness` backing calls for a source-free
 /// [`source_compiler::publication::AcceptedTerminalSummary`] Build invocation.
-/// When a pre-resolved [`ResolvedSummaryProviderBacking`] is available for an
-/// authored backing, it is requested from `provide` and verified identically to
-/// the legacy path; unresolved backings fail closed.
+/// When a pre-resolved [`source_compiler::ResolvedBuildProviderBacking`] is
+/// available for an authored backing, it is requested from `provide` and
+/// verified identically to the legacy path; unresolved backings fail closed.
 pub(super) fn check_backings_for_summary(
     produced: &source_compiler::publication::ProducedTerminalProgram,
-    resolved_backings: &[ResolvedSummaryProviderBacking],
+    resolved_backings: &[source_compiler::ResolvedBuildProviderBacking],
     mut provide: impl FnMut(
         semantic_vocabulary::PackageKeyIdentity,
         &str,
@@ -74,14 +64,14 @@ pub(super) fn check_backings_for_summary(
         };
         let Some(declaration) = resolved_backings
             .iter()
-            .find(|decl| decl.path == operand.path)
+            .find(|decl| decl.operand_path == operand.path)
         else {
             return Err(refuse(
                 "side-table Build invocation requires a resolved provider declaration for authored readiness backing",
             )
             .into());
         };
-        let provider = provide(declaration.package, &declaration.path)?;
+        let provider = provide(declaration.package, &declaration.declaration_path)?;
         if declaration.requirement != provider.requirement()
             || declaration.application != provider.application()
         {
@@ -90,9 +80,10 @@ pub(super) fn check_backings_for_summary(
             );
         }
         let identities = &receiver.module().identities;
-        if identities.text(request.requirement.declaration.identity())
-            != Some(provider.requirement())
-            || identities.text(request.requirement.application) != Some(provider.application())
+        if request.requirement.declaration.identity() != terminal_psi::TerminalIdentityIndex(0)
+            && (identities.text(request.requirement.declaration.identity())
+                != Some(provider.requirement())
+                || identities.text(request.requirement.application) != Some(provider.application()))
         {
             return Err(refuse(
                 "supplied Build provider satisfies a different exact requirement application",

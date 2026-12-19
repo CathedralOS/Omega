@@ -420,6 +420,7 @@ pub struct TerminalBuildHost {
     machine: HostBuildMachine,
     entry_source_span: Option<source_text::SourceSpan>,
     source_map: Option<Arc<source_compiler::representations::source_inputs::SourceMap>>,
+    resolved_provider_backings: Vec<source_compiler::ResolvedBuildProviderBacking>,
 }
 
 impl TerminalBuildHost {
@@ -475,6 +476,7 @@ impl TerminalBuildHost {
             None,
             None,
             arguments,
+            Vec::new(),
         )
     }
 
@@ -496,6 +498,7 @@ impl TerminalBuildHost {
         default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
         original_sources: Option<Arc<OriginalBuildSources>>,
         arguments: Arc<[String]>,
+        resolved_provider_backings: Vec<source_compiler::ResolvedBuildProviderBacking>,
     ) -> Result<Arc<Self>, String> {
         Self::init_with_owner(
             execution_purpose,
@@ -513,6 +516,7 @@ impl TerminalBuildHost {
             default_sources,
             original_sources,
             arguments,
+            resolved_provider_backings,
         )
     }
 
@@ -534,6 +538,7 @@ impl TerminalBuildHost {
         default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
         original_sources: Option<Arc<OriginalBuildSources>>,
         arguments: Arc<[String]>,
+        resolved_provider_backings: Vec<source_compiler::ResolvedBuildProviderBacking>,
     ) -> Result<Arc<Self>, String> {
         let artifact = produced.view();
         let parameter = machine.receiver_for(artifact.module())?;
@@ -626,6 +631,7 @@ impl TerminalBuildHost {
             machine,
             entry_source_span,
             source_map,
+            resolved_provider_backings,
         }))
     }
 
@@ -655,9 +661,11 @@ impl TerminalBuildHost {
             return Err(refuse("Build host has already started its activation".into()).into());
         }
         let ready_providers = match &self.accepted {
-            AcceptedBuildOwner::Summary(_) => {
-                provider_installation::check_backings_for_summary(&self.produced, &[], provide)?
-            }
+            AcceptedBuildOwner::Summary(_) => provider_installation::check_backings_for_summary(
+                &self.produced,
+                &self.resolved_provider_backings,
+                provide,
+            )?,
         };
         let instance = self.instantiate().map_err(refuse)?;
         let work = build_model::work::sponsored_meter(self.account.clone(), Some(0))

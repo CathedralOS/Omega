@@ -284,6 +284,17 @@ pub struct TerminalBuildBindingAdapter {
 }
 
 impl TerminalImportAdapter for TerminalBuildBindingAdapter {
+    fn serves_build_wait(
+        &self,
+        program: &terminal_codec::TerminalExecutionIdentity,
+        site: &semantic_vocabulary::source_selections::BuildCallSite,
+    ) -> bool {
+        self.host.artifact == *program
+            && self.host.calls.iter().any(|call| {
+                call.site == *site && call.action == TerminalBuildBindingOperation::AwaitProvider
+            })
+    }
+
     fn implemented_signature(&self) -> TerminalImportSignature {
         self.signature.clone()
     }

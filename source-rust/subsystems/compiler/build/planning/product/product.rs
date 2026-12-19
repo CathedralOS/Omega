@@ -614,56 +614,160 @@ impl<'a> ProductStage<'a> {
             Some(entry.provider_identity) == requested
                 || Some(entry.provider_declaration) == requested
         });
-        let export = exports.next().filter(|_| exports.next().is_none())
+        if let Some(export) = exports.next().filter(|_| exports.next().is_none()) {
+            let path = module
+                .identities
+                .text(export.provider_identity)
+                .filter(|text| !text.is_empty())
+                .unwrap_or(declaration_path)
+                .to_owned();
+            let declaration = module
+                .identities
+                .text(export.provider_declaration)
+                .filter(|text| !text.is_empty())
+                .ok_or_else(|| {
+                    vec![
+                        Diagnostic::error(
+                            "exported build provider is missing its declaration identity",
+                        )
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                    ]
+                })?
+                .to_owned();
+            let requirement = module
+                .identities
+                .text(export.schema_declaration)
+                .filter(|text| !text.is_empty())
+                .ok_or_else(|| {
+                    vec![
+                        Diagnostic::error(
+                            "exported build provider is missing its requirement identity",
+                        )
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                    ]
+                })?
+                .to_owned();
+            let application = module
+                .identities
+                .text(export.schema_application)
+                .unwrap_or("")
+                .to_owned();
+            let code = (!export.members.is_empty()).then(|| Arc::clone(&compiled.psi));
+            return Ok(source_compiler::publication::ProducedBuildProvider::new(
+                code,
+                path,
+                package,
+                declaration,
+                requirement,
+                application,
+            ));
+        }
+        let suffix = format!("::{declaration_path}");
+        let matching_candidates: Vec<_> = module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .filter(|candidate| {
+                module
+                    .identities
+                    .text(candidate.provider_declaration.identity())
+                    .is_some_and(|text| text == declaration_path || text.ends_with(&suffix))
+            })
+            .collect();
+        if matching_candidates.is_empty() {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "build provider declaration `{declaration_path}` was not exported by its Product"
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]);
+        }
+        let first_declaration = &matching_candidates[0].provider_declaration;
+        if matching_candidates
+            .iter()
+            .any(|candidate| &candidate.provider_declaration != first_declaration)
+        {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "build provider declaration `{declaration_path}` is ambiguous in its Product"
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]);
+        }
+        let declaration = module
+            .identities
+            .text(first_declaration.identity())
+            .filter(|text| !text.is_empty())
             .ok_or_else(|| {
                 vec![
-                    Diagnostic::error(format!(
-                        "build provider declaration `{declaration_path}` was not exported by its Product"
-                    ))
+                    Diagnostic::error(
+                        "build provider candidate is missing its declaration identity",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]
+            })?
+            .to_owned();
+        let requirement_text = module
+            .identities
+            .text(matching_candidates[0].requirement_identity)
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error(
+                        "build provider candidate is missing its requirement identity",
+                    )
                     .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
                 ]
             })?;
-        let path = module
-            .identities
-            .text(export.provider_identity)
-            .filter(|text| !text.is_empty())
-            .unwrap_or(declaration_path)
-            .to_owned();
-        let declaration = module
-            .identities
-            .text(export.provider_declaration)
-            .filter(|text| !text.is_empty())
-            .ok_or_else(|| {
-                vec![
-                    Diagnostic::error(
-                        "exported build provider is missing its declaration identity",
-                    )
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-                ]
-            })?
-            .to_owned();
-        let requirement = module
-            .identities
-            .text(export.schema_declaration)
-            .filter(|text| !text.is_empty())
-            .ok_or_else(|| {
-                vec![
-                    Diagnostic::error(
-                        "exported build provider is missing its requirement identity",
-                    )
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-                ]
-            })?
-            .to_owned();
-        let application = module
-            .identities
-            .text(export.schema_application)
-            .unwrap_or("")
-            .to_owned();
-        let code = (!export.members.is_empty()).then(|| Arc::clone(&compiled.psi));
+        let trait_name = requirement_text
+            .rsplit_once("::")
+            .map(|(owner, _)| owner.rsplit("::").next().unwrap_or(owner))
+            .unwrap_or(requirement_text);
+        let (requirement, application) = module
+            .interfaces
+            .service_schemas
+            .iter()
+            .find(|schema| schema.surface.identities.text(schema.surface.trait_name) == trait_name)
+            .and_then(|schema| {
+                Some((
+                    module.identities.text(schema.declaration)?.to_owned(),
+                    module
+                        .identities
+                        .text(schema.application)
+                        .unwrap_or("")
+                        .to_owned(),
+                ))
+            })
+            .unwrap_or_else(|| {
+                use application_identity::type_identity::encoding::{
+                    CoordinateTag, atom, byte_atom, compound,
+                };
+                use application_identity::type_identity::vocabulary::{NameForm, OwnerForm};
+                let canonical = source
+                    .parsed
+                    .files
+                    .selected_files()
+                    .find_map(|file| {
+                        let core = source.parsed.files.bundled_core_file(file.source_id)?;
+                        let digest = core.core_revision_digest()?;
+                        file.source
+                            .contains(&format!("trait {trait_name}"))
+                            .then(|| {
+                                compound(
+                                    NameForm::Nominal,
+                                    [
+                                        byte_atom(OwnerForm::ToolchainSource, digest),
+                                        atom(CoordinateTag::Path, trait_name),
+                                    ],
+                                )
+                            })
+                    })
+                    .unwrap_or_else(|| trait_name.to_owned());
+                (canonical, trait_name.to_owned())
+            });
         Ok(source_compiler::publication::ProducedBuildProvider::new(
-            code,
-            path,
+            Some(Arc::clone(&compiled.psi)),
+            declaration_path.to_owned(),
             package,
             declaration,
             requirement,

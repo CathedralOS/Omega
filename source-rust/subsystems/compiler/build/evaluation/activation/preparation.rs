@@ -24,6 +24,7 @@ pub struct PreparedBuildExecution {
     default_source: bool,
     default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
     execution_profile: Option<target::TargetProfile>,
+    resolved_provider_backings: Vec<source_compiler::ResolvedBuildProviderBacking>,
 }
 
 impl PreparedBuildExecution {
@@ -74,6 +75,7 @@ impl PreparedBuildExecution {
             default_source,
             default_sources,
             execution_profile,
+            resolved_provider_backings: invocation.resolved_provider_backings,
         })
     }
 
@@ -104,6 +106,7 @@ impl PreparedBuildExecution {
                 self.default_sources.clone(),
                 self.original_sources.clone(),
                 self.arguments.clone(),
+                self.resolved_provider_backings.clone(),
             ),
         }
         .map_err(|reason| self.refuse(&reason))

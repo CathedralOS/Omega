@@ -32,7 +32,7 @@ pub struct ProductNames<'source> {
 }
 
 impl ProductNames<'_> {
-    fn resolve(
+    pub(crate) fn resolve(
         self,
         author: source_text::SourceId,
         path: &str,
@@ -1136,11 +1136,16 @@ fn compile_product_for_extent_target(
             let files = &source.parsed.files;
             // Acquisition can assign a package owner and reindex an anonymous
             // Build. Require the same capture and a unique selected owner.
+            let expected_owner = source
+                .product
+                .policy
+                .activation_owner
+                .or(source.product.subject);
             let rejoined = files.rejoined_source_id(retained.source()).or_else(|| {
                 let mut captures = files.selected_files().filter(|file| {
-                    (file.package_identity == source.product.subject
+                    (file.package_identity == expected_owner
                         && file.continues_capture_of(retained.source()))
-                        || (source.product.subject.is_none()
+                        || (expected_owner.is_none()
                             && file.origin == source_admission::SourceOrigin::User
                             && (file.continues_capture_of(retained.source())
                                 || retained.source().continues_capture_of(file)))

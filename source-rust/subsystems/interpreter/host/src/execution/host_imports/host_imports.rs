@@ -209,6 +209,13 @@ impl HostBoundarySelections {
                 selections.imports.push(provision.boundary);
             }
         }
+        for declaration in &program.module().interfaces.boundary_machines {
+            if terminal_semantics::hosted_program_launcher(program.module(), declaration).is_some()
+                && !selections.imports.contains(&declaration.id)
+            {
+                selections.imports.push(declaration.id);
+            }
+        }
         selections
     }
 }
@@ -764,6 +771,7 @@ pub(super) fn bind<'host>(
             )?
         {
             instance.bind_import(*slot, adapter)?;
+            installed.synchronous.push(*slot);
             continue;
         }
         let provision = provisions

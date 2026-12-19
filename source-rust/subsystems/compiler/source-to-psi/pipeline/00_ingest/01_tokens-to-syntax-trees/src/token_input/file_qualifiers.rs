@@ -295,6 +295,12 @@ impl<'source> FileQualifiers<'source> {
             }
             return;
         }
+        if operation == BuildOperation::ProviderReadiness {
+            for argument in &call.machine_arguments {
+                self.mark_argument(trees, argument, QualifierUse::Host);
+            }
+            return;
+        }
         for (position, argument) in call.machine_arguments.iter().enumerate() {
             if operation.product_operand_role(position).is_some() {
                 self.mark_argument(trees, argument, QualifierUse::Product);

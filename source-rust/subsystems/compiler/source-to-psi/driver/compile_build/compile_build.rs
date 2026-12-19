@@ -56,6 +56,7 @@ pub struct SideTableBuildInterval {
     pub(crate) files: Arc<crate::source_inputs::SourceMap>,
     pub build_sources: Vec<SourceId>,
     pub(crate) entry: source_text::SourceSpan,
+    pub(crate) build_file_aliases: Vec<(SourceId, String, SourceId)>,
 }
 
 impl SideTableBuildInterval {
@@ -321,7 +322,6 @@ impl SideTableBuildInterval {
         use prepared_source::side_table::SpecId;
         use prepared_typed_trees_to_lowered_program::{
             SideTableLoweringInput, lower_from_side_tables_with_providers_and_publication,
-            lower_from_side_tables_with_publication,
         };
         use syntax_trees::item::Item;
 
@@ -361,6 +361,7 @@ impl SideTableBuildInterval {
             files,
             build_sources: _,
             entry: _,
+            build_file_aliases,
         } = self;
 
         let mut stats = crate::driver::frontend_stats::FrontendStageStats::default();
@@ -591,18 +592,14 @@ impl SideTableBuildInterval {
                         prepared: &prepared,
                         entry_specialization: Some(entry_specialization),
                     };
-                    if prepared_provider_selections.is_empty() {
-                        lower_from_side_tables_with_publication(input, publication)
-                    } else {
-                        lower_from_side_tables_with_providers_and_publication(
-                            input,
-                            files.as_ref(),
-                            &provider_conformance_symbols,
-                            &[],
-                            &prepared_provider_selections,
-                            publication,
-                        )
-                    }
+                    lower_from_side_tables_with_providers_and_publication(
+                        input,
+                        files.as_ref(),
+                        &provider_conformance_symbols,
+                        &[],
+                        &prepared_provider_selections,
+                        publication,
+                    )
                     .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
                 },
                 |result| match result {
@@ -621,6 +618,13 @@ impl SideTableBuildInterval {
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
         stats.record_lowered_elaboration(&elaboration);
         let lowered_instructions = elaboration.lowered_instruction_count();
+
+        let resolved_provider_backings = resolve_build_provider_readiness_backings(
+            &elaboration,
+            &program,
+            &files,
+            &build_file_aliases,
+        )?;
 
         // Drop all frontend AST and side-table memory at the Stage 05 cliff so
         // Stage 06 checking and Stage 07 publication stay source-free and bounded.
@@ -673,6 +677,7 @@ impl SideTableBuildInterval {
                 build_receiver_validation,
                 rejoinable_constants,
                 evaluated_constants,
+                resolved_provider_backings,
             },
             declaration_usage,
             stats,
@@ -697,6 +702,7 @@ impl SideTableBuildInterval {
             files,
             build_sources: _,
             entry,
+            build_file_aliases: _,
         } = self;
 
         let typed_nodes =
@@ -887,6 +893,234 @@ fn collect_evaluated_constant_reads(
     reads
 }
 
+/// Source-free provider backing identity resolved from a Build's authored
+/// `Build::await_provider::<Requirement, Backing>(builder)` call before the
+/// Stage 05 AST cliff.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedBuildProviderBacking {
+    pub operand_path: String,
+    pub package: PackageKeyIdentity,
+    pub declaration_path: String,
+    pub requirement: String,
+    pub application: String,
+}
+
+fn resolve_build_provider_readiness_backings(
+    elaboration: &terminal_check_tables::program::Elaboration,
+    program: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    files: &crate::source_inputs::SourceMap,
+    build_file_aliases: &[(SourceId, String, SourceId)],
+) -> Result<Vec<ResolvedBuildProviderBacking>, Vec<Diagnostic>> {
+    use language_core::build_operations::BuildOperation;
+    use syntax_trees::item::Item;
+    use terminal_check_tables::program::LoweredBuildSelection;
+
+    let mut resolved_backings = Vec::new();
+    for call in &elaboration.build_selection_calls {
+        let LoweredBuildSelection::Declaration {
+            operation: BuildOperation::ProviderReadiness,
+            operands,
+            ..
+        } = &call.selection
+        else {
+            continue;
+        };
+        let [_requirement_operand, backing_operand] = operands.as_ref() else {
+            return Err(vec![
+                Diagnostic::error(
+                    "Build provider readiness requires a requirement and a backing operand",
+                )
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+            ]);
+        };
+        let operand_path = backing_operand
+            .path
+            .iter()
+            .map(|(segment, _)| segment.as_str())
+            .collect::<Vec<_>>()
+            .join("::");
+        if resolved_backings
+            .iter()
+            .any(|existing: &ResolvedBuildProviderBacking| existing.operand_path == operand_path)
+        {
+            continue;
+        }
+        let operand_span = backing_operand
+            .path
+            .first()
+            .map(|(_, span)| *span)
+            .unwrap_or_default();
+        let refuse = |detail: &str| {
+            vec![
+                Diagnostic::error(detail)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid)
+                    .with_source_span(operand_span),
+            ]
+        };
+        let (target_source, target_name) = if operand_path.starts_with('|') {
+            let locator = semantic_vocabulary::SourceLocator::parse(&operand_path).ok_or_else(
+                || {
+                    refuse("Build provider backing has no visible public implementation in its supplied library")
+                },
+            )?;
+            let Some(alias) = locator.alias else {
+                return Err(refuse(
+                    "Build provider backing has no visible public implementation in its supplied library",
+                ));
+            };
+            let mut targets: Vec<SourceId> = build_file_aliases
+                .iter()
+                .filter_map(|(importer, name, target)| {
+                    (*importer == operand_span.source_id && name == alias).then_some(*target)
+                })
+                .collect();
+            targets.sort_unstable_by_key(|id| id.0);
+            targets.dedup();
+            let resolved_target = match targets.as_slice() {
+                [target] => Some(*target),
+                [] => crate::driver::compile_product::ProductNames {
+                    sources: files,
+                    resolved: &program.resolved,
+                }
+                .resolve(operand_span.source_id, &operand_path)
+                .map(|(source, _)| source)
+                .map_err(|_| {
+                    refuse("Build provider backing has no visible public implementation in its supplied library")
+                })?,
+                _ => {
+                    return Err(refuse(
+                        "Build provider backing has no visible public implementation in its supplied library",
+                    ));
+                }
+            };
+            (resolved_target, locator.declaration.to_owned())
+        } else {
+            (Some(operand_span.source_id), operand_path.clone())
+        };
+        let mut matches = program
+            .ast
+            .root_item_handles()
+            .iter()
+            .copied()
+            .filter_map(|handle| {
+                let Item::Conformance(conformance) = program.ast.root_item(handle) else {
+                    return None;
+                };
+                let alias = conformance.alias.as_ref()?;
+                let span = alias.source_span();
+                if alias.as_str(&program.ast) != target_name {
+                    return None;
+                }
+                if target_source.is_some_and(|expected| span.source_id != expected) {
+                    return None;
+                }
+                if !conformance.is_public {
+                    return None;
+                }
+                let file = files.get(span.source_id)?;
+                let package = file.package_identity?;
+                let (trait_name, trait_source) = program
+                    .resolved
+                    .item_symbol(&program.dense_index, handle)
+                    .and_then(|symbol| program.resolved.conformance_trait(symbol))
+                    .and_then(|trait_symbol| {
+                        program.ast.root_item_handles().iter().find_map(|&item| {
+                            if program.resolved.item_symbol(&program.dense_index, item)
+                                != Some(trait_symbol)
+                            {
+                                return None;
+                            }
+                            let Item::Trait(trait_def) = program.ast.root_item(item) else {
+                                return None;
+                            };
+                            Some((
+                                trait_def.name.as_str(&program.ast).to_owned(),
+                                Some(trait_def.name.source_span().source_id),
+                            ))
+                        })
+                    })
+                    .unwrap_or_else(|| {
+                        (conformance.trait_name.as_str(&program.ast).to_owned(), None)
+                    });
+                let (requirement, application) = elaboration
+                    .module
+                    .interfaces
+                    .service_schemas
+                    .iter()
+                    .find(|schema| {
+                        schema.surface.identities.text(schema.surface.trait_name)
+                            == trait_name.as_str()
+                    })
+                    .and_then(|schema| {
+                        Some((
+                            elaboration
+                                .module
+                                .identities
+                                .text(schema.declaration)?
+                                .to_owned(),
+                            elaboration
+                                .module
+                                .identities
+                                .text(schema.application)
+                                .unwrap_or("")
+                                .to_owned(),
+                        ))
+                    })
+                    .unwrap_or_else(|| {
+                        use application_identity::type_identity::encoding::{
+                            CoordinateTag, atom, byte_atom, compound,
+                        };
+                        use application_identity::type_identity::vocabulary::{
+                            NameForm, OwnerForm,
+                        };
+                        let canonical_declaration = trait_source
+                            .and_then(|source_id| {
+                                if let Some(digest) = files
+                                    .bundled_core_file(source_id)
+                                    .and_then(|core| core.core_revision_digest())
+                                {
+                                    Some(compound(
+                                        NameForm::Nominal,
+                                        [
+                                            byte_atom(OwnerForm::ToolchainSource, digest),
+                                            atom(CoordinateTag::Path, trait_name.as_str()),
+                                        ],
+                                    ))
+                                } else {
+                                    let pkg = files.get(source_id)?.package_identity?;
+                                    Some(compound(
+                                        NameForm::Nominal,
+                                        [
+                                            byte_atom(OwnerForm::Package, &pkg.digest()),
+                                            atom(CoordinateTag::Path, trait_name.as_str()),
+                                        ],
+                                    ))
+                                }
+                            })
+                            .unwrap_or_else(|| trait_name.clone());
+                        (canonical_declaration, trait_name)
+                    });
+                Some(ResolvedBuildProviderBacking {
+                    operand_path: operand_path.clone(),
+                    package,
+                    declaration_path: target_name.clone(),
+                    requirement,
+                    application,
+                })
+            });
+        let found = match (matches.next(), matches.next()) {
+            (Some(backing), None) => backing,
+            _ => {
+                return Err(refuse(
+                    "Build provider backing has no visible public implementation in its supplied library",
+                ));
+            }
+        };
+        resolved_backings.push(found);
+    }
+    Ok(resolved_backings)
+}
+
 /// Zero-`TypedTrees` checked Build invocation produced from a [`SideTableBuildInterval`]
 /// through Stages `04 -> 05 -> 06 -> 07`.
 pub struct SideTableBuildInvocation {
@@ -897,6 +1131,7 @@ pub struct SideTableBuildInvocation {
     pub build_receiver_validation: Result<(), String>,
     pub rejoinable_constants: Vec<(source_admission::SourceFile, Span, u64)>,
     pub evaluated_constants: Vec<ConstantRead>,
+    pub resolved_provider_backings: Vec<ResolvedBuildProviderBacking>,
 }
 
 fn validate_side_table_build_receiver(
@@ -1618,6 +1853,17 @@ impl BuildStageSource {
         let deferred = imports::DeferredBuildImports::new(self.pending_imports)?;
         let entry = self.entry;
         let build_sources = self.build_sources;
+        let build_file_aliases = self
+            .parsed
+            .imports
+            .iter()
+            .filter_map(|binding| {
+                let (alias, target) = binding
+                    .file_import_alias()
+                    .or_else(|| binding.product_file_import_alias())?;
+                Some((binding.reference_source(), alias.to_owned(), target))
+            })
+            .collect();
         let (program, files) = resolve_and_type_stage_via_side_tables(
             self.parsed,
             entry,
@@ -1630,6 +1876,7 @@ impl BuildStageSource {
             files,
             build_sources,
             entry,
+            build_file_aliases,
         })
     }
 
