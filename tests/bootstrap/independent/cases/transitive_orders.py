@@ -41331,6 +41331,285 @@ public machine main() -> u8 {
     )
 
 
+def transitive_place_bridge_subrange_len_cond_match_and_rank_pr185_cases():
+    # 1. Diff-pair / increasing slice ranking via `prove_index_at_length` (`natural_ranking.epsilon`).
+    pos_diff_rank = b"""
+machine merge_sum(a: @[u8], b: @[u8], i: u64, j: u64, acc: u64) -> u64
+    requires a.length <= 1024u64
+    requires b.length <= 1024u64
+    requires i <= a.length
+    requires j <= b.length
+    requires acc <= 1000000u64
+    terminates by ((a.length - i) + (b.length - j))
+{
+    transition {
+        i == a.length && j == b.length -> acc,
+        i < a.length && j == b.length ->
+            match acc <= 999000u64 {
+                true -> merge_sum(a, b, i + 1u64, j, acc + (a[i] as u64)),
+                false -> acc
+            },
+        i == a.length && j < b.length ->
+            match acc <= 999000u64 {
+                true -> merge_sum(a, b, i, j + 1u64, acc + (b[j] as u64)),
+                false -> acc
+            },
+        _ ->
+            match acc <= 999000u64 {
+                true -> merge_sum(a, b, i + 1u64, j, acc + (a[i] as u64)),
+                false -> acc
+            }
+    }
+}
+public machine main() -> u8 {
+    let a: [u8; 2] = [10u8, 12u8];
+    let b: [u8; 2] = [8u8, 12u8];
+    match merge_sum(@a[..], @b[..], 0u64, 0u64, 0u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_diff_rank_no_strict = b"""
+machine merge_bad(a: @[u8], b: @[u8], i: u64, j: u64) -> u64
+    requires a.length <= 1024u64
+    requires b.length <= 1024u64
+    requires i <= a.length
+    requires j <= b.length
+    terminates by ((a.length - i) + (b.length - j))
+{
+    transition {
+        i == a.length && j == b.length -> 0u64,
+        _ -> match i <= a.length && i < 100u64 {
+            true -> merge_bad(a, b, i + 1u64, j),
+            false -> 0u64
+        }
+    }
+}
+public machine main() -> u8 {
+    let a: [u8; 2] = [10u8, 12u8];
+    let b: [u8; 2] = [8u8, 12u8];
+    match merge_bad(@a[..], @b[..], 0u64, 0u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 2. Nested subrange exact-length ceiling (`entry_bounds.epsilon::prove_subrange_backing_word_ceiling` & `_interval`).
+    pos_subrange_len_ceil = b"""
+machine need_small(s: @[u8]) -> u8
+    requires s.length <= 64u64
+{
+    match s.length > 0u64 { true -> s[0u64], false -> 0u8 }
+}
+machine take_nested_chunk(buf: @[u8], start: u64, n: u64, off: u64) -> u8
+    requires start <= 64u64 && n <= 64u64 && start + n <= buf.length
+{
+    let end: u64 = start + n;
+    let outer: @[u8] = @buf[start..end];
+    match off <= outer.length {
+        true -> {
+            let inner: @[u8] = @outer[off..outer.length];
+            need_small(inner)
+        },
+        _ -> 0u8
+    }
+}
+public machine main() -> u8 {
+    let arr: [u8; 4] = [1u8, 2u8, 42u8, 4u8];
+    take_nested_chunk(@arr[..], 1u64, 3u64, 1u64)
+}
+"""
+    neg_subrange_len_too_wide = b"""
+machine need_small(s: @[u8]) -> u8
+    requires s.length <= 64u64
+{
+    match s.length > 0u64 { true -> s[0u64], false -> 0u8 }
+}
+machine take_nested_bad(buf: @[u8], start: u64, n: u64, off: u64) -> u8
+    requires start <= 64u64 && n <= 65u64 && start + n <= buf.length
+{
+    let end: u64 = start + n;
+    let outer: @[u8] = @buf[start..end];
+    match off <= outer.length {
+        true -> {
+            let inner: @[u8] = @outer[off..outer.length];
+            need_small(inner)
+        },
+        _ -> 0u8
+    }
+}
+public machine main() -> u8 {
+    let arr: [u8; 4] = [1u8, 2u8, 42u8, 4u8];
+    take_nested_bad(@arr[..], 1u64, 3u64, 1u64)
+}
+"""
+
+    # 3. One-hop transitive place order across active guard / operand_facts / MatchPatternTest (`field_order.epsilon`).
+    pos_trans_mut_place = b"""
+data Prog { instruction_count: u64; }
+machine bump(p: @mutable Prog) -> bool {
+    p.instruction_count = 45u64;
+    true
+}
+machine measure_span(p: @mutable Prog, start: u64) -> u64 {
+    let before: u64 = p.instruction_count;
+    transition {
+        !bump(p) -> 0u64,
+        p.instruction_count < before -> 0u64,
+        _ -> {
+            transition start <= before {
+                false -> 0u64,
+                true -> {
+                    let span: u64 = p.instruction_count - start;
+                    span
+                }
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable p: Prog = Prog { instruction_count: 10u64 };
+    match measure_span(@mutable p, 3u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_trans_mut_clobbered = b"""
+data Prog { instruction_count: u64; }
+machine measure_bad(p: @mutable Prog, start: u64) -> u64 {
+    let before: u64 = p.instruction_count;
+    transition {
+        p.instruction_count < before -> 0u64,
+        _ -> {
+            p.instruction_count = 0u64;
+            transition start <= before {
+                false -> 0u64,
+                true -> {
+                    let span: u64 = p.instruction_count - start;
+                    span
+                }
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable p: Prog = Prog { instruction_count: 10u64 };
+    match measure_bad(@mutable p, 3u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 4. Comparison `cond_known_value`, use-site selected-arm evaluation, and `1 <= cand <= slot.length` zero witness (`branch_facts.epsilon`, `shared_slices.epsilon`).
+    pos_cond_known_zero = b"""
+machine init_first(block_count: u64, stack: @mutable [u8]) -> u8 {
+    let double_blocks: u64 = match block_count <= 2147483647u64 {
+        true -> block_count + block_count,
+        false -> 0u64
+    };
+    transition block_count == 0u64 || block_count >= 2147483647u64 || stack.length < double_blocks {
+        true -> 1u8,
+        false -> {
+            stack[0u64] = 42u8;
+            stack[0u64]
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable stack: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    init_first(2u64, @mutable stack[..])
+}
+"""
+    neg_cond_known_zero_allow_zero = b"""
+machine init_first_bad(block_count: u64, stack: @mutable [u8]) -> u8 {
+    let double_blocks: u64 = match block_count <= 2147483647u64 {
+        true -> block_count + block_count,
+        false -> 0u64
+    };
+    transition block_count >= 2147483647u64 || stack.length < double_blocks {
+        true -> 1u8,
+        false -> {
+            stack[0u64] = 42u8;
+            stack[0u64]
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable stack: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    init_first_bad(2u64, @mutable stack[..])
+}
+"""
+
+    # 5. Local snapshot replay at `derived_order_depth == 4` through `equal_peer_in_pred` (`shared_slices.epsilon`).
+    pos_peer_snap = b"""
+data Counts { scalar_count: u64; }
+machine read_existing(counts: @mutable Counts, scalars: @mutable [u8], existing: u64) -> u8 {
+    transition counts.scalar_count <= scalars.length {
+        false -> 1u8,
+        true -> {
+            let slot: u64 = counts.scalar_count;
+            transition existing < slot {
+                true -> {
+                    scalars[existing] = 42u8;
+                    scalars[existing]
+                },
+                false -> 1u8
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable counts: Counts = Counts { scalar_count: 2u64 };
+    mutable scalars: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    read_existing(@mutable counts, @mutable scalars[..], 1u64)
+}
+"""
+    neg_peer_snap_nonstrict = b"""
+data Counts { scalar_count: u64; }
+machine read_existing_bad(counts: @mutable Counts, scalars: @mutable [u8], existing: u64) -> u8 {
+    transition counts.scalar_count <= scalars.length {
+        false -> 1u8,
+        true -> {
+            let slot: u64 = counts.scalar_count;
+            transition existing <= slot {
+                true -> {
+                    scalars[existing] = 42u8;
+                    scalars[existing]
+                },
+                false -> 1u8
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable counts: Counts = Counts { scalar_count: 2u64 };
+    mutable scalars: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    read_existing_bad(@mutable counts, @mutable scalars[..], 1u64)
+}
+"""
+
+    p1 = encode([("app", 0)], [], [(0, pos_diff_rank)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_subrange_len_ceil)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_trans_mut_place)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_cond_known_zero)], 0, b"main", paths=["main.omg"])[0]
+    p5 = encode([("app", 0)], [], [(0, pos_peer_snap)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_diff_rank_no_strict)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_subrange_len_too_wide)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_trans_mut_clobbered)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_cond_known_zero_allow_zero)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_peer_snap_nonstrict)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("diff-pair-rank-via-index-at-length-pr185", p1, 42),
+            ("nested-subrange-exact-length-ceiling-pr185", p2, 42),
+            ("transitive-place-order-operand-facts-pr185", p3, 42),
+            ("cond-known-cmp-use-site-zero-witness-pr185", p4, 42),
+            ("equal-peer-local-snapshot-depth4-pr185", p5, 42),
+        ],
+        [
+            ("diff-pair-rank-nonstrict-refused-pr185", n1, (2, n1r[0][1] + neg_diff_rank_no_strict.index(b"merge_bad(a, b, i + 1u64"))),
+            ("nested-subrange-len-too-wide-refused-pr185", n2, (2, n2r[0][1] + neg_subrange_len_too_wide.index(b"need_small(inner)"))),
+            ("transitive-place-clobbered-refused-pr185", n3, (2, n3r[0][1] + neg_trans_mut_clobbered.index(b"- start"))),
+            ("cond-known-cmp-zero-allowed-refused-pr185", n4, (2, n4r[0][1] + neg_cond_known_zero_allow_zero.index(b"stack[0u64] ="))),
+            ("equal-peer-local-snapshot-nonstrict-refused-pr185", n5, (2, n5r[0][1] + neg_peer_snap_nonstrict.index(b"scalars[existing] ="))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -41895,6 +42174,9 @@ if __name__ == "__main__":
     mr_pr184_pos, mr_pr184_neg = merge_res_local_snap_subrange_sum_and_offset_sub_pr184_cases()
     programs.extend(mr_pr184_pos)
     refusals.extend(mr_pr184_neg)
+    tp_pr185_pos, tp_pr185_neg = transitive_place_bridge_subrange_len_cond_match_and_rank_pr185_cases()
+    programs.extend(tp_pr185_pos)
+    refusals.extend(tp_pr185_neg)
     run_cases(__doc__, programs, refusals)
 
 
