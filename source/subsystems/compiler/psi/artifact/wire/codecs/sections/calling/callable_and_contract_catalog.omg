@@ -57,9 +57,12 @@ public data CallableContractRow [copy] {
     identity: u32;
     has_requirement: bool;
     requirement: u32;
+    scalar_parameters_start: u64;
     scalar_parameter_count: u64;
     parameter_order_count: u64;
     structural_parameter_count: u64;
+    result_start: u64;
+    result_end: u64;
     result_tag: u8;
     proof_result_tag: u8;
     entry_claim_path_count: u64;
@@ -67,6 +70,7 @@ public data CallableContractRow [copy] {
     result_reference_region_count: u64;
     proof_contract_start: u64;
     proof_contract_end: u64;
+    requires_count: u64;
     erased_scalar_formal_count: u64;
     erased_proof_formal_count: u64;
     outcome_specific_ensures_count: u64;
@@ -3986,6 +3990,7 @@ machine decode_callable_contract_row(
         true -> read_optional_u32(reader, bytes),
         false -> OptionalU32Result { status: identity_result.status, present: false, value: 0u32 }
     };
+    let parameters_start: u64 = reader.offset;
     let scalar_parameters: |wire|::ReadU64Result = match requirement_result.status == |codec|::CODEC_OK {
         true -> decode_value_declarations_list(reader, bytes, 17u64),
         false -> |wire|::ReadU64Result { status: requirement_result.status, value: 0u64 }
@@ -3998,10 +4003,12 @@ machine decode_callable_contract_row(
         true -> decode_structural_parameters_list(reader, bytes, 34u64, false),
         false -> |wire|::ReadU64Result { status: parameter_order.status, value: 0u64 }
     };
+    let result_start: u64 = reader.offset;
     let call_result: |wire|::ReadU8Result = match structural_parameters.status == |codec|::CODEC_OK {
         true -> decode_call_result_tag(reader, bytes),
         false -> |wire|::ReadU8Result { status: structural_parameters.status, value: 0u8 }
     };
+    let result_end: u64 = reader.offset;
     let proof_result: MachineResultSummary = match call_result.status == |codec|::CODEC_OK {
         true -> decode_machine_result(reader, bytes),
         false -> MachineResultSummary {
@@ -4049,6 +4056,10 @@ machine decode_callable_contract_row(
             out_row.identity = identity_result.value;
             out_row.has_requirement = requirement_result.present;
             out_row.requirement = requirement_result.value;
+            out_row.scalar_parameters_start = parameters_start +| 4;
+            out_row.result_start = result_start;
+            out_row.result_end = result_end;
+            out_row.requires_count = proof_contract.requires_count;
             out_row.scalar_parameter_count = scalar_parameters.value;
             out_row.parameter_order_count = parameter_order.value;
             out_row.structural_parameter_count = structural_parameters.value;

@@ -934,24 +934,40 @@ public machine test_callee_declaration_can_follow_its_uses()
     sites.owner = 1;
     sites.work.limit = 128;
     mutable values: [|evidence|::ValueSlot; 8];
+    let other: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_CALLABLE, contract_id: 8, .. };
     let callable: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_CALLABLE, contract_id: 7, .. };
     let id: u64 = 4294967297;
-    require_true(|evidence|::require_callee(@mutable values[..], @mutable sites, id, 7) == |codec|::CODEC_OK);
-    require_true(|evidence|::require_callee(@mutable values[..], @mutable sites, id, 7) == |codec|::CODEC_OK);
-    require_true(sites.pending_callees == 1);
-    require_true(|evidence|::require_callee(@mutable values[..], @mutable sites, id, 8) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|evidence|::require_scalar(@mutable values[..], @mutable sites, id, callable) == |codec|::CODEC_OK);
+    require_true(|evidence|::require_scalar(@mutable values[..], @mutable sites, id, callable) == |codec|::CODEC_OK);
+    require_true(sites.pending_operands == 1);
+    require_true(|evidence|::require_scalar(@mutable values[..], @mutable sites, id, other) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     |evidence|::declare_value(@mutable values[..], @mutable sites, id, callable);
-    require_true(sites.pending_callees == 0 && !sites.duplicate_value);
-    require_true(|evidence|::require_callee(@mutable values[..], @mutable sites, id, 7) == |codec|::CODEC_OK);
+    require_true(sites.pending_operands == 0 && !sites.duplicate_value);
+    require_true(|evidence|::require_scalar(@mutable values[..], @mutable sites, id, callable) == |codec|::CODEC_OK);
     |evidence|::declare_value(@mutable values[..], @mutable sites, id, callable);
     require_true(sites.duplicate_value);
+
+    // Ordinary scalar arguments can be forward references too. Width
+    // alone cannot distinguish an unsigned argument from a signed one.
+    mutable args: [|evidence|::ValueSlot; 4];
+    mutable calls: |evidence|::SiteMatches;
+    calls.owner = 1;
+    calls.work.limit = 64;
+    let signed: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_INTEGER, sub_tag: 1, width_bits: 32, .. };
+    mutable unsigned: |places|::ScalarTypeWire = signed;
+    unsigned.sub_tag = 2;
+    require_true(|evidence|::require_scalar(@mutable args[..], @mutable calls, 9, signed) == |codec|::CODEC_OK);
+    require_true(|evidence|::require_scalar(@mutable args[..], @mutable calls, 9, unsigned) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    |evidence|::declare_value(@mutable args[..], @mutable calls, 9, signed);
+    require_true(calls.pending_operands == 0);
+    require_true(|evidence|::require_scalar(@mutable args[..], @mutable calls, 9, unsigned) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 
     // The same ID in a new machine must establish its own carrier.
     sites.owner = 2;
     sites.duplicate_value = false;
-    require_true(|evidence|::require_callee(@mutable values[..], @mutable sites, id, 8) == |codec|::CODEC_OK);
+    require_true(|evidence|::require_scalar(@mutable values[..], @mutable sites, id, other) == |codec|::CODEC_OK);
     |evidence|::declare_value(@mutable values[..], @mutable sites, id, callable);
-    require_true(sites.pending_callees == 1);
+    require_true(sites.pending_operands == 1);
     sites.work.limit = sites.work.used;
-    require_true(|evidence|::require_callee(@mutable values[..], @mutable sites, 2, 7) == |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED);
+    require_true(|evidence|::require_scalar(@mutable values[..], @mutable sites, 2, callable) == |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED);
 }

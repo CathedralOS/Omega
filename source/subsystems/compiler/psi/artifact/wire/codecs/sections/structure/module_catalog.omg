@@ -402,14 +402,14 @@ machine bind_machine_values(
     values: @mutable [|evidence|::ValueSlot]
 ) -> u8 {
     transition {
-        sites.goal_head == 0 && !sites.uses_callees -> |codec|::CODEC_OK,
+        sites.goal_head == 0 && !sites.uses_call_operands -> |codec|::CODEC_OK,
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: contract.parameters_start };
             let status: u8 = |machine_body|::read_values(@mutable reader, bytes, sites, values);
             transition {
                 sites.exhausted -> |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED,
                 status != |codec|::CODEC_OK -> status,
-                reader.offset != contract.parameter_order_start || sites.pending_callees != 0 || (sites.uses_callees && sites.duplicate_value) ->
+                reader.offset != contract.parameter_order_start || sites.pending_operands != 0 || (sites.uses_call_operands && sites.duplicate_value) ->
                     |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
                     let limit: u64 = goals.length;
@@ -430,6 +430,7 @@ machine decode_machines_loop(
     has_previous: bool,
     previous_machine_id: u64,
     scope: |machine_body|::CallableScope,
+    formals: @[|callable_contract|::CallableContractRow],
     descriptors: @[|callable_contract|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
@@ -449,6 +450,7 @@ machine decode_machines_loop(
                 bytes,
                 @mutable out_machines[machine_index].body,
                 scope,
+                formals,
                 descriptors,
                 keys,
                 sites,
@@ -492,6 +494,7 @@ machine decode_machines_loop(
                                         true,
                                         current_machine_id,
                                         scope,
+                                        formals,
                                         descriptors,
                                         keys,
                                         sites,
@@ -520,12 +523,14 @@ public machine decode_machines_catalog(
     mutable sites: |evidence|::SiteMatches;
     mutable empty: [|prefix|::IdentitySlot; 1];
     mutable goals: [|evidence|::GoalLink; 1];
+    mutable formals: [|callable_contract|::CallableContractRow; 1];
     mutable descriptors: [|callable_contract|::MachineDescriptorRow; 1];
     decode_machines_catalog_with_sites(
         bytes,
         offset,
         out_machines,
         |machine_body|::CallableScope::Detached,
+        @formals[..0],
         @descriptors[..0],
         @empty[..0],
         @mutable sites,
@@ -538,6 +543,7 @@ public machine decode_machines_catalog_with_sites(
     offset: u64,
     out_machines: @mutable [MachineEntryRow],
     scope: |machine_body|::CallableScope,
+    formals: @[|callable_contract|::CallableContractRow],
     descriptors: @[|callable_contract|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
@@ -567,6 +573,7 @@ public machine decode_machines_catalog_with_sites(
                 false,
                 0u64,
                 scope,
+                formals,
                 descriptors,
                 keys,
                 sites,
@@ -619,6 +626,7 @@ machine decode_module_tail_stages(
                     contracts: counts.callable_contract_count,
                     descriptors: counts.callable_descriptor_count
                 },
+                @tables.callable_contracts[..],
                 @tables.callable_descriptors[..],
                 keys,
                 sites,
