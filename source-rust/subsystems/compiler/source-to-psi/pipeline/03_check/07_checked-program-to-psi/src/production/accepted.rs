@@ -352,7 +352,8 @@ fn extract_build_companions(
                                 }
                                 (
                                     BuildOperation::RepresentationSelection
-                                    | BuildOperation::ServiceExclusion,
+                                    | BuildOperation::ServiceExclusion
+                                    | BuildOperation::ServiceAudit,
                                     Selection::Prepare | Selection::Select,
                                     None,
                                 )

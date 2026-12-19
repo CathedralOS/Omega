@@ -94,29 +94,12 @@ pub(in crate::planning::package_review) fn parse_nominal_identity_or_package(
     }
 }
 
-pub(in crate::planning::package_review) fn attach_admitted_paths(
-    module: &terminal_psi::TerminalModule,
-    package: PackageKeyIdentity,
+pub(in crate::planning::package_review) fn attach_admitted_paths_resolved(
     admitted_paths: &[psi_provider_selections::dependency_reach::AdmittedUnsafeCall],
     uses: &mut [ReviewedUnsafeUse],
-) -> Result<(), Vec<diagnostics::Diagnostic>> {
-    use semantic_vocabulary::TargetMachineCallable;
-    attach_admitted_paths_with(package, admitted_paths, uses, |callable| match callable {
-        TargetMachineCallable::Machine(id) => module
-            .machine(id)
-            .and_then(|body| body.declaration.as_ref())
-            .and_then(|decl| module.identities.text(decl.machine.identity())),
-        TargetMachineCallable::Boundary(id) => module
-            .boundary_machine(id)
-            .and_then(|boundary| module.identities.text(boundary.identity)),
-    })
-}
-
-fn attach_admitted_paths_with<'a>(
-    package: PackageKeyIdentity,
-    admitted_paths: &[psi_provider_selections::dependency_reach::AdmittedUnsafeCall],
-    uses: &mut [ReviewedUnsafeUse],
-    resolve_callable_path: impl Fn(semantic_vocabulary::TargetMachineCallable) -> Option<&'a str>,
+    resolve_callable: impl Fn(
+        semantic_vocabulary::TargetMachineCallable,
+    ) -> Option<PackageReviewNominalIdentity>,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
     let incomplete = || {
         super::super::declarations::unavailable("the complete inventory of Unsafe dependency paths")
@@ -127,8 +110,7 @@ fn attach_admitted_paths_with<'a>(
         }
         let mut calls = Vec::with_capacity(admitted.calls.len());
         for &callable in &admitted.calls {
-            let raw = resolve_callable_path(callable).ok_or_else(incomplete)?;
-            calls.push(parse_nominal_identity_or_package(package, raw));
+            calls.push(resolve_callable(callable).ok_or_else(incomplete)?);
         }
         let target = calls.last().ok_or_else(incomplete)?;
         let Some(entry) = uses.iter_mut().find(|entry| &entry.callable == target) else {
@@ -148,6 +130,18 @@ fn attach_admitted_paths_with<'a>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+fn attach_admitted_paths_with<'a>(
+    package: PackageKeyIdentity,
+    admitted_paths: &[psi_provider_selections::dependency_reach::AdmittedUnsafeCall],
+    uses: &mut [ReviewedUnsafeUse],
+    resolve_callable_path: impl Fn(semantic_vocabulary::TargetMachineCallable) -> Option<&'a str>,
+) -> Result<(), Vec<diagnostics::Diagnostic>> {
+    attach_admitted_paths_resolved(admitted_paths, uses, |callable| {
+        resolve_callable_path(callable).map(|raw| parse_nominal_identity_or_package(package, raw))
+    })
 }
 
 #[cfg(test)]

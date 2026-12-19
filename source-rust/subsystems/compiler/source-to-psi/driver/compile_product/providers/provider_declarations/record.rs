@@ -130,7 +130,18 @@ fn resolve_provider(
                 Item::Trait(definition)
                     if is_subject
                         && definition.is_boundary
-                        && definition.name.as_str(syntax) == path =>
+                        && (definition.name.as_str(syntax) == path
+                            || path.rsplit_once("::").is_some_and(|(owner, member)| {
+                                definition.name.as_str(syntax) == owner
+                                    && syntax
+                                        .items
+                                        .state_signatures(definition.machines)
+                                        .iter()
+                                        .any(|&sig| {
+                                            syntax.items.state_signature(sig).name.as_str(syntax)
+                                                == member
+                                        })
+                            })) =>
                 {
                     definition.name.source_span()
                 }

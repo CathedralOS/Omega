@@ -164,23 +164,37 @@ pub(super) fn try_lower_designated_build_statement(
                     Unserved::Call("Build::bind slot operand must name a target entry slot path"),
                 ));
             };
-            let Some(implementation_path) =
+            let is_local_value = matches!(
+                lowerer.context.syntax.expressions.expression(arguments[2]),
+                ExpressionNode::Name { members, .. }
+                    if {
+                        let parts = lowerer
+                            .context
+                            .syntax
+                            .expressions
+                            .identifier_path_members(*members);
+                        parts.len() == 1
+                            && lowerer
+                                .scope
+                                .lookup_name(parts[0].as_str(lowerer.context.syntax))
+                                .is_some()
+                    }
+            );
+            let (implementation_path, implementation_operand) = if is_local_value {
+                (String::new(), arguments[2])
+            } else if let Some(path) =
                 extract_build_operand_path(lowerer.context.syntax, arguments[2])
-            else {
-                return Err(refuse(
-                    lowerer.machine_id,
-                    Construct::Machine,
-                    Unserved::Call(
-                        "Build::bind implementation operand must name a declaration path",
-                    ),
-                ));
+            {
+                (path, ExpressionHandle::default())
+            } else {
+                (String::new(), arguments[2])
             };
             emit_root_binding(
                 lowerer,
                 arguments[0],
                 slot_path,
                 implementation_path,
-                ExpressionHandle::default(),
+                implementation_operand,
                 call_span,
                 call_origin,
                 out,
@@ -269,6 +283,7 @@ pub(super) fn try_lower_designated_build_statement(
         }
         BuildCall::SelectProvider
         | BuildCall::ExcludeService
+        | BuildCall::AuditService
         | BuildCall::SelectRepresentation
         | BuildCall::BindNative
         | BuildCall::ExportNative
@@ -287,9 +302,7 @@ pub(super) fn try_lower_designated_build_statement(
                 span: call_span,
             });
         }
-        BuildCall::AcceptBoundary
-        | BuildCall::RequireWireCompatibility
-        | BuildCall::AuditService => {
+        BuildCall::AcceptBoundary | BuildCall::RequireWireCompatibility => {
             let Some(&builder_arg) = arguments.first() else {
                 return Err(refuse(
                     lowerer.machine_id,
@@ -731,33 +744,63 @@ fn designated_selection(
     })
 }
 
-fn resolve_build_const_arg(lowerer: &BodyLowerer<'_, '_>, name: &str) -> Option<LoweredBuildType> {
-    let syntax = lowerer.context.syntax;
-    if let super::context::MachineSource::Item(item_handle) = lowerer.source
-        && let syntax_trees::item::Item::Machine(machine_def) = syntax.items.item(item_handle)
-    {
-        for (ordinal, parameter) in syntax
-            .items
-            .type_parameters(machine_def.type_parameters)
-            .iter()
-            .enumerate()
-        {
-            if matches!(
-                parameter.kind,
-                syntax_trees::item::TypeParameterKind::Const { .. }
-            ) && parameter.name.as_str(syntax) == name
-            {
-                if let Some(&(_, value)) = lowerer
-                    .context
-                    .active_const_overrides
-                    .iter()
-                    .find(|&&(index, _)| index == ordinal)
-                {
-                    return Some(LoweredBuildType::ConstUnsigned(value));
-                }
-                if let Some(&raw_arg) = lowerer.spec_type_args.get(ordinal) {
+fn lower_typed_id_to_build_type(
+    lowerer: &BodyLowerer<'_, '_>,
+    ty: TypeId,
+    span: source_text::SourceSpan,
+) -> Option<LoweredBuildType> {
+    use typed_trees::side_table::{REFERENCE_ACCESS_MUTABLE, TypeKind};
+    let primitive_name = match ty {
+        TypeId::UNIT => return Some(LoweredBuildType::Unit),
+        TypeId::BOOL => Some("bool"),
+        TypeId::STR => Some("str"),
+        TypeId::U8 => Some("u8"),
+        TypeId::U16 => Some("u16"),
+        TypeId::U32 => Some("u32"),
+        TypeId::U64 => Some("u64"),
+        TypeId::I8 => Some("i8"),
+        TypeId::I16 => Some("i16"),
+        TypeId::I32 => Some("i32"),
+        TypeId::I64 => Some("i64"),
+        TypeId::ADDRESS => Some("address"),
+        TypeId::ISIZE => Some("isize"),
+        TypeId::F32 => Some("f32"),
+        TypeId::F64 => Some("f64"),
+        _ => None,
+    };
+    if let Some(name) = primitive_name {
+        return Some(LoweredBuildType::Named(name.to_owned(), span));
+    }
+    let row = lowerer.context.typed.type_pool.row(ty)?;
+    match row.kind {
+        TypeKind::Unit => Some(LoweredBuildType::Unit),
+        TypeKind::Bool => Some(LoweredBuildType::Named("bool".to_owned(), span)),
+        TypeKind::Data => {
+            let item = lowerer.context.item_for_symbol(row.data_first)?;
+            let syntax_trees::item::Item::Data(data) = lowerer.context.syntax.items.item(item)
+            else {
+                return None;
+            };
+            Some(LoweredBuildType::Named(
+                data.name.as_str(lowerer.context.syntax).to_owned(),
+                span,
+            ))
+        }
+        TypeKind::GenericInstance => {
+            let item = lowerer.context.item_for_symbol(row.data_first)?;
+            let syntax_trees::item::Item::Data(data) = lowerer.context.syntax.items.item(item)
+            else {
+                return None;
+            };
+            let args = lowerer
+                .context
+                .typed
+                .type_pool
+                .arguments_slice(row.data_second, row.data_third)
+                .iter()
+                .map(|&raw| {
                     if let Some(const_id) =
-                        prepared_source::side_table::decode_spec_const_value(raw_arg)
+                        prepared_source::side_table::decode_spec_const_value(raw)
                     {
                         return match lowerer.context.prepared.const_value(const_id)? {
                             prepared_source::side_table::PreparedConstValue::Uint(bits) => {
@@ -774,12 +817,106 @@ fn resolve_build_const_arg(lowerer: &BodyLowerer<'_, '_>, name: &str) -> Option<
                             _ => None,
                         };
                     }
-                    if let Some(arg_ty) = typed_trees::side_table::TypeId::new(raw_arg)
-                        && let Some(value) = lowerer.context.resolve_const_type_arg_u64(arg_ty)
+                    let arg_ty = TypeId::new(raw)?;
+                    lower_typed_id_to_build_type(lowerer, arg_ty, span)
+                })
+                .collect::<Option<Box<[_]>>>()?;
+            Some(LoweredBuildType::Generic {
+                name: (data.name.as_str(lowerer.context.syntax).to_owned(), span),
+                lifetimes: Box::new([]),
+                arguments: args,
+            })
+        }
+        TypeKind::Reference => {
+            let referee_ty = TypeId::new(row.data_first)?;
+            let referee = Box::new(lower_typed_id_to_build_type(lowerer, referee_ty, span)?);
+            let access = if row.data_second == REFERENCE_ACCESS_MUTABLE {
+                language_core::ReferenceAccess::Mutable
+            } else {
+                language_core::ReferenceAccess::Shared
+            };
+            Some(LoweredBuildType::Reference {
+                referee,
+                access,
+                lifetime: None,
+            })
+        }
+        TypeKind::Slice => {
+            let element_ty = TypeId::new(row.data_first)?;
+            Some(LoweredBuildType::Slice(Box::new(
+                lower_typed_id_to_build_type(lowerer, element_ty, span)?,
+            )))
+        }
+        TypeKind::ConstInteger => lowerer
+            .context
+            .resolve_const_type_arg_u64(ty)
+            .map(LoweredBuildType::ConstUnsigned),
+        _ => None,
+    }
+}
+
+fn resolve_build_const_arg(lowerer: &BodyLowerer<'_, '_>, name: &str) -> Option<LoweredBuildType> {
+    let syntax = lowerer.context.syntax;
+    if let super::context::MachineSource::Item(item_handle) = lowerer.source
+        && let syntax_trees::item::Item::Machine(machine_def) = syntax.items.item(item_handle)
+    {
+        for (ordinal, parameter) in syntax
+            .items
+            .type_parameters(machine_def.type_parameters)
+            .iter()
+            .enumerate()
+        {
+            if parameter.name.as_str(syntax) != name {
+                continue;
+            }
+            match parameter.kind {
+                syntax_trees::item::TypeParameterKind::Const { .. } => {
+                    if let Some(&(_, value)) = lowerer
+                        .context
+                        .active_const_overrides
+                        .iter()
+                        .find(|&&(index, _)| index == ordinal)
                     {
                         return Some(LoweredBuildType::ConstUnsigned(value));
                     }
+                    if let Some(&raw_arg) = lowerer.spec_type_args.get(ordinal) {
+                        if let Some(const_id) =
+                            prepared_source::side_table::decode_spec_const_value(raw_arg)
+                        {
+                            return match lowerer.context.prepared.const_value(const_id)? {
+                                prepared_source::side_table::PreparedConstValue::Uint(bits) => {
+                                    Some(LoweredBuildType::ConstUnsigned(bits))
+                                }
+                                prepared_source::side_table::PreparedConstValue::Int(bits)
+                                    if bits >= 0 =>
+                                {
+                                    Some(LoweredBuildType::ConstUnsigned(bits as u64))
+                                }
+                                prepared_source::side_table::PreparedConstValue::Bool(flag) => {
+                                    Some(LoweredBuildType::ConstBool(flag))
+                                }
+                                _ => None,
+                            };
+                        }
+                        if let Some(arg_ty) = typed_trees::side_table::TypeId::new(raw_arg)
+                            && let Some(value) = lowerer.context.resolve_const_type_arg_u64(arg_ty)
+                        {
+                            return Some(LoweredBuildType::ConstUnsigned(value));
+                        }
+                    }
                 }
+                syntax_trees::item::TypeParameterKind::Type => {
+                    if let Some(&raw_arg) = lowerer.spec_type_args.get(ordinal)
+                        && let Some(arg_ty) = typed_trees::side_table::TypeId::new(raw_arg)
+                    {
+                        return lower_typed_id_to_build_type(
+                            lowerer,
+                            arg_ty,
+                            parameter.name.source_span(),
+                        );
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -1328,15 +1465,69 @@ fn lower_enable_unsafe_selection(
         )
     })?;
     let leaf = service_path.rsplit("::").next().unwrap_or(&service_path);
-    let Some(atom) = language_core::core_vocabulary::UnsafeAtom::ALL
-        .into_iter()
-        .find(|candidate| candidate.name() == leaf)
+    let resolved_from_core = call.machine_arguments.first().is_some_and(|arg| {
+        let check_source = |source_id: source_text::SourceId| {
+            lowerer
+                .context
+                .sources
+                .and_then(|sources| sources.get(source_id))
+                .is_some_and(|file| file.origin.is_toolchain())
+        };
+        if arg.type_reference.is_valid()
+            && let Some(sym) = lowerer
+                .context
+                .resolved
+                .type_symbol(lowerer.context.dense_index, arg.type_reference)
+            && let Some(item_handle) = lowerer.context.item_for_symbol(sym.raw())
+            && let syntax_trees::item::Item::Trait(def) = syntax.items.item(item_handle)
+        {
+            return check_source(def.name.source_span().source_id);
+        }
+        // When `|alias|::Atom` was parsed as a path, check if `alias` imports from `{omega}`.
+        if let Some((qualifier, _)) = service_path.split_once("::")
+            && let Some(alias) = qualifier
+                .strip_prefix('|')
+                .and_then(|s| s.strip_suffix('|'))
+        {
+            return syntax.root_items().any(|item| {
+                let syntax_trees::item::Item::Use(import) = item else {
+                    return false;
+                };
+                import.span.source_id == call_span.source_id
+                    && import.alias.as_str(syntax) == alias
+                    && import
+                        .root
+                        .as_ref()
+                        .is_some_and(|root| root.as_str(syntax) == "omega")
+            });
+        }
+        // Unqualified name is only core if no local user trait shadows it and a toolchain trait exists.
+        if !service_path.contains("::") {
+            let local_shadow = syntax.root_item_handles().iter().any(|&h| {
+                matches!(
+                    syntax.root_item(h),
+                    syntax_trees::item::Item::Trait(def)
+                        if def.name.as_str(syntax) == leaf
+                            && !check_source(def.name.source_span().source_id)
+                )
+            });
+            return !local_shadow;
+        }
+        false
+    });
+    let Some(atom) = resolved_from_core
+        .then(|| {
+            language_core::core_vocabulary::UnsafeAtom::ALL
+                .into_iter()
+                .find(|candidate| candidate.name() == leaf)
+        })
+        .flatten()
     else {
         return Err(crate::reject(
             lowerer.machine_id,
             call_origin,
             format!(
-                "Build::enable_unsafe requires a specific Unsafe child service (`RawMemoryRead`, `RawMemoryWrite`, `BorrowMutabilityUpgrade`, or `ForeignCodeExecution`), not `{service_path}`"
+                "Build::enable_unsafe requires a specific Unsafe atom declared by core (`RawMemoryRead`, `RawMemoryWrite`, `BorrowMutabilityUpgrade`, or `ForeignCodeExecution`), not `{service_path}`"
             ),
         ));
     };
@@ -1477,7 +1668,8 @@ fn lower_targeted_selection(
             BuildOperation::ProviderSelection
             | BuildOperation::ProviderExport
             | BuildOperation::RepresentationSelection
-            | BuildOperation::ServiceExclusion,
+            | BuildOperation::ServiceExclusion
+            | BuildOperation::ServiceAudit,
             None,
             [],
         ) => (Selection::Select, None, None),

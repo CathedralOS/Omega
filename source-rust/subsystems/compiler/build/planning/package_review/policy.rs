@@ -1298,26 +1298,37 @@ pub(super) fn project(
             if !atoms.is_empty() {
                 atoms.sort_unstable();
                 atoms.dedup();
-                let name = module
-                    .identities
-                    .text(boundary.identity)
-                    .ok_or_else(|| unavailable("the boundary identity of an unsafe service use"))?;
+                let callable = reviewed_boundary_nominal_identity(
+                    module,
+                    package,
+                    boundary.id,
+                    &reviewed_services,
+                )?;
                 unsafe_uses.push(super::ReviewedUnsafeUse {
-                    callable: PackageReviewNominalIdentity {
-                        owner: PackageReviewNominalOwner::Package(package),
-                        path: name.to_owned(),
-                    },
+                    callable,
                     origins: vec![super::ReviewedUnsafeOrigin::BoundaryContract { atoms }],
                     paths: Vec::new(),
                 });
             }
         }
     }
-    super::authority_review::unsafe_authority::attach_admitted_paths(
-        module,
-        package,
+    super::authority_review::unsafe_authority::attach_admitted_paths_resolved(
         &review.admitted_paths,
         &mut unsafe_uses,
+        |callable| match callable {
+            semantic_vocabulary::TargetMachineCallable::Machine(id) => module
+                .machine(id)
+                .and_then(|body| body.declaration.as_ref())
+                .and_then(|decl| module.identities.text(decl.machine.identity()))
+                .map(|raw| {
+                    super::authority_review::unsafe_authority::parse_nominal_identity_or_package(
+                        package, raw,
+                    )
+                }),
+            semantic_vocabulary::TargetMachineCallable::Boundary(id) => {
+                reviewed_boundary_nominal_identity(module, package, id, &reviewed_services).ok()
+            }
+        },
     )?;
     unsafe_uses.sort_by(|left, right| left.callable.cmp(&right.callable));
     let unsafe_dependencies = reviewed_unsafe_dependencies(inputs, module, &unsafe_service_atoms);

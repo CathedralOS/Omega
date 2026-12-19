@@ -34,6 +34,7 @@ pub(crate) struct BoundarySource {
     pub envelope: crate::publication::reach::SourceEnvelope, // Operational envelope (suspension, blocking, termination) before service resolution.
     pub completion: BoundaryCompletion, // Normal return vs. external completion (e.g., process exit).
     pub owning_service: Option<semantic_vocabulary::ServiceId>, // Present only when this boundary is a method on a declared service trait.
+    pub service_reach_is_installation_bound: bool, // True when authored `reaches <= ...` defers concrete reach to the selected provider.
     pub declaration: crate::declare::BoundaryDeclarationSource, // Source-level nominal and callable metadata for provider declaration emission.
     pub accessor: Option<GeneratedAccessorBoundary>, // When `Some`, publishes a lightweight compiler-generated accessor without provider metadata.
     /// Source formal positions whose declared types carry a lifetime the
@@ -372,7 +373,7 @@ impl BoundaryNamespace {
                 )
                 .map_err(refusal)?
             };
-            let installation_bound = false;
+            let installation_bound = source.service_reach_is_installation_bound;
             let content_guarantees =
                 terminal_psi::BoundaryContentGuarantee::from_contract(&header.proof)
                     .map_err(refusal)?;

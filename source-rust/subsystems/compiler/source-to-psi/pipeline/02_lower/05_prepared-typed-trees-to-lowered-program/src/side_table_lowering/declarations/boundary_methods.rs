@@ -77,6 +77,7 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
     let ret_ref = state_sig.return_type;
     let reaches_span = state_sig.service_reaches;
     let invokes_span = state_sig.invokes;
+    let service_reach_is_installation_bound = state_sig.service_reach_is_installation_bound;
     let suspends = state_sig.suspends;
     let blocks = state_sig.blocks;
     let terminates_guarantee = state_sig.terminates_guarantee;
@@ -296,6 +297,9 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
     } else {
         context.register_boundary(0, None, qualified, signature, Default::default())
     };
+    if let Some(row) = context.boundaries.rows.get_mut(boundary_id) {
+        row.service_reach_is_installation_bound = service_reach_is_installation_bound;
+    }
     if let Some(sources) = context.sources
         && let Ok(nominal) = nominal_source(
             sources,
