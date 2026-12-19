@@ -1,0 +1,9 @@
+use main.omg as supplier;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "provider_export" };
+    Build::export_provider::<|supplier|::Output, |supplier|::Writer>(builder);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |supplier|::main);
+}
