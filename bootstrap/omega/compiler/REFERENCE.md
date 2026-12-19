@@ -280,11 +280,13 @@ The direct `compile(source, entry)` boundary is an internal compilation customer
 not a replacement public request protocol.
 
 The internal `compile_set(source, entry_unit, entry)` customer accepts a bounded
-source set with at most 2,048 package identities and 4,096 direct dependency
-aliases across the graph. Guest requests to the constructor remain limited to
-64 packages, 256 aliases and 512 Product units. Only a v2 frame that exactly
-matches the embedded deployment can use the larger tables and up to 16,384
-combined Product and Build units, including at most 2,048 Build units.
+source set with at most 2,048 package identities, 4,096 direct dependency
+aliases, and 16,384 Product units across the graph. Standalone v1 requests to
+the constructor share those `OmegaSourceSet` bounds. Unrooted v2 guest requests
+remain limited to 64 packages, 256 aliases and 512 Product units; only a v2
+frame that exactly matches the embedded deployment can use the larger tables and
+up to 16,384 combined Product and Build units, including at most 2,048 Build
+units.
 Each unit has invocation-owned package membership, an exact
 source interval and a logical package-relative path. Each import selects
 one complete filename in that package or a direct dependency. The parser

@@ -332,7 +332,8 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
         let edges: i32 = self.compiler.parser.sources.dependency_count;
         let units: i32 = self.compiler.parser.sources.unit_count;
         transition (packages > 0) &&
-            (((packages <= 64) && (edges <= 256) && (units <= 512)) ||
+            (((self.has_builds == 0) && (packages <= 2048) && (edges <= 4096) && (units <= 16384)) ||
+            ((packages <= 64) && (edges <= 256) && (units <= 512)) ||
             ((self.has_builds == 1) && (bound.len > 0) && (packages <= 2048) && (edges <= 4096) && (units < 16384))) {
             true -> build_layout(bound)
             _ -> self.console.exit_process(3)
