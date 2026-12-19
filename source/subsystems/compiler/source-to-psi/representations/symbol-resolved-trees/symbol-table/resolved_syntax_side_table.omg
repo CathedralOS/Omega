@@ -314,6 +314,8 @@ public data ResolvedSyntaxSideTable {
     selection_receiver: u32;
     selection_module: u32;
     selection_target: u32;
+    process_exit_service: u32;
+    process_exit_primitive: u32;
     names: NamePool;
     symbol_count: u32;
     symbol_kind: [u8; MAX_SYMBOLS];
@@ -1979,6 +1981,8 @@ public machine init_side_table(
     resolved.selection_receiver = SYMBOL_NONE;
     resolved.selection_module = SYMBOL_NONE;
     resolved.selection_target = SYMBOL_NONE;
+    resolved.process_exit_service = SYMBOL_NONE;
+    resolved.process_exit_primitive = SYMBOL_NONE;
     resolved.names.count = 0u32;
     resolved.names.byte_len = 0u32;
     resolved.names.indexed_count = 0u32;
