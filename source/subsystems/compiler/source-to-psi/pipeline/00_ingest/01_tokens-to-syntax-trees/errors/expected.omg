@@ -176,6 +176,7 @@ data Reason [copy] {
     case RetiredCapabilityBoundary;
     case Declaration;
     case PublicUnsupported;
+    case DuplicatePublic;
     case UntypedAnonymousConstant;
 }
 
@@ -567,6 +568,13 @@ public machine public_unsupported(
     end: u64
 ) -> ParseError {
     ParseError { start: start, end: end, reason: Reason::PublicUnsupported, .. }
+}
+
+public machine duplicate_public(
+    start: u64,
+    end: u64
+) -> ParseError {
+    ParseError { start: start, end: end, reason: Reason::DuplicatePublic, .. }
 }
 
 public machine duplicate(
@@ -1394,6 +1402,7 @@ public machine error_message(
         Reason::UntypedAnonymousConstant ->
             |src|::append_bytes(out, 0, "constant needs a type annotation (e.g. `const LIMIT: u8 = 5;`) or a typed literal suffix (e.g. `5u8`)"),
         Reason::PublicUnsupported -> |src|::append_bytes(out, 0, "`public` is not yet supported on this declaration kind"),
+        Reason::DuplicatePublic -> |src|::append_bytes(out, 0, "duplicate `public` visibility modifier"),
         Reason::Duplicate { original } -> {
             let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset(source, original);
             transition error.start <= error.end && error.end <= source.length {

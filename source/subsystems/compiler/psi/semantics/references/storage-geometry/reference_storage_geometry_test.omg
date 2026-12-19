@@ -467,3 +467,45 @@ public machine test_sum_bytes_reverse_ordered_64_spans_heapsort()
     payload[31u64] = |rsg|::ByteSpanRow { start: 65u64, end: 66u64 };
     require_true(!|rsg|::sum_bytes_are_initialized(128u64, @shared[..], @payload[..], @cases[..], @mutable scratch[..]));
 }
+
+public machine test_readable_record_byte_recast_refuses_padded_records()
+    satisfies ReferenceStorageGeometryTests::run
+    crashes? Trap
+{
+    mutable scratch: [|rsg|::ByteSpanRow; 8];
+
+    // Negative: padded CLayout { u8 @ 0..1, u32 @ 4..8 } (size 8, align 4) has 3 padding bytes at [1..4).
+    let padded_internal: [|rsg|::ByteSpanRow; 2] = [
+        |rsg|::ByteSpanRow { start: 0u64, end: 1u64 },
+        |rsg|::ByteSpanRow { start: 4u64, end: 8u64 }
+    ];
+    require_true(!|rsg|::readable_record_byte_recast_allowed(8u64, 4u64, 8u64, 1u64, true, false, false, @padded_internal[..], @mutable scratch[..]));
+
+    // Negative: trailing-padded CLayout { u32 @ 0..4, u8 @ 4..5 } (size 8, align 4) has 3 trailing padding bytes at [5..8).
+    let padded_trailing: [|rsg|::ByteSpanRow; 2] = [
+        |rsg|::ByteSpanRow { start: 0u64, end: 4u64 },
+        |rsg|::ByteSpanRow { start: 4u64, end: 5u64 }
+    ];
+    require_true(!|rsg|::readable_record_byte_recast_allowed(8u64, 4u64, 8u64, 1u64, true, false, false, @padded_trailing[..], @mutable scratch[..]));
+
+    // Positive: tight CLayout { u32 @ 0..4, u32 @ 4..8 } (size 8, align 4) has zero padding.
+    let tight_clayout: [|rsg|::ByteSpanRow; 2] = [
+        |rsg|::ByteSpanRow { start: 0u64, end: 4u64 },
+        |rsg|::ByteSpanRow { start: 4u64, end: 8u64 }
+    ];
+    require_true(|rsg|::readable_record_byte_recast_allowed(8u64, 4u64, 8u64, 1u64, true, false, false, @tight_clayout[..], @mutable scratch[..]));
+
+    // Positive: tightly-covered fragmented/packed record (size 5, align 1, spans [0..1) + [1..5)).
+    let tight_packed: [|rsg|::ByteSpanRow; 2] = [
+        |rsg|::ByteSpanRow { start: 1u64, end: 5u64 },
+        |rsg|::ByteSpanRow { start: 0u64, end: 1u64 }
+    ];
+    require_true(|rsg|::readable_record_byte_recast_allowed(5u64, 1u64, 5u64, 1u64, true, true, false, @tight_packed[..], @mutable scratch[..]));
+
+    // Negative: gapped fragmented record (size 6, align 1, spans [0..1) + [2..6)) must fail closed.
+    let gapped_packed: [|rsg|::ByteSpanRow; 2] = [
+        |rsg|::ByteSpanRow { start: 0u64, end: 1u64 },
+        |rsg|::ByteSpanRow { start: 2u64, end: 6u64 }
+    ];
+    require_true(!|rsg|::readable_record_byte_recast_allowed(6u64, 1u64, 6u64, 1u64, true, true, false, @gapped_packed[..], @mutable scratch[..]));
+}

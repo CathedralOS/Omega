@@ -315,8 +315,11 @@ public machine test_declaration_prefix_diagnostics()
 {
     mutable text: |syntax|::ParsedText;
     let missing: @[u8] = "expected one of `use`, `data`, `domain`, `abi`, `machine`, `capability`, `let`, `library`, `measure`, `host`, `package`, `platform`, `public`, `trait`, `boundary let`, `boundary requirement`, `boundary data`, `boundary trait`, found EOF";
+    let dup_public: @[u8] = "duplicate `public` visibility modifier";
     check_parse_diagnostic(@mutable text, "public", 6, 6, missing);
-    check_parse_diagnostic(@mutable text, "public public //x\n", 18, 18, missing);
+    check_parse_diagnostic(@mutable text, "public public //x\n", 7, 13, dup_public);
+    check_parse_diagnostic(@mutable text, "public public machine f() {}", 7, 13, dup_public);
+    check_parse_diagnostic(@mutable text, "machine outer() { public public machine inner() {} }", 25, 31, dup_public);
     check_parse_diagnostic(@mutable text, "use x.omg; public", 17, 17, missing);
     let retired: @[u8] = "target-prefixed machine declarations are retired; declare ordinary named implementations and select them per target in `build.omg` with `Build::select_provider`";
     check_parse_diagnostic(@mutable text, "linux_x86_64 machine helper() -> u64 { 1 }", 0, 12, retired);

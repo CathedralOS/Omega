@@ -1818,3 +1818,23 @@ public machine test_trait_defaults_type_the_body_in_the_declaring_scope()
     check(|envelope|::parse_resolve_and_type_text(invalid, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
+
+public machine test_destructure_omitted_fields_require_rest_marker()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    // Positive: record and sum-case destructuring with `..` succeeds.
+    let ok_record: @[u8] = "data Pair [copy] { left: u64; right: u64; } machine f(p: Pair) -> u64 { match p { Pair { left, .. } -> left } }";
+    check(|envelope|::parse_resolve_and_type_text(ok_record, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let ok_sum: @[u8] = "data Choice [copy] { case Both(left: u64, right: u64); case None; } machine f(c: Choice) -> u64 { match c { Choice::Both { left, .. } -> left, Choice::None -> 0u64 } }";
+    check(|envelope|::parse_resolve_and_type_text(ok_sum, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+
+    // Negative: omitting record or sum-case fields without `..` fails closed (#23023).
+    let bad_record: @[u8] = "data Pair [copy] { left: u64; right: u64; } machine f(p: Pair) -> u64 { match p { Pair { left } -> left } }";
+    check(|envelope|::parse_resolve_and_type_text(bad_record, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
+    let bad_sum: @[u8] = "data Choice [copy] { case Both(left: u64, right: u64); case None; } machine f(c: Choice) -> u64 { match c { Choice::Both { left } -> left, Choice::None -> 0u64 } }";
+    check(|envelope|::parse_resolve_and_type_text(bad_sum, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
+}

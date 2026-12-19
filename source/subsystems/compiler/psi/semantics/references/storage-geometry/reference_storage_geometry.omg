@@ -507,6 +507,49 @@ public machine sum_bytes_are_initialized(
     }
 }
 
+// Fail-closed tight byte coverage check for record-to-byte recasts (#23091).
+// Mirrors `reference_storage_geometry.rs::tight_readable_structural_byte_extent`:
+// every byte in `[0..storage_size)` must be owned by a declared field span with
+// zero internal or trailing padding gaps and zero overlaps.
+public machine record_spans_tightly_cover_storage(
+    storage_size: u64,
+    field_spans: @[ByteSpanRow],
+    scratch: @mutable [ByteSpanRow]
+) -> bool {
+    match field_spans.length > scratch.length {
+        true -> false,
+        false -> {
+            sort_spans_into(field_spans, scratch);
+            sum_spans_cover_storage(@scratch[..field_spans.length], 0u64, 0u64, 0u64, 0u64, storage_size)
+        }
+    }
+}
+
+// Mirrors `reference_storage_geometry.rs` readable byte-recast admission (#23091):
+// refuses readable byte views over padded non-fragmented records (e.g. `CLayout<PaddedCRecord> as @[u8; N]`)
+// and gapped fragmented records while admitting tightly-covered records and sums.
+public machine readable_record_byte_recast_allowed(
+    storage_size: u64,
+    storage_align: u64,
+    target_size: u64,
+    target_align: u64,
+    is_readable_bytes: bool,
+    is_fragmented: bool,
+    is_readable_sum: bool,
+    field_spans: @[ByteSpanRow],
+    scratch: @mutable [ByteSpanRow]
+) -> bool {
+    let geometry_ok: bool = target_size > 0u64 && target_align > 0u64 && storage_size == target_size && (storage_align % target_align == 0u64);
+    match geometry_ok {
+        false -> false,
+        true ->
+            match is_readable_bytes && !is_readable_sum {
+                true -> record_spans_tightly_cover_storage(storage_size, field_spans, scratch),
+                false -> true
+            }
+    }
+}
+
 // --- Iterative symbolic layout traversal (layout_is_symbolic_indexed) ---
 
 machine clear_u64_loop(

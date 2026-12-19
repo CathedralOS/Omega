@@ -2689,7 +2689,24 @@ machine finish_lower_expr(
                                                 true -> 0u8,
                                                 false -> effective_suffix as u8
                                             };
+                                            let is_float_negation: bool = expression.negation && op == |lpir|::OP_SUB && (expr_ty == |tside|::TYPE_F32
+                                                || expr_ty == |tside|::TYPE_F64);
+                                            let rhs_id: u64 = rhs_val as u64;
+                                            let fold_float_neg: bool = is_float_negation && rhs_id > 0u64 && rhs_id <= program.insts.length && program.insts[rhs_id - 1u64].op == |lpir|::OP_CONST_FLOAT;
                                             match {
+                                                fold_float_neg -> {
+                                                    let is_f64: bool = expr_ty == |tside|::TYPE_F64;
+                                                    let sign_bit: u64 = match is_f64 {
+                                                        true -> 9223372036854775808u64,
+                                                        false -> 2147483648u64
+                                                    };
+                                                    let width_flag: u32 = match is_f64 {
+                                                        true -> 1u32,
+                                                        false -> 0u32
+                                                    };
+                                                    let flipped: u64 = program.insts[rhs_id - 1u64].imm_u64 ^ sign_bit;
+                                                    |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_FLOAT, expr_ty, width_flag, 0u32, flipped)
+                                                },
                                                 effective_suffix == 2 && op == |lpir|::OP_SHL ->
                                                     |saturating_shifts|::emit_left(typed, program, block_id, expr_ty, lhs_val, rhs_val),
                                                 // Saturation never changes the right shift result. Its count still needs an exact proof.
