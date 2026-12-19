@@ -30412,7 +30412,7 @@ public machine main() -> u8 { 42u8 }
 
 
 def i64_const_arith_and_tuple_case_match_cases():
-    pos_i64_const = b"""const I64_MIN_VAL: i64 = -9223372036854775807i64 - 1i64;
+    pos_i64_const = b"""const I64_MIN_VAL: i64 = -9223372036854775808i64;
 const I64_MIN_PLUS_ONE: i64 = I64_MIN_VAL + 1i64;
 const I64_MAX_VAL: i64 = 9223372036854775806i64 + 1i64;
 const ZERO_SUM: i64 = I64_MIN_VAL + I64_MAX_VAL + 1i64;
@@ -39679,6 +39679,237 @@ public machine main() -> u8 { 0u8 }
         ],
     )
 
+
+
+def modulo_shr_wide_lit_wide128_cast_slice_cond_and_preserved_ensures_pr182_cases():
+    """PR #182: generalized unsigned Modulo ensures (`word_op`/`mod_divisor`),
+    ShiftRight lower bounds (`prove_bound::shr_bound`), preserved SliceExtent
+    difference and immutable slice-length ensures (`place_diff_rhs`,
+    `prove_exit_place_order::from_entry`), Wide128Cast constant comparisons
+    (`i128 as i64`), and slice-length conditional requires (`slice.length == 0 || ...`)."""
+    def pos_case(name, src):
+        wire, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, 42)
+
+    def neg_case(name, src, needle, code=2):
+        wire, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, (code, rows[0][1] + src.index(needle)))
+
+    # 1. Modulo ensures (incl. slice.length) + ShiftRight lower bound
+    pos_mod_shr = b"""
+machine slot_for_slice(sig: u64, slots: @[u64]) -> u64
+    requires slots.length > 0u64
+    ensures result < slots.length
+{
+    let folded: u64 = (sig & 65535u64) ^ (sig >> 16u64);
+    folded % slots.length
+}
+
+machine word_index_after_low(sig: u64) -> u64 {
+    match sig < 64u64 {
+        true -> 0u64,
+        false -> (sig >> 6u64) - 1u64
+    }
+}
+
+public machine main() -> u8 {
+    let arr: [u64; 3] = [10u64, 20u64, 30u64];
+    let s: u64 = slot_for_slice(131u64, @arr[..]);
+    let w: u64 = word_index_after_low(192u64);
+    match s < 3u64 && w == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_mod_exceeds = b"""
+machine bad_slot(sig: u64, limit: u64) -> u64
+    requires limit > 0u64 && limit < 1000u64
+    ensures result < limit
+{
+    sig % (limit + 1u64)
+}
+
+public machine main() -> u8 {
+    match bad_slot(5u64, 4u64) == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+    neg_shr_underflow = b"""
+machine bad_word_index(sig: u64) -> u64 {
+    match sig < 63u64 {
+        true -> 0u64,
+        false -> (sig >> 6u64) - 1u64
+    }
+}
+
+public machine main() -> u8 {
+    match bad_word_index(63u64) == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    # 2. Preserved SliceExtent difference + immutable slice.length across mutable call
+    pos_slice_diff_ensures = b"""
+machine write_one(stack: @mutable [u32], idx: u64, val: u32)
+    requires idx < stack.length
+{
+    stack[idx] = val;
+}
+
+machine push_scope(stack: @mutable [u32], active: u64, added: @[u32]) -> u64
+    requires active <= stack.length
+    requires added.length <= stack.length - active
+    ensures active <= stack.length && added.length <= stack.length - active && result == active + added.length
+{
+    match added.length > 0u64 && active < stack.length {
+        true -> { write_one(stack, active, added[0u64]); },
+        false -> {}
+    };
+    active + added.length
+}
+
+public machine main() -> u8 {
+    mutable buf: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let add: [u32; 2] = [7u32, 9u32];
+    let n: u64 = push_scope(@mutable buf[..], 1u64, @add[..]);
+    match n == 3u64 && buf[1u64] == 7u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_slice_diff_missing_req = b"""
+machine push_scope_bad(stack: @mutable [u32], active: u64, added: @[u32]) -> u64
+    requires active <= stack.length
+    ensures active <= stack.length && added.length <= stack.length - active
+{
+    active
+}
+
+public machine main() -> u8 {
+    mutable buf: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let add: [u32; 2] = [7u32, 9u32];
+    match push_scope_bad(@mutable buf[..], 1u64, @add[..]) == 1u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    # 3. Wide128Cast constant comparison (`sum >= (I64_MIN_VAL as i128) && sum <= (I64_MAX_VAL as i128)`)
+    pos_wide128_cast_const = b"""
+const I64_MIN_VAL: i64 = -9223372036854775807i64 - 1i64;
+const I64_MAX_VAL: i64 = 9223372036854775807i64;
+
+machine checked_add_i64(a: i64, b: i64) -> i64 {
+    let sum: i128 = (a as i128) + (b as i128);
+    match sum >= (I64_MIN_VAL as i128) && sum <= (I64_MAX_VAL as i128) {
+        true -> sum as i64,
+        false -> 0i64
+    }
+}
+
+public machine main() -> u8 {
+    match checked_add_i64(20i64, 22i64) == 42i64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_wide128_missing_upper = b"""
+const I64_MIN_VAL: i64 = -9223372036854775807i64 - 1i64;
+
+machine bad_add_i64(a: i64, b: i64) -> i64 {
+    let sum: i128 = (a as i128) + (b as i128);
+    match sum >= (I64_MIN_VAL as i128) {
+        true -> sum as i64,
+        false -> 0i64
+    }
+}
+
+public machine main() -> u8 {
+    match bad_add_i64(20i64, 22i64) == 42i64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    # 4. Slice-length conditional requires (`slice.length == 0 || ...`)
+    pos_slice_cond_req = b"""
+machine read_if_present(head: @[u32], count: u64) -> u32
+    requires head.length == 0u64 || count <= head.length
+{
+    match head.length == 0u64 {
+        true -> 0u32,
+        false ->
+            match count > 0u64 {
+                true -> head[0u64],
+                false -> 0u32
+            }
+    }
+}
+
+machine check_slots(locals: @[u32], slots: @[u32]) -> u32
+    requires locals.length == 0u64 || slots.length > 0u64
+{
+    match locals.length == 0u64 {
+        true -> 10u32,
+        false -> 20u32
+    }
+}
+
+public machine main() -> u8 {
+    let h: [u32; 2] = [32u32, 99u32];
+    let empty: [u32; 0] = [];
+    let a: u32 = read_if_present(@h[..], 2u64);
+    let b: u32 = read_if_present(@empty[..], 2u64);
+    let c: u32 = check_slots(@empty[..], @empty[..]);
+    let d: u32 = check_slots(@h[..], @h[..]);
+    match a == 32u32 && b == 0u32 && c == 10u32 && d == 20u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_slice_cond_order_fail = b"""
+machine read_if_present(head: @[u32], count: u64) -> u32
+    requires head.length == 0u64 || count <= head.length
+{
+    match head.length == 0u64 {
+        true -> 0u32,
+        false -> 1u32
+    }
+}
+
+public machine main() -> u8 {
+    let h: [u32; 2] = [1u32, 2u32];
+    match read_if_present(@h[..], 5u64) == 1u32 { true -> 42u8, false -> 1u8 }
+}
+"""
+    neg_slice_cond_nonzero_fail = b"""
+machine check_slots(locals: @[u32], slots: @[u32]) -> u32
+    requires locals.length == 0u64 || slots.length > 0u64
+{
+    0u32
+}
+
+public machine main() -> u8 {
+    let loc: [u32; 1] = [1u32];
+    let empty: [u32; 0] = [];
+    match check_slots(@loc[..], @empty[..]) == 0u32 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    positives = [
+        pos_case("pr182-mod-ensures-and-shr-lower", pos_mod_shr),
+        pos_case("pr182-slice-diff-and-imm-len-ensures", pos_slice_diff_ensures),
+        pos_case("pr182-wide128-cast-const-cmp", pos_wide128_cast_const),
+        pos_case("pr182-slice-length-cond-requires", pos_slice_cond_req),
+    ]
+    negatives = [
+        neg_case("pr182-neg-mod-divisor-exceeds-limit", neg_mod_exceeds, b"ensures result < limit"),
+        neg_case("pr182-neg-shr-off-by-one-underflow", neg_shr_underflow, b"- 1u64"),
+        neg_case("pr182-neg-slice-diff-missing-requires", neg_slice_diff_missing_req, b"ensures active <= stack.length"),
+        neg_case("pr182-neg-wide128-cast-missing-upper", neg_wide128_missing_upper, b"sum as i64"),
+        neg_case("pr182-neg-slice-cond-order-unproved", neg_slice_cond_order_fail, b"read_if_present(@h[..], 5u64)"),
+        neg_case("pr182-neg-slice-cond-nonzero-unproved", neg_slice_cond_nonzero_fail, b"check_slots(@loc[..], @empty[..])"),
+    ]
+    return positives, negatives
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -40228,6 +40459,9 @@ if __name__ == "__main__":
     cs_pr180_pos, cs_pr180_neg = callsites_const_bridge_slice_monotone_mut_guard_recent_write_and_subrange_pr180_cases()
     programs.extend(cs_pr180_pos)
     refusals.extend(cs_pr180_neg)
+    ms_pr182_pos, ms_pr182_neg = modulo_shr_wide_lit_wide128_cast_slice_cond_and_preserved_ensures_pr182_cases()
+    programs.extend(ms_pr182_pos)
+    refusals.extend(ms_pr182_neg)
     run_cases(__doc__, programs, refusals)
 
 

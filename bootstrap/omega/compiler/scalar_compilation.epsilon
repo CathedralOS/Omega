@@ -11830,6 +11830,7 @@ machine OmegaScalarCompiler::prove_bound(
             OmegaCheckedValueKind::JoinedMatchValue -> self.joined_match_meets_bound(source, state_index,
                 self.value_payloads[expression], OmegaMatchBound::Interval(minimum, maximum))
             OmegaCheckedValueKind::Literal -> literal(self.value_payloads[expression])
+            OmegaCheckedValueKind::WideLiteral -> wide_literal(self.value_payloads[expression], self.wide_literal_highs[expression])
             OmegaCheckedValueKind::NegativeI32Literal -> negative(self.value_payloads[expression])
             OmegaCheckedValueKind::RepresentationCast -> self.prove_bound(source, state_index, before, self.value_payloads[expression], minimum, maximum, guard, truth)
             OmegaCheckedValueKind::IndexedRead -> indexed()
@@ -11858,6 +11859,33 @@ machine OmegaScalarCompiler::prove_bound(
             OmegaBinaryOperatorKind::Divide -> div_bound(row, self.immutable_value_source(row.right))
             OmegaBinaryOperatorKind::BitwiseAnd -> and_bound(row)
             OmegaBinaryOperatorKind::ShiftLeft -> shl_bound(row)
+            OmegaBinaryOperatorKind::ShiftRight -> shr_bound(row)
+            _ -> word_op_guard()
+        }
+    }
+    machine shr_bound(row: OmegaBinaryExpressionSyntax) {
+        let shift: i32 = self.interval_literal(row.right);
+        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+            (minimum > 0) && (maximum < 0) && (shift >= 0) && (shift <= 30) {
+            true -> shr_scale(row.left, minimum, shift)
+            _ -> word_op_guard()
+        }
+    }
+    machine shr_scale(lhs: i32, need: i32, rem: i32) {
+        transition rem == 0 {
+            true -> shr_check(lhs, need)
+            _ -> shr_step(lhs, need, rem)
+        }
+    }
+    machine shr_step(lhs: i32, need: i32, rem: i32) {
+        transition need <= 1073741823 {
+            true -> shr_scale(lhs, need * 2, rem - 1)
+            _ -> word_op_guard()
+        }
+    }
+    machine shr_check(lhs: i32, need: i32) {
+        transition self.prove_bound(source, state_index, before, lhs, need, -1, guard, truth) {
+            1 -> 1
             _ -> word_op_guard()
         }
     }
@@ -12009,6 +12037,10 @@ machine OmegaScalarCompiler::prove_bound(
     }
     machine literal(value: i32) {
         return (value >= 0) && (value >= minimum) && ((maximum < 0) || (value <= maximum));
+    }
+    machine wide_literal(low: i32, high: i32) {
+        return (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+            ((high != 0) || (low < 0)) && (maximum < 0);
     }
     machine negative(value: i32) { return (minimum < 0) && (maximum >= 0) && (value <= maximum); }
     machine call_bound(callee: i32) {
@@ -16128,13 +16160,58 @@ machine OmegaScalarCompiler::check_wide128_cond(
         let orig: i32 = self.immutable_value_source(other);
         transition self.value_kinds[orig] {
             OmegaCheckedValueKind::Wide128Literal -> cmp_lit(op, self.value_payloads[orig], flipped)
+            OmegaCheckedValueKind::Wide128Cast -> cmp_cast(op, self.value_payloads[orig], flipped)
+            _ -> 0
+        }
+    }
+    machine cmp_cast(op: OmegaBinaryOperatorKind, inner: i32, flipped: i32) {
+        let src: i32 = self.immutable_value_source(inner);
+        let skind: i32 = self.cell_types[98304 + inner];
+        transition self.value_kinds[src] {
+            OmegaCheckedValueKind::Literal -> cmp_cast_lit(op, self.value_payloads[src], skind, flipped)
+            OmegaCheckedValueKind::WideLiteral -> cmp_cast_wide(op, self.value_payloads[src],
+                self.wide_literal_highs[src], skind, flipped)
+            _ -> 0
+        }
+    }
+    machine cmp_cast_lit(op: OmegaBinaryOperatorKind, v: i32, skind: i32, flipped: i32) {
+        transition omega_signed_width(skind) > 0 {
+            true -> cmp_cast_signed_lit(op, v, flipped)
+            _ -> cmp_cast_unsigned_lit(op, v, skind, flipped)
+        }
+    }
+    machine cmp_cast_signed_lit(op: OmegaBinaryOperatorKind, v: i32, flipped: i32) {
+        let ext: i32 = (v < 0) * (-1);
+        transition true { true -> cmp_words(op, v, ext, ext, ext, flipped) }
+    }
+    machine cmp_cast_unsigned_lit(op: OmegaBinaryOperatorKind, v: i32, skind: i32, flipped: i32) {
+        transition omega_unsigned_width(skind) > 0 {
+            true -> cmp_words(op, v, 0, 0, 0, flipped)
+            _ -> 0
+        }
+    }
+    machine cmp_cast_wide(op: OmegaBinaryOperatorKind, lo: i32, hi: i32, skind: i32, flipped: i32) {
+        transition omega_signed_width(skind) > 0 {
+            true -> cmp_cast_signed_wide(op, lo, hi, flipped)
+            _ -> cmp_cast_unsigned_wide(op, lo, hi, skind, flipped)
+        }
+    }
+    machine cmp_cast_signed_wide(op: OmegaBinaryOperatorKind, lo: i32, hi: i32, flipped: i32) {
+        let ext: i32 = (hi < 0) * (-1);
+        transition true { true -> cmp_words(op, lo, hi, ext, ext, flipped) }
+    }
+    machine cmp_cast_unsigned_wide(op: OmegaBinaryOperatorKind, lo: i32, hi: i32, skind: i32, flipped: i32) {
+        transition omega_unsigned_width(skind) > 0 {
+            true -> cmp_words(op, lo, hi, 0, 0, flipped)
             _ -> 0
         }
     }
     machine cmp_lit(op: OmegaBinaryOperatorKind, slot: i32, flipped: i32) {
-        let c: i32 = omega_wide128_cmp(kind,
-            self.wide128_w0[slot], self.wide128_w1[slot], self.wide128_w2[slot], self.wide128_w3[slot],
-            b0, b1, b2, b3);
+        transition true { true -> cmp_words(op, self.wide128_w0[slot], self.wide128_w1[slot],
+            self.wide128_w2[slot], self.wide128_w3[slot], flipped) }
+    }
+    machine cmp_words(op: OmegaBinaryOperatorKind, w0: i32, w1: i32, w2: i32, w3: i32, flipped: i32) {
+        let c: i32 = omega_wide128_cmp(kind, w0, w1, w2, w3, b0, b1, b2, b3);
         transition op {
             OmegaBinaryOperatorKind::Equal -> (truth == 1) && (((is_upper == 1) && (c <= 0)) || ((is_upper == 0) && (c >= 0)))
             OmegaBinaryOperatorKind::LessEqual -> check_le(c, flipped)
