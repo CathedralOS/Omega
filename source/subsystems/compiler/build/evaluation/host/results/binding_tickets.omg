@@ -128,8 +128,8 @@ public data Pair [copy] {
 
 // One Build shares the ticket space across native, provider and other
 // selections. Each pair contributes two distinct machine operations.
-public const MAX_BINDING_PAIRS: u64 = 1024;
-const SITE_SLOTS: u64 = 4096;
+public const MAX_BINDING_PAIRS: u64 = 2048;
+const SITE_SLOTS: u64 = 8192;
 
 public data Activation {
     owner: Owner;
