@@ -4072,3 +4072,73 @@ public machine test_indexed_field_store_uses_member_offset_after_index_scaling(
         @mutable bufs.bridge_workspace.input_program
     ).ok);
 }
+
+public machine test_embedded_record_array_view_borrow_offsets_member_address(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    // Place 1: record { len: u64 (offset 0), bytes: [u8; 4] (offsets 8..12) }.
+    // Place 2: element view descriptor { ptr: Address, len: u64 }.
+    locals.layout.first[0] = 0;
+    locals.layout.first[1] = 5;
+    locals.layout.field_count = 7;
+    locals.layout.fields[0] = u64_type;
+    locals.layout.fields[1] = u8_type;
+    locals.layout.fields[2] = u8_type;
+    locals.layout.fields[3] = u8_type;
+    locals.layout.fields[4] = u8_type;
+    locals.layout.fields[5] = |scalar_body|::address_type();
+    locals.layout.fields[6] = u64_type;
+    locals.layout.byte_views = |sets|::single(2);
+    locals.next_register = 10;
+    require_ok(|places|::bind_record(@mutable locals, 1, 1, 5));
+
+    mutable args: [u64; 1];
+    mutable borrow_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 20,
+        kind: |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
+        left: 2,
+        right: 1,
+        constant: 4,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        runtime_index: |scalar_body|::RuntimeIndex { field: 2, .. },
+        ..
+    };
+    let step: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        borrow_op,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    // record_address emits 1 frame_addr + 5 stores = 6 ops; borrow_bytes emits offset const(8) + add + count const(4) = 3 ops -> next_dest == 9.
+    require_ok(step.ok && step.next_dest == 9);
+    let offset_op: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[6];
+    let add_op: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[7];
+    let count_op: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[8];
+    require_ok(offset_op.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && offset_op.immediate_magnitude == 8);
+    require_ok(add_op.operation_kind == |abstract_ir|::ADMIT_OP_ADD);
+    require_ok(count_op.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && count_op.immediate_magnitude == 4);
+
+    // Negative twin: extent exceeding remaining record fields (5 > 5 - 1) fails closed.
+    borrow_op.constant = 5;
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        borrow_op,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        9,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+}

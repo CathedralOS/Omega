@@ -1942,24 +1942,75 @@ machine borrow_bytes(
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
     dest: u64,
+    entry: bool,
     operations: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep {
     let failed: FieldStep = FieldStep { next_dest: dest, .. };
     let place: u64 = op.left;
     let array: u64 = op.right;
-    let count: u64 = locals.next_register;
+    let member: bool = op.runtime_index.field != 0;
     transition {
         place == 0 || place > locals.homes.length || array == 0 || array > locals.arrays.length || array > locals.homes.length || array > locals.layout.array_elements.length ->
             failed,
-        !locals.arrays[array - 1].live || op.constant == 0 || op.constant != (locals.arrays[array - 1].extent as u64) -> failed,
-        locals.layout.array_elements[array - 1].tag == 0 -> failed,
+        op.constant == 0 -> failed,
         !|body|::same_type(|body|::local_field_type(@locals.layout, place, 0), |body|::address_type()) || !|body|::same_type(|body|::local_field_type(@locals.layout, place, 1), |body|::unsigned_type(64)) ->
             failed,
-        dest >= operations.length || count == 0 || count >= |ir|::MAX_ABSTRACT_VREGS -> failed,
+        member -> {
+            let first: LocalField = field_at(locals, array, op.runtime_index.field -| 1);
+            mutable cursor: u64 = dest;
+            let base: u64 = match first.place != 0 && op.constant <= locals.homes[array - 1].count -| first.position {
+                true -> record_address(locals, array, entry, operations, @mutable cursor),
+                false -> 0
+            };
+            let shifted: bool = first.byte_offset != 0;
+            let reg: u64 = locals.next_register;
+            let ptr_reg: u64 = match shifted {
+                true -> reg +| 1,
+                false -> base
+            };
+            let count: u64 = match shifted {
+                true -> reg +| 2,
+                false -> reg
+            };
+            let add_at: u64 = cursor +| 1;
+            let count_at: u64 = match shifted {
+                true -> cursor +| 2,
+                false -> cursor
+            };
+            transition {
+                base == 0 || reg == 0 || count >= |ir|::MAX_ABSTRACT_VREGS || base >= reg -> failed,
+                cursor >= operations.length || count_at >= operations.length || (shifted && add_at >= operations.length) -> failed,
+                !establish(locals, place, 2) -> failed,
+                _ -> {
+                    let pointer: LocalField = field_at(locals, place, 0);
+                    let extent: LocalField = field_at(locals, place, 1);
+                    transition store_field(locals, pointer, ptr_reg) && store_field(locals, extent, count) {
+                        false -> failed,
+                        true -> {
+                            match shifted {
+                                false -> {},
+                                true -> {
+                                    operations[cursor] = constant(reg, first.byte_offset as u64);
+                                    operations[add_at] = address_math(op.id, |ir|::ADMIT_OP_ADD, ptr_reg, base, reg);
+                                }
+                            };
+                            operations[count_at] = constant(count, op.constant);
+                            locals.next_register = count +| 1;
+                            locals.homes[place - 1].reference = true;
+                            FieldStep { ok: true, next_dest: count_at +| 1 }
+                        }
+                    }
+                }
+            }
+        },
+        !locals.arrays[array - 1].live || op.constant != (locals.arrays[array - 1].extent as u64) -> failed,
+        locals.layout.array_elements[array - 1].tag == 0 -> failed,
         _ -> {
+            let count: u64 = locals.next_register;
             let address: u64 = locals.homes[array - 1].address;
             transition {
-                address == 0 || address >= count || !establish(locals, place, 2) -> failed,
+                dest >= operations.length || count == 0 || count >= |ir|::MAX_ABSTRACT_VREGS || address == 0 || address >= count || !establish(locals, place, 2) ->
+                    failed,
                 _ -> {
                     let pointer: LocalField = field_at(locals, place, 0);
                     let extent: LocalField = field_at(locals, place, 1);
@@ -2167,7 +2218,7 @@ public machine lower(
     transition {
         unit && op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE -> subslice(locals, op, dest, @mutable out_input.operations[..]),
         unit && (op.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || op.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW) ->
-            borrow_bytes(locals, op, dest, @mutable out_input.operations[..]),
+            borrow_bytes(locals, op, dest, in_entry_chain, @mutable out_input.operations[..]),
         unit && op.kind == |structural|::OP_ELEMENT_VIEW_WRITE -> store_view_element(locals, op, dest, @mutable out_input.operations[..]),
         |body|::reference_operation(op.kind) -> {
             mutable cursor: u64 = dest;
