@@ -1,5 +1,11 @@
-// Canonical facade entrypoints for the stage03_typing_queries package.
-// Wires all 3 sibling modules (call_and_field_queries, projection_spine_and_fields, result_types).
+// Package entry point for Stage 03 `types/typing_queries`.
+//
+// Directory map:
+// - `typing_queries.omg`: package entry point wiring call/field queries, projection spines, and result types.
+// - `call_and_field_queries.omg`: call and field type lookup helpers.
+// - `projection_spine_and_fields.omg`: projection spine traversal and field resolution.
+// - `result_types.omg`: expression and call result type computation.
+// - `typing_queries_test.omg`: Psi + native verification suite.
 
 use call_and_field_queries.omg as cfq;
 use projection_spine_and_fields.omg as psf;

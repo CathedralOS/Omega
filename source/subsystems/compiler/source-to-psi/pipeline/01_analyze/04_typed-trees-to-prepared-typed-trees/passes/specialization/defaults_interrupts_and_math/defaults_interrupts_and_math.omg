@@ -1,3 +1,11 @@
+// Package entry point for Stage 04 `passes/specialization/defaults_interrupts_and_math`.
+//
+// Directory map:
+// - `defaults_interrupts_and_math.omg`: package entry point wiring default arguments and interrupt/math definitions.
+// - `default_arguments.omg`: default argument specialization helpers.
+// - `interrupts_and_math_definitions.omg`: interrupt and mathematical definition specialization.
+// - `defaults_interrupts_and_math_test.omg`: Psi + native verification suite.
+
 use default_arguments.omg as da;
 use interrupts_and_math_definitions.omg as imd;
 

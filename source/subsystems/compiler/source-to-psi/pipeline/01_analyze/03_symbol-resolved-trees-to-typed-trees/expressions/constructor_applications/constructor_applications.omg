@@ -1,7 +1,13 @@
-// Canonical entrypoint facade for Stage 03 `constructor_applications`, wiring
-// all 5 direct modules (`call_selection`, `construction_destinations`,
-// `constructor_inference`, `operand_unification_and_inference`, and
-// `package_construction_and_cohort`).
+// Package entry point for Stage 03 `expressions/constructor_applications`.
+//
+// Directory map:
+// - `constructor_applications.omg`: package entry point wiring constructor inference and application typing.
+// - `call_selection.omg`: constructor call selection rules.
+// - `construction_destinations.omg`: destination typing for constructed values.
+// - `constructor_inference.omg`: constructor type argument inference.
+// - `operand_unification_and_inference.omg`: operand unification helpers.
+// - `package_construction_and_cohort.omg`: package construction and cohort rules.
+// - `constructor_applications_test.omg`: Psi + native verification suite.
 
 use call_selection.omg as ca_cs;
 use construction_destinations.omg as ca_cd;

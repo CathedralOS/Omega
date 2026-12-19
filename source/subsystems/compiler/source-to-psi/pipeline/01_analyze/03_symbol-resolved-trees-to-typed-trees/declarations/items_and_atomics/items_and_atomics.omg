@@ -1,5 +1,11 @@
-// Canonical facade entrypoints for the stage03_items_and_atomics package.
-// Wires all 3 sibling modules (atomic_calls, items, machine_and_data_lowering).
+// Package entry point for Stage 03 `declarations/items_and_atomics`.
+//
+// Directory map:
+// - `items_and_atomics.omg`: package entry point wiring item typing, atomic calls, and machine/data lowering.
+// - `atomic_calls.omg`: atomic intrinsic call typing.
+// - `items.omg`: top-level item typing helpers.
+// - `machine_and_data_lowering.omg`: machine and data declaration lowering.
+// - `items_and_atomics_test.omg`: Psi + native verification suite.
 
 use atomic_calls.omg as ac;
 use items.omg as it;

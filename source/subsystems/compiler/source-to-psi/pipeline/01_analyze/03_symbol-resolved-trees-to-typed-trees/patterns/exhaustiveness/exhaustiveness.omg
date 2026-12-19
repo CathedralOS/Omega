@@ -1,5 +1,11 @@
-// Canonical facade entrypoints for the exhaustiveness package.
-// Wires all 3 sibling modules (arm_dispatch, matrix_search, subjects_and_stability).
+// Package entry point for Stage 03 `patterns/exhaustiveness`.
+//
+// Directory map:
+// - `exhaustiveness.omg`: package entry point wiring pattern arm dispatch, matrix search, and stability.
+// - `arm_dispatch.omg`: match arm dispatch analysis.
+// - `matrix_search.omg`: usefulness and exhaustiveness matrix search.
+// - `subjects_and_stability.omg`: pattern subject classification and stability checks.
+// - `exhaustiveness_test.omg`: Psi + native verification suite.
 
 use arm_dispatch.omg as ad;
 use matrix_search.omg as ms;

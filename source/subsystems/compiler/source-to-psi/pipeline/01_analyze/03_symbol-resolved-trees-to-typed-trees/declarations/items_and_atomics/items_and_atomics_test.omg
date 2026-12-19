@@ -1,7 +1,7 @@
 use atomic_calls.omg as ac;
 use items.omg as it;
 use machine_and_data_lowering.omg as mdl;
-use items_and_atomics_entrypoints.omg as entry;
+use items_and_atomics.omg as entry;
 
 public trait Stage03ItemsAndAtomicsTests {
     machine run()

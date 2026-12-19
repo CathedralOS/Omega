@@ -2,7 +2,7 @@ use arithmetic_and_constraint_subjects.omg;
 use alias_and_operand_unification.omg;
 use const_argument_normalization.omg;
 use const_arguments.omg;
-use type_reference_lowering_entrypoints.omg as trle;
+use type_reference_lowering.omg as trle;
 
 public trait Stage03TypeReferenceLoweringTests {
     machine run()

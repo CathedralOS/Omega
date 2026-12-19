@@ -1,6 +1,12 @@
-// Unified entrypoints for all 4 `stage03_type_reference_lowering` modules:
-// `alias_and_operand_unification`, `arithmetic_and_constraint_subjects`,
-// `const_argument_normalization`, and `const_arguments`.
+// Package entry point for Stage 03 `types/type_reference_lowering`.
+//
+// Directory map:
+// - `type_reference_lowering.omg`: package entry point wiring alias unification and const argument lowering.
+// - `alias_and_operand_unification.omg`: type alias and operand unification.
+// - `arithmetic_and_constraint_subjects.omg`: arithmetic and constraint subject lowering.
+// - `const_argument_normalization.omg`: constant generic argument normalization.
+// - `const_arguments.omg`: constant generic argument lowering.
+// - `type_reference_lowering_test.omg`: Psi + native verification suite.
 
 use alias_and_operand_unification.omg as aou;
 use arithmetic_and_constraint_subjects.omg as acs;

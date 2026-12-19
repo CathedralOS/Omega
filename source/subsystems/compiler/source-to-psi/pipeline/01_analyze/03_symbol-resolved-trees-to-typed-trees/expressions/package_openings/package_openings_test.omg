@@ -1,6 +1,6 @@
 use copy_history_and_invalidation.omg;
 use reborrow_and_call_authority.omg;
-use package_openings_entrypoints.omg as ep;
+use package_openings.omg as ep;
 
 public trait Stage03PackageOpeningsTests {
     machine run()

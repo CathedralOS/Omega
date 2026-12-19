@@ -1,3 +1,11 @@
+// Package entry point for Stage 03 `expressions/package_openings`.
+//
+// Directory map:
+// - `package_openings.omg`: package entry point wiring copy history, invalidation, and reborrow authority.
+// - `copy_history_and_invalidation.omg`: copy history tracking and invalidation rules.
+// - `reborrow_and_call_authority.omg`: reborrow and call authority checking.
+// - `package_openings_test.omg`: Psi + native verification suite.
+
 use copy_history_and_invalidation.omg as chi;
 use reborrow_and_call_authority.omg as rca;
 

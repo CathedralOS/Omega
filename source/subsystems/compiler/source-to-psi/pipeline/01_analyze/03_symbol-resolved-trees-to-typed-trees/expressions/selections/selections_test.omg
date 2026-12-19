@@ -4,7 +4,7 @@ use casts_and_domain_selections.omg as cds;
 use equality_lowering_and_folding.omg as elf;
 use equality_preparation.omg as eqp;
 use operator_calls.omg as opc;
-use selections_entrypoints.omg as sel_ep;
+use selections.omg as sel_ep;
 
 public trait Stage03SelectionsTests {
     machine run()

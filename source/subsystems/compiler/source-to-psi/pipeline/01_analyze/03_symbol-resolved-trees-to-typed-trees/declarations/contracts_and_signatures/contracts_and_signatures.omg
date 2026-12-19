@@ -1,7 +1,13 @@
-// Canonical entrypoint facade for Stage 03 `contracts_and_signatures`, wiring
-// all 5 direct modules (`invocations_and_parameter_domains`,
-// `membership_domain_selections`, `runtime_callable_inventory`,
-// `runtime_callables`, and `signatures_and_lifetimes`).
+// Package entry point for Stage 03 `declarations/contracts_and_signatures`.
+//
+// Directory map:
+// - `contracts_and_signatures.omg`: package entry point wiring declaration contracts, signatures, and callables.
+// - `invocations_and_parameter_domains.omg`: invocation and parameter domain checking.
+// - `membership_domain_selections.omg`: membership domain selection rules.
+// - `runtime_callable_inventory.omg`: runtime callable inventory tables.
+// - `runtime_callables.omg`: runtime callable resolution.
+// - `signatures_and_lifetimes.omg`: declaration signature and lifetime typing.
+// - `contracts_and_signatures_test.omg`: Psi + native verification suite.
 
 use invocations_and_parameter_domains.omg as cs_inv;
 use membership_domain_selections.omg as cs_mds;

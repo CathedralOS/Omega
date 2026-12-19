@@ -3,7 +3,7 @@ use membership_domain_selections.omg;
 use runtime_callable_inventory.omg;
 use runtime_callables.omg;
 use signatures_and_lifetimes.omg;
-use contracts_and_signatures_entrypoints.omg as cs_ep;
+use contracts_and_signatures.omg as cs_ep;
 
 public trait Stage03ContractsAndSignaturesTests {
     machine run()

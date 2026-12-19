@@ -3,7 +3,7 @@ use package_construction_and_cohort.omg;
 use construction_destinations.omg;
 use call_selection.omg;
 use constructor_inference.omg;
-use constructor_applications_entrypoints.omg as ca_ep;
+use constructor_applications.omg as ca_ep;
 
 public trait Stage03ConstructorApplicationsTests {
     machine run()
