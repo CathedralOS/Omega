@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Complete valid-source control. A local fixed array is borrowed as a slice
 // on a state edge. The source checker admits this ordinary view presentation;
 // native lowering must form the slice descriptor rather than reject the loan.

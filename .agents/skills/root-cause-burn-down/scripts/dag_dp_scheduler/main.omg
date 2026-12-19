@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 // Native, proof-checked Bottom-Up DAG DP Swarm Scheduler with vector host specs
 // and load-aware placement. Zero Python dependency; runs via `omega run` or

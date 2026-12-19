@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 // Real-workload stress sample: multi-layer view/reborrow composition.
 // Exercises:

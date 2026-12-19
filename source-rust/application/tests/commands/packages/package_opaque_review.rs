@@ -217,7 +217,7 @@ fn package_review_can_name_the_complete_public_uefi_table_representation() {
     let package = TemporaryDirectory::create("uefi-table-interface", false).unwrap();
     let library = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
     fs::copy(
-        library.join("system/targets/uefi_x86_64/tables.omg"),
+        library.join("system/firmware/platforms/uefi/x86_64/tables.omg"),
         package.path().join("tables.omg"),
     )
     .unwrap();

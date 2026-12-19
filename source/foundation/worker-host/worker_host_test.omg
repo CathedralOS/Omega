@@ -1,15 +1,15 @@
 // Tests for `omega_worker_host` (`worker_host.omg`), exercising worker budget
-// clamping, indexed batch planning, `{system}/thread.omg` and
-// `{system}/cpu_topology.omg` host probes, and `{system}/worker_pool.omg`
+// clamping, indexed batch planning, `{system}/thread/thread.omg` and
+// `{system}/cpu_topology/cpu_topology.omg` host probes, and `{system}/worker_pool/worker_pool.omg`
 // pool state, mailbox, inline fetch-add, and `WorkerTask` range dispatch.
 
 use worker_host.omg as whost;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {system}/cpu_topology.omg as sys_topo;
-use {system}/thread.omg as sys_thread;
-use {system}/wait_wake.omg as sys_wait;
-use {system}/worker_pool_state.omg as sys_pool_state;
+use {system}/cpu_topology/cpu_topology.omg as sys_topo;
+use {system}/thread/thread.omg as sys_thread;
+use {system}/wait_wake/wait_wake.omg as sys_wait;
+use {system}/worker_pool/worker_pool_state.omg as sys_pool_state;
 
 public trait WorkerHostPureTests {
     machine run()
@@ -197,7 +197,7 @@ public machine test_host_topology_thread_probes_and_worker_pool_dispatch()
     crashes? Trap
     crashes? Abort
 {
-    // 1. `{system}/thread.omg` and `{system}/cpu_topology.omg` host probes.
+    // 1. `{system}/thread/thread.omg` and `{system}/cpu_topology/cpu_topology.omg` host probes.
     let logical_cpus: u64 = |whost|::probe_logical_concurrency();
     require_true(logical_cpus == 8u64);
     let physical_cpus: u64 = |whost|::probe_physical_concurrency();
@@ -228,7 +228,7 @@ public machine test_host_topology_thread_probes_and_worker_pool_dispatch()
     };
     require_true(|whost|::select_host_worker_budget(@override_config) == 6u64);
 
-    // 2. `{system}/worker_pool.omg` state initialization, mailbox, and task results.
+    // 2. `{system}/worker_pool/worker_pool.omg` state initialization, mailbox, and task results.
     mutable pool_state: |sys_pool_state|::WorkerPoolState;
     |whost|::initialize_pool_state(@mutable pool_state);
     |whost|::store_worker_mailbox(@pool_state, 0u64, 0u64, 101u64);

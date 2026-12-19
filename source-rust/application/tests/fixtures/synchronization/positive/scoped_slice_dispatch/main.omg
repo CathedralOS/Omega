@@ -1,5 +1,5 @@
-use {system}/worker_pool.omg;
-use {system}/worker_pool_state.omg as pool_state;
+use {system}/worker_pool/worker_pool.omg;
+use {system}/worker_pool/worker_pool_state.omg as pool_state;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/memory/unsafe.omg as native_borrow;
 

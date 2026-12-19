@@ -2,8 +2,8 @@ use main.omg as app;
 use {dungeon_core}/configuration/configuration.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/calling.omg as abi;
-use {system}/families/posix/byte_view_calling.omg as byte_views;
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/posix/byte_view_calling.omg as byte_views;
 
 // Pure X11 wire-protocol Linux host over Unix domain sockets (/tmp/.X11-unix/X*).
 // Uses direct Linux syscalls so the same checked host works on both linux_x86_64

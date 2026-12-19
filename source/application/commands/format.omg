@@ -20,11 +20,11 @@ use {omega_source}/format/rules.omg as rl;
 use {omega_source}/format/scan.omg as sc;
 use {omega_source}/format/stream.omg as st;
 use {omega_source}/source.omg as src;
-use {system}/arguments.omg as argv;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as paths;
-use {system}/stderr.omg as err;
-use {system}/virtual_memory.omg as vm;
+use {system}/arguments/arguments.omg as argv;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const OUT_BUF_BYTES: u64 = 4194304u64;
 const MAX_PENDING_DIRS: u64 = 2048u64;

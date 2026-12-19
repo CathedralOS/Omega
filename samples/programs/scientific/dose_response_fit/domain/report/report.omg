@@ -4,7 +4,7 @@ use domain/model/model.omg;
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Fixed six-decimal reporting; bounded input makes all scaled values fit u64.

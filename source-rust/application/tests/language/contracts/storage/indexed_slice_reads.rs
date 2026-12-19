@@ -173,7 +173,7 @@ machine build(builder: @mutable BuildPlan) {
 "#;
     let template = |body: &str| {
         format!(
-            r#"use {{system}}/families/darwin/gui.omg as gui;
+            r#"use {{system}}/window/platforms/darwin/gui.omg as gui;
 use {{omega}}/language/core/authority/filesystem_authority.omg as authority;
 use {{omega}}/language/core/authority/presentation_authority.omg as presentation;
 use {{omega}}/language/core/authority/process_authority.omg as process;

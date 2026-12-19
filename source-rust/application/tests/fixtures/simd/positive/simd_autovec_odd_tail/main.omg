@@ -2,7 +2,7 @@ use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/float/float.omg as flt;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use kernels_int.omg as kint;
 use kernels_float.omg as kflt;
 use kernels_slice_alias.omg as kslice;

@@ -94,9 +94,9 @@ fn shared_handoff_configure(app_name: &str, with_console_provider: bool) -> Stri
 use {{omega}}/build/dependency.omg;
 use {{omega}}/language/core/memory/extent.omg as extent;
 use {{omega}}/language/core/memory/layout.omg as layout;
-use {{system}}/targets/uefi_x86_64/handoff_session.omg as handoff;
-use {{system}}/targets/uefi_x86_64/table_views.omg as table_views;
-use {{system}}/targets/uefi_x86_64/handoff.omg as boot;
+use {{system}}/firmware/platforms/uefi/x86_64/handoff_session.omg as handoff;
+use {{system}}/firmware/platforms/uefi/x86_64/table_views.omg as table_views;
+use {{system}}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
 
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "{app_name}" }};
@@ -120,13 +120,13 @@ machine build(builder: @mutable BuildPlan) {{
 
 const SHARED_PROVIDERS: &str = r#"use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/memory/layout.omg as layout;
-use {system}/targets/uefi_x86_64/handoff_session.omg as handoff;
-use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/targets/uefi_x86_64/tables.omg as tables;
-use {system}/targets/uefi_x86_64/table_views.omg as table_views;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
-use {system}/targets/uefi_x86_64/handoff.omg as boot;
-use {system}/targets/uefi_x86_64/integrity.omg as integrity;
+use {system}/firmware/platforms/uefi/x86_64/handoff_session.omg as handoff;
+use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
+use {system}/firmware/platforms/uefi/x86_64/tables.omg as tables;
+use {system}/firmware/platforms/uefi/x86_64/table_views.omg as table_views;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
+use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
+use {system}/firmware/platforms/uefi/x86_64/integrity.omg as integrity;
 
 public TestExtentRoots satisfies |extent|::ExtentRootProvider {
     machine grant(root: |extent|::Extent) -> |extent|::Extent
@@ -373,10 +373,10 @@ machine build(builder: @mutable BuildPlan) {
 "#;
 
     let main = r#"use {omega}/language/core/process/program_image.omg as program_image;
-use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
-use {system}/targets/uefi_x86_64/handoff.omg as boot;
-use {system}/targets/uefi_x86_64/integrity.omg as integrity;
+use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
+use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
+use {system}/firmware/platforms/uefi/x86_64/integrity.omg as integrity;
 
 // App-defined reach outside `UefiPhysicalEntry`'s closed ceiling in `system`.
 public boundary trait LoaderTelemetry {
@@ -971,8 +971,8 @@ machine build(builder: @mutable BuildPlan) {
 "#;
 
     let main = r#"use {omega}/language/core/memory/extent.omg as storage;
-use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 
 public machine semantic_entry(
     image: |storage|::Extent in |storage|::Extent::Granted,
@@ -1034,8 +1034,8 @@ machine build(builder: @mutable BuildPlan) {
             "forge_efi_return_pre_exit_return",
             false,
             "PreExitReturn",
-            r#"use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
+            r#"use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 
 public machine efi_main(
     session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
@@ -1054,8 +1054,8 @@ public machine efi_main(
             "forge_efi_boot_session_active",
             false,
             "Active",
-            r#"use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
+            r#"use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 
 public machine efi_main(
     session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
@@ -1075,8 +1075,8 @@ public machine efi_main(
             "leak_linear_efi_boot_session",
             false,
             "linear",
-            r#"use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
+            r#"use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 
 public machine efi_main(
     session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
@@ -1093,8 +1093,8 @@ public machine efi_main(
             "wrong_signature_returns_unit",
             false,
             "uefi_x86_64::PhysicalEntry",
-            r#"use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
+            r#"use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 
 public machine efi_main(
     session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
@@ -1710,8 +1710,8 @@ machine build(builder: @mutable BuildPlan) {
 "#;
 
     let main = r#"use {omega}/language/core/memory/layout.omg;
-use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 
 data FxSaveArea {
     bytes: [u8; 512];
@@ -1825,8 +1825,8 @@ machine build(builder: @mutable BuildPlan) {
 
     let main = r#"use {omega}/language/core/hardware/assembly.omg;
 use {omega}/language/core/types/never.omg;
-use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 
 asm machine syscall_entry_stub(user_rip: u64, user_flags: u64, user_rsp: u64)
 requires user_rip <= 140737488355327u64

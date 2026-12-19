@@ -30,7 +30,7 @@ public FirmwarePolicy satisfies CallingPolicy {
 
 Omega source owns foreign ABI rules: classifying values, placing arguments/results, reserving stack, and choosing entry control. Bundled platform policies live in the [system library](declarations.md#library-responsibilities-and-names). Any package can define a convention in Omega from the same primitives without registering an ABI name. The evaluated plan is the sole source of foreign ABI rules for that call; the compiler checks it against signature and target, then emits calls and entries.
 
-`{system}/calling.omg` defines normalized signatures, placement, machine state, acceptance, and rejection using `u64` (never `address`; narrowing requires a checked range conversion). Policies compose closed primitives—they cannot emit instructions, supply relocations, inspect private carriers, or bypass validation. New register, placement, control, or state primitives require compiler support.
+`{system}/calling/calling.omg` defines normalized signatures, placement, machine state, acceptance, and rejection using `u64` (never `address`; narrowing requires a checked range conversion). Policies compose closed primitives—they cannot emit instructions, supply relocations, inspect private carriers, or bypass validation. New register, placement, control, or state primitives require compiler support.
 
 Boundary service parents add service reach; ordinary policy parents add contract identity only. Reusable boundary traits can parameterize their policy, giving each closed application its own contract. Providers cannot pick independent conventions for one requirement; mixed conventions need distinct applications or composed facets.
 

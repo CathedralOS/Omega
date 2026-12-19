@@ -1,6 +1,6 @@
 // Expected exit: 0
 // Ordinary inherited requirements may run fused; requesting a physical component ABI must refuse their non-boundary owner.
-use {system}/calling.omg;
+use {system}/calling/calling.omg;
 public data Box<Element> { value: Element; }
 boundary trait ValuePlan {
     machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult reaches none;

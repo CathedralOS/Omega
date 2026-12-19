@@ -1,7 +1,7 @@
 use demography/model/model.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Decimal output uses no allocation and includes a sign for net emigration.
 public machine number(value: i64 in |numeric_policy|::Wrapping) terminates? reaches |process_authority|::StandardOutput

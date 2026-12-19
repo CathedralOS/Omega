@@ -4,7 +4,7 @@ use input/numbers/numbers.omg;
 use report/render/render.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // IND11: complete runtime research-experiment admission, Pareto selection and report.
 
 machine main(application: @mutable |model|::Application) crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {

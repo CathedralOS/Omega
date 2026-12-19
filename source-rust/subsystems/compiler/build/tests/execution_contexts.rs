@@ -468,8 +468,8 @@ fn differing_root_grants_and_source_inputs_produce_distinct_contexts() {
     fs::write(dir_b.join("tag.txt"), b"B").unwrap();
     fs::write(
         pkg.join("build.omg"),
-        r#"use {system}/filesystem.omg as files;
-use {system}/filesystem_host.omg as paths;
+        r#"use {system}/filesystem/filesystem.omg as files;
+use {system}/filesystem/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? {
     mutable data: [u8; 1] = [0u8];
     let read: |files|::IoResult = blocks? |files|::Filesystem::read_all(

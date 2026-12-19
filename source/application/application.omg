@@ -19,10 +19,10 @@ use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
-use {system}/console.omg as out;
-use {system}/stderr.omg as err;
-use {system}/time_host.omg;
-use {system}/virtual_memory.omg as vm;
+use {system}/console/console.omg as out;
+use {system}/console/stderr.omg as err;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine complexity_usage_message(
     reason: |args|::ComplexityUsageReason

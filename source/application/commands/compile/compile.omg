@@ -15,19 +15,19 @@ use {backend_target}/target_profile.omg as profile;
 use {backend_target}/explicit_target_set.omg as sets;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {system}/stderr.omg as err;
+use {system}/console/stderr.omg as err;
 
 use project_build/host_target.omg as hosted;
 use project_build/project_build.omg as build;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use project_build/staged_entry.omg as staged;
 use project_build/build_directory.omg as output;
 use {omega_package_manager}/driver/staged_entry.omg as project;
-use {system}/arguments.omg as argv;
-use {system}/console.omg as out;
-use {system}/time_host.omg;
+use {system}/arguments/arguments.omg as argv;
+use {system}/console/console.omg as out;
+use {system}/time/time_host.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use project_build/source_diagnostics.omg as diagnostics;
 

@@ -1,6 +1,6 @@
 use domain/model/model.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // A digit is one token. Whitespace is optional; EOF and other bytes are errors.
 machine digit() -> i32 in |numeric_policy|::Wrapping reaches |process_authority|::StandardInput blocks? terminates? {

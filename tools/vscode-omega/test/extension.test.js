@@ -18,7 +18,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-definition-'));
 const files = {
   'source/library/core/memory/extent.omg': 'public data Extent { base: address; length: u64; }\npublic domain Extent::Granted;\n',
   'source/library/core/integer.omg': 'public machine max<T>() -> T;\n',
-  'source/library/system/console.omg': 'public boundary trait Console {\n    machine write_line(text: @[u8]);\n}\n',
+  'source/library/system/console/console.omg': 'public boundary trait Console {\n    machine write_line(text: @[u8]);\n}\n',
   'app/build.omg': 'machine build(builder: @mutable Build) {\n    dependency(Source::Path { location: "../dep" }); dependency(Source::Bundled { name: "system" });\n}\n',
   'dep/build.omg': 'machine build(builder: @mutable Build) {}\n',
   'dep/sound/sound.omg': 'public machine play(note: u64);\n',
@@ -31,7 +31,7 @@ const files = {
   'app/main.omg': [
     'use calling.omg as abi;',
     'use {omega}/language/core/memory/extent.omg;',
-    'use {system}/console.omg;',
+    'use {system}/console/console.omg;',
     'use {dep}/sound/sound.omg as sound;',
     'use {dep}/wave/wave.omg;',
     'data Main { extent: |extent|::Extent; count: u64; }',
@@ -92,7 +92,7 @@ test('the package is searched before other packages', async () => {
 test('library imports and module-qualified library names', async () => {
   assert.deepEqual(await where('extent: |extent|::Ext$ent'), ['source/library/core/memory/extent.omg:1']);
   assert.deepEqual(await where('|integer|::ma$x'), ['source/library/core/integer.omg:1']);
-  assert.deepEqual(await where('Console::write_$line'), ['source/library/system/console.omg:2']);
+  assert.deepEqual(await where('Console::write_$line'), ['source/library/system/console/console.omg:2']);
 });
 
 test('dependency packages from build.omg locations', async () => {

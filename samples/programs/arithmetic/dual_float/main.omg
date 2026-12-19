@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Dual float: f32 and f64 fields in the same data type.
 //
 // Exercises: a data struct with BOTH f32 and f64 fields, arithmetic on each,

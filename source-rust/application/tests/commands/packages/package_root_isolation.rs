@@ -293,7 +293,7 @@ machine build(builder: @mutable BuildPlan) {
                 (
                     "main.omg",
                     r#"use {kit}/main.omg as kit;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/authority/process_authority.omg;
 machine main() reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte(|kit|::value());

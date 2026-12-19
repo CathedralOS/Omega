@@ -5,7 +5,7 @@ use domain/report/report.omg;
 use domain/sequence/sequence.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Complete streamed synthetic variant-normalization application.
 

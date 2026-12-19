@@ -5,7 +5,7 @@ use router.omg;
 use traffic.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 machine hexadecimal(
     output: @mutable [u8; 16],

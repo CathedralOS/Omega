@@ -1,5 +1,5 @@
 use {omega}/language/core/process/process_exit.omg;
-use {system}/clock.omg;
+use {system}/time/clock.omg;
 // The canonical system `Clock` provider: a `reaches ProcessExit + Clock`
 // multi-service ceiling, and `block Clock::sleep(200)` waits through the
 // selected provider.

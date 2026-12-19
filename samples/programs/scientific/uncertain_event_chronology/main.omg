@@ -3,7 +3,7 @@ use chronology/model/model.omg;
 use chronology/solver/solver.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // One-record chronology CLI; EOF without a record is an input error.
 // Expected exit: 2.

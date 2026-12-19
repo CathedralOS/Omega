@@ -1,7 +1,7 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/clock.omg;
-use {system}/console.omg;
+use {system}/time/clock.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // A procedurally-generated random walk: a walker (shown '@') wanders a 24x12 grid, each
 // step picking a random direction from the xorshift32 PRNG (state % 4) and leaving a trail

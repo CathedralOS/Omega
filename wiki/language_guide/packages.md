@@ -90,7 +90,7 @@ message and builds a Linux editor—both sharing `generated.omg`.
 // build.omg
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/build/dependency.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 machine build(build: @mutable BuildPlan) {
     let system: DependencyDescription =
@@ -133,7 +133,7 @@ machine build(build: @mutable BuildPlan) {
 ```omega
 // generated.omg, supplied in the frozen source view of both programs
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 public machine announce(message: @[u8]) reaches |process|::StandardOutput {
     |console|::Console::write_line(message);

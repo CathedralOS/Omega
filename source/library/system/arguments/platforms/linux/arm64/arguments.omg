@@ -1,0 +1,98 @@
+use arguments/arguments.omg;
+use arguments/platforms/linux/argument_reader.omg as reader;
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as byte_views;
+use {omega}/language/core/authority/process_authority.omg as process;
+
+// Linux arm64 command-line provider over `/proc/self/cmdline` via direct
+// syscalls (`openat` = 56, `read` = 63, `close` = 57).
+boundary trait LinuxArm64CommandLineIo: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine openat(
+        dirfd: i32,
+        path: @[u8; 20],
+        flags: i32,
+        mode: i32
+    ) -> i32
+        reaches |process|::ProcessArguments;
+
+    machine read(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches |process|::ProcessArguments;
+
+    machine close(
+        fd: i32
+    ) -> i32
+        reaches none;
+}
+
+LinuxArm64ArgumentFile satisfies |reader|::ArgumentFile {
+    machine open(
+    ) -> i32
+        reaches |process|::ProcessArguments
+    {
+        // NUL-terminated "/proc/self/cmdline".
+        let path: [u8; 20] = [
+            47,
+            112,
+            114,
+            111,
+            99,
+            47,
+            115,
+            101,
+            108,
+            102,
+            47,
+            99,
+            109,
+            100,
+            108,
+            105,
+            110,
+            101,
+            0,
+            0
+        ];
+        // AT_FDCWD (-100), O_RDONLY (0)
+        LinuxArm64CommandLineIo::openat(-100, @path, 0, 0)
+    }
+    machine read(
+        fd: i32,
+        bytes: @mutable [u8]
+    ) -> i64
+        reaches |process|::ProcessArguments
+    {
+        LinuxArm64CommandLineIo::read(fd, bytes)
+    }
+    machine close(
+        fd: i32
+    ) -> i32
+        reaches none
+    {
+        LinuxArm64CommandLineIo::close(fd)
+    }
+}
+
+public LinuxArm64CommandLine satisfies |arguments|::CommandLine {
+    machine read_command_line_slice(
+        out_line: @mutable [u8]
+    ) -> u64
+        ensures result <= out_line.length
+        reaches |process|::ProcessArguments
+    {
+        |reader|::read_command_line::<LinuxArm64ArgumentFile>(out_line)
+    }
+}
+
+public LinuxArm64ArgumentReader satisfies |arguments|::ProcessArgumentReader {
+    machine read_argument(
+        index: u64,
+        output: @mutable [u8]
+    ) -> |arguments|::ArgumentRead
+        reaches |process|::ProcessArguments
+    {
+        |reader|::read_argument::<LinuxArm64ArgumentFile>(index, output)
+    }
+}

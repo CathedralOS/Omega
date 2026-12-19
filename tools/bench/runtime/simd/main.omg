@@ -15,13 +15,13 @@ use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {system}/arguments.omg as args_svc;
-use {system}/console.omg;
+use {system}/arguments/arguments.omg as args_svc;
+use {system}/console/console.omg;
 use {hardware}/simd/i32x4.omg as i4;
 use {hardware}/simd/simd.omg;
 use {hardware}/simd/u32x4.omg as v4;
-use {system}/time.omg;
-use {system}/time_host.omg;
+use {system}/time/time.omg;
+use {system}/time/time_host.omg;
 
 const N_VECS: u64 = 64;
 const LANES_PER_PASS: u64 = 256;

@@ -1,6 +1,6 @@
 // Keep command synopses in sync with source-rust/application/src/arguments/.
-use {system}/console.omg;
-use {system}/stderr.omg as err;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as err;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 public machine help(

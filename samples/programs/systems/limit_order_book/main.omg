@@ -3,7 +3,7 @@ use book.omg;
 use audit.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 machine entry_start()
     terminates?

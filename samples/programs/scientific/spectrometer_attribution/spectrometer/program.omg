@@ -5,7 +5,7 @@ use spectrometer/output/output.omg;
 use spectrometer/regions/regions.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 2. Empty stdin has no spectrum.
 // Expected output contains: invalid spectrum input

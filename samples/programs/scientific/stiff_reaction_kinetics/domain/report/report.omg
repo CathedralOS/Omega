@@ -1,7 +1,7 @@
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Time and total concentration are bounded by 10^6, so 10^-12 units

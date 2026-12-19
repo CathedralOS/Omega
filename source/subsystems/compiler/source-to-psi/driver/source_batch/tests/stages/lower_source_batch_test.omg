@@ -2772,13 +2772,13 @@ public machine test_lower_imported_batch_sibling_and_omega_numeric_policy_and_sy
     let p_integer: @[u8] = "core/numeric/integer.omg";
     let p_console: @[u8] = "system/console/mod.omg";
 
-    let entry_src: @[u8] = "use helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }";
+    let entry_src: @[u8] = "use helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }";
     let helper_src: @[u8] = "public machine step(v: u64) -> u64 { v +| 1u64 }";
     let policy_src: @[u8] = "use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();";
     let integer_src: @[u8] = "public machine is_fixed_width_integer<T>() -> bool { true }";
     let console_src: @[u8] = "public machine tag() -> u64 { 2u64 }";
 
-    let bytes: @[u8] = "main.omghelper.omgcore/numeric/numeric_policy.omgcore/numeric/integer.omgsystem/console/mod.omguse helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }public machine step(v: u64) -> u64 { v +| 1u64 }use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();public machine is_fixed_width_integer<T>() -> bool { true }public machine tag() -> u64 { 2u64 }";
+    let bytes: @[u8] = "main.omghelper.omgcore/numeric/numeric_policy.omgcore/numeric/integer.omgsystem/console/mod.omguse helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }public machine step(v: u64) -> u64 { v +| 1u64 }use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();public machine is_fixed_width_integer<T>() -> bool { true }public machine tag() -> u64 { 2u64 }";
 
     let o_helper: u64 = p_main.length;
     let o_policy: u64 = o_helper + p_helper.length;
@@ -2829,7 +2829,7 @@ public machine test_lower_imported_batch_sibling_and_omega_numeric_policy_and_sy
     mutable ws: MultiFileLowerWorkspace;
     check(|batch|::parse_selected(@files[..], bytes, @all, 17u32, @mutable ws.pages[..]) in |batch|::BatchResult::Complete);
 
-    // Positive: end-to-end Stages 02-05 over sibling + `{omega}/language/core/numeric/numeric_policy.omg` + `{system}/console.omg`.
+    // Positive: end-to-end Stages 02-05 over sibling + `{omega}/language/core/numeric/numeric_policy.omg` + `{system}/console/console.omg`.
     match |lower|::lower_imported_batch(
             entry_src,
             files[0],
@@ -2890,12 +2890,12 @@ public machine test_lower_imported_batch_sibling_and_omega_numeric_policy_and_sy
     let pub_p_helper: @[u8] = "a/helper.omg";
     let pub_p_core: @[u8] = "core/math.omg";
     let pub_p_console: @[u8] = "system/console/mod.omg";
-    let pub_ok_src: @[u8] = "use helper.omg as h; use {omega}/core/math.omg; use {system}/console.omg; machine main() crashes? Trap { transition |h|::step(|math|::base()) +| |console|::tag() == 8u64 { true -> {}, false -> { crash Trap; } } }";
-    let pub_bad_src: @[u8] = "use helper.omg as h; use {omega}/core/math.omg; use {system}/console.omg; machine main() { transition |h|::step(|math|::base()) +| |console|::tag() == 8u64 { true -> {}, false -> { crash Trap; } } }";
+    let pub_ok_src: @[u8] = "use helper.omg as h; use {omega}/core/math.omg; use {system}/console/console.omg; machine main() crashes? Trap { transition |h|::step(|math|::base()) +| |console|::tag() == 8u64 { true -> {}, false -> { crash Trap; } } }";
+    let pub_bad_src: @[u8] = "use helper.omg as h; use {omega}/core/math.omg; use {system}/console/console.omg; machine main() { transition |h|::step(|math|::base()) +| |console|::tag() == 8u64 { true -> {}, false -> { crash Trap; } } }";
     let pub_helper_src: @[u8] = "public machine step(v: u64) -> u64 { v +| 1u64 }";
     let pub_core_src: @[u8] = "public machine base() -> u64 { 5u64 }";
     let pub_console_src: @[u8] = "public machine tag() -> u64 { 2u64 }";
-    let pub_bytes: @[u8] = "a/main.omga/helper.omgcore/math.omgsystem/console/mod.omguse helper.omg as h; use {omega}/core/math.omg; use {system}/console.omg; machine main() crashes? Trap { transition |h|::step(|math|::base()) +| |console|::tag() == 8u64 { true -> {}, false -> { crash Trap; } } }use helper.omg as h; use {omega}/core/math.omg; use {system}/console.omg; machine main() { transition |h|::step(|math|::base()) +| |console|::tag() == 8u64 { true -> {}, false -> { crash Trap; } } }public machine step(v: u64) -> u64 { v +| 1u64 }public machine base() -> u64 { 5u64 }public machine tag() -> u64 { 2u64 }";
+    let pub_bytes: @[u8] = "a/main.omga/helper.omgcore/math.omgsystem/console/mod.omguse helper.omg as h; use {omega}/core/math.omg; use {system}/console/console.omg; machine main() crashes? Trap { transition |h|::step(|math|::base()) +| |console|::tag() == 8u64 { true -> {}, false -> { crash Trap; } } }use helper.omg as h; use {omega}/core/math.omg; use {system}/console/console.omg; machine main() { transition |h|::step(|math|::base()) +| |console|::tag() == 8u64 { true -> {}, false -> { crash Trap; } } }public machine step(v: u64) -> u64 { v +| 1u64 }public machine base() -> u64 { 5u64 }public machine tag() -> u64 { 2u64 }";
     let po_helper: u64 = pub_p_main.length;
     let po_core: u64 = po_helper + pub_p_helper.length;
     let po_console: u64 = po_core + pub_p_core.length;
@@ -3053,7 +3053,7 @@ machine capture_imported_files(
     crashes? Trap
     requires files.length == 5
 {
-    let helper: @[u8] = "use {system}/console.omg; public machine step(value: u64) -> u64 { value +| |console|::tag() }";
+    let helper: @[u8] = "use {system}/console/console.omg; public machine step(value: u64) -> u64 { value +| |console|::tag() }";
     let user: u8 = |custody|::SOURCE_ORIGIN_USER;
     let bundled: u8 = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
     mutable cursor: u64 = 0;
@@ -3061,7 +3061,15 @@ machine capture_imported_files(
     files[1] = append_batch_file(pool, @mutable cursor, 1, "app", "app/helper.omg", helper, user);
     files[2] = append_batch_file(pool, @mutable cursor, 2, "app/leaf", "app/leaf/buffers/buffers.omg", supplier, user);
     files[3] = append_batch_file(pool, @mutable cursor, 3, "library/core", "library/core/math.omg", "public machine base() -> u64 { 6u64 }", bundled);
-    files[4] = append_batch_file(pool, @mutable cursor, 4, "library/system", "library/system/console.omg", "public machine tag() -> u64 { 2u64 }", bundled);
+    files[4] = append_batch_file(
+        pool,
+        @mutable cursor,
+        4,
+        "library/system",
+        "library/system/console/console.omg",
+        "public machine tag() -> u64 { 2u64 }",
+        bundled
+    );
     cursor
 }
 

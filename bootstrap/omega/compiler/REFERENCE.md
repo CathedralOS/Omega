@@ -550,7 +550,7 @@ can name a specific record in the declaring file. For example, the
 [parallel lexer](../../../source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/parallel_lex.omg)
 uses `StripWorkerSlot in |strip_state|::StripSlotMemory` with an imported
 slot type. The marker and record must both resolve to the declarations in
-[strip_pool_state.omg](../../../source/library/system/strip_pool_state.omg).
+[strip_pool_state.omg](../../../source/library/system/strip_pool/strip_pool_state.omg).
 The longer spelling `|strip_state|::StripWorkerSlot::StripSlotMemory`
 selects the same marker. The parser keeps the boundaries of the carrier
 and its member across comments and nested type arguments. The selected
@@ -1320,7 +1320,7 @@ For a quoted argument the checker inspects the decoded bytes, so both
 `\0` and `\x00` fail the requirement.
 [Byte view contracts](../../../tests/fixtures/bootstrap/compiler_cases/byte_view_contracts/cases.tsv)
 
-The [filesystem path declaration](../../../source/library/system/filesystem_host.omg)
+The [filesystem path declaration](../../../source/library/system/filesystem/filesystem_host.omg)
 is an example of a supported byte domain. The constructor checks a single
 `no_nul(@self[..])` obligation on `[u8]` against the imported core operation.
 Each declaration retains its own identity, including when another file uses
@@ -1710,7 +1710,7 @@ parameters in the same ordered table used by machine signatures. In
 `Lanes<Element, const COUNT: u64>`, the array field `[Element; COUNT]` retains the element type
 and extent name in its declaring scope. Specialization is still required
 before layout or execution. A data declaration can forward lifetimes through
-a named field type. In `source/library/system/calling.omg`, the `Rejected` case of
+a named field type. In `source/library/system/calling/calling.omg`, the `Rejected` case of
 `BoundaryPlanResult<'reason>` stores a `CallingPolicyRejection<'reason>`.
 The parser retains each binder and argument in source order. The checker
 rejects duplicate binders, unbound field lifetimes and applications with the
@@ -1743,7 +1743,7 @@ predicate expressions. The core numeric policy declaration
 `public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();`
 owns one type binder and one predicate. For example,
 `public domain [u8]::Utf8 requires |bytes|::valid_utf8(@self[..]);`
-in `source/library/system/calling.omg` retains the slice carrier and the call on
+in `source/library/system/calling/calling.omg` retains the slice carrier and the call on
 its borrowed subject. A declaration ending directly in `;` has zero predicates.
 The parser rejects the retired subject binder and brace body. The compiler
 reports incomplete at the domain keyword until it checks the carrier and its
@@ -1764,7 +1764,7 @@ parameter list. A bare type binder such as `T` and a typed `const` binder
 have distinct kinds and share duplicate-name checking. Each type binder retains
 its own optional `[copy]` or `[linear]` requirement, independently of the
 enclosing declaration and its other binders. For example, `posix_console_read_byte<const Raw:
-PosixConsoleRawOperations>()` in `source/library/system/console.omg` owns a
+PosixConsoleRawOperations>()` in `source/library/system/console/console.omg` owns a
 parameter named `Raw` with that declared type. Nested states and sibling
 declarations own separate parameter ranges and may reuse a name. A duplicate
 within a list and the retired `Policy satisfies CallingPolicy` binder are syntax
@@ -1916,7 +1916,7 @@ machine that forwards its own signed parameter. Selecting an ordinary forwarder
 also checks its own signature and body. The v1 package installs neither a provider nor
 a process domain. Calling the requirement, primitive or wrapper still refuses.
 [Provider checker](resolution/services/providers.epsilon) ·
-[Standard provider](../../../source/library/system/process_exit.omg)
+[Standard provider](../../../source/library/system/process_exit/process_exit.omg)
 
 The same proof of an empty default domain applies to ordinary checked
 machines. A machine returning such a type can end in a checked Trap or

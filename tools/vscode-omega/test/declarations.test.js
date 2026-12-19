@@ -170,7 +170,7 @@ test('use lines and where they point', () => {
   const masked = scan.maskCommentsAndStrings([
     'use calling.omg as abi;',
     'use {omega}/language/core/numeric/numeric_conversion.omg;',
-    'use {system}/filesystem_host.omg as paths;',
+    'use {system}/filesystem/filesystem_host.omg as paths;',
     'use {wav_output}/wav_output/wav_output.omg as output;',
     'use {omega}/build/dependencies/providers/git.omg as remote;',
   ].join('\n'));

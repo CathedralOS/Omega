@@ -118,12 +118,13 @@ fn alternate_compatible_system_revision_supplies_entry_contract_without_bundled_
     // Create an alternate compatible OS package at a non-bundled path with a
     // different package name and a custom ordinary declaration.
     let alt_os = base.join("vendor/custom-os-rev2");
-    fs::create_dir_all(alt_os.join("targets/linux_x86_64")).unwrap();
+    fs::create_dir_all(alt_os.join("entry/platforms/linux/x86_64")).unwrap();
+    fs::create_dir_all(alt_os.join("calling")).unwrap();
     let repo_system = fixture_repository::root().join("source/library/system");
     for rel in [
-        "calling.omg",
-        "entry_shapes.omg",
-        "targets/linux_x86_64/entry.omg",
+        "calling/calling.omg",
+        "entry/entry_shapes.omg",
+        "entry/platforms/linux/x86_64/entry.omg",
     ] {
         fs::copy(repo_system.join(rel), alt_os.join(rel)).unwrap();
     }
@@ -196,7 +197,7 @@ fn alternate_compatible_system_revision_supplies_entry_contract_without_bundled_
     );
     assert!(
         product.source().parsed.files.selected_files().any(|file| {
-            file.path == alt_os.join("targets/linux_x86_64/entry.omg")
+            file.path == alt_os.join("entry/platforms/linux/x86_64/entry.omg")
                 && file.package_identity == Some(alt_id)
                 && file.origin == SourceOrigin::User
         }),
@@ -224,18 +225,19 @@ fn alternate_compatible_system_revision_supplies_entry_contract_without_bundled_
     // Negative twin: tampering with a helper in a package named `system`
     // denies package-owned entry-contract custody.
     let impostor = base.join("vendor/impostor-system");
-    fs::create_dir_all(impostor.join("targets/linux_x86_64")).unwrap();
+    fs::create_dir_all(impostor.join("entry/platforms/linux/x86_64")).unwrap();
+    fs::create_dir_all(impostor.join("calling")).unwrap();
     fs::copy(
-        repo_system.join("calling.omg"),
-        impostor.join("calling.omg"),
+        repo_system.join("calling/calling.omg"),
+        impostor.join("calling/calling.omg"),
     )
     .unwrap();
     fs::copy(
-        repo_system.join("targets/linux_x86_64/entry.omg"),
-        impostor.join("targets/linux_x86_64/entry.omg"),
+        repo_system.join("entry/platforms/linux/x86_64/entry.omg"),
+        impostor.join("entry/platforms/linux/x86_64/entry.omg"),
     )
     .unwrap();
-    fs::write(impostor.join("entry_shapes.omg"), "// tampered\n").unwrap();
+    fs::write(impostor.join("entry/entry_shapes.omg"), "// tampered\n").unwrap();
     fs::write(
         impostor.join("build.omg"),
         "machine build(builder: @mutable BuildPlan) {\n    \

@@ -57,20 +57,20 @@ public machine entry_pkg_relative_source(
     pkg: u8
 ) -> @[u8] {
     match pkg {
-        1u8 -> "targets/uefi_x86_64/entry.omg",
-        2u8 -> "targets/macos_arm64/entry.omg",
-        3u8 -> "targets/macos_x86_64/entry.omg",
-        4u8 -> "targets/linux_x86_64/entry.omg",
-        5u8 -> "targets/linux_arm64/entry.omg",
-        6u8 -> "targets/windows_x86_64/entry.omg",
-        7u8 -> "targets/windows_arm64/entry.omg",
-        8u8 -> "targets/wasm32_wasi/entry.omg",
-        9u8 -> "targets/wasm32_freestanding/entry.omg",
-        10u8 -> "targets/wasm32_wasi_p2/entry.omg",
-        11u8 -> "targets/wasm64_wasi/entry.omg",
-        12u8 -> "targets/wasm64_freestanding/entry.omg",
-        13u8 -> "targets/alpha_bootstrap/entry.omg",
-        14u8 -> "targets/linux_riscv64/entry.omg",
+        1u8 -> "entry/platforms/uefi/x86_64/entry.omg",
+        2u8 -> "entry/platforms/darwin/arm64/entry.omg",
+        3u8 -> "entry/platforms/darwin/x86_64/entry.omg",
+        4u8 -> "entry/platforms/linux/x86_64/entry.omg",
+        5u8 -> "entry/platforms/linux/arm64/entry.omg",
+        6u8 -> "entry/platforms/windows/x86_64/entry.omg",
+        7u8 -> "entry/platforms/windows/arm64/entry.omg",
+        8u8 -> "entry/platforms/wasm/wasm32_wasi/entry.omg",
+        9u8 -> "entry/platforms/wasm/wasm32_freestanding/entry.omg",
+        10u8 -> "entry/platforms/wasm/wasm32_wasi_p2/entry.omg",
+        11u8 -> "entry/platforms/wasm/wasm64_wasi/entry.omg",
+        12u8 -> "entry/platforms/wasm/wasm64_freestanding/entry.omg",
+        13u8 -> "entry/platforms/alpha_bootstrap/entry.omg",
+        14u8 -> "entry/platforms/linux/riscv64/entry.omg",
         _ -> ""
     }
 }
@@ -87,14 +87,14 @@ public machine contract_source(
         true -> entry_pkg_relative_source((index + 1) as u8),
         _ ->
             match index - ENTRY_PKG_COUNT {
-                0 -> "calling.omg",
-                1 -> "entry_shapes.omg",
-                2 -> "targets/windows_x86_64/calling.omg",
-                3 -> "targets/uefi_x86_64/calling.omg",
-                4 -> "targets/uefi_x86_64/tables.omg",
-                5 -> "targets/uefi_x86_64/session.omg",
-                6 -> "targets/uefi_x86_64/table_views.omg",
-                7 -> "targets/uefi_x86_64/handoff.omg",
+                0 -> "calling/calling.omg",
+                1 -> "entry/entry_shapes.omg",
+                2 -> "calling/platforms/windows/x86_64/calling.omg",
+                3 -> "calling/platforms/uefi/x86_64/calling.omg",
+                4 -> "firmware/platforms/uefi/x86_64/tables.omg",
+                5 -> "firmware/platforms/uefi/x86_64/session.omg",
+                6 -> "firmware/platforms/uefi/x86_64/table_views.omg",
+                7 -> "firmware/platforms/uefi/x86_64/handoff.omg",
                 _ -> ""
             }
     }

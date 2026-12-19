@@ -6,7 +6,7 @@ use scheduler.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 data KernelStats {
     sent_count: u64;

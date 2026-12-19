@@ -1,5 +1,5 @@
 use main.omg as app;
-use {system}/clock.omg;
+use {system}/time/clock.omg;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;

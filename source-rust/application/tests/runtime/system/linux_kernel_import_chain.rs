@@ -62,8 +62,8 @@ machine build(builder: @mutable BuildPlan) {
 "#;
 
     let main = r#"use {omega}/language/core/process/process_exit.omg;
-use {system}/calling.omg as abi;
-use {system}/families/posix/byte_view_calling.omg as syscall_abi;
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/posix/byte_view_calling.omg as syscall_abi;
 
 public boundary trait KernelWrite {
     machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
@@ -194,8 +194,8 @@ machine build(builder: @mutable BuildPlan) {
 "#;
 
     let main = r#"use {omega}/language/core/process/process_exit.omg;
-use {system}/calling.omg as abi;
-use {system}/families/posix/byte_view_calling.omg as syscall_abi;
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/posix/byte_view_calling.omg as syscall_abi;
 
 public boundary trait KernelChain {
     machine write_bytes(descriptor: i32, bytes: @[u8]) -> i64
@@ -341,8 +341,8 @@ machine build(builder: @mutable BuildPlan) {
 "#;
 
     let main = r#"use {omega}/language/core/process/process_exit.omg;
-use {system}/calling.omg as abi;
-use {system}/families/posix/byte_view_calling.omg as syscall_abi;
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/posix/byte_view_calling.omg as syscall_abi;
 
 public boundary trait ProcessProbe {
     machine process_id() -> i32

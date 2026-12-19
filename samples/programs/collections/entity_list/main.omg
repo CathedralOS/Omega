@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // The entity/particle-list pattern: an array of structs `[Monster; N]` updated by a
 // runtime-indexed loop -- the shape every simulation and game needs. Each pass reads

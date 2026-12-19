@@ -1,5 +1,5 @@
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 // All report quantities are nonnegative and below 100000. No floating

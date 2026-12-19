@@ -1,4 +1,4 @@
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 // EOF and a failed read retain distinct values while scanning the transcript.

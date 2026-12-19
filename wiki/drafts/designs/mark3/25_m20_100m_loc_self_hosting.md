@@ -15,7 +15,7 @@
 - Topological package linker streams Section 5 bodies into one `OutputView` and patches cross-package `FIXUP_CALL`s.
 
 ## 4. Real Host CLI I/O & Self-Hosting Gaps to Close
-- Wire `{system}/filesystem.omg` (`Filesystem::metadata_path`, `read_all`, `write_all`) and `{system}/filesystem_host.omg` (`Path`) into `source/application/cli.omg` and `build.omg`.
+- Wire `{system}/filesystem/filesystem.omg` (`Filesystem::metadata_path`, `read_all`, `write_all`) and `{system}/filesystem/filesystem_host.omg` (`Path`) into `source/application/cli.omg` and `build.omg`.
 - Close 7 self-hosting gaps: (G1) growable slice views, (G2) dynamic PE64/ELF64/Mach-O + KERNEL32 IAT (`GetCommandLineA`, `VirtualAlloc/Free`, `CreateFileA`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetFileSizeEx`, `GetStdHandle`, `ExitProcess`), (G3) `.rdata` for >32B string literals, (G4) `{pkg}/file.omg` imports via `.psi` summaries, (G5) Win64 `__chkstk` 4 KiB stack-probe loop for frames >= 4096 B, (G6) 32-bit scaled array indexing and fat-pointer stack args, (G7) `TimeDateStamp = 0` and topological iteration order.
 
 ## 5. Stage-1 -> Stage-2 -> Stage-3 Fixed-Point Proof

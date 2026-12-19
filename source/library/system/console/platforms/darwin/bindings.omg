@@ -1,0 +1,96 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use console/console.omg;
+use console/stderr.omg;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|console|::Console, |console|::DarwinArm64Console>(builder, macos_arm64);
+    Build::bind_native::<|console|::DarwinArm64ConsoleIo::read>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+        }
+    );
+    Build::bind_native::<|console|::DarwinArm64ConsoleIo::write>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|console|::DarwinArm64ConsoleIo::read_slice>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+        }
+    );
+    Build::bind_native::<|console|::DarwinArm64ConsoleIo::write_slice>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::select_provider::<|console|::Console, |console|::DarwinX86Console>(builder, macos_x86_64);
+    Build::bind_native::<|console|::DarwinX86ConsoleIo::read>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+        }
+    );
+    Build::bind_native::<|console|::DarwinX86ConsoleIo::write>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|console|::DarwinX86ConsoleIo::read_slice>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
+        }
+    );
+    Build::bind_native::<|console|::DarwinX86ConsoleIo::write_slice>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::select_provider::<|stderr|::ErrorConsole, |stderr|::DarwinArm64ErrorConsole>(builder, macos_arm64);
+    Build::bind_native::<|stderr|::DarwinArm64ErrorIo::write>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|stderr|::DarwinArm64ErrorIo::write_slice>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::select_provider::<|stderr|::ErrorConsole, |stderr|::DarwinX86ErrorConsole>(builder, macos_x86_64);
+    Build::bind_native::<|stderr|::DarwinX86ErrorIo::write>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+    Build::bind_native::<|stderr|::DarwinX86ErrorIo::write_slice>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
+        }
+    );
+}

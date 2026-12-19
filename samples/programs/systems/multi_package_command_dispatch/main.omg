@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {dispatch_protocol}/messages.omg as protocol;
 use {dispatch_executor}/dispatcher.omg as executor;
 

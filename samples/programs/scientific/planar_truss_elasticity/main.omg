@@ -5,7 +5,7 @@ use io/input/input.omg;
 use io/report/report.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Expected exit: 0
 // Expected output contains: planar_truss_elasticity
 data Main { input: |input|::Input; output: |report|::Output; truss: |model|::Truss; result: |model|::Solution; }

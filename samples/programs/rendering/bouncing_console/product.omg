@@ -1,4 +1,4 @@
-use {system}/clock.omg;
+use {system}/time/clock.omg;
 use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg;

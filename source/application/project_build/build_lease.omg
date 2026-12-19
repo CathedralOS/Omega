@@ -6,8 +6,8 @@ use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {product_publication}/output_directory.omg as output;
 use {product_publication}/components_wasm.omg as names;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as paths;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
 use {wire}/codec_bytes.omg as wire;
 
 public data Acquisition [copy] {

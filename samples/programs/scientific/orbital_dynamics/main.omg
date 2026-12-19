@@ -3,7 +3,7 @@ use io/protocol/protocol.omg;
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 64 (empty stdin); valid orbital fixtures exit 0 or collision 2.
 // Expected output contains: ERROR syntax

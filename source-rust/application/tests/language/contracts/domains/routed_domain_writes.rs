@@ -1059,7 +1059,7 @@ use {omega}/language/core/memory/access.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/authority/process_authority.omg as proc;
 use {omega}/language/core/types/reflect.omg;
-use {system}/arguments.omg as args;
+use {system}/arguments/arguments.omg as args;
 
 data Page { bytes: [u8; 16]; sealed: [u8; 16]; }
 domain Page::Guarded access PagePolicy;

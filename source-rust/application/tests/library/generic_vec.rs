@@ -1,4 +1,4 @@
-// We verify canonical `Vec<T>` across `core/vec.omg`, `system/vec.omg`, and
+// We verify canonical `Vec<T>` across `core/vec.omg`, `system/vec/vec.omg`, and
 // `allocation/vec/vec.omg` for linear elements, zero-sized types, contained
 // loans, rejection recovery, and the scalar oracle.
 #[path = "../support/project.rs"]
@@ -78,7 +78,7 @@ use {omega}/language/core/memory/content.omg as content;
 use {omega}/language/core/math/nat.omg as nat;
 use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/collections/vec.omg as core_vec;
-use {system}/vec.omg as sys_vec;
+use {system}/vec/vec.omg as sys_vec;
 use {allocation}/vec/vec.omg as vec;
 use {allocation}/bump/bump.omg as bump;
 

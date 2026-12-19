@@ -134,7 +134,7 @@ pinned list.
 Removing only the first Build's `dependency::add(builder, system)` call
 from a copy of this frozen tree left the application, Product edges and
 optimizer mask unchanged. The Build-scope instance of
-`installed/system/time_host.omg` disappeared. Its Product-scope instance
+`installed/system/time/time_host.omg` disappeared. Its Product-scope instance
 remained because `product.omg` registered that supplier separately and
 used a deferred service designator.
 
@@ -169,7 +169,7 @@ identities. For `compiler_source_to_psi` it recorded two checked identities
 and the deferred Product path `|vmem|::OsPageMemory`. The scoped observer
 compares the deferred path at the exact Build operand with the ordinary
 handoff. The complete Product checks its declaration in the admitted
-`system/virtual_memory.omg`. The ordinary ceiling
+`system/virtual_memory/virtual_memory.omg`. The ordinary ceiling
 reports matched byte for byte (SHA-256
 `dda2fd0b282da3bbb9ed4bc2a58dd905158c4594df93ab505f6135a7f42cfbb6`).
 The system package's platform provider installation and the final Product declaration join remain
@@ -251,7 +251,7 @@ an interpreter or native stage without embedding all source in one tape.
 The seed-derived Epsilon evaluator can run the first authored hosted Build
 on its captured bytes. At `f1d28572a87d` it selected `product.omg` and
 registered the bundled `system` supplier. The parser found 25 leading
-imports in the selected successor. Its `{system}/time_host.omg` import
+imports in the selected successor. Its `{system}/time/time_host.omg` import
 resolved to the 2,751-byte supplier source with SHA-256
 `2cb1ca38809fa707c81e7e667ad6552c0ac35235ef28929256010e8682353d9e`.
 The ordinary planner independently selected those bytes in Build scope.
@@ -943,7 +943,7 @@ sampler calls the function stored in `input.at`.
 A separate diagnostic followed the file imports from the same construction
 entry. Its 22 source units produced a 324,332-byte request with SHA-256
 `99039e53fce110db7a595b48993967d0f4247c919e691e57261b41f00542b5e9`.
-The first refusal there was byte 241,151 in `system/console.omg:83`, where
+The first refusal there was byte 241,151 in `system/console/console.omg:83`, where
 `LinuxX86ConsoleIo` inherits the applied calling-policy trait.
 Both runs produced zero tape bytes. The complete package remains the
 input for the self-rebuild gate below.

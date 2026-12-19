@@ -1,16 +1,16 @@
 // Live OS worker-pool and CPU-topology host adapter wired to bundled
-// `{system}/worker_pool.omg`, `{system}/cpu_topology.omg`, and `{system}/thread.omg`.
+// `{system}/worker_pool/worker_pool.omg`, `{system}/cpu_topology/cpu_topology.omg`, and `{system}/thread/thread.omg`.
 // Mirrors the OS thread-pool execution layer of
 // `source-rust/subsystems/compiler/foundation/worker-budget/` while keeping
 // `source/subsystems/compiler/foundation/worker-budget/` pure and boundary-free.
 
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {system}/cpu_topology.omg as sys_topo;
-use {system}/thread.omg as sys_thread;
-use {system}/wait_wake.omg as sys_wait;
-use {system}/worker_pool.omg as sys_pool;
-use {system}/worker_pool_state.omg as sys_pool_state;
+use {system}/cpu_topology/cpu_topology.omg as sys_topo;
+use {system}/thread/thread.omg as sys_thread;
+use {system}/wait_wake/wait_wake.omg as sys_wait;
+use {system}/worker_pool/worker_pool.omg as sys_pool;
+use {system}/worker_pool/worker_pool_state.omg as sys_pool_state;
 
 public const WORKER_STACK_BYTES: u64 = 8388608u64;
 public const DEFAULT_MAX_WORKERS: u64 = 16u64;
@@ -171,7 +171,7 @@ public machine plan_worker_batch(
     }
 }
 
-// --- Live `{system}/thread.omg`, `{system}/cpu_topology.omg`, and `{system}/worker_pool.omg` probes ---
+// --- Live `{system}/thread/thread.omg`, `{system}/cpu_topology/cpu_topology.omg`, and `{system}/worker_pool/worker_pool.omg` probes ---
 
 public machine probe_logical_concurrency(
 ) -> u64

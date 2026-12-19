@@ -3,7 +3,7 @@ use input/frames/frames.omg;
 use output/report/report.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Expected exit: 0.
 
 data Main { buffer: [u8; 256]; }

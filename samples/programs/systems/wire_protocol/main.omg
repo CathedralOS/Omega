@@ -5,7 +5,7 @@ use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/types/reflect.omg;
 use {omega}/language/core/wire/wire.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Wire protocol sample: encode a sensor packet containing a nested header,
 // a repeated (packed) sample array, and a scalar depth field; then decode
 // it back and verify all fields round-trip correctly. The wire format is

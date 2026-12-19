@@ -292,7 +292,7 @@ use {{dep}}/main.omg as dep_main;
 use {{dep}}/constants.omg as constants;
 use {{dep}}/layout.omg as layout;
 use {{dep}}/traits.omg as traits;
-use {{system}}/console.omg;
+use {{system}}/console/console.omg;
 use {{omega}}/language/core/authority/process_authority.omg;
 use {{omega}}/language/core/process/process_exit.omg;
 
@@ -795,7 +795,7 @@ machine build(builder: @mutable BuildPlan) {{
     );
 
     let root_main = r#"use {mid}/main.omg as mid;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 

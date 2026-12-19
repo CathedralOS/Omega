@@ -3,7 +3,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 public data Frame [copy] {
     time: f64;

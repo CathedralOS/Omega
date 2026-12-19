@@ -6,7 +6,7 @@ records, sums, locals, constants, and byte strings.
 ## Hello world
 
 ```omega
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 public machine start()

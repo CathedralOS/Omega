@@ -12,10 +12,10 @@ use {omega_package_manager}/driver/staged_entry.omg as paths_split;
 use project_build/host_target.omg as hosted;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as paths;
-use {system}/stderr.omg as err;
-use {system}/console.omg as out;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/console/stderr.omg as err;
+use {system}/console/console.omg as out;
 
 public data Destination [copy] {
     case Refused(length: u64);

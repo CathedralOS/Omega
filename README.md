@@ -335,7 +335,7 @@ termination); `sleep` writes `blocks?` because it may block the worker.
 ```omega
 use time_host.omg as time_host;
 
-// From families/windows/time_host_native.omg
+// From time/platforms/windows/time_host_native.omg
 boundary trait WindowsTimeRead {
     machine system_time_as_file_time(file_time: @mutable u64)
         reaches |time_host|::TimeHost;
@@ -350,7 +350,7 @@ Its Build selects the DLL export for each declaration. Here is the binding
 for `system_time_as_file_time` from `build.omg`.
 
 ```omega
-use families/windows/time_host_native.omg as clock;
+use time/platforms/windows/time_host_native.omg as clock;
 use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(plan: @mutable BuildPlan) {
@@ -367,7 +367,7 @@ machine build(plan: @mutable BuildPlan) {
 
 The caller can rely on the declared contract only if the DLL honors it. Omega
 checks the caller's reach and writable output. The host supplies the DLL and
-controls what it can do. [Windows requirement](source/library/system/families/windows/time_host_native.omg) · [System Build](source/library/system/build.omg)
+controls what it can do. [Windows requirement](source/library/system/time/platforms/windows/time_host_native.omg) · [System Build](source/library/system/build.omg)
 
 See [foreign bindings](wiki/spec/build/foreign_bindings.md#build-owned-native-binding)
 and [reach contracts](wiki/spec/language/effects.md).

@@ -2,7 +2,7 @@
 use {omega}/language/core/memory/access.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/authority/process_authority.omg;
 
 public data Registers {

@@ -1,7 +1,7 @@
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // BFS distances through a 5x5 maze, rendered as five fixed-width rows.
 // Entry data holds only authority. Search storage, each rendered line and

@@ -28,9 +28,9 @@ fn copy_transfer_calling_files(directory: &Path) {
     let system = support::repository_root().join("source/library/system");
     for relative in [
         "calling.omg",
-        "targets/windows_x86_64/calling.omg",
-        "targets/windows_x86_64/filesystem_calling_plan.omg",
-        "targets/windows_x86_64/filesystem_calling.omg",
+        "calling/platforms/windows/x86_64/calling.omg",
+        "filesystem/platforms/windows/x86_64/filesystem_calling_plan.omg",
+        "filesystem/platforms/windows/x86_64/filesystem_calling.omg",
     ] {
         let dest = directory.join(relative);
         fs::create_dir_all(dest.parent().unwrap()).unwrap();
@@ -42,7 +42,7 @@ fn copy_transfer_calling_files(directory: &Path) {
 // with ERROR_ACCESS_DENIED (5), write the read byte to `/out`, and print the
 // read byte plus `1` if both escapes were refused (`0` otherwise).
 const DEFAULT_FILES_MAIN: &str = r#"use calling.omg as abi;
-use targets/windows_x86_64/filesystem_calling.omg as transfer_abi;
+use filesystem/platforms/windows/x86_64/filesystem_calling.omg as transfer_abi;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/authority/process_authority.omg as process;
 
@@ -192,7 +192,7 @@ machine build(plan: @mutable BuildPlan) {
 // verify `/cwd_only` is outside the explicit grant (ERROR_ACCESS_DENIED = 5),
 // then write the byte read from `/r/x` to `/w/y` and print it to stdout.
 const MIXED_MOUNTS_MAIN: &str = r#"use calling.omg as abi;
-use targets/windows_x86_64/filesystem_calling.omg as transfer_abi;
+use filesystem/platforms/windows/x86_64/filesystem_calling.omg as transfer_abi;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/authority/process_authority.omg as process;
 
@@ -326,11 +326,11 @@ impl SavedWindowsPsi {
                 "--build-input",
                 "calling.omg",
                 "--build-input",
-                "targets/windows_x86_64/calling.omg",
+                "calling/platforms/windows/x86_64/calling.omg",
                 "--build-input",
-                "targets/windows_x86_64/filesystem_calling_plan.omg",
+                "filesystem/platforms/windows/x86_64/filesystem_calling_plan.omg",
                 "--build-input",
-                "targets/windows_x86_64/filesystem_calling.omg",
+                "filesystem/platforms/windows/x86_64/filesystem_calling.omg",
                 "--dangerously-accept-all",
             ],
         );
@@ -527,8 +527,8 @@ machine build(plan: @mutable BuildPlan) {{
     );
     let configure_stage_2 = r#"use main.omg as app;
 use {omega}/language/core/process/external_binding.omg as native;
-use {system}/filesystem.omg as files;
-use {system}/filesystem_host.omg as paths;
+use {system}/filesystem/filesystem.omg as files;
+use {system}/filesystem/filesystem_host.omg as paths;
 
 machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
     mutable build_byte: [u8; 1] = [0u8];
@@ -704,8 +704,8 @@ machine build(plan: @mutable BuildPlan) {
     //    this Windows host) must also be refused before any guest effects.
     const LINUX_FS_MAIN: &str = r#"use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/calling.omg as abi;
-use {system}/families/posix/byte_view_calling.omg as syscall_abi;
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/posix/byte_view_calling.omg as syscall_abi;
 
 public boundary trait Streams: |abi|::Calling<|syscall_abi|::LinuxX86ByteViewCalling> {
     machine write(fd: i32, byte: @[u8; 1], count: u64) -> i64

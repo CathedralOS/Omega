@@ -468,7 +468,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
     let safe_main = r#"use {omega}/language/core/authority/process_authority.omg;
-use {system}/stderr.omg as errcon;
+use {system}/console/stderr.omg as errcon;
 
 trait Checks {
     machine trap_group() reaches |process_authority|::StandardError crashes? Trap;
@@ -493,7 +493,7 @@ public machine entry() reaches |process_authority|::StandardError crashes? Trap 
     assert_compare_passed("wasm32_trap_pos", "wasm32_wasi", &ok_out, &["safe_case"]);
 
     let trap_main = r#"use {omega}/language/core/authority/process_authority.omg;
-use {system}/stderr.omg as errcon;
+use {system}/console/stderr.omg as errcon;
 
 trait Checks {
     machine trap_group() reaches |process_authority|::StandardError crashes? Trap;
@@ -635,11 +635,11 @@ public machine entry() {}
     let fs_tests = r#"use main.omg as app;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {system}/arguments.omg as args;
-use {system}/console.omg as con;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as paths;
-use {system}/stderr.omg as errcon;
+use {system}/arguments/arguments.omg as args;
+use {system}/console/console.omg as con;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/console/stderr.omg as errcon;
 
 machine fail() crashes Trap { crash Trap; }
 machine expect(cond: bool) crashes? Trap {
@@ -725,7 +725,7 @@ blocks? crashes? Trap terminates?
     let clock_build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {system}/clock.omg as sys_clock;
+use {system}/time/clock.omg as sys_clock;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "wasm32_wasi_clock" };
@@ -739,8 +739,8 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
     let clock_main = r#"use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {system}/clock.omg as clock;
-use {system}/console.omg as con;
+use {system}/time/clock.omg as clock;
+use {system}/console/console.omg as con;
 
 public machine entry()
 reaches |proc_auth|::StandardOutput, |clock|::Clock
@@ -765,7 +765,7 @@ fn wasm32_wasi_virtual_memory_and_bump_allocator_agree() {
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "wasm32_vm_bump" };
@@ -785,8 +785,8 @@ machine build(builder: @mutable BuildPlan) {
 use {allocation}/main.omg as bump_mem;
 use {omega}/language/core/memory/extent.omg as ext;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {system}/console.omg as con;
-use {system}/virtual_memory.omg as vm;
+use {system}/console/console.omg as con;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine fail() crashes Trap { crash Trap; }
 machine expect(cond: bool) crashes? Trap {
@@ -1668,10 +1668,10 @@ public machine entry() {}
     let p2_tests = r#"use main.omg as app;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {system}/console.omg as con;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as paths;
-use {system}/stderr.omg as errcon;
+use {system}/console/console.omg as con;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/console/stderr.omg as errcon;
 
 machine fail() crashes Trap { crash Trap; }
 machine expect(cond: bool) crashes? Trap {
@@ -1817,7 +1817,7 @@ machine build(builder: @mutable BuildPlan) {
 "#;
     let main64_wasi_compare = r#"use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {system}/console.omg as con;
+use {system}/console/console.omg as con;
 
 trait Checks {
     machine check64() reaches |proc_auth|::StandardOutput crashes? Trap;
@@ -1854,7 +1854,7 @@ public machine entry() reaches |proc_auth|::StandardOutput crashes? Trap {
     let build64_vm = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "wasm64_wasi_app" };
@@ -1868,8 +1868,8 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
     let main64_vm = r#"use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {system}/console.omg as con;
-use {system}/virtual_memory.omg as vm;
+use {system}/console/console.omg as con;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine entry() reaches |proc_auth|::StandardOutput, |vm|::OsPageMemory crashes? Trap crashes? Abort {
     transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
@@ -1942,8 +1942,8 @@ machine build(builder: @mutable BuildPlan) {
     _ = builder.tests.group::<|app|::Checks::ptr_bounds>();
 }
 "#;
-    let main64 = r#"use {system}/targets/wasm64_wasi/console_impl.omg as w64;
-use {system}/targets/wasm64_wasi/filesystem_impl.omg as w64fs;
+    let main64 = r#"use {system}/console/platforms/wasm/wasm64_wasi/console_impl.omg as w64;
+use {system}/filesystem/platforms/wasm/wasm64_wasi/filesystem_impl.omg as w64fs;
 
 trait Checks { machine ptr_bounds() crashes? Trap; }
 

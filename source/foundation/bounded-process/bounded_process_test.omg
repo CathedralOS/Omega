@@ -8,8 +8,8 @@ use linux/trampoline.omg as lt;
 use host/spawn.omg as hspawn;
 use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as cas;
 use {omega}/language/core/process/program_launch.omg as launch_authority;
-use {system}/program_launch.omg as sys_launch;
-use {system}/time_host.omg as sys_time;
+use {system}/program_launch/program_launch.omg as sys_launch;
+use {system}/time/time_host.omg as sys_time;
 
 public trait BoundedProcessTests {
     machine run()
@@ -621,7 +621,7 @@ public machine test_host_time_and_grant_table_admission()
     reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost
     crashes? Trap
 {
-    // 1. Live `{system}/time_host.omg` monotonic clock, sleep, and wall-clock query.
+    // 1. Live `{system}/time/time_host.omg` monotonic clock, sleep, and wall-clock query.
     let start_clock: |hspawn|::HostClockSnapshot = |hspawn|::host_clock_now();
     require_true(start_clock.ticks_per_second > 0u64);
     blocks? |hspawn|::host_sleep_bounded(1u32);

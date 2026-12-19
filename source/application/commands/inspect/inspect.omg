@@ -48,12 +48,12 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_publication_records}/published_entry.omg as publication;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use commands/display_path.omg;
-use {system}/arguments.omg as argv;
-use {system}/console.omg;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as fshost;
-use {system}/stderr.omg as err;
-use {system}/virtual_memory.omg as vmem;
+use {system}/arguments/arguments.omg as argv;
+use {system}/console/console.omg;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as fshost;
+use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 use commands/inspect/inspection_error.omg;
 
 const REPORT_BUF_BYTES: u64 = 8388608u64;

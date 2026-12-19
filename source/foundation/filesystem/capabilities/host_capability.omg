@@ -1,4 +1,4 @@
-// Live OS host capability filesystem adapter wired to bundled `{system}/filesystem.omg`,
+// Live OS host capability filesystem adapter wired to bundled `{system}/filesystem/filesystem.omg`,
 // paired with the policy validators in `capability_and_custody.omg` and `file_publication.omg`.
 // Ports the host execution layer corresponding to
 // `source-rust/foundation/filesystem/capability/{unix.rs, windows.rs}` in the
@@ -6,8 +6,8 @@
 
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {system}/filesystem.omg as sys_fs;
-use {system}/filesystem_host.omg as sys_paths;
+use {system}/filesystem/filesystem.omg as sys_fs;
+use {system}/filesystem/filesystem_host.omg as sys_paths;
 use capabilities/capability_and_custody.omg as cap;
 use files/file_publication.omg as pub_mod;
 use files/record_file.omg as rec;
@@ -424,7 +424,7 @@ machine to_system_open_options(
 }
 
 // Open a file confined to `root` according to `capability_and_custody::plan_capability_open`
-// and `{system}/filesystem.omg::Filesystem::open_with`.
+// and `{system}/filesystem/filesystem.omg::Filesystem::open_with`.
 public machine open_file_with(
     root: @CapabilityRoot,
     relative_path: @[u8],

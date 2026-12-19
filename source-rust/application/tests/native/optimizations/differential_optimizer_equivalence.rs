@@ -1518,8 +1518,8 @@ fn output_declaration(host: TargetProfile) -> String {
     };
     let declaration = match linux_policy {
         Some(policy) => format!(
-            "use {{system}}/calling.omg as abi;\n\
-             use {{system}}/families/posix/byte_view_calling.omg as byte_views;\n\
+            "use {{system}}/calling/calling.omg as abi;\n\
+             use {{system}}/calling/platforms/posix/byte_view_calling.omg as byte_views;\n\
              boundary trait OutStream: |abi|::Calling<|byte_views|::{policy}>"
         ),
         None => "boundary trait OutStream".to_owned(),

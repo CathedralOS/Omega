@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 data Fraction [copy] { numerator: u64 in |numeric_policy|::Wrapping; denominator: u64 in |numeric_policy|::Wrapping; }
 machine make(value: u64 in |numeric_policy|::Wrapping) -> Fraction { Fraction { numerator: value, denominator: 3 as + |numeric_policy|::Wrapping } }

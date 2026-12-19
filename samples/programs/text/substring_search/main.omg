@@ -2,7 +2,7 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Naive substring search: find the index of the first occurrence of `pat` in `text`, or -1 if
 // absent. For "abracadabra" / "cad" the match is at index 4. Two nested scans over carriers: an

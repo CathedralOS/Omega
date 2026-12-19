@@ -3,7 +3,7 @@ use graph/graph.omg;
 use validation/validation.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 0 (input: 2 0\n).
 data Main { }

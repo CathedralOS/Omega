@@ -7,7 +7,7 @@ use {dungeon_core}/control/state/state.omg as state_state;
 use {dungeon_core}/world/rooms/rooms.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Expected exit: 0.
 // Expected output contains: PASS: bounded components and terminating controller fan-out
 

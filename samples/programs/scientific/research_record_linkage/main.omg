@@ -3,7 +3,7 @@ use linkage/model/model.omg;
 use report/output/output.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Expected exit: 64
 // Expected output contains: INVALID input
 // Empty stdin smoke control; finite-input scientific oracles are data/*.stdout.

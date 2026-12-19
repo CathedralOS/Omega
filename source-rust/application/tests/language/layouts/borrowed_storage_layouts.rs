@@ -177,7 +177,8 @@ machine main() crashes? Trap {
 fn an_entryless_package_checks_the_firmware_table_recast_against_its_policy() {
     let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
     let tables =
-        std::fs::read_to_string(library.join("system/targets/uefi_x86_64/tables.omg")).unwrap();
+        std::fs::read_to_string(library.join("system/firmware/platforms/uefi/x86_64/tables.omg"))
+            .unwrap();
     let build = r#"use main.omg;
 machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "table_views" }; }"#;
     let scratch = project::stage(

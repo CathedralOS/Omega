@@ -6,8 +6,8 @@ use {cli_options}/subcommands.omg as tokens;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega_source}/source.omg as src;
-use {system}/filesystem.omg as fs;
-use {system}/stderr.omg as err;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/console/stderr.omg as err;
 
 public data Member [copy] {
     case File;

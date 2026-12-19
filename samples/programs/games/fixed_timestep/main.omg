@@ -2,7 +2,7 @@
 // Expected exit: 0.
 
 use {omega}/language/core/authority/process_authority.omg as streams;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 const TICK_MS: i32 = 10;

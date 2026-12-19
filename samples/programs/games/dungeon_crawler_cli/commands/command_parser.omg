@@ -1,7 +1,7 @@
 use rooms/map.omg;
 use rooms/room_lookup.omg;
 use rooms/rooms.omg;
-use {system}/calling.omg;
+use {system}/calling/calling.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 data CommandParser {

@@ -137,7 +137,7 @@ machine build(plan: @mutable BuildPlan) {
             ),
             (
                 "device/api.omg",
-                r#"use {std}/calling.omg as abi;
+                r#"use {std}/calling/calling.omg as abi;
 public boundary trait Device: |abi|::Calling<Policy> {
     machine read() -> u64 reaches none;
 }
@@ -1120,7 +1120,7 @@ crashes? Abort { crash Abort; }"#,
                 "build.omg",
                 r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {system}/targets/uefi_x86_64/entry.omg as fake;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as fake;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "spoof" };
     builder.subsystem = Subsystem::EfiApplication;
@@ -1133,7 +1133,7 @@ machine build(builder: @mutable BuildPlan) {
             (
                 "main.omg",
                 r#"use {omega}/language/core/memory/extent.omg as memory;
-use {system}/targets/uefi_x86_64/entry.omg as fake;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as fake;
 SpoofArrival satisfies |fake|::UefiPhysicalEntry {
     machine enter(image_handle: |fake|::EfiImageHandle, system_table: @|fake|::EfiSystemTable) -> |fake|::EfiStatus {
         |fake|::EfiStatus { code: 0u64 }

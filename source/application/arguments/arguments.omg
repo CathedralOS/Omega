@@ -19,7 +19,7 @@ use arguments/commands/source.omg;
 use arguments/build_inputs.omg as capture;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {cli_options}/compile.omg;
-use {system}/arguments.omg as argv;
+use {system}/arguments/arguments.omg as argv;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {cli_options}/subcommands.omg as tokens;
 

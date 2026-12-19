@@ -2,7 +2,7 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Print the squares 1..9 as DECIMAL TEXT, one per line -- the first sample to output
 // computed NUMBERS (not just text or an exit code). Each square k*k is rendered to a

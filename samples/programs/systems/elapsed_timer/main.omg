@@ -1,9 +1,9 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
-use {system}/time.omg;
-use {system}/time_host.omg;
-// elapsed_timer: times a real workload with {system}/time.omg -- the first full
+use {system}/console/console.omg;
+use {system}/time/time.omg;
+use {system}/time/time_host.omg;
+// elapsed_timer: times a real workload with {system}/time/time.omg -- the first full
 // consumer of the Instant and clock-read surface (TASKS_TIME.md rung 8).
 //
 // Chain: instant_now() captures a start Instant; sleep_for sleeps a

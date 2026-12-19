@@ -19,9 +19,9 @@ use read_file.omg as input;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as host_paths;
-use {system}/virtual_memory.omg as vm;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as host_paths;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Result [copy] {
     case Refused(reason: |paths|::Resolution);

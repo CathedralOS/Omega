@@ -154,7 +154,7 @@ publication still requires ordinary
 ## Runtime Product launches
 
 Standalone interpreted Products (`omega run program.omg` and `omega run program.psi`)
-use `{system}/program_launch.omg`'s `ProgramLauncher` boundary trait
+use `{system}/program_launch/program_launch.omg`'s `ProgramLauncher` boundary trait
 (`launch_program` and `launch_captured`). `launch_captured` captures stdout and
 stderr into caller-borrowed `@mutable [u8]` buffers and returns a
 `CapturedRunResult` recording `outcome`, `stdout_len`, `stderr_len`,

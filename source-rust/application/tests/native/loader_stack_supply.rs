@@ -37,7 +37,7 @@ machine build(builder: @mutable BuildPlan) {{
     );
     let main = format!(
         "use {{omega}}/language/core/authority/process_authority.omg;
-use {{system}}/console.omg;
+use {{system}}/console/console.omg;
 data Buffers {{
     input: [u8; {bytes}];
     count: u64;
@@ -111,7 +111,7 @@ machine build(
 }
 "#;
     let main = r#"use {omega}/language/core/process/program_launch.omg;
-use {system}/console_process.omg as process;
+use {system}/console_process/console_process.omg as process;
 public machine main()
     reaches |program_launch|::ProgramLaunch
     blocks?

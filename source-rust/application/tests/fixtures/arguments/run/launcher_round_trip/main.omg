@@ -1,5 +1,5 @@
 use {omega}/language/core/process/program_launch.omg as authority;
-use {system}/program_launch.omg as launch;
+use {system}/program_launch/program_launch.omg as launch;
 
 machine main() reaches |authority|::ProgramLaunch blocks? crashes? Trap {
     let args: [@[u8]; 5] = ["notes draft", "", "a\"b", "trail \\", "é😀"];

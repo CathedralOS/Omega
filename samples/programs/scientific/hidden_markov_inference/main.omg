@@ -4,7 +4,7 @@ use io/trace/trace.omg;
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Expected exit: 64 (empty stdin is invalid).
 // Expected numerical outputs are frozen independently in expected.json.
 data Main { model: |inference|::Model; result: |inference|::Inference; paths: |viterbi|::Paths; line: [u8; 64]; path_bytes: [u8; 32]; }

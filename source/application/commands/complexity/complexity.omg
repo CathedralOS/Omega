@@ -42,10 +42,10 @@ use {source_complexity}/report.omg as complexity_rep;
 use {source_complexity}/work_algebra.omg as complexity_work;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use commands/display_path.omg;
-use {system}/arguments.omg as argv;
-use {system}/console.omg;
-use {system}/stderr.omg as err;
-use {system}/virtual_memory.omg as vmem;
+use {system}/arguments/arguments.omg as argv;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {wire}/hashes/blake3.omg;
 
 const ARTIFACT_BUF_BYTES: u64 = 8388608u64;

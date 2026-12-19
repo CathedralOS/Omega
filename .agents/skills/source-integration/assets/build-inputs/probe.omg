@@ -7,7 +7,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/console.omg as out;
+use {system}/console/console.omg as out;
 
 machine number(
     value: u64,

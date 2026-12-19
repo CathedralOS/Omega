@@ -1,12 +1,12 @@
-use {system}/stderr.omg as err;
+use {system}/console/stderr.omg as err;
 use {omega}/language/core/authority/process_authority.omg as process;
 // Host operations for LocalProjectPreparation::for_staged_entry. The
 // canonical root and the selected name share caller-owned storage.
 use {omega_package_manager}/driver/staged_entry.omg as project;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as paths;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
 use {wire}/codec_bytes.omg as wire;
 
 public data Preparation [copy] {

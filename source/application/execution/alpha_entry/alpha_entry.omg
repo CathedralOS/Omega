@@ -12,8 +12,8 @@ use {standalone_request}/standalone_request.omg as standalone;
 use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
-use {system}/filesystem.omg as fs;
+use {system}/console/console.omg;
+use {system}/filesystem/filesystem.omg as fs;
 
 public const ALPHA_REQUEST_STAGING_CAPACITY: u64 = |standalone|::OCREQ_STAGING_LIMIT_BYTES + 1u64;
 public const ALPHA_PSIART_CAPACITY: u64 = 524288u64;

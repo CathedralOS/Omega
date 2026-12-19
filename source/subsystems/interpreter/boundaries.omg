@@ -123,7 +123,7 @@ machine contains_subslice(
 
 // Classify a boundary identity string against the built-in hosted console
 // primitives. Checked before native syscall providers so saved `.psi` programs
-// using `{system}/console.omg` and `{system}/stderr.omg` run cleanly in the
+// using `{system}/console/console.omg` and `{system}/console/stderr.omg` run cleanly in the
 // hosted interpreter.
 public machine classify_host_boundary(
     semantic: @[u8],

@@ -1187,7 +1187,7 @@ machine build(plan: @mutable BuildPlan) {
             ),
             (
                 "main.omg",
-                r#"use {system}/calling.omg;
+                r#"use {system}/calling/calling.omg;
 public data Box<Element> { value: Element; }
 PrivatePolicy<Element, const Width: u64> satisfies |calling|::CallingPolicy {
     machine plan(signature: |calling|::BoundarySignature) -> |calling|::BoundaryPlanResult {

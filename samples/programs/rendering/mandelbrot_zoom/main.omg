@@ -1,8 +1,8 @@
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/clock.omg;
-use {system}/console.omg;
+use {system}/time/clock.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Animated Mandelbrot zoom -- a real-time software-rendered fractal that zooms into
 // a seahorse-valley boundary point, redrawn in place via an ANSI cursor-home escape

@@ -1,5 +1,5 @@
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 public data Arguments [copy] { case None; case Flag; case FlagAndPrior; }
 public data Calls [copy] { case Simple; case Repeated; case ManyBorrows; case Nested; case Forwarded; }

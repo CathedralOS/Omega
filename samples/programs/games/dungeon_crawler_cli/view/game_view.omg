@@ -4,7 +4,7 @@ use rooms/room_formatter.omg;
 use rooms/rooms.omg;
 use text/buffer.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 data GameView {
     formatter: |room_formatter|::RoomFormatter;

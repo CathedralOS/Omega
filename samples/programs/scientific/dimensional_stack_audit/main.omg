@@ -3,7 +3,7 @@ use io/numbers/numbers.omg;
 use model/audit/audit.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // With EOF, bounded input rejects explicitly.
 // Expected exit: 64.

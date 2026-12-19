@@ -422,7 +422,7 @@ public machine test_successor_uses_the_normalized_dependency_alias_for_each_impo
     mutable input: |authored|::EntryImports;
     let path: [|ids|::Identifier; 1] = [name(13, 22)];
     let root: |ids|::Identifier = name(5, 11);
-    check(|authored|::request("use {system}/time_host.omg;", 5, 6, root, @path[..], 7, @mutable input));
+    check(|authored|::request("use {system}/time/time_host.omg;", 5, 6, root, @path[..], 7, @mutable input));
     check(|authored|::request("use {clocks}/time_host.omg as timer;", 5, 6, root, @path[..], 8, @mutable input));
     check(|supplied|::select(@plan, @input, 0) in |supplied|::Selection::Direct);
     check(|supplied|::select(@plan, @input, 1) in |supplied|::Selection::Missing);
@@ -711,7 +711,7 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
             mutable imports: |authored|::EntryImports;
             check(request("use {clock}/time_host.omg as time;", 5, 21, 6, @mutable imports));
             check(request("use {clock}/virtual_memory.omg;", 5, 26, 7, @mutable imports));
-            check(request("use {system}/time_host.omg;", 6, 22, 8, @mutable imports));
+            check(request("use {system}/time/time_host.omg;", 6, 22, 8, @mutable imports));
             check(request("use {clock}/build.omg;", 5, 17, 9, @mutable imports));
             check(request("use {clock}/missing.omg;", 5, 19, 10, @mutable imports));
             check(request("use {clock}/time_host.omg as again;", 5, 21, 11, @mutable imports));
@@ -1164,7 +1164,7 @@ public machine test_deferred_product_service_ceilings_resolve_canonically_and_fa
         },
         _ -> check(false)
     };
-    // Prepare a closed single-edge graph (`system` -> target_key) and matching `use {system}/time_host.omg;`.
+    // Prepare a closed single-edge graph (`system` -> target_key) and matching `use {system}/time/time_host.omg;`.
     buffers.packages.status = |closure|::Status::Closed;
     buffers.packages.root.bytes[0] = 1u8;
     mutable target_key: |graph|::PackageKeyDigest;
@@ -1182,8 +1182,8 @@ public machine test_deferred_product_service_ceilings_resolve_canonically_and_fa
         alias_len: alias_write.next_pos
     };
     buffers.packages.length = 1;
-    // Build parsed import `use {system}/time_host.omg;` (source: "use {system}/time_host.omg;").
-    let src: @[u8] = "use {system}/time_host.omg;";
+    // Build parsed import `use {system}/time/time_host.omg;` (source: "use {system}/time/time_host.omg;").
+    let src: @[u8] = "use {system}/time/time_host.omg;";
     mutable import_items: [|imports|::UseItem; 1];
     import_items[0] = |imports|::UseItem {
         root: |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 5, end: 11 } }),
@@ -1223,7 +1223,7 @@ public machine test_deferred_product_service_ceilings_unimported_alias_fails_clo
     buffers.packages.ceilings.used = bad.next_pos;
     buffers.packages.ceilings.services[0].name = |views|::FieldSpan { offset: 0, length: 19 };
     buffers.packages.ceilings.services[0].identity = |ceilings|::Identity::Deferred;
-    let src: @[u8] = "use {system}/time_host.omg;";
+    let src: @[u8] = "use {system}/time/time_host.omg;";
     mutable import_items: [|imports|::UseItem; 1];
     import_items[0] = |imports|::UseItem {
         root: |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 5, end: 11 } }),

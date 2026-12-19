@@ -6,7 +6,7 @@ use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/math/math.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 0 with input.txt; malformed or out-of-domain stdin exits 10.
 // Numerical output oracle: fixtures.json (both engines).

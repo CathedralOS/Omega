@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 // Read bytes to EOF, write each byte plus one modulo 256, and exit with the count.
 // ByteRead::Eof is distinct from a zero-valued Byte payload.

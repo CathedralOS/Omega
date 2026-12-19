@@ -1,4 +1,4 @@
-use {system}/arguments.omg as args;
+use {system}/arguments/arguments.omg as args;
 use {omega}/language/core/authority/process_authority.omg as auth;
 machine reported_length(
     item: |args|::ArgumentRead,

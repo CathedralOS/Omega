@@ -5,7 +5,7 @@ use {omega_source}/source.omg as src;
 use {psi_artifact_codec}/inspection/inspection_records.omg as records;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
-use {system}/stderr.omg as err;
+use {system}/console/stderr.omg as err;
 
 public machine refusal_exit_status(
     is_diagnostics_error: bool,

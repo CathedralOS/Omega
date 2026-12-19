@@ -36,7 +36,7 @@ export interface Chapter {
 
 export const hello = `use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 machine start()
     reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
@@ -76,7 +76,7 @@ const inputBuild = buildFor(true);
 
 const reader = `use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 data Result {
     case Valid;
@@ -1149,7 +1149,7 @@ machine main() {
           filename: "main.omg",
           code: `use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 // Expected exit: 4
 machine start()

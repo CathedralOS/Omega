@@ -3,7 +3,7 @@ use arguments/commands/complexity.omg;
 use arguments/cursor.omg;
 use arguments/invocation.omg as request;
 use arguments/commands/rewrite.omg;
-use {system}/arguments.omg as argv;
+use {system}/arguments/arguments.omg as argv;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {cli_options}/subcommands.omg as tokens;
 

@@ -291,7 +291,7 @@ use {{omega}}/language/core/float/float.omg;
 use {{omega}}/language/core/float/float_operations.omg;
 use {{omega}}/language/core/float/float_order.omg;
 use {{omega}}/language/core/process/process_exit.omg;
-use {{system}}/console.omg;
+use {{system}}/console/console.omg;
 {HEX_EMITTER_HELPERS}
 
 machine abs_f32_bits(value: f32) -> f32 {{
@@ -510,7 +510,7 @@ fn infinity_and_nan_propagation_and_comparisons_native_equals_psi() {
 use {{omega}}/language/core/float/float.omg;
 use {{omega}}/language/core/float/float_operations.omg;
 use {{omega}}/language/core/process/process_exit.omg;
-use {{system}}/console.omg;
+use {{system}}/console/console.omg;
 {HEX_EMITTER_HELPERS}
 
 machine branch_lt_f32(a: f32, b: f32) -> bool {{
@@ -789,7 +789,7 @@ fn subnormals_underflow_and_narrowing_ties_bit_exact_native_equals_psi() {
 use {{omega}}/language/core/float/float.omg;
 use {{omega}}/language/core/float/float_operations.omg;
 use {{omega}}/language/core/process/process_exit.omg;
-use {{system}}/console.omg;
+use {{system}}/console/console.omg;
 {HEX_EMITTER_HELPERS}
 
 machine run_subnormals_f32(min_sub: f32, max_sub: f32, min_norm: f32, half: f32, two: f32) reaches |process_authority|::StandardOutput {{
@@ -938,7 +938,7 @@ use {{omega}}/language/core/float/float.omg;
 use {{omega}}/language/core/float/float_operations.omg;
 use {{omega}}/language/core/numeric/numeric_policy.omg;
 use {{omega}}/language/core/process/process_exit.omg;
-use {{system}}/console.omg;
+use {{system}}/console/console.omg;
 {HEX_EMITTER_HELPERS}
 
 machine sat_i8_f32(v: f32) -> i8 {{
@@ -1189,7 +1189,7 @@ fn algebraic_traps_fma_directed_rounding_and_vector_loop_native_equals_psi() {
 use {{omega}}/language/core/float/float.omg;
 use {{omega}}/language/core/float/float_operations.omg;
 use {{omega}}/language/core/process/process_exit.omg;
-use {{system}}/console.omg;
+use {{system}}/console/console.omg;
 {HEX_EMITTER_HELPERS}
 
 machine algebraic_traps_f32(nz: f32, pz: f32, pinf: f32, nan: f32, neg_one: f32) reaches |process_authority|::StandardOutput {{

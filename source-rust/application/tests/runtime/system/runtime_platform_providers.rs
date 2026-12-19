@@ -30,7 +30,7 @@ fn mixed_build_admits_firmware_interrupt_mask_and_refuses_hosted_process() {
 
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "mixed_mask" };
@@ -47,8 +47,8 @@ machine build(builder: @mutable BuildPlan) {
 
     let main_hosted_forbidden = r#"use {omega}/language/core/hardware/assembly.omg;
 use {omega}/language/core/memory/extent.omg as memory;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
-use {system}/targets/uefi_x86_64/handoff.omg as boot;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
+use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
 
 asm machine mask_interrupts() reaches |assembly|::MachineControl + |assembly|::InterruptControl {
     cli;
@@ -149,7 +149,7 @@ fn qemu_uefi_interrupt_mask_preserves_rflags_if_on_x86_64_emulator() {
 
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "qemu_mask" };
@@ -166,8 +166,8 @@ machine build(builder: @mutable BuildPlan) {
 
     let main = r#"use {omega}/language/core/hardware/assembly.omg;
 use {omega}/language/core/memory/extent.omg as memory;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
-use {system}/targets/uefi_x86_64/handoff.omg as boot;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
+use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
 
 QemuBoot satisfies |firmware|::UefiPhysicalEntry {
     machine enter(
@@ -325,7 +325,7 @@ public asm machine halt_once() reaches |assembly|::MachineControl {
             r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
 use {{omega}}/language/core/hardware/assembly.omg;
-use {{system}}/targets/uefi_x86_64/entry.omg as firmware;
+use {{system}}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "asm_scope_app" }};
@@ -345,8 +345,8 @@ machine build(builder: @mutable BuildPlan) {{
     };
     let root_main = r#"use {omega}/language/core/hardware/assembly.omg;
 use {omega}/language/core/memory/extent.omg as memory;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
-use {system}/targets/uefi_x86_64/handoff.omg as boot;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
+use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
 use {asm_dep}/main.omg as dep;
 
 FirmwareBoot satisfies |firmware|::UefiPhysicalEntry {

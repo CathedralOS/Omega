@@ -1,4 +1,4 @@
-use {system}/arguments.omg as process_args;
+use {system}/arguments/arguments.omg as process_args;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/arguments.omg as options;
 

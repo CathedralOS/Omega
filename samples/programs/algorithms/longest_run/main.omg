@@ -4,7 +4,7 @@
 // For "aaabbbbccdaa", the longest run is 4 (the "bbbb").
 // Expected exit: 4.
 
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/collections/byte_observation.omg as observations;
 use {omega}/language/core/authority/process_authority.omg as streams;
 use {omega}/language/core/process/process_exit.omg as process;

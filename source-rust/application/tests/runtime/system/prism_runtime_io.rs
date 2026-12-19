@@ -97,7 +97,7 @@ fn saved_run_field_survives_an_element_write_and_whole_owner_move() {
     fs::write(project.join("build.omg"), r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "round_trip" };
@@ -117,10 +117,10 @@ machine build(builder: @mutable BuildPlan) {
 "#).unwrap();
     fs::write(project.join("main.omg"), r#"use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/stderr.omg as err;
+use {system}/console/stderr.omg as err;
 
 domain<T> T::Placement;
 
@@ -298,8 +298,8 @@ fn vm_run_slice_retire_positive_and_negative_twins() {
         app_dir.join("main.omg"),
         r#"use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/memory/run.omg as run;
-use {system}/console.omg;
-use {system}/virtual_memory.omg as vm;
+use {system}/console/console.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 public domain<T> T::PagePlacement;
@@ -461,7 +461,7 @@ crashes? Trap crashes? Abort {
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "vm_run_pos" };
@@ -582,7 +582,7 @@ machine wrap<'a>(
         neg_non_u8.join("main.omg"),
         r#"use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/memory/run.omg as run;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public domain<T> T::PagePlacement;
 
@@ -600,7 +600,7 @@ public machine main() reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
         neg_non_u8.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "neg_non_u8" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
@@ -635,7 +635,7 @@ machine build(plan: @mutable BuildPlan) {
         neg_leak.join("main.omg"),
         r#"use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/memory/run.omg as run;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public domain<T> T::PagePlacement;
 
@@ -654,7 +654,7 @@ public machine main() reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
         neg_leak.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "neg_leak" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
@@ -686,7 +686,7 @@ machine build(plan: @mutable BuildPlan) {
         neg_ro_write.join("main.omg"),
         r#"use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/memory/run.omg as run;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public domain<T> T::PagePlacement;
 
@@ -708,7 +708,7 @@ public machine main() reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
         neg_ro_write.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "neg_ro_write" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
@@ -744,9 +744,9 @@ fn command_line_slice_supports_long_and_bounded_args_across_all_targets() {
     fs::create_dir(&app_dir).unwrap();
     fs::write(
         app_dir.join("main.omg"),
-        r#"use {system}/arguments.omg;
-use {system}/console.omg;
-use {system}/filesystem.omg;
+        r#"use {system}/arguments/arguments.omg;
+use {system}/console/console.omg;
+use {system}/filesystem/filesystem.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 public machine main()
@@ -1048,9 +1048,9 @@ fn bulk_stdio_pipes_round_trip_large_payloads_native_and_psi() {
     fs::create_dir(&app_dir).unwrap();
     fs::write(
         app_dir.join("main.omg"),
-        r#"use {system}/console.omg;
-use {system}/stderr.omg;
-use {system}/filesystem.omg;
+        r#"use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/filesystem/filesystem.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 machine pump_stdin()
@@ -1179,9 +1179,9 @@ fn worker_pool_scoped_parallel_for_ranges_threads_1_and_4() {
     fs::create_dir(&app_dir).unwrap();
     fs::write(
         app_dir.join("main.omg"),
-        r#"use {system}/worker_pool.omg as pool;
-use {system}/worker_pool_state.omg as pool_state;
-use {system}/console.omg;
+        r#"use {system}/worker_pool/worker_pool.omg as pool;
+use {system}/worker_pool/worker_pool_state.omg as pool_state;
+use {system}/console/console.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/authority/process_authority.omg as process;
 
@@ -1279,7 +1279,7 @@ crashes? Trap crashes? Abort {
 use {omega}/build/dependency.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/worker_pool_state.omg as pool_state;
+use {system}/worker_pool/worker_pool_state.omg as pool_state;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "worker_pool_ranges_test" };
@@ -1321,9 +1321,9 @@ machine build(plan: @mutable BuildPlan) {
     fs::create_dir(&inline_dir).unwrap();
     fs::write(
         inline_dir.join("main.omg"),
-        r#"use {system}/worker_pool.omg as pool;
-use {system}/worker_pool_state.omg as pool_state;
-use {system}/console.omg;
+        r#"use {system}/worker_pool/worker_pool.omg as pool;
+use {system}/worker_pool/worker_pool_state.omg as pool_state;
+use {system}/console/console.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/authority/process_authority.omg as process;
 
@@ -1381,7 +1381,7 @@ terminates? {
 use {omega}/build/dependency.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/worker_pool_state.omg as pool_state;
+use {system}/worker_pool/worker_pool_state.omg as pool_state;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "inline_worker_pool_test" };
@@ -1445,12 +1445,12 @@ fn bulk_stdio_with_worker_pool_and_filesystem_builds_across_targets_and_runs_nat
     fs::write(
         app_dir.join("main.omg"),
         format!(
-            r#"use {{system}}/console.omg;
-use {{system}}/stderr.omg;
-use {{system}}/filesystem.omg as fs;
-use {{system}}/filesystem_host.omg as paths;
-use {{system}}/worker_pool.omg as pool;
-use {{system}}/worker_pool_state.omg as pool_state;
+            r#"use {{system}}/console/console.omg;
+use {{system}}/console/stderr.omg;
+use {{system}}/filesystem/filesystem.omg as fs;
+use {{system}}/filesystem/filesystem_host.omg as paths;
+use {{system}}/worker_pool/worker_pool.omg as pool;
+use {{system}}/worker_pool/worker_pool_state.omg as pool_state;
 use {{omega}}/language/core/authority/filesystem_authority.omg as fsauth;
 use {{omega}}/language/core/authority/process_authority.omg as process;
 use {{omega}}/language/core/concurrency/wait_wake.omg as core_wait;
@@ -1526,7 +1526,7 @@ use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {system}/worker_pool_state.omg as pool_state;
+use {system}/worker_pool/worker_pool_state.omg as pool_state;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "bulk_stdio_worker_pool_test" };
@@ -1638,8 +1638,8 @@ fn zeroed_run_in_place_initialization_and_plain_retirement_agree_across_psi_and_
         r#"use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/memory/run.omg as run;
-use {system}/console.omg as console;
-use {system}/virtual_memory.omg as vm;
+use {system}/console/console.omg as console;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public domain<T> T::PagePlacement;
 
@@ -1772,7 +1772,7 @@ crashes? Trap crashes? Abort {
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "zeroed_run_pos" };
@@ -1849,7 +1849,7 @@ fn zeroed_run_checks_element_multiplicity_before_publication() {
         neg_lin.join("main.omg"),
         r#"use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/memory/run.omg as run;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public domain<T> T::PagePlacement;
 
@@ -1882,7 +1882,7 @@ public machine main() reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
         neg_lin.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "neg_linear" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });

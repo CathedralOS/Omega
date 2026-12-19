@@ -40,8 +40,8 @@ machine build(builder: @mutable BuildPlan) {
 const NET_MAIN: &str = r#"use {omega}/language/core/authority/network_authority.omg as net_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {system}/console.omg as console;
-use {system}/network.omg as net;
+use {system}/console/console.omg as console;
+use {system}/network/network.omg as net;
 
 machine test_resolve() -> bool
 blocks?
@@ -300,7 +300,7 @@ machine build(builder: @mutable BuildPlan) {
                 "main.omg",
                 r#"use {omega}/language/core/authority/network_authority.omg as net_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {system}/network.omg as net;
+use {system}/network/network.omg as net;
 
 public machine main()
 blocks?
@@ -344,7 +344,7 @@ use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/network_authority.omg as net_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {system}/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "linux_net_run_live" };
@@ -371,8 +371,8 @@ machine build(builder: @mutable BuildPlan) {
 use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/memory/run.omg as run;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {system}/network.omg as net;
-use {system}/virtual_memory.omg as vm;
+use {system}/network/network.omg as net;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public domain<T> T::PagePlacement;
 

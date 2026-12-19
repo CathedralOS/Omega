@@ -103,13 +103,13 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
 }
 "#;
-        let main = r#"use {system}/calling.omg as abi;
-use {system}/targets/linux_arm64/calling.omg as linux_arm64_abi;
-use {system}/targets/macos_arm64/calling.omg as macos_arm64_abi;
-use {system}/targets/windows_arm64/calling.omg as windows_arm64_abi;
-use {system}/targets/linux_x86_64/calling.omg as linux_x86_64_abi;
-use {system}/targets/macos_x86_64/calling.omg as macos_x86_64_abi;
-use {system}/targets/windows_x86_64/calling.omg as windows_x86_64_abi;
+        let main = r#"use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/linux/arm64/calling.omg as linux_arm64_abi;
+use {system}/calling/platforms/darwin/arm64/calling.omg as macos_arm64_abi;
+use {system}/calling/platforms/windows/arm64/calling.omg as windows_arm64_abi;
+use {system}/calling/platforms/linux/x86_64/calling.omg as linux_x86_64_abi;
+use {system}/calling/platforms/darwin/x86_64/calling.omg as macos_x86_64_abi;
+use {system}/calling/platforms/windows/x86_64/calling.omg as windows_x86_64_abi;
 
 public machine eval_linux_arm64(sig: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
     |linux_arm64_abi|::LinuxArm64CCalling::plan(sig)
@@ -1317,37 +1317,37 @@ fn end_to_end_compiler_admits_all_six_target_c_policies_and_refuses_syscall_mism
     let cases = [
         (
             "linux_arm64",
-            "use {system}/targets/linux_arm64/calling.omg as c_abi;",
+            "use {system}/calling/platforms/linux/arm64/calling.omg as c_abi;",
             "|c_abi|::LinuxArm64CCalling",
             r#"|native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "pair_op", version: "GLIBC_2.17" } }"#,
         ),
         (
             "macos_arm64",
-            "use {system}/targets/macos_arm64/calling.omg as c_abi;",
+            "use {system}/calling/platforms/darwin/arm64/calling.omg as c_abi;",
             "|c_abi|::MacosArm64CCalling",
             r#"|native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pair_op" } }"#,
         ),
         (
             "windows_arm64",
-            "use {system}/targets/windows_arm64/calling.omg as c_abi;",
+            "use {system}/calling/platforms/windows/arm64/calling.omg as c_abi;",
             "|c_abi|::WindowsArm64CCalling",
             r#"|native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "PairOp" } }"#,
         ),
         (
             "linux_x86_64",
-            "use {system}/targets/linux_x86_64/calling.omg as c_abi;",
+            "use {system}/calling/platforms/linux/x86_64/calling.omg as c_abi;",
             "|c_abi|::LinuxX86_64CCalling",
             r#"|native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "pair_op", version: "GLIBC_2.2.5" } }"#,
         ),
         (
             "macos_x86_64",
-            "use {system}/targets/macos_x86_64/calling.omg as c_abi;",
+            "use {system}/calling/platforms/darwin/x86_64/calling.omg as c_abi;",
             "|c_abi|::MacosX86_64CCalling",
             r#"|native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pair_op" } }"#,
         ),
         (
             "windows_x86_64",
-            "use {system}/targets/windows_x86_64/calling.omg as c_abi;",
+            "use {system}/calling/platforms/windows/x86_64/calling.omg as c_abi;",
             "|c_abi|::WindowsX86_64CCalling",
             r#"|native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "PairOp" } }"#,
         ),
@@ -1370,7 +1370,7 @@ machine build(builder: @mutable BuildPlan) {{
 "#
         );
         let main = format!(
-            r#"use {{system}}/calling.omg as abi;
+            r#"use {{system}}/calling/calling.omg as abi;
 {import_line}
 
 public data Pair [copy] {{ a: f64; b: f64; }}
@@ -1426,8 +1426,8 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 "#;
-    let bad_main = r#"use {system}/calling.omg as abi;
-use {system}/targets/linux_x86_64/calling.omg as c_abi;
+    let bad_main = r#"use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/linux/x86_64/calling.omg as c_abi;
 
 public boundary trait ForeignApi: |abi|::Calling<|c_abi|::LinuxX86_64CCalling> {
     machine op() -> i64 reaches none;

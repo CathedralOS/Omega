@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // Complete intended-invalid application. Rail history has two slots;
 // selecting slot two violates the documented exclusive upper bound.
 data Main { history: [f64; 2]; }

@@ -657,8 +657,8 @@ Missing satisfies |raw|::Raw {
         let mut family = Family::default();
         family
             .add_source(
-                Path::new("targets/linux_x86_64/time_host.omg"),
-                r#"use families/linux/time_host.omg as linux_time;
+                Path::new("time/platforms/linux/x86_64/time_host.omg"),
+                r#"use time/platforms/linux/time_host.omg as linux_time;
 LinuxTime satisfies TimeHost {
     machine now() { |linux_time|::read_clock_ticks::<NativeClock>(1) }
 }
@@ -667,7 +667,7 @@ LinuxTime satisfies TimeHost {
             .unwrap();
         family
             .add_source(
-                Path::new("families/linux/time_host.omg"),
+                Path::new("time/platforms/linux/time_host.omg"),
                 r#"public machine read_clock_ticks<const Clock: LinuxClockGettime>(id: u32) -> u64 {
     let status: i64 = Clock::clock_gettime(id);
     transition status < 4096 { true -> 1, _ -> 0 }
@@ -687,7 +687,7 @@ LinuxTime satisfies TimeHost {
         family
             .select(
                 "TimeHost",
-                Path::new("targets/linux_x86_64/time_host.omg"),
+                Path::new("time/platforms/linux/x86_64/time_host.omg"),
                 "LinuxTime",
             )
             .unwrap();
@@ -709,10 +709,10 @@ LinuxTime satisfies TimeHost {
             "shared.omg",
             "families/posix/fs.omg",
             "families/linux/fs_native.omg",
-            "families/darwin/clock.omg",
+            "time/platforms/darwin/clock.omg",
             "families/windows/fs.omg",
             "targets/linux_x86_64/cpu.omg",
-            "targets/linux_arm64/entry.omg",
+            "entry/platforms/linux/arm64/entry.omg",
         ] {
             let path = root.join(rel);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -734,7 +734,7 @@ LinuxTime satisfies TimeHost {
             "families/posix/fs.omg",
             "families/linux/fs_native.omg",
             "targets/linux_x86_64/cpu.omg",
-            "targets/linux_arm64/entry.omg",
+            "entry/platforms/linux/arm64/entry.omg",
         ]
         .into_iter()
         .map(String::from)

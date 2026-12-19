@@ -1020,7 +1020,7 @@ fn reopened_uefi_image_retains_its_checked_physical_entry_and_subsystem() {
         let system = library.join("system").to_string_lossy().replace('\\', "/");
         let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "firmware" };
     builder.subsystem = Subsystem::EfiApplication;
@@ -1035,9 +1035,9 @@ machine build(builder: @mutable BuildPlan) {
         )
         .unwrap();
         std::fs::write(producer.path().join("main.omg"), r#"use {omega}/language/core/memory/extent.omg as memory;
-use {system}/targets/uefi_x86_64/entry.omg as firmware;
-use {system}/targets/uefi_x86_64/handoff.omg as boot;
-use {system}/targets/uefi_x86_64/integrity.omg as integrity;
+use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
+use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
+use {system}/firmware/platforms/uefi/x86_64/integrity.omg as integrity;
 RejectArrival satisfies |firmware|::UefiPhysicalEntry {
     machine enter(image_handle: |firmware|::EfiImageHandle, system_table: @|firmware|::EfiSystemTable) -> |firmware|::EfiStatus
     reaches |boot|::UefiBootServices invokes |memory|::ProgramStorageEntry {

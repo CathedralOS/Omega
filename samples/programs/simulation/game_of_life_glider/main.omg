@@ -1,7 +1,7 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/clock.omg;
-use {system}/console.omg;
+use {system}/time/clock.omg;
+use {system}/console/console.omg;
 // Conway's Game of Life, animated in place: a single GLIDER seeded near the top-left
 // glides diagonally down-right across a 24x12 field as the generations tick. Each cell
 // lives or dies by its eight neighbours -- a live cell with 2-3 survives, a dead cell with

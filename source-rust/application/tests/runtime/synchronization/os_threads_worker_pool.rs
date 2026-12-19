@@ -43,8 +43,8 @@ fn workspace_root() -> PathBuf {
 fn write_worker_pool_project(dir: &std::path::Path) {
     fs::write(
         dir.join("main.omg"),
-        r#"use {system}/worker_pool.omg as worker_pool;
-use {system}/worker_pool_state.omg as pool_state;
+        r#"use {system}/worker_pool/worker_pool.omg as worker_pool;
+use {system}/worker_pool/worker_pool_state.omg as pool_state;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 machine fail() reaches none crashes? Trap {
@@ -198,9 +198,9 @@ fn write_strip_pool_project(dir: &std::path::Path) {
     fs::write(
         dir.join("main.omg"),
         r#"use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {system}/strip_pool.omg as strip_pool;
-use {system}/strip_pool_state.omg as strip_state;
-use {system}/virtual_memory.omg as vmem;
+use {system}/strip_pool/strip_pool.omg as strip_pool;
+use {system}/strip_pool/strip_pool_state.omg as strip_state;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 
 public TestStripTask satisfies |strip_state|::StripWorkerTask {
     machine run(slot: @mutable |strip_state|::StripWorkerSlot)
@@ -356,8 +356,8 @@ crashes? Trap crashes? Abort {
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {system}/strip_pool_state.omg as strip_state;
-use {system}/virtual_memory.omg as vm;
+use {system}/strip_pool/strip_pool_state.omg as strip_state;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "strip_pool_test" };
@@ -463,10 +463,10 @@ fn strip_pool_builds_across_hosted_targets_and_runs_natively_on_host() {
 fn write_pe_topology_qos_project(dir: &std::path::Path) {
     fs::write(
         dir.join("main.omg"),
-        r#"use {system}/console.omg as console;
-use {system}/cpu_topology.omg as cpu_topology;
-use {system}/thread.omg as thread;
-use {system}/worker_pool.omg as worker_pool;
+        r#"use {system}/console/console.omg as console;
+use {system}/cpu_topology/cpu_topology.omg as cpu_topology;
+use {system}/thread/thread.omg as thread;
+use {system}/worker_pool/worker_pool.omg as worker_pool;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;

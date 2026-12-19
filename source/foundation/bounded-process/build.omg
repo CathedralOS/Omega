@@ -1,7 +1,7 @@
 use bounded_process_test.omg as bptest;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/process/program_launch.omg as launch_authority;
-use {system}/time_host.omg as sys_time;
+use {system}/time/time_host.omg as sys_time;
 
 machine build(
     builder: @mutable BuildPlan

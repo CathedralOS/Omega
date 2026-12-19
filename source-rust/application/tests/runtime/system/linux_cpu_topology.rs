@@ -33,7 +33,7 @@ machine build(builder: @mutable BuildPlan) {
             ),
             (
                 "main.omg",
-                r#"use {system}/cpu_topology.omg;
+                r#"use {system}/cpu_topology/cpu_topology.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as wait;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
 use {omega}/language/core/process/process_exit.omg;
@@ -145,7 +145,7 @@ machine build(builder: @mutable BuildPlan) {
             ),
             (
                 "main.omg",
-                r#"use {system}/worker_pool.omg;
+                r#"use {system}/worker_pool/worker_pool.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as wait;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
 public machine main() reaches |wait|::WaitWake + |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort {

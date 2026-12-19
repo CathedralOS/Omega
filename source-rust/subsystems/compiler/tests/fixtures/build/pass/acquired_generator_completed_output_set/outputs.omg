@@ -1,6 +1,6 @@
 use {omega}/build/dependency.omg;
-use {system}/filesystem.omg as files;
-use {system}/filesystem_host.omg as paths;
+use {system}/filesystem/filesystem.omg as files;
+use {system}/filesystem/filesystem_host.omg as paths;
 use build_support/build_support.omg;
 use main.omg as app;
 use {generator}/main.omg as generator;

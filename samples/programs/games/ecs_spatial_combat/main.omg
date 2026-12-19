@@ -3,7 +3,7 @@ use combat/combat.omg;
 use space/space.omg;
 use {omega}/language/core/authority/process_authority.omg as streams;
 use {omega}/language/core/numeric/numeric_policy.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 
 machine mix(
     checksum: u64,

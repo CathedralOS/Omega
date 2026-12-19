@@ -1,9 +1,9 @@
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/process/process_exit.omg as process;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as paths;
-use {system}/time.omg;
-use {system}/time_host.omg as clock_host;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/time/time.omg;
+use {system}/time/time_host.omg as clock_host;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 // A note-vault workflow over the ERGONOMIC `Filesystem` surface -- the
@@ -90,7 +90,7 @@ reaches |process|::ProcessExit + |authority|::DirectoryEnumeration + |authority|
 
     machine audit_time(context: @mutable Main, passed: i32 in |numeric_policy|::Wrapping, meta: |fs|::Metadata) terminates? blocks? {
         let next_passed: i32 in |numeric_policy|::Wrapping = passed + 1;
-        // 8. The vault's modified time BRIDGES into {system}/time.omg: a just-written
+        // 8. The vault's modified time BRIDGES into {system}/time/time.omg: a just-written
         // file is never in the future, so duration_since(now) must be Ok.
         let modified: |time|::SystemTime = |time|::system_time_from_unix_seconds(meta.modified_secs);
         let now_keep: |time|::SystemTime = |time|::system_time_now();

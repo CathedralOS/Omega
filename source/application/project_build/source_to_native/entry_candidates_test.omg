@@ -913,11 +913,11 @@ machine verify_x64(
 {
     require_true(same(
         @storage.names.policy_machine,
-        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(targets/linux_x86_64/entry.omg::plan))"
+        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(entry/platforms/linux/x86_64/entry.omg::plan))"
     ));
     require_true(same(
         @storage.names.policy_entry,
-        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(targets/linux_x86_64/entry.omg::plan::plan))"
+        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(entry/platforms/linux/x86_64/entry.omg::plan::plan))"
     ));
     check_realization(storage)
 }
@@ -929,11 +929,11 @@ machine verify_arm(
 {
     require_true(same(
         @storage.names.policy_machine,
-        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(targets/linux_arm64/entry.omg::plan))"
+        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(entry/platforms/linux/arm64/entry.omg::plan))"
     ));
     require_true(same(
         @storage.names.policy_entry,
-        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(targets/linux_arm64/entry.omg::plan::plan))"
+        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(entry/platforms/linux/arm64/entry.omg::plan::plan))"
     ));
     check_realization(storage)
 }

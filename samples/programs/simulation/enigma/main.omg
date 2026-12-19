@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 // enigma: a table-driven Enigma I. The published wirings sit in `[i32; 26]`
 // fields as decoded letter values (A = 0 .. Z = 25), an inversion loop
 // derives the inverse tables at runtime, and every rotor pass is a

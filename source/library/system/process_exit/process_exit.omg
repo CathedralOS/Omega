@@ -1,0 +1,17 @@
+// Default `ProcessExit` provider delegating to the core exit primitive.
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/process_exit_native.omg as exit_primitive;
+
+// Terminates the process with `return_code` via the core primitive.
+// Selecting this provider does not grant exit authority; callers must still
+// declare `reaches |process_exit|::ProcessExit`.
+public NativeProcessExit satisfies |process_exit|::ProcessExit {
+    machine exit_process(
+        return_code: i32
+    ) -> |never|::Never
+        reaches |process_exit|::ProcessExit
+    {
+        |exit_primitive|::ProcessExitPrimitive(return_code);
+    }
+}

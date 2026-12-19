@@ -3,7 +3,7 @@ use domain/model/model.omg;
 use {omega}/language/core/float/float_operations.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {system}/console.omg;
+use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 // The measured extent is supplied by a checked contract, independently of the
