@@ -12,6 +12,7 @@
 // or execute host operations.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[path = "../../../inputs/trees/trees.rs"]
 pub mod build_output;
@@ -61,7 +62,9 @@ impl RestrictedBuildOperation {
     pub const fn datagram_peer(&self) -> Option<BuildNetworkPeer> {
         match self {
             Self::SendDatagram { peer } | Self::ReceiveDatagram { peer } => Some(*peer),
-            _ => None,
+            Self::ProgramLaunch(_)
+            | Self::ScopedFilesystemExecution
+            | Self::UnscopedFilesystemExecution => None,
         }
     }
 }

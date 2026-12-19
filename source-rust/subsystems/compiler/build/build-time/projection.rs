@@ -234,9 +234,11 @@ fn write_fields(
             StructuralFieldType::Structural(child) => {
                 write_structural(program, owner, *child, value, path, values)
             }
-            kind if kind
-                .byte_sequence_carrier()
-                .is_some_and(|carrier| carrier.is_shared_readable_view()) =>
+            kind @ (StructuralFieldType::ByteSequence(_)
+            | StructuralFieldType::PredicateByteSequence { .. })
+                if kind
+                    .byte_sequence_carrier()
+                    .is_some_and(|carrier| carrier.is_shared_readable_view()) =>
             {
                 let BuildTimeValue::Text(bytes) = value else {
                     return Err("Terminal byte field requires actual immutable contents".into());
@@ -250,7 +252,15 @@ fn write_fields(
                 });
                 Ok(())
             }
-            kind => {
+            kind @ (StructuralFieldType::Scalar(_)
+            | StructuralFieldType::Atomic(_)
+            | StructuralFieldType::AtomicBoundedInteger(_)
+            | StructuralFieldType::BoundedInteger(_)
+            | StructuralFieldType::RefinedScalar(_)
+            | StructuralFieldType::IeeeFloat(_)
+            | StructuralFieldType::ByteSequence(_)
+            | StructuralFieldType::PredicateByteSequence { .. }
+            | StructuralFieldType::Erased { .. }) => {
                 let scalar = kind
                     .scalar_type()
                     .ok_or("Terminal input field is not plain scalar storage")?;
@@ -471,7 +481,9 @@ fn scalar_result_with_catalog(
             contract,
             descriptor,
         } => static_callable(program, contract, descriptor),
-        _ => Err("Terminal result scalar is outside the compiler-owned vocabulary".into()),
+        TerminalScalarValue::WideInteger { .. } | TerminalScalarValue::HostAddress { .. } => {
+            Err("Terminal result scalar is outside the compiler-owned vocabulary".into())
+        }
     }
 }
 
@@ -537,7 +549,7 @@ impl<'a> OpaqueInputs<'a> {
             {
                 Err("opaque result bindings are not in unique input identity order")
             }
-            _ => Ok(()),
+            Self::Invocation { .. } | Self::Ordered(_) => Ok(()),
         }
     }
 
@@ -644,7 +656,17 @@ pub fn field_value(
             &mut path,
             &OpaqueInputs::Ordered(&[]),
         ),
-        _ => read_leaf(instance.program(), owner, &cursor, &path),
+        StructuralFieldType::Scalar(_)
+        | StructuralFieldType::Atomic(_)
+        | StructuralFieldType::AtomicBoundedInteger(_)
+        | StructuralFieldType::BoundedInteger(_)
+        | StructuralFieldType::RefinedScalar(_)
+        | StructuralFieldType::IeeeFloat(_)
+        | StructuralFieldType::ByteSequence(_)
+        | StructuralFieldType::PredicateByteSequence { .. }
+        | StructuralFieldType::Erased { .. } => {
+            read_leaf(instance.program(), owner, &cursor, &path)
+        }
     }
 }
 
@@ -809,7 +831,9 @@ fn read_structural(
                     TerminalStorageContents::Scalar { value, .. } => {
                         scalar_result_with_catalog(owner, program, value)
                     }
-                    _ => {
+                    TerminalStorageContents::Case(_)
+                    | TerminalStorageContents::Bytes(_)
+                    | TerminalStorageContents::Elements { .. } => {
                         Err("Terminal result leaf is outside the compiler-owned vocabulary".into())
                     }
                 };
@@ -817,7 +841,12 @@ fn read_structural(
             read_leaf(program, owner, cursor, path)
         }
         StructuralTypeShape::ByteSequence(_) => read_leaf(program, owner, cursor, path),
-        _ => Err("internal compiler error: Psi result has no plain value representation".into()),
+        StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_) => {
+            Err("internal compiler error: Psi result has no plain value representation".into())
+        }
     }
 }
 
@@ -862,7 +891,14 @@ fn read_fields(
                 }
                 result
             }
-            _ if field.field_type.scalar_type().is_some() && walker.is_some() => {
+            StructuralFieldType::Scalar(_)
+            | StructuralFieldType::Atomic(_)
+            | StructuralFieldType::AtomicBoundedInteger(_)
+            | StructuralFieldType::BoundedInteger(_)
+            | StructuralFieldType::RefinedScalar(_)
+            | StructuralFieldType::IeeeFloat(_)
+                if walker.is_some() =>
+            {
                 match walker
                     .as_deref()
                     .expect("checked Some above")
@@ -872,12 +908,22 @@ fn read_fields(
                     TerminalStorageContents::Scalar { value, .. } => {
                         scalar_result_with_catalog(owner, program, value)
                     }
-                    _ => {
+                    TerminalStorageContents::Case(_)
+                    | TerminalStorageContents::Bytes(_)
+                    | TerminalStorageContents::Elements { .. } => {
                         Err("Terminal result leaf is outside the compiler-owned vocabulary".into())
                     }
                 }
             }
-            _ => read_leaf(program, owner, cursor, path),
+            StructuralFieldType::Scalar(_)
+            | StructuralFieldType::Atomic(_)
+            | StructuralFieldType::AtomicBoundedInteger(_)
+            | StructuralFieldType::BoundedInteger(_)
+            | StructuralFieldType::RefinedScalar(_)
+            | StructuralFieldType::IeeeFloat(_)
+            | StructuralFieldType::ByteSequence(_)
+            | StructuralFieldType::PredicateByteSequence { .. }
+            | StructuralFieldType::Erased { .. } => read_leaf(program, owner, cursor, path),
         };
         path.pop();
         let name = label(program, field.identity)?;
@@ -907,7 +953,14 @@ fn read_leaf(
         TerminalStorageObservationValue::Storage(TerminalStorageContents::Scalar {
             value, ..
         }) => scalar_result_with_catalog(owner, program, value),
-        _ => Err("Terminal result leaf is outside the compiler-owned vocabulary".into()),
+        TerminalStorageObservationValue::Storage(
+            TerminalStorageContents::Case(_)
+            | TerminalStorageContents::Bytes(_)
+            | TerminalStorageContents::Elements { .. },
+        )
+        | TerminalStorageObservationValue::Opaque(_) => {
+            Err("Terminal result leaf is outside the compiler-owned vocabulary".into())
+        }
     }
 }
 

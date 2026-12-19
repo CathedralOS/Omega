@@ -65,15 +65,25 @@ impl BuildTimeValue {
             Self::Struct { fields, .. }
             | Self::Case {
                 payload: fields, ..
-            } if !fields.is_empty() => {
+            } => {
+                if fields.is_empty() {
+                    return None;
+                }
                 let mut stack = Vec::with_capacity(fields.len());
                 for (_, child) in fields {
                     stack.push(child);
                 }
                 Some(stack)
             }
-            Self::Array(elements) if !elements.is_empty() => Some(elements.iter().collect()),
-            _ => None,
+            Self::Array(elements) => (!elements.is_empty()).then(|| elements.iter().collect()),
+            Self::LayoutTarget(_)
+            | Self::Unit
+            | Self::Int(_)
+            | Self::Bool(_)
+            | Self::Float(_)
+            | Self::UndeterminedNaN(_)
+            | Self::Text(_)
+            | Self::StaticCallable { .. } => None,
         }
     }
 
@@ -141,7 +151,14 @@ impl BuildTimeValue {
                     }
                     Some(cells)
                 }
-                _ => Some(1),
+                BuildTimeValue::LayoutTarget(_)
+                | BuildTimeValue::Unit
+                | BuildTimeValue::Int(_)
+                | BuildTimeValue::Bool(_)
+                | BuildTimeValue::Float(_)
+                | BuildTimeValue::UndeterminedNaN(_)
+                | BuildTimeValue::Text(_)
+                | BuildTimeValue::StaticCallable { .. } => Some(1),
             }
         }
 
@@ -172,7 +189,14 @@ impl BuildTimeValue {
                     BuildTimeValue::Array(elements) => {
                         stack.extend(elements.iter());
                     }
-                    leaf => {
+                    leaf @ (BuildTimeValue::LayoutTarget(_)
+                    | BuildTimeValue::Unit
+                    | BuildTimeValue::Int(_)
+                    | BuildTimeValue::Bool(_)
+                    | BuildTimeValue::Float(_)
+                    | BuildTimeValue::UndeterminedNaN(_)
+                    | BuildTimeValue::Text(_)
+                    | BuildTimeValue::StaticCallable { .. }) => {
                         text_bytes = text_bytes.checked_add(leaf.leaf_text_bytes()?)?;
                     }
                 }
@@ -205,7 +229,14 @@ impl BuildTimeValue {
                     }
                     Some(text_bytes)
                 }
-                leaf => leaf.leaf_text_bytes(),
+                leaf @ (BuildTimeValue::LayoutTarget(_)
+                | BuildTimeValue::Unit
+                | BuildTimeValue::Int(_)
+                | BuildTimeValue::Bool(_)
+                | BuildTimeValue::Float(_)
+                | BuildTimeValue::UndeterminedNaN(_)
+                | BuildTimeValue::Text(_)
+                | BuildTimeValue::StaticCallable { .. }) => leaf.leaf_text_bytes(),
             }
         }
 

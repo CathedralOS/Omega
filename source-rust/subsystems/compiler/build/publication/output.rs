@@ -361,7 +361,7 @@ impl CompileProduct {
             Self::PublishedStandalone(product) => Some(&product.application),
             Self::RetainedWasmArtifact(product) => Some(&product.application),
             Self::WasmExecutable(product) => Some(&product.application),
-            _ => None,
+            Self::TerminalArtifact(_) | Self::PublishedPsi(_) => None,
         }
     }
 }
@@ -468,7 +468,16 @@ impl CompletedProduct {
     pub const fn retained_native_artifact(&self) -> Option<&RetainedNativeArtifact> {
         match &self.product {
             CompileProduct::RetainedNativeArtifact(product) => Some(&product.artifact),
-            _ => None,
+            CompileProduct::TerminalArtifact(_)
+            | CompileProduct::PublishedPsi(_)
+            | CompileProduct::RetainedDynamicElfArtifact(_)
+            | CompileProduct::RetainedAlphaTape(_)
+            | CompileProduct::RetainedRiscv64(_)
+            | CompileProduct::RetainedWasmArtifact(_)
+            | CompileProduct::NativeExecutable(_)
+            | CompileProduct::DynamicElfExecutable(_)
+            | CompileProduct::PublishedStandalone(_)
+            | CompileProduct::WasmExecutable(_) => None,
         }
     }
 
@@ -494,28 +503,60 @@ impl CompletedProduct {
                 artifact: product.artifact.psi_artifact(),
                 identity: RetainedNativeProgramIdentity::Wasm(product.artifact.identity()),
             }),
-            _ => None,
+            CompileProduct::TerminalArtifact(_)
+            | CompileProduct::PublishedPsi(_)
+            | CompileProduct::NativeExecutable(_)
+            | CompileProduct::DynamicElfExecutable(_)
+            | CompileProduct::PublishedStandalone(_)
+            | CompileProduct::WasmExecutable(_) => None,
         }
     }
 
     pub const fn retained_dynamic_elf_artifact(&self) -> Option<&RetainedDynamicElfArtifact> {
         match &self.product {
             CompileProduct::RetainedDynamicElfArtifact(product) => Some(&product.artifact),
-            _ => None,
+            CompileProduct::TerminalArtifact(_)
+            | CompileProduct::PublishedPsi(_)
+            | CompileProduct::RetainedNativeArtifact(_)
+            | CompileProduct::RetainedAlphaTape(_)
+            | CompileProduct::RetainedRiscv64(_)
+            | CompileProduct::RetainedWasmArtifact(_)
+            | CompileProduct::NativeExecutable(_)
+            | CompileProduct::DynamicElfExecutable(_)
+            | CompileProduct::PublishedStandalone(_)
+            | CompileProduct::WasmExecutable(_) => None,
         }
     }
 
     pub const fn retained_alpha_tape(&self) -> Option<&AlphaTape> {
         match &self.product {
             CompileProduct::RetainedAlphaTape(product) => Some(&product.artifact),
-            _ => None,
+            CompileProduct::TerminalArtifact(_)
+            | CompileProduct::PublishedPsi(_)
+            | CompileProduct::RetainedNativeArtifact(_)
+            | CompileProduct::RetainedDynamicElfArtifact(_)
+            | CompileProduct::RetainedRiscv64(_)
+            | CompileProduct::RetainedWasmArtifact(_)
+            | CompileProduct::NativeExecutable(_)
+            | CompileProduct::DynamicElfExecutable(_)
+            | CompileProduct::PublishedStandalone(_)
+            | CompileProduct::WasmExecutable(_) => None,
         }
     }
 
     pub const fn retained_wasm_artifact(&self) -> Option<&RetainedWasmArtifact> {
         match &self.product {
             CompileProduct::RetainedWasmArtifact(product) => Some(&product.artifact),
-            _ => None,
+            CompileProduct::TerminalArtifact(_)
+            | CompileProduct::PublishedPsi(_)
+            | CompileProduct::RetainedNativeArtifact(_)
+            | CompileProduct::RetainedDynamicElfArtifact(_)
+            | CompileProduct::RetainedAlphaTape(_)
+            | CompileProduct::RetainedRiscv64(_)
+            | CompileProduct::NativeExecutable(_)
+            | CompileProduct::DynamicElfExecutable(_)
+            | CompileProduct::PublishedStandalone(_)
+            | CompileProduct::WasmExecutable(_) => None,
         }
     }
 
@@ -536,7 +577,15 @@ impl CompletedProduct {
             {
                 product.runtime_provisions.as_mut()
             }
-            _ => {
+            CompileProduct::RetainedNativeArtifact(_)
+            | CompileProduct::TerminalArtifact(_)
+            | CompileProduct::PublishedPsi(_)
+            | CompileProduct::RetainedAlphaTape(_)
+            | CompileProduct::RetainedRiscv64(_)
+            | CompileProduct::NativeExecutable(_)
+            | CompileProduct::DynamicElfExecutable(_)
+            | CompileProduct::PublishedStandalone(_)
+            | CompileProduct::WasmExecutable(_) => {
                 return Err(
                     "component files require an ELF, Mach-O, Windows PE, or Wasm executable output"
                         .into(),
@@ -605,7 +654,7 @@ impl CompletedProduct {
             CompileProduct::DynamicElfExecutable(product) => product.runtime_provisions.as_ref(),
             CompileProduct::WasmExecutable(product) => product.runtime_provisions.as_ref(),
             CompileProduct::TerminalArtifact(product) => Some(&product.runtime_provisions),
-            _ => None,
+            CompileProduct::PublishedPsi(_) => None,
         }
     }
 
@@ -631,7 +680,15 @@ impl CompletedProduct {
         match &self.product {
             CompileProduct::PublishedPsi(artifact) => Some(artifact),
             CompileProduct::TerminalArtifact(product) => Some(product.artifact.artifact()),
-            _ => None,
+            CompileProduct::RetainedNativeArtifact(_)
+            | CompileProduct::RetainedDynamicElfArtifact(_)
+            | CompileProduct::RetainedAlphaTape(_)
+            | CompileProduct::RetainedRiscv64(_)
+            | CompileProduct::RetainedWasmArtifact(_)
+            | CompileProduct::NativeExecutable(_)
+            | CompileProduct::DynamicElfExecutable(_)
+            | CompileProduct::PublishedStandalone(_)
+            | CompileProduct::WasmExecutable(_) => None,
         }
     }
 
@@ -642,14 +699,32 @@ impl CompletedProduct {
             CompileProduct::TerminalArtifact(product) => {
                 product.artifact.authorization().contained()
             }
-            _ => None,
+            CompileProduct::PublishedPsi(_)
+            | CompileProduct::RetainedNativeArtifact(_)
+            | CompileProduct::RetainedDynamicElfArtifact(_)
+            | CompileProduct::RetainedAlphaTape(_)
+            | CompileProduct::RetainedRiscv64(_)
+            | CompileProduct::RetainedWasmArtifact(_)
+            | CompileProduct::NativeExecutable(_)
+            | CompileProduct::DynamicElfExecutable(_)
+            | CompileProduct::PublishedStandalone(_)
+            | CompileProduct::WasmExecutable(_) => None,
         }
     }
 
     pub fn into_retained_terminal_artifact(self) -> Option<RetainedTerminalArtifact> {
         match self.product {
             CompileProduct::TerminalArtifact(product) => Some(product.artifact),
-            _ => None,
+            CompileProduct::PublishedPsi(_)
+            | CompileProduct::RetainedNativeArtifact(_)
+            | CompileProduct::RetainedDynamicElfArtifact(_)
+            | CompileProduct::RetainedAlphaTape(_)
+            | CompileProduct::RetainedRiscv64(_)
+            | CompileProduct::RetainedWasmArtifact(_)
+            | CompileProduct::NativeExecutable(_)
+            | CompileProduct::DynamicElfExecutable(_)
+            | CompileProduct::PublishedStandalone(_)
+            | CompileProduct::WasmExecutable(_) => None,
         }
     }
 
@@ -772,7 +847,13 @@ impl CompletedProduct {
             CompileProduct::DynamicElfExecutable(product) => Some(product.executable.output_path()),
             CompileProduct::PublishedStandalone(product) => Some(&product.executable),
             CompileProduct::WasmExecutable(product) => Some(product.executable.output_path()),
-            _ => None,
+            CompileProduct::TerminalArtifact(_)
+            | CompileProduct::PublishedPsi(_)
+            | CompileProduct::RetainedNativeArtifact(_)
+            | CompileProduct::RetainedDynamicElfArtifact(_)
+            | CompileProduct::RetainedAlphaTape(_)
+            | CompileProduct::RetainedRiscv64(_)
+            | CompileProduct::RetainedWasmArtifact(_) => None,
         }
     }
 
@@ -853,7 +934,19 @@ impl CompletedProduct {
     fn unpublished_psi(&self) -> Result<&std::sync::Arc<CanonicalTerminalArtifact>, String> {
         match &self.product {
             CompileProduct::PublishedPsi(artifact) if !self.wrote_output => Ok(artifact),
-            _ => Err("saving requires an unpublished portable program".into()),
+            CompileProduct::PublishedPsi(_)
+            | CompileProduct::TerminalArtifact(_)
+            | CompileProduct::RetainedNativeArtifact(_)
+            | CompileProduct::RetainedDynamicElfArtifact(_)
+            | CompileProduct::RetainedAlphaTape(_)
+            | CompileProduct::RetainedRiscv64(_)
+            | CompileProduct::RetainedWasmArtifact(_)
+            | CompileProduct::NativeExecutable(_)
+            | CompileProduct::DynamicElfExecutable(_)
+            | CompileProduct::PublishedStandalone(_)
+            | CompileProduct::WasmExecutable(_) => {
+                Err("saving requires an unpublished portable program".into())
+            }
         }
     }
 

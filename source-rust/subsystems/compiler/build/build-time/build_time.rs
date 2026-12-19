@@ -11,6 +11,7 @@
 // contexts, and runtime supplies from upstream.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 pub mod invocations;
 pub mod projection;

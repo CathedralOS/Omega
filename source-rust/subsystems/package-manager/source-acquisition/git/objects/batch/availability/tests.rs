@@ -221,15 +221,18 @@ fn command_time_and_output_limits_are_errors_not_availability() {
     executor.captured_output_budget = GitCapturedOutputBudget::new(0);
     let error =
         probe_exact_git_object(&executor, &fixture.repository, &fixture.commit).unwrap_err();
-    match error {
-        SourceResolveError::GitResolutionCapturedOutputLimit {
-            ceiling: 0,
-            attempted,
-        } => assert!(attempted > 0),
+    if let SourceResolveError::GitResolutionCapturedOutputLimit {
+        ceiling: 0,
+        attempted,
+    } = error
+    {
+        assert!(attempted > 0);
+    } else if let SourceResolveError::GitCleanupFailed { operation, .. } = error {
         // Cleanup failure takes precedence over output overflow on hosts that
         // refuse container termination.
-        SourceResolveError::GitCleanupFailed { operation, .. } => assert_eq!(operation, OPERATION),
-        other => panic!("expected bounded output rejection or its cleanup failure: {other:?}"),
+        assert_eq!(operation, OPERATION);
+    } else {
+        panic!("expected bounded output rejection or its cleanup failure: {error:?}");
     }
     fixture.assert_no_temporary_request();
 

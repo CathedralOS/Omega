@@ -606,7 +606,8 @@ impl ProviderPlan {
                             *machine_package_identity,
                         );
                     }
-                    binding => {
+                    binding @ (ProviderBinding::FunctionField { .. }
+                    | ProviderBinding::Syscall { .. }) => {
                         let _ = write!(Fnv1aWriter(&mut hash), "{binding:?}");
                     }
                 }

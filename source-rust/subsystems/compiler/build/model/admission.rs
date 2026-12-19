@@ -182,7 +182,9 @@ pub fn admit_declaration_selections(
             custody @ (DeclarationCustody::UnownedUser
             | DeclarationCustody::Toolchain
             | DeclarationCustody::ToolchainContract) => custody,
-            _ => return Err("Build entry has no admitted package or captured source".into()),
+            DeclarationCustody::Package(_) | DeclarationCustody::Missing => {
+                return Err("Build entry has no admitted package or captured source".into());
+            }
         },
     };
     let mut captured = CapturedBuildSelections::default();
@@ -416,7 +418,11 @@ fn build_calls(
                         edge,
                         action_ordinal,
                     },
-                    _ => CallableInvocationSite::Invocation(site),
+                    InvocationSite::Operation(_)
+                    | InvocationSite::InvokeNoNormal(_)
+                    | InvocationSite::ExternalCompletion(_) => {
+                        CallableInvocationSite::Invocation(site)
+                    }
                 })
             } else {
                 // Cleanup and indirect targets have no call ordinal: record
@@ -500,7 +506,11 @@ fn selected_call_request_sources(
                 declaration,
                 callable: TargetMachineCallable::Machine(machine),
             } => Some((*machine, *declaration)),
-            _ => None,
+            terminal_psi::ProofCallableAssociation::Callable {
+                callable: TargetMachineCallable::Boundary(_),
+                ..
+            }
+            | terminal_psi::ProofCallableAssociation::Missing => None,
         })
         .collect::<Vec<_>>();
     if declarations.len() > 1 {
@@ -734,7 +744,9 @@ fn require_invocation_selection(
                     DeclarationCustody::Package(_) => {
                         consent.allows_supplied_library(artifact, requester.1, owner.1)
                     }
-                    _ => false,
+                    DeclarationCustody::Toolchain
+                    | DeclarationCustody::ToolchainContract
+                    | DeclarationCustody::Missing => false,
                 }
         })
     {

@@ -384,7 +384,7 @@ impl CapturedSourceTree {
 fn read_node_bytes<'a>(path: &Path, node: &'a CapturedSourceNode) -> io::Result<&'a [u8]> {
     match node {
         CapturedSourceNode::File { bytes, .. } => Ok(bytes.as_ref()),
-        _ => Err(path_error(
+        CapturedSourceNode::Directory | CapturedSourceNode::Symlink { .. } => Err(path_error(
             io::ErrorKind::IsADirectory,
             path,
             "captured source is a directory",

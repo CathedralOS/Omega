@@ -179,9 +179,11 @@ fn validate_workspace_declaration_limits(
 fn into_git_file_parts(entry: GitTreeEntry) -> Result<(String, Vec<u8>), SourceResolveError> {
     match entry.kind {
         GitTreeEntryKind::File { bytes, .. } => Ok((entry.oid, bytes.as_slice().to_vec())),
-        _ => Err(SourceResolveError::GitTreeInvalid {
-            path: entry.relative_bytes,
-            message: "authenticated declaration is not a regular file".to_owned(),
-        }),
+        GitTreeEntryKind::Tree | GitTreeEntryKind::Gitlink | GitTreeEntryKind::Symlink { .. } => {
+            Err(SourceResolveError::GitTreeInvalid {
+                path: entry.relative_bytes,
+                message: "authenticated declaration is not a regular file".to_owned(),
+            })
+        }
     }
 }

@@ -665,16 +665,17 @@ fn verify_member_slice(
         };
         if let Err(error) = policy.verify_entry(&member.metadata, &metadata, Path::new("")) {
             let display_path = root.join(&member.relative_path);
-            return Err(match error {
-                SourceResolveError::LocalSourceChanged { .. } => {
-                    local_source_changed(&display_path)
-                }
-                SourceResolveError::Io { message, .. } => SourceResolveError::Io {
+            let error = if matches!(error, SourceResolveError::LocalSourceChanged { .. }) {
+                local_source_changed(&display_path)
+            } else if let SourceResolveError::Io { message, .. } = error {
+                SourceResolveError::Io {
                     path: display_path,
                     message,
-                },
-                other => other,
-            });
+                }
+            } else {
+                error
+            };
+            return Err(error);
         }
     }
     Ok(())
