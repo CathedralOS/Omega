@@ -43,6 +43,7 @@ fn match_constant_header_branch(
     if compare_inst.provenance.has_any_obligations()
         || !compare_inst.provenance.work.is_empty()
         || !compare_inst.provenance.edges.is_empty()
+        || !compare_inst.implicit_uses.is_empty()
         || compare_inst.operands.iter().any(|operand| {
             operand.access != RegisterOperandAccess::Use
                 || operand.fixed_view.is_some()
@@ -157,6 +158,9 @@ fn match_constant_header_branch(
                         if !mat_inst.provenance.has_any_obligations()
                             && mat_inst.provenance.work.is_empty()
                             && mat_inst.provenance.edges.is_empty()
+                            && mat_inst.implicit_uses.is_empty()
+                            && mat_inst.implicit_defs.is_empty()
+                            && mat_inst.clobbers.is_empty()
                             && mat_inst.operands.len() == 1
                             && mat_inst.operands[0].access == RegisterOperandAccess::Def
                             && mat_inst.operands[0].virtual_register == bound_reg
@@ -923,15 +927,21 @@ pub(super) fn unroll_tiny_constant_loops(
             }
 
             // Unrolling replaces the header compare + conditional branch with
-            // straight-line iterations + unconditional jump; refuse if the exit
-            // block expects live-on-entry flags from the header compare.
+            // straight-line iterations + unconditional jump; refuse if either
+            // the loop body or exit block expects live-on-entry flags from the
+            // header compare.
             if let Some(compare_inst) = function.blocks[header_idx].instructions.last()
                 && !compare_inst.implicit_defs.is_empty()
                 && let Some(&exit_idx) = block_index_by_id.get(branch_match.exit_block.0)
             {
                 let flags_live_on_entry =
                     compute_flags_live_on_entry(&function.blocks, &compare_inst.implicit_defs);
-                if flags_live_on_entry.get(exit_idx).copied().unwrap_or(true) {
+                if flags_live_on_entry.get(exit_idx).copied().unwrap_or(true)
+                    || flags_live_on_entry
+                        .get(body_start_idx)
+                        .copied()
+                        .unwrap_or(true)
+                {
                     continue 'header_loop;
                 }
             }
@@ -2378,6 +2388,71 @@ mod tests {
                 fixture.gpr_class
             ),
             "body instruction with early_clobber operand must refuse unrolling"
+        );
+    }
+
+    #[test]
+    fn unroll_refuses_body_live_on_entry_flags_and_header_implicit_effects() {
+        let fixture = LoopFixture::new();
+        let cmp_row = fixture
+            .env
+            .constraint(fixture.keys.compare_i64)
+            .expect("compare_i64");
+        let flag_unit = cmp_row.implicit_defs[0];
+
+        // Positive baseline: clean loop unrolls.
+        let mut clean = fixture.build_loop_with_header_bound(false);
+        assert!(
+            unroll_tiny_constant_loops(&mut clean, &fixture.env, &fixture.keys, fixture.gpr_class),
+            "baseline loop without body flag reader should unroll"
+        );
+
+        // Negative 1: body instruction reading live-on-entry flags from header compare must block unrolling.
+        let mut body_reads_flags = fixture.build_loop_with_header_bound(false);
+        body_reads_flags.blocks[2].instructions[0]
+            .implicit_uses
+            .push(flag_unit);
+        assert!(
+            !unroll_tiny_constant_loops(
+                &mut body_reads_flags,
+                &fixture.env,
+                &fixture.keys,
+                fixture.gpr_class
+            ),
+            "must not delete header compare when loop body reads live-on-entry flags"
+        );
+
+        // Negative 2: header compare with non-empty implicit_uses must block unrolling.
+        let mut cmp_uses_flags = fixture.build_loop_with_header_bound(false);
+        cmp_uses_flags.blocks[1]
+            .instructions
+            .last_mut()
+            .unwrap()
+            .implicit_uses
+            .push(flag_unit);
+        assert!(
+            !unroll_tiny_constant_loops(
+                &mut cmp_uses_flags,
+                &fixture.env,
+                &fixture.keys,
+                fixture.gpr_class
+            ),
+            "header compare with non-empty implicit_uses must refuse unrolling"
+        );
+
+        // Negative 3: header setup MaterializeI64 with non-empty clobbers must block unrolling.
+        let mut mat_clobbers = fixture.build_loop_with_header_bound(false);
+        mat_clobbers.blocks[1].instructions[0]
+            .clobbers
+            .push(flag_unit);
+        assert!(
+            !unroll_tiny_constant_loops(
+                &mut mat_clobbers,
+                &fixture.env,
+                &fixture.keys,
+                fixture.gpr_class
+            ),
+            "header MaterializeI64 with non-empty clobbers must refuse unrolling"
         );
     }
 }

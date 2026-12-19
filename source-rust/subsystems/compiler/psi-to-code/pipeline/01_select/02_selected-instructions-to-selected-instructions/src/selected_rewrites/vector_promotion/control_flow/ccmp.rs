@@ -109,7 +109,7 @@ fn is_simple_inst(
         && inst
             .operands
             .iter()
-            .all(|op| op.fixed_view.is_none() && op.tied_to.is_none())
+            .all(|op| op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber)
 }
 
 fn is_work_motion_barrier(inst: &SelectedInstruction) -> bool {
@@ -431,7 +431,11 @@ pub(super) fn fold_select_chains_to_ccmp(
         return false;
     };
     let nzcv_units = &ccmp_imm_row.implicit_uses;
-    if nzcv_units.is_empty() || mat_row.operands.len() != 1 {
+    if nzcv_units.is_empty()
+        || mat_row.operands.len() != 1
+        || ccmp_reg_row.operands.len() != 2
+        || ccmp_imm_row.operands.len() != 1
+    {
         return false;
     }
 
@@ -563,6 +567,7 @@ fn fold_one_select_in_block(
             && inst.operands[2].access == RegisterOperandAccess::Def
             && inst_reads_nzcv(inst, nzcv_units)
             && !inst_writes_nzcv(inst, nzcv_units)
+            && mat_row.implicit_uses == inst.implicit_uses
             && row_effects_fit(mat_row, inst)
             && is_simple_inst(inst, has_mem_accesses, mem_access_insts)
             && let Some(cmp2_idx) = flag_track.live_plain_compare
@@ -632,6 +637,7 @@ fn fold_one_select_in_block(
                     if let Some((form, eff_c2)) =
                         ccmp_form_for(&block.instructions[cmp2_idx], c2, true)
                         && let Some(mat_kind) = materialize_boolean_kind(eff_c2)
+                        && block.instructions[cmp2_idx].implicit_uses.is_empty()
                         && row_effects_fit(
                             match form {
                                 CcmpForm::Imm(_) => ccmp_imm_row,
@@ -700,6 +706,16 @@ fn fold_one_select_in_block(
                             mem_access_insts,
                         )
                         && !origin_index.has_any(block.instructions[head_idx].id)
+                        && block.instructions[head_idx].implicit_uses.is_empty()
+                        && block.instructions[cmp2_idx].implicit_uses.is_empty()
+                        && block.instructions[cmp2_idx]
+                            .implicit_defs
+                            .iter()
+                            .all(|u| nzcv_units.contains(u))
+                        && block.instructions[cmp2_idx]
+                            .clobbers
+                            .iter()
+                            .all(|u| nzcv_units.contains(u))
                         && block.instructions[cmp2_idx].provenance.edges.is_empty()
                         && (block.instructions[cmp2_idx].provenance.work.is_empty()
                             || (head_idx..cmp2_idx)
@@ -1519,6 +1535,32 @@ mod tests {
         assert!(
             !fold_select_chains_to_ccmp(&mut with_obl_barrier, &env, &keys),
             "must not move mat1 work settlement across an intervening inlined_obligations barrier"
+        );
+
+        // Negative twin: early_clobber operand on SelectI64 must block ccmp folding.
+        let mut with_early_clobber = build(false, false);
+        with_early_clobber.blocks[0].instructions[4].operands[2].early_clobber = true;
+        assert!(
+            !fold_select_chains_to_ccmp(&mut with_early_clobber, &env, &keys),
+            "must not fold ccmp chain when SelectI64 carries an early_clobber operand"
+        );
+
+        // Negative twin: extra implicit_uses on cmp2 or SelectI64 must block ccmp folding.
+        let mut with_extra_cmp_use = build(false, false);
+        with_extra_cmp_use.blocks[0].instructions[3]
+            .implicit_uses
+            .push(RegisterUnitId(999));
+        assert!(
+            !fold_select_chains_to_ccmp(&mut with_extra_cmp_use, &env, &keys),
+            "must not rewrite compare with non-empty implicit_uses into ccmp"
+        );
+        let mut with_extra_sel_use = build(false, false);
+        with_extra_sel_use.blocks[0].instructions[4]
+            .implicit_uses
+            .push(RegisterUnitId(999));
+        assert!(
+            !fold_select_chains_to_ccmp(&mut with_extra_sel_use, &env, &keys),
+            "must not rewrite SelectI64 with extra implicit_uses into MaterializeBoolean"
         );
     }
 }

@@ -32,6 +32,7 @@ fn extract_live_compare(inst: &SelectedInstruction) -> Option<LiveCompare> {
             op.access != RegisterOperandAccess::Use
                 || op.fixed_view.is_some()
                 || op.tied_to.is_some()
+                || op.early_clobber
         })
     {
         return None;
@@ -833,9 +834,18 @@ pub(super) fn fold_select_flag_reuse(
             if (!has_mem_accesses || !mem_access_insts.contains(block.instructions[i].id.0))
                 && !origin_index.has_any(block.instructions[i].id)
                 && block.instructions[i].provenance.edges.is_empty()
+                && block.instructions[i]
+                    .implicit_defs
+                    .iter()
+                    .all(|u| nzcv_units.contains(u))
+                && block.instructions[i]
+                    .clobbers
+                    .iter()
+                    .all(|u| nzcv_units.contains(u))
                 && let Some(cur_cmp) = extract_live_compare(&block.instructions[i])
                 && let Some((prev_idx, prev_cmp)) = live_cmp
                 && !delete[prev_idx]
+                && block.instructions[i].implicit_defs == block.instructions[prev_idx].implicit_defs
             {
                 let can_merge_into_prev = block.instructions[i].provenance.work.is_empty()
                     || (((prev_idx + 1)..i)
@@ -915,7 +925,9 @@ pub(super) fn fold_select_flag_reuse(
                         if inst_reads_nzcv(scan_inst, nzcv_units) {
                             if let SelectedInstructionKind::SelectI64 { condition } = scan_inst.kind
                                 && scan_inst.operands.iter().all(|operand| {
-                                    operand.fixed_view.is_none() && operand.tied_to.is_none()
+                                    operand.fixed_view.is_none()
+                                        && operand.tied_to.is_none()
+                                        && !operand.early_clobber
                                 })
                                 && let Some(mapped) = map_condition(condition)
                             {
@@ -1006,7 +1018,7 @@ pub(super) fn fold_select_flag_reuse(
             let no_fixed = inst
                 .operands
                 .iter()
-                .all(|op| op.fixed_view.is_none() && op.tied_to.is_none());
+                .all(|op| op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber);
             if no_fixed && (!has_mem_accesses || !mem_access_insts.contains(inst.id.0)) {
                 let record_saved =
                     |dst: VirtualRegisterId,
@@ -1156,10 +1168,9 @@ pub(super) fn fold_select_flag_reuse(
                     || !inst.clobbers.is_empty()
                     || inst.provenance.has_any_obligations()
                     || !inst.provenance.edges.is_empty()
-                    || inst
-                        .operands
-                        .iter()
-                        .any(|op| op.fixed_view.is_some() || op.tied_to.is_some())
+                    || inst.operands.iter().any(|op| {
+                        op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber
+                    })
                 {
                     continue;
                 }
@@ -1887,6 +1898,32 @@ mod tests {
         assert!(
             !fold_select_flag_reuse(&mut blocked_obl_barrier, &env, &keys),
             "must not move duplicate compare work backward across an inlined_obligations barrier"
+        );
+
+        // Negative twin: duplicate compare with extra non-NZCV implicit_defs or clobbers must not be elided.
+        let mut blocked_extra_def = make_func(false, false);
+        blocked_extra_def.blocks[0].instructions[1]
+            .implicit_defs
+            .push(register_model::RegisterUnitId(999));
+        assert!(
+            !fold_select_flag_reuse(&mut blocked_extra_def, &env, &keys),
+            "must not elide duplicate compare carrying extra non-NZCV implicit_defs"
+        );
+        let mut blocked_extra_clobber = make_func(false, false);
+        blocked_extra_clobber.blocks[0].instructions[1]
+            .clobbers
+            .push(register_model::RegisterUnitId(999));
+        assert!(
+            !fold_select_flag_reuse(&mut blocked_extra_clobber, &env, &keys),
+            "must not elide duplicate compare carrying extra non-NZCV clobbers"
+        );
+
+        // Negative twin: duplicate compare with early_clobber operand must not be elided.
+        let mut blocked_early_clobber = make_func(false, false);
+        blocked_early_clobber.blocks[0].instructions[1].operands[0].early_clobber = true;
+        assert!(
+            !fold_select_flag_reuse(&mut blocked_early_clobber, &env, &keys),
+            "must not elide duplicate compare carrying an early_clobber operand"
         );
     }
 }

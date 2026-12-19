@@ -7,11 +7,13 @@ use super::{
     integer_value_to_u64, is_untied_row, make_operands, next_instruction_id,
 };
 use register_environment::ValidatedTargetRegisterEnvironment;
-use register_model::{RegisterClassId, RegisterInstructionConstraint};
+use register_model::{
+    RegisterClassId, RegisterInstructionConstraint, RegisterOperandAccess, RegisterUnitId,
+};
 use selected_instructions::{
     SelectI64Condition as Cond, SelectedConstraintKeys, SelectedFunction, SelectedInstruction,
     SelectedInstructionId, SelectedInstructionKind as Op, SelectedInstructionProvenance,
-    SelectedTerminator, VirtualRegisterId, scratch::StampSet,
+    SelectedSuccessorRole, SelectedTerminator, VirtualRegisterId, scratch::StampSet,
 };
 use semantic_vocabulary::IntegerValue;
 
@@ -53,6 +55,13 @@ fn compares_with_zero(
     dst: VirtualRegisterId,
     constant: impl Fn(VirtualRegisterId) -> Option<u64>,
 ) -> bool {
+    if test
+        .operands
+        .iter()
+        .any(|o| o.access != RegisterOperandAccess::Use)
+    {
+        return false;
+    }
     #[allow(clippy::wildcard_enum_match_arm)]
     // Only integer comparisons against zero qualify.
     match test.kind {
@@ -71,21 +80,37 @@ fn compares_with_zero(
     }
 }
 
-fn rewrite_branch(term: &mut SelectedTerminator) -> bool {
+fn rewrite_branch(term: &mut SelectedTerminator, flag_units: &[RegisterUnitId]) -> bool {
     #[allow(clippy::wildcard_enum_match_arm)] // Only branches on equality consume this predicate.
     let (new_kind, eq, ne) = match term {
         SelectedTerminator::ConditionalBranchZero {
             instruction,
             when_zero,
             when_nonzero,
-        } if instruction.kind == Op::ConditionalBranchZero => {
+        } if instruction.kind == Op::ConditionalBranchZero
+            && instruction.operands.is_empty()
+            && instruction
+                .implicit_uses
+                .iter()
+                .any(|u| flag_units.contains(u))
+            && when_zero.role != SelectedSuccessorRole::CaseDispatchContinuation
+            && when_nonzero.role != SelectedSuccessorRole::CaseDispatchContinuation =>
+        {
             (Op::ConditionalBranchU64LessOrEqual, when_zero, when_nonzero)
         }
         SelectedTerminator::ConditionalBranch {
             instruction,
             when_nonzero,
             when_zero,
-        } if instruction.kind == Op::ConditionalBranchNonZero => {
+        } if instruction.kind == Op::ConditionalBranchNonZero
+            && instruction.operands.is_empty()
+            && instruction
+                .implicit_uses
+                .iter()
+                .any(|u| flag_units.contains(u))
+            && when_zero.role != SelectedSuccessorRole::CaseDispatchContinuation
+            && when_nonzero.role != SelectedSuccessorRole::CaseDispatchContinuation =>
+        {
             (Op::ConditionalBranchU64GreaterThan, when_zero, when_nonzero)
         }
         _ => return false,
@@ -179,6 +204,9 @@ pub(super) fn fold(
             let remaining = stream.as_mut_slice();
             if !matches!(rem.kind, Op::ExactRemainderU64 { .. })
                 || rem.operands.len() != 3
+                || rem.operands[0].access != RegisterOperandAccess::Use
+                || rem.operands[1].access != RegisterOperandAccess::Use
+                || rem.operands[2].access != RegisterOperandAccess::Def
                 || !rem.implicit_uses.is_empty()
                 || !rem.implicit_defs.is_empty()
                 || memory.contains(rem.id.0)
@@ -186,8 +214,7 @@ pub(super) fn fold(
                     o.class != class
                         || o.fixed_view.is_some()
                         || o.tied_to.is_some()
-                        || (o.access != register_model::RegisterOperandAccess::Def
-                            && o.early_clobber)
+                        || (o.access != RegisterOperandAccess::Def && o.early_clobber)
                 })
             {
                 out.push(rem);
@@ -222,17 +249,30 @@ pub(super) fn fold(
             let inverted = if let [_, boolean, retest, output, ..] = &*remaining {
                 let candidate_ok = boolean.kind == Op::MaterializeBooleanEqual
                     && boolean.operands.len() == 1
+                    && boolean.operands[0].access == RegisterOperandAccess::Def
                     && is_single_unpinned(boolean.operands[0].virtual_register)
                     && operands_unpinned(boolean)
+                    && boolean
+                        .implicit_uses
+                        .iter()
+                        .any(|u| cmp.implicit_defs.contains(u))
                     && boolean.implicit_defs.is_empty()
                     && boolean.clobbers.is_empty()
                     && !boolean.provenance.has_any_obligations()
+                    && boolean.provenance.edges.is_empty()
                     && compares_with_zero(retest, boolean.operands[0].virtual_register, constant)
                     && operands_unpinned(retest)
                     && retest.implicit_uses.is_empty()
+                    && retest.implicit_defs == cmp.implicit_defs
+                    && retest.clobbers == cmp.clobbers
                     && !retest.provenance.has_any_obligations()
+                    && retest.provenance.edges.is_empty()
                     && output.kind == Op::MaterializeBooleanEqual
                     && operands_unpinned(output)
+                    && output
+                        .implicit_uses
+                        .iter()
+                        .any(|u| cmp.implicit_defs.contains(u))
                     && !output.provenance.has_any_obligations()
                     && !memory.contains(boolean.id.0)
                     && !memory.contains(retest.id.0)
@@ -259,7 +299,8 @@ pub(super) fn fold(
             if inverted {
                 remaining[3].kind = Op::MaterializeBooleanU64LessThan;
             } else if remaining.len() == 1 {
-                if !flags_dead_into_successors(term, &flags_live_on_entry) || !rewrite_branch(term)
+                if !flags_dead_into_successors(term, &flags_live_on_entry)
+                    || !rewrite_branch(term, &cmp.implicit_defs)
                 {
                     out.push(rem);
                     continue;
@@ -285,6 +326,10 @@ pub(super) fn fold(
                     }
                 };
                 if !operands_unpinned(&remaining[1])
+                    || !remaining[1]
+                        .implicit_uses
+                        .iter()
+                        .any(|u| cmp.implicit_defs.contains(u))
                     || !flags_dead_after(
                         remaining,
                         term,
@@ -627,6 +672,111 @@ mod tests {
                 .iter()
                 .any(|inst| inst.kind == Op::MaterializeBooleanU64LessThan),
             "inverted fold must not merge an unclaimed work site into output"
+        );
+
+        // Negative 3: boolean carrying provenance edges must not be dropped by inverted fold.
+        let mut edge_prov = SelectedInstructionProvenance::default();
+        edge_prov.edges.push(EdgeId::new(9).unwrap());
+        let (_edge_changed, edge_func) = run(edge_prov);
+        assert!(
+            !edge_func.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| inst.kind == Op::MaterializeBooleanU64LessThan),
+            "inverted fold must not drop a boolean instruction carrying provenance edges"
+        );
+    }
+
+    #[test]
+    fn rewrite_branch_guards_case_dispatch_and_flag_contract() {
+        use super::*;
+        use register_environment::baseline_target_register_environment;
+        use selected_instructions::{SelectedBlockId, SelectedOperand, SelectedSuccessor};
+        use semantic_vocabulary::{BlockId, EdgeId};
+        use target::NativeTarget;
+
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let cmp_row = env.constraint(keys.compare_i64).unwrap();
+        let br_row = env.constraint(keys.conditional_branch).unwrap();
+        let gpr_class = cmp_row.operands[0].class;
+
+        let mk_succ = |block: u32, role: SelectedSuccessorRole| SelectedSuccessor {
+            role,
+            psi_edge: Some(EdgeId::new(u64::from(block) + 1).unwrap()),
+            block: SelectedBlockId(block),
+            source_target: BlockId::new(u64::from(block) + 1).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+        let mk_term = |role: SelectedSuccessorRole,
+                       operands: Vec<SelectedOperand>,
+                       implicit_uses: Vec<RegisterUnitId>| {
+            SelectedTerminator::ConditionalBranchZero {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: Op::ConditionalBranchZero,
+                    constraint: keys.conditional_branch,
+                    operands,
+                    implicit_uses,
+                    implicit_defs: br_row.implicit_defs.clone(),
+                    clobbers: br_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                when_zero: mk_succ(1, role),
+                when_nonzero: mk_succ(2, SelectedSuccessorRole::Semantic),
+            }
+        };
+
+        // Positive: plain flag-reading ConditionalBranchZero rewrites to ConditionalBranchU64LessOrEqual.
+        let mut plain = mk_term(
+            SelectedSuccessorRole::Semantic,
+            Vec::new(),
+            br_row.implicit_uses.clone(),
+        );
+        assert!(rewrite_branch(&mut plain, &cmp_row.implicit_defs));
+        assert!(matches!(
+            plain,
+            SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+        ));
+
+        // Negative 1: CaseDispatchContinuation edge must refuse rewrite.
+        let mut case_dispatch = mk_term(
+            SelectedSuccessorRole::CaseDispatchContinuation,
+            Vec::new(),
+            br_row.implicit_uses.clone(),
+        );
+        assert!(
+            !rewrite_branch(&mut case_dispatch, &cmp_row.implicit_defs),
+            "must not rewrite CaseDispatchContinuation branch to U64LessOrEqual"
+        );
+
+        // Negative 2: operand-bearing branch (e.g., compare-and-branch) must refuse rewrite.
+        let mut with_operand = mk_term(
+            SelectedSuccessorRole::Semantic,
+            vec![SelectedOperand {
+                operand: 0,
+                virtual_register: VirtualRegisterId(0),
+                access: RegisterOperandAccess::Use,
+                class: gpr_class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            br_row.implicit_uses.clone(),
+        );
+        assert!(
+            !rewrite_branch(&mut with_operand, &cmp_row.implicit_defs),
+            "must not rewrite branch instruction with explicit operands"
+        );
+
+        // Negative 3: branch not reading compare flag units must refuse rewrite.
+        let mut no_flags = mk_term(SelectedSuccessorRole::Semantic, Vec::new(), Vec::new());
+        assert!(
+            !rewrite_branch(&mut no_flags, &cmp_row.implicit_defs),
+            "must not rewrite branch instruction that does not read compare flags"
         );
     }
 }
