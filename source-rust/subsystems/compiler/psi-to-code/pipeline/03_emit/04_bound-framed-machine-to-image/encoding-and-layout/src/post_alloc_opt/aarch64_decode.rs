@@ -855,17 +855,22 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
     }
 
     // Data-processing 2-source (`udiv`/`sdiv`/`lslv`/`lsrv`/`asrv`/`rorv`).
-    if (word & 0x5fe0_0000) == 0x1ac0_0000 {
+    // Require `op = 0, S = 0` (`0x7fe0_0000`) and a known pure opcode so flag-setting
+    // extensions (such as `subps`) and unmodeled opcodes fail closed as barriers.
+    if (word & 0x7fe0_0000) == 0x1ac0_0000 {
+        let opcode = (word >> 10) & 0x3f;
+        if !matches!(opcode, 2 | 3 | 8..=11) {
+            return DecodedInsn::BARRIER;
+        }
         let rd = word & 0x1f;
         let rn = (word >> 5) & 0x1f;
         let rm = (word >> 16) & 0x1f;
-        let opcode = (word >> 10) & 0x3f;
         let latency = if opcode == 2 || opcode == 3 { 10 } else { 1 };
         return DecodedInsn::pure(gpr_or_zr(rn) | gpr_or_zr(rm), gpr_or_zr(rd), latency);
     }
 
     // Data-processing 3-source (`madd`/`msub`/`mul`/`smaddl`/`umaddl`/`smulh`/`umulh`).
-    if (word & 0x3f00_0000) == 0x1b00_0000 {
+    if (word & 0x7f00_0000) == 0x1b00_0000 {
         let rd = word & 0x1f;
         let rn = (word >> 5) & 0x1f;
         let ra = (word >> 10) & 0x1f;
@@ -878,7 +883,7 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
     }
 
     // Conditional select (`csel`/`csinc`/`csinv`/`csneg`/`cset`).
-    if (word & 0x3fe0_0000) == 0x1a80_0000 {
+    if (word & 0x3fe0_0800) == 0x1a80_0000 {
         let rd = word & 0x1f;
         let rn = (word >> 5) & 0x1f;
         let rm = (word >> 16) & 0x1f;
@@ -886,7 +891,7 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
     }
 
     // Scalar FP 2-source (`fmul`/`fdiv`/`fadd`/`fsub`/`fmax`/`fmin`).
-    if (word & 0x5f20_0c00) == 0x1e20_0800 {
+    if (word & 0xff20_0c00) == 0x1e20_0800 {
         let rd = word & 0x1f;
         let rn = (word >> 5) & 0x1f;
         let rm = (word >> 16) & 0x1f;
@@ -900,7 +905,7 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
     }
 
     // Scalar FP 3-source (`fmadd`/`fmsub`/`fnmadd`/`fnmsub`).
-    if (word & 0x5f00_0000) == 0x1f00_0000 {
+    if (word & 0xff00_0000) == 0x1f00_0000 {
         let rd = word & 0x1f;
         let rn = (word >> 5) & 0x1f;
         let ra = (word >> 10) & 0x1f;
@@ -909,7 +914,7 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
     }
 
     // Scalar FP compare (`fcmp`).
-    if (word & 0x5f20_3c00) == 0x1e20_2000 {
+    if (word & 0xff20_fc07) == 0x1e20_2000 {
         let rn = (word >> 5) & 0x1f;
         let rm = (word >> 16) & 0x1f;
         let is_zero = (word & 0x0000_0008) != 0;

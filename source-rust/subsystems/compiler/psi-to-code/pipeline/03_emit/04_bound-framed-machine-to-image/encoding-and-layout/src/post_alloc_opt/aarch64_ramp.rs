@@ -1,7 +1,7 @@
 //! Lower packed affine lane constructors to a broadcast plus an invariant
 //! vector of offsets. Restrict hoisting to small ordinary leaf functions
 //! with spare volatile registers and no indirect control transfers.
-use super::aarch64_decode::{decode_aarch64, read_u32_le, simd_reg};
+use super::aarch64_decode::{decode_aarch64, gpr_or_zr, read_u32_le, simd_reg};
 use super::{ForeignSiteSet, has_instruction_boundary};
 use machine_code::{
     FunctionFragment, FunctionFragmentBranchEvidence as Branch,
@@ -64,8 +64,10 @@ pub(super) fn registers(w: u32) -> Option<(u128, u128)> {
     let d = w & 31;
     let n = (w >> 5) & 31;
     match w & 0xffff_fc00 {
-        0x9e66_0000 | 0x4e18_3c00 => return Some((simd_reg(n), 1 << d)),
-        0x9e67_0000 | 0x4e18_1c00 => return Some((1 << n, simd_reg(d))),
+        0x9e66_0000 | 0x4e18_3c00 => return Some((simd_reg(n), gpr_or_zr(d))),
+        0x9e67_0000 => return Some((gpr_or_zr(n), simd_reg(d))),
+        // `ins vd.d[1], xn` preserves lane 0 of `vd`, so it also reads `vd`.
+        0x4e18_1c00 => return Some((gpr_or_zr(n) | simd_reg(d), simd_reg(d))),
         _ => {}
     }
     if matches!(w & 0xdfe0_fc00, 0x4f20_0400 | 0x4f20_1400 | 0x4f20_5400) {
