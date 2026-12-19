@@ -916,5 +916,15 @@ pub(crate) fn finish_side_table_storage(
             module.execution.task_activation_demands.push(demand);
         }
     }
+    module
+        .execution
+        .task_activation_demands
+        .sort_by_key(|demand| {
+            (
+                demand.report_fingerprint,
+                demand.machine_callable_identity,
+                demand.entry,
+            )
+        });
     Ok(())
 }

@@ -1078,6 +1078,20 @@ fn lower_arm_shared_defs(
     (out, remap)
 }
 
+fn inlined_context_provenance(
+    source: &SelectedInstructionProvenance,
+) -> SelectedInstructionProvenance {
+    let mut provenance = SelectedInstructionProvenance::default();
+    if let Some(machine) = source.inlined_machine() {
+        provenance.set_inlined_machine(machine);
+    }
+    let chain = source.inlined_call_chain();
+    if !chain.is_empty() {
+        provenance.set_inlined_call_chain(chain.to_vec());
+    }
+    provenance
+}
+
 pub(super) fn merge_provenance_data(
     dst: &mut SelectedInstructionProvenance,
     src: SelectedInstructionProvenance,
@@ -1963,6 +1977,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
             // so total settled work is never doubled.
             ret_e_prov.clear_work();
             let mut merged_prov = branch_inst.provenance.clone();
+            let select_provenance = inlined_context_provenance(&branch_inst.provenance);
             for &idx in &full_then[..full_then.len() - 1] {
                 if let SelectedTerminator::Jump {
                     instruction,
@@ -2125,7 +2140,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                         implicit_uses: nzcv_units.clone(),
                         implicit_defs: Vec::new(),
                         clobbers: Vec::new(),
-                        provenance: SelectedInstructionProvenance::default(),
+                        provenance: select_provenance.clone(),
                     });
                     ret_inst.operands[0].virtual_register = sel_vreg;
                 }
@@ -2155,7 +2170,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                         implicit_uses: cmp0.implicit_uses.clone(),
                         implicit_defs: cmp0.implicit_defs.clone(),
                         clobbers: cmp0.clobbers.clone(),
-                        provenance: SelectedInstructionProvenance::default(),
+                        provenance: select_provenance.clone(),
                     });
                 }
                 header.instructions.extend(select_insts);
@@ -2567,6 +2582,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
 
         let branch_id = branch_inst.id;
         let mut merged_prov = branch_inst.provenance.clone();
+        let select_provenance = inlined_context_provenance(&branch_inst.provenance);
         for &idx in then_blocks.iter().chain(else_blocks.iter()) {
             let SelectedTerminator::Jump { instruction, .. } = &function.blocks[idx].terminator
             else {
@@ -2657,7 +2673,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                         implicit_uses: Vec::new(),
                         implicit_defs: Vec::new(),
                         clobbers: Vec::new(),
-                        provenance: SelectedInstructionProvenance::default(),
+                        provenance: select_provenance.clone(),
                     });
                 }
                 continue;
@@ -2701,7 +2717,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                 implicit_uses: nzcv_units.clone(),
                 implicit_defs: Vec::new(),
                 clobbers: Vec::new(),
-                provenance: SelectedInstructionProvenance::default(),
+                provenance: select_provenance.clone(),
             });
         }
 
@@ -2779,7 +2795,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                         implicit_uses: Vec::new(),
                         implicit_defs: Vec::new(),
                         clobbers: Vec::new(),
-                        provenance: SelectedInstructionProvenance::default(),
+                        provenance: select_provenance.clone(),
                     });
                     new_bindings[bi].semantic.argument = sv;
                     new_bindings[bi].transport = SelectedValueTransport::Registers {
@@ -2841,7 +2857,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                 implicit_uses: nzcv_units.clone(),
                 implicit_defs: Vec::new(),
                 clobbers: Vec::new(),
-                provenance: SelectedInstructionProvenance::default(),
+                provenance: select_provenance.clone(),
             });
             new_bindings[bi].semantic.argument = sv;
             new_bindings[bi].transport = SelectedValueTransport::Registers {
@@ -2957,7 +2973,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                         implicit_uses: nzcv_units.clone(),
                         implicit_defs: Vec::new(),
                         clobbers: Vec::new(),
-                        provenance: SelectedInstructionProvenance::default(),
+                        provenance: select_provenance.clone(),
                     });
                 } else {
                     new_vregs.push(VirtualRegister {
@@ -3007,7 +3023,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                         implicit_uses: nzcv_units.clone(),
                         implicit_defs: Vec::new(),
                         clobbers: Vec::new(),
-                        provenance: SelectedInstructionProvenance::default(),
+                        provenance: select_provenance.clone(),
                     });
                 }
                 (sel_vreg, is_bool_01)
@@ -3189,7 +3205,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                     implicit_uses: cmp0.implicit_uses.clone(),
                     implicit_defs: cmp0.implicit_defs.clone(),
                     clobbers: cmp0.clobbers.clone(),
-                    provenance: SelectedInstructionProvenance::default(),
+                    provenance: select_provenance.clone(),
                 });
             }
             header.instructions.extend(select_insts);

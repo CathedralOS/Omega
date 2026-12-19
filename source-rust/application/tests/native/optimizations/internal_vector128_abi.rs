@@ -277,6 +277,7 @@ machine build(builder: @mutable BuildPlan) {
     Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
@@ -434,6 +435,7 @@ machine build(builder: @mutable BuildPlan) {
     Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
