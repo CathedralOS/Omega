@@ -182,6 +182,10 @@ public machine selection_request(
             transition |requests|::selected_requirement(resolved, typed, occurrence, application) {
                 |requests|::Requirement::Invalid -> |requests|::Request::Unsupported,
                 |requests|::Requirement::ProductService -> |requests|::product_service(typed, occurrence, prepare, @mutable catalog.requests.service_names),
+                |requests|::Requirement::BoundaryAcceptance ->
+                    |requests|::boundary_acceptance(typed, occurrence, prepare, @mutable catalog.requests.service_names),
+                |requests|::Requirement::RepresentationSelection ->
+                    |requests|::representation_selection(typed, occurrence, prepare, @mutable catalog.requests.service_names),
                 |requests|::Requirement::UnsafeAtom { atom } ->
                     match prepare {
                         true -> |requests|::Request::PrepareUnsafe { occurrence: occurrence, atom: atom },

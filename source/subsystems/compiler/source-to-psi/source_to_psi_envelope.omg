@@ -533,7 +533,7 @@ machine selected_import(
     transition {
         ordinal >= roots.import_count || ordinal >= roots.imports.length -> false,
         roots.imports[ordinal].qualifiers.count == 0 -> true,
-        !resolved.has_file_selection && is_builtin_numeric_policy_import(roots, ordinal) -> true,
+        is_builtin_numeric_policy_import(roots, ordinal) -> true,
         !resolved.has_file_selection || resolved.file_alias_count > resolved.file_aliases.length || roots.tables.text.count != 1 -> false,
         _ -> {
             let generation: u32 = roots.tables.text.sources[0].generation;
@@ -1047,8 +1047,8 @@ machine supported_clauses(
             let clause: |machine_decl|::OperationalClause = page.items[first - 1];
             let supported: bool = match clause.kind {
                 |machine_decl|::ClauseKind::Crashes { cause, modality } ->
-                    clause.facts.count == 0 && (modality == |semantics|::MODALITY_MAY || modality == |semantics|::MODALITY_MUST) && (cause == |lpir|::CRASH_TRAP
-                        || cause == |lpir|::CRASH_ABORT),
+                    (modality == |semantics|::MODALITY_MAY || modality == |semantics|::MODALITY_MUST) && (cause == |lpir|::CRASH_TRAP || cause == |lpir|::CRASH_ABORT),
+                |machine_decl|::ClauseKind::Invokes -> true,
                 |machine_decl|::ClauseKind::Requires -> allow_requires,
                 |machine_decl|::ClauseKind::Ensures -> true,
                 |machine_decl|::ClauseKind::ReachesNone -> true,
@@ -1107,6 +1107,7 @@ machine direct_borrow(
             let indexed: bool = target_node in |values|::ExpressionNode::Indexed;
             let writable: bool = expression.access as u32 == |tside|::REF_ACCESS_MUTABLE || expression.access == |semantics|::REF_WRITE_ONLY;
             (typed.expr_types[id - 1] == referent && ((record_reference(typed, ty) && (named || target_node in |values|::ExpressionNode::Member))
+                || (fixed_nested_scalar_array(typed, referent) && (shared || writable) && (named || target_node in |values|::ExpressionNode::Member))
                 || (|field_storage|::scalar_referent(typed, referent) && (shared || ((named || indexed) && writable))))) || (|tside|::type_kind(
                 @typed.pool,
                 referent
@@ -1214,6 +1215,33 @@ machine writable_scalar_deref(
     }
 }
 
+machine writable_indexed_store(
+    workspace: @Stage06Workspace,
+    source: u64,
+    type_id: u32
+) -> bool {
+    transition source > 0u64 && source <= workspace.typed.expr_types.length {
+        false -> false,
+        true -> {
+            let collection: u32 = workspace.typed.expr_types[source - 1u64];
+            let is_ref: bool = |tside|::type_kind(@workspace.typed.pool, collection) == |tside|::TY_KIND_REFERENCE;
+            let referent: u32 = match is_ref {
+                true -> |tside|::type_data_a(@workspace.typed.pool, collection),
+                false -> collection
+            };
+            let writable_ref: bool = !is_ref || |tside|::type_data_b(@workspace.typed.pool, collection) == |tside|::REF_ACCESS_MUTABLE || |tside|::type_data_b(
+                @workspace.typed.pool,
+                collection
+            ) == (|semantics|::REF_WRITE_ONLY as u32);
+            let is_seq: bool = (|tside|::array_length(@workspace.typed.pool, referent) in |tside|::FixedArrayLength::Literal || |tside|::type_kind(
+                @workspace.typed.pool,
+                referent
+            ) == |tside|::TY_KIND_SLICE) && |tside|::type_data_a(@workspace.typed.pool, referent) == type_id;
+            writable_ref && is_seq && (direct_value(@workspace.typed, type_id) || fixed_scalar_array(@workspace.typed, type_id))
+        }
+    }
+}
+
 // Stage 06 checks initialization, write permission and loans. Stage 07
 // remaps scalar stores and replaces a record at its existing destination.
 machine supported_local_store(
@@ -1249,6 +1277,7 @@ machine supported_local_store(
                         expression.operand.arena_index as u64,
                         type_id
                     ),
+                |values|::ExpressionNode::Indexed { expression } -> writable_indexed_store(workspace, expression.collection.arena_index as u64, type_id),
                 _ -> false
             }
         }
@@ -1500,6 +1529,7 @@ machine supported_membership(
                     let carrier: u32 = typed.sym_types[(selected - 1) as u64];
                     let operand: u32 = typed.expr_types[subject - 1];
                     (carrier == |tside|::TYPE_BOOL && operand == carrier) || (unsigned_scalar(carrier) && (operand == carrier || operand == |tside|::TYPE_UNTYPED_INT))
+                        || (|tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_DATA && operand == carrier)
                 }
             }
         }
@@ -1651,8 +1681,11 @@ machine supported_boolean_operation(
                 lhs == |tside|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, rhs),
                 rhs == |tside|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, lhs),
                 float_scalar(typed, lhs) && float_scalar(typed, rhs) -> lhs == rhs && (equality || order),
-                lhs == |tside|::TYPE_UNTYPED_INT -> local_integer(typed, rhs) || rhs == |tside|::TYPE_UNTYPED_INT,
-                rhs == |tside|::TYPE_UNTYPED_INT -> local_integer(typed, lhs),
+                lhs == |tside|::TYPE_UNTYPED_INT ->
+                    local_integer(typed, rhs) || rhs == |tside|::TYPE_UNTYPED_INT || |tside|::type_kind(@typed.pool, rhs) == |tside|::TY_KIND_GENERIC_PARAM,
+                rhs == |tside|::TYPE_UNTYPED_INT -> local_integer(typed, lhs) || |tside|::type_kind(@typed.pool, lhs) == |tside|::TY_KIND_GENERIC_PARAM,
+                |tside|::type_kind(@typed.pool, lhs) == |tside|::TY_KIND_GENERIC_PARAM || |tside|::type_kind(@typed.pool, rhs) == |tside|::TY_KIND_GENERIC_PARAM ->
+                    equality || order,
                 // Comparisons preserve each operand's width. Arithmetic requires one carrier.
                 _ -> local_integer(typed, lhs) && local_integer(typed, rhs)
             }
@@ -1668,7 +1701,7 @@ machine supported_integer_operation(
     let division: bool = expression.operator in |values|::BinaryOperator::Divide || expression.operator in |values|::BinaryOperator::Modulo;
     transition {
         expression.negation -> false,
-        !local_integer(typed, type_id) -> false,
+        !local_integer(typed, type_id) && |tside|::type_kind(@typed.pool, type_id) != |tside|::TY_KIND_GENERIC_PARAM -> false,
         division || expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply || expression.operator in |values|::BinaryOperator::ShiftLeft || expression.operator in |values|::BinaryOperator::ShiftRight ->
             expression.policy == |numeric|::ARITH_TRAPPING || expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING
                 || expression.policy == |numeric|::ARITH_EXACT,
@@ -1714,7 +1747,7 @@ machine direct_value(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32
 ) -> bool {
-    type_id == |tside|::TYPE_BOOL || local_integer(typed, type_id) || |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_DATA
+    type_id == |tside|::TYPE_BOOL || type_id == |tside|::TYPE_ADDRESS || local_integer(typed, type_id) || |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_DATA
 }
 
 machine supported_capture(
@@ -1768,7 +1801,8 @@ machine shared_window(
         _ ->
             match roots.tables.expressions.nodes[selector - 1] {
                 |values|::ExpressionNode::Range { expression as bounds } ->
-                    bounds.start.arena_index == 0 && bounds.end.arena_index == 0 && !bounds.end_inclusive,
+                    !bounds.end_inclusive && ((bounds.start.arena_index == 0 && bounds.end.arena_index == 0) || (bounds.start.arena_index != 0
+                        && bounds.end.arena_index != 0)),
                 _ -> false
             }
     }
@@ -1909,13 +1943,16 @@ machine supported_expressions(
                                 @typed.pool,
                                 |tside|::type_data_a(@typed.pool, collection)
                             );
-                            ((direct_value(typed, typed.expr_types[index]) || fixed_scalar_array(typed, typed.expr_types[index])) && (is_fixed || is_slice_ref))
-                                || shared_window(roots, typed, expression, collection, typed.expr_types[index]) || argument_read(
-                                roots,
-                                typed,
-                                expression,
-                                typed.expr_types[index]
-                            )
+                            let is_array_ref: bool = |tside|::type_kind(@typed.pool, collection) == |tside|::TY_KIND_REFERENCE && |tside|::array_length(
+                                @typed.pool,
+                                |tside|::type_data_a(@typed.pool, collection)
+                            ) in |tside|::FixedArrayLength::Literal && typed.expr_types[index] == |tside|::type_data_a(
+                                @typed.pool,
+                                |tside|::type_data_a(@typed.pool, collection)
+                            );
+                            ((direct_value(typed, typed.expr_types[index]) || fixed_scalar_array(typed, typed.expr_types[index])) && (is_fixed
+                                || is_slice_ref || is_array_ref)) || shared_window(roots, typed, expression, collection, typed.expr_types[index])
+                                || argument_read(roots, typed, expression, typed.expr_types[index])
                         }
                     }
                 },
@@ -1933,8 +1970,12 @@ machine supported_expressions(
                         && callable_alias_clause_fact(roots, index, expression))),
                 // Stage 07 checks the cast proof for conversions that can lose values.
                 |values|::ExpressionNode::Cast { expression } ->
-                    index < typed.expr_types.length && local_integer(typed, typed.expr_types[index]) && (expression.form.tag == |semantics|::CAST_FORM_VALUE
-                        || expression.form.tag == |semantics|::CAST_FORM_RECAST || expression.form.tag == |semantics|::CAST_FORM_ENTRY),
+                    index < typed.expr_types.length && ((local_integer(typed, typed.expr_types[index]) && (expression.form.tag == |semantics|::CAST_FORM_VALUE
+                        || expression.form.tag == |semantics|::CAST_FORM_RECAST || expression.form.tag == |semantics|::CAST_FORM_ENTRY)) || (expression.form.tag == |semantics|::CAST_FORM_ENTRY
+                        && typed.expr_types[index] == |tside|::TYPE_UNTYPED_INT) || (expression.form.tag == |semantics|::CAST_FORM_RECAST && record_reference(
+                        typed,
+                        typed.expr_types[index]
+                    ))),
                 |values|::ExpressionNode::Unary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && expression.operator in |values|::UnaryOperator::LogicalNot)
                         || (local_integer(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot) || (|field_storage|::scalar_referent(
@@ -1959,7 +2000,12 @@ machine supported_expressions(
                 |values|::ExpressionNode::Integer { .. } -> true,
                 |values|::ExpressionNode::Float { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,
-                |values|::ExpressionNode::Name { application,.. } -> !|values|::has_application(application),
+                |values|::ExpressionNode::Name { application,.. } ->
+                    !|values|::has_application(application) || (index < resolved.expr_syms.length && names_kind(
+                        @resolved.symbol_kind[..],
+                        resolved.expr_syms[index],
+                        |rside|::KIND_MACHINE
+                    )),
                 |values|::ExpressionNode::Call { .. } -> true,
                 _ -> false
             };
