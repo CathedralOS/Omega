@@ -1452,6 +1452,53 @@ fn domain_errors_name_the_declaration_and_the_receiving_write() {
 }
 
 #[test]
+fn cast_uses_the_declared_collection_carrier() {
+    let source = r#"
+        domain [u8; 2]::Pair requires self.length == 2;
+        domain [u8; 4]::Pair requires self.length == 4;
+
+        domain [u8]::Pair requires self.length == 2;
+
+        machine assign(bytes: @[u8]) {
+            let view: @[u8] in Pair = bytes as +Pair;
+            let a: [u8; 2] in Pair = "ab" as +Pair;
+            let b: [u8; 4] in Pair = [1u8, 2u8, 3u8, 4u8] as +Pair;
+            let raw: [u8; 2] = a as -Pair;
+        }
+    "#;
+    let valid = parse_resolve_and_type(source);
+    assert!(
+        valid.is_ok(),
+        "{:?} {:?}",
+        valid.resolved.refusals(),
+        valid.refusals()
+    );
+    let wrong_width = parse_resolve_and_type(&source.replace("\"ab\"", "\"abc\""));
+    assert!(
+        wrong_width
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::TypeMismatch)
+    );
+    for invalid in [
+        source.replace("[u8; 2]::Pair", "[u8; 3]::Pair"),
+        source.replace("[u8; 4]::Pair", "[u16; 4]::Pair"),
+        source.replace("[u8]::Pair", "[u16]::Pair"),
+        source.replace("as +Pair", "as +Unknown"),
+    ] {
+        let typed = parse_resolve_and_type(&invalid);
+        assert!(
+            typed
+                .refusals()
+                .iter()
+                .any(|r| r.kind == TypeRefusalKind::InvalidCast),
+            "{invalid}: {:?}",
+            typed.refusals()
+        );
+    }
+}
+
+#[test]
 fn types_collection_length_and_domain_entry_exit_casts() {
     let source = "
         domain u64::Small requires self >= 0 && self <= 5;

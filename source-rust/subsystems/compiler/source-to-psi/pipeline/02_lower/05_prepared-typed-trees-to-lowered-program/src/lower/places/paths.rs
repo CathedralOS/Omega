@@ -768,26 +768,25 @@ impl<'a> Lowering<'a> {
             _ => (Vec::new(), Vec::new()),
         };
         let changes_memberships = held != whole || shown != displayed;
-        if !changes_memberships {
-            if clauses.is_empty() && before_record == record {
+        if !changes_memberships && before_record == record {
+            if clauses.is_empty() {
                 return self.located(operand);
             }
-            // A byte view's qualification is a predicate over its backing
-            // bytes. The ordinary predicate edge proves it of the operand.
-            if before_record == record
-                && !(stated.is_some()
-                    && !clauses.is_empty()
-                    && matches!(
-                        self.record_type(record)?.shape,
-                        StorageShape::FixedArray { .. }
-                            | StorageShape::Record(_)
-                            | StorageShape::Reference { .. }
-                    ))
-                && (!matches!(
-                    self.record_type(record)?.shape,
-                    StorageShape::ByteSequence(_)
-                ) || before == after)
-            {
+            // A structural predicate can constrain the same storage without
+            // issuing a domain token. A byte view, for example, can establish
+            // UTF-8 on its backing bytes. Keep the predicate on the arrival
+            // edge below even when the descriptor is unchanged.
+            let shape = &self.record_type(record)?.shape;
+            let stated_predicate = stated.is_some()
+                && matches!(
+                    shape,
+                    StorageShape::FixedArray { .. }
+                        | StorageShape::Record(_)
+                        | StorageShape::Reference { .. }
+                        | StorageShape::ByteSequence(_)
+                );
+            let view_change = matches!(shape, StorageShape::ByteSequence(_)) && before != after;
+            if !stated_predicate && !view_change {
                 return Err(self.internal("a cast that proves predicates adds no domain"));
             }
         }

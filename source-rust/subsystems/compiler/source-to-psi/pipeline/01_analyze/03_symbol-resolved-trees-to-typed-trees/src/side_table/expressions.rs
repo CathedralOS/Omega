@@ -3,6 +3,51 @@
 use super::*;
 
 impl<'input> SideTableTyper<'input> {
+    fn byte_literal_destination(&self, ty: TypeId) -> bool {
+        self.is_shared_u8_slice(ty)
+            || self.typed.type_pool.row(ty).is_some_and(|row| {
+                row.kind == TypeKind::Array && TypeId::new(row.data_first) == Some(TypeId::U8)
+            })
+    }
+
+    /// A short domain name can be overloaded on structural carriers which
+    /// have no owner symbol. Compare their checked types, including extents.
+    fn has_domain_on_carrier(&self, name: &str, carrier: TypeId) -> bool {
+        let pool = &self.typed.type_pool;
+        let carrier = pool.peel_references(carrier);
+        let owner = pool.row(carrier).and_then(|row| {
+            matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance).then_some(row.data_first)
+        });
+        self.ast.roots.items.iter().any(|&item| {
+            let Item::Domain(domain) = self.ast.items.item(item) else {
+                return false;
+            };
+            let declared = domain.name.as_str(self.ast);
+            if declared.rsplit("::").next() != Some(name) {
+                return false;
+            }
+            if domain.target_type.is_valid() {
+                if self
+                    .dense_index
+                    .type_reference_slot(domain.target_type)
+                    .and_then(|slot| self.typed.type_reference_type(slot))
+                    == Some(carrier)
+                {
+                    return true;
+                }
+                return owner.is_some_and(|symbol| {
+                    self.resolved
+                        .type_symbol(self.dense_index, domain.target_type)
+                        .map(SymbolId::raw)
+                        == Some(symbol)
+                });
+            }
+            owner
+                .and_then(|symbol| self.data_names.get(symbol).copied())
+                .is_some_and(|owner| declared.split("::").next() == Some(owner))
+        })
+    }
+
     pub(super) fn type_expression_with_expected(
         &mut self,
         expression: ExpressionHandle,
@@ -307,12 +352,7 @@ impl<'input> SideTableTyper<'input> {
         }
 
         // Read-only byte-pool string literal `"..."` coerces to `@[u8]` / `@'a [u8]` or `[u8; N]`.
-        if actual == TypeId::STR
-            && (self.is_shared_u8_slice(expected)
-                || self.typed.type_pool.row(expected).is_some_and(|row| {
-                    row.kind == TypeKind::Array && TypeId::new(row.data_first) == Some(TypeId::U8)
-                }))
-        {
+        if actual == TypeId::STR && self.byte_literal_destination(expected) {
             if let Some(slot) = expression_slot {
                 let _ = self.typed.bind_expression_type(slot, expected);
             }
@@ -926,11 +966,31 @@ impl<'input> SideTableTyper<'input> {
             }
             ExpressionNode::UndeterminedNaN(format) => Some(type_id_from_float_format(*format)),
             ExpressionNode::Boolean(_) => Some(TypeId::BOOL),
-            ExpressionNode::String(_) => {
-                if let Some(expected) = expected_type
-                    && self.is_shared_u8_slice(expected)
+            ExpressionNode::String(bytes) => {
+                // Bind the literal itself before a surrounding domain cast
+                // selects a declaration using this carrier.
+                if let Some(expected) =
+                    expected_type.filter(|&ty| self.byte_literal_destination(ty))
                 {
-                    Some(expected)
+                    if self.typed.type_pool.kind(expected) == Some(TypeKind::Array)
+                        && let FixedArrayExtent::Literal(width) =
+                            self.typed.type_pool.array_extent(expected)
+                        && bytes.len() as u64 != width
+                    {
+                        self.record_diagnostic(
+                            TypeRefusalKind::TypeMismatch,
+                            span,
+                            Some(expected),
+                            Some(TypeId::STR),
+                            format!(
+                                "byte literal has {} bytes but the destination requires {width}",
+                                bytes.len()
+                            ),
+                        );
+                        None
+                    } else {
+                        Some(expected)
+                    }
                 } else {
                     Some(TypeId::STR)
                 }
@@ -1311,53 +1371,8 @@ impl<'input> SideTableTyper<'input> {
                         .identifier_path_members(cast.semantic_domain);
                     if domain_idents.len() == 1 {
                         let dom_name = domain_idents[0].as_str(self.ast);
-                        let carrier_owner = value_type
-                            .and_then(|ty| self.typed.type_pool.row(ty))
-                            .and_then(|row| match row.kind {
-                                TypeKind::Data | TypeKind::GenericInstance => Some(row.data_first),
-                                TypeKind::Unit
-                                | TypeKind::Bool
-                                | TypeKind::Never
-                                | TypeKind::Str
-                                | TypeKind::Int
-                                | TypeKind::Float
-                                | TypeKind::UntypedInt
-                                | TypeKind::UntypedFloat
-                                | TypeKind::GenericParam
-                                | TypeKind::Reference
-                                | TypeKind::Slice
-                                | TypeKind::Array
-                                | TypeKind::Tuple
-                                | TypeKind::Machine
-                                | TypeKind::MathematicalSort
-                                | TypeKind::MathematicalInteger
-                                | TypeKind::PolicyInteger
-                                | TypeKind::ConstInteger => None,
-                            });
-                        let has_carrier_domain = carrier_owner.is_some_and(|owner_sym| {
-                            self.ast.roots.items.iter().any(|&item_handle| {
-                                if let Item::Domain(dom) = self.ast.items.item(item_handle)
-                                    && dom.name.as_str(self.ast).rsplit("::").next()
-                                        == Some(dom_name)
-                                {
-                                    if dom.target_type.is_valid() {
-                                        self.resolved
-                                            .type_symbol(self.dense_index, dom.target_type)
-                                            .map(SymbolId::raw)
-                                            == Some(owner_sym)
-                                    } else {
-                                        self.data_names.get(owner_sym).copied().is_some_and(
-                                            |owner_name| {
-                                                dom.name.as_str(self.ast).split("::").next()
-                                                    == Some(owner_name)
-                                            },
-                                        )
-                                    }
-                                } else {
-                                    false
-                                }
-                            })
-                        });
+                        let has_carrier_domain = value_type
+                            .is_some_and(|carrier| self.has_domain_on_carrier(dom_name, carrier));
                         if !has_carrier_domain {
                             self.record_diagnostic(
                                 TypeRefusalKind::InvalidCast,

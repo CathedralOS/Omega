@@ -96,6 +96,8 @@ data ExprWorkItem [copy] {
     // Expression expansion and finish carry the selected contract embed
     // symbol instead, only down binary operators of a machine fact.
     index: u32;
+    // Assignment expansion types the target before visiting the value.
+    assignment_target: |rel|::PageHandle;
     direct_callee: u32;
     position: u32;
 }
@@ -756,16 +758,17 @@ machine push_stmt_handles_reverse(
     }
 }
 
-// Give arguments of an unambiguous call the same destination as a
-// declared initializer. Selection and final signature checking still
+// Assignments and arguments of unambiguous calls have a destination
+// just like a declared initializer. Selection and signature checks still
 // happen after visiting all operands.
-machine argument_destination(
+machine expression_destination(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     work: ExprWorkItem
 ) -> u32 {
     let callee: u32 = work.direct_callee;
     transition {
+        work.assignment_target.arena_index != 0 -> get_expr_type(typed, work.assignment_target),
         work.expected_type != 0 || callee == 0 || |rside|::overloaded(resolved, callee) -> work.expected_type,
         _ -> {
             let signature: u32 = |type_declarations|::get_sym_type(typed, callee);
@@ -1358,6 +1361,14 @@ machine domain_carrier_matches(
     }
 }
 
+machine local_array_domain(
+    name: |types|::StaticName,
+    pool: @|tside|::TypePool,
+    carrier: u32
+) -> bool {
+    name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && |tside|::type_kind(pool, carrier) == |tside|::TY_KIND_ARRAY
+}
+
 machine resolve_cast_domain_symbol(
     source: @[u8],
     page: @|types|::TypeReferenceTable,
@@ -1382,8 +1393,11 @@ machine resolve_cast_domain_symbol(
                         false -> |rside|::SYMBOL_NONE,
                         true -> {
                             let leaf_id: u32 = |rside|::lookup_name_id(@resolved.names, @source[span.start..span.end]);
-                            let want_generic: bool = constraint.arguments.count > 0;
-                            select_domain(resolved, leaf_id, carrier_ty, want_generic, typed, resolved.domain_count, |rside|::SYMBOL_NONE)
+                            let scope: u32 = match local_array_domain(name, @typed.pool, carrier_ty) {
+                                true -> resolved.active_module,
+                                false -> |rside|::SYMBOL_NONE
+                            };
+                            select_domain(resolved, leaf_id, carrier_ty, scope, typed, resolved.domain_count, |rside|::SYMBOL_NONE)
                         }
                     }
                 }
@@ -1395,7 +1409,7 @@ machine resolve_cast_domain_symbol(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         leaf: u32,
         carrier_ty: u32,
-        want_generic: bool,
+        scope: u32,
         typed: @|tside|::TypedSyntaxSideTable,
         remaining: u64,
         found: u32
@@ -1410,13 +1424,17 @@ machine resolve_cast_domain_symbol(
                 let sym: u32 = item.symbol;
                 let domain_ty: u32 = |type_declarations|::get_sym_type(typed, sym);
                 let matches_sym: bool = item.leaf_name == leaf && sym > 0 && (sym as u64) <= |rside|::MAX_SYMBOLS && resolved.symbol_kind[(sym - 1) as u64] == |rside|::KIND_DOMAIN
-                    && domain_carrier_matches(@typed.pool, domain_ty, carrier_ty);
+                    && (scope == |rside|::SYMBOL_NONE || resolved.symbol_parent[(sym - 1) as u64] == scope) && domain_carrier_matches(
+                    @typed.pool,
+                    domain_ty,
+                    carrier_ty
+                );
                 transition matches_sym {
-                    false -> select_domain(resolved, leaf, carrier_ty, want_generic, typed, remaining - 1, found),
+                    false -> select_domain(resolved, leaf, carrier_ty, scope, typed, remaining - 1, found),
                     true -> {
                         transition found != |rside|::SYMBOL_NONE {
                             true -> |rside|::SYMBOL_NONE,
-                            false -> select_domain(resolved, leaf, carrier_ty, want_generic, typed, remaining - 1, sym)
+                            false -> select_domain(resolved, leaf, carrier_ty, scope, typed, remaining - 1, sym)
                         }
                     }
                 }
@@ -1532,12 +1550,18 @@ machine account_domain_entry_cast(
             |tside|::TYPE_NONE
         },
         _ -> {
-            let base_produced: u32 = match is_placeholder {
-                true -> src_ty,
-                false -> |type_declarations|::lower_type_reference(tables, resolved, cast.target_type, typed)
+            // A domain entry keeps its operand's carrier. Land literals at
+            // their destination before selecting an overloaded domain.
+            let base_produced: u32 = match {
+                !is_placeholder -> |type_declarations|::lower_type_reference(tables, resolved, cast.target_type, typed),
+                expected != |tside|::TYPE_NONE -> destination_type(tables, resolved, cast.value, expected, typed),
+                _ -> src_ty
             };
             let resolved_sym: u32 = resolved.expr_syms[slot];
-            let domain_sym: u32 = match resolved_sym != |rside|::SYMBOL_NONE {
+            // A quoted operand may already have a slice symbol from name
+            // resolution. The destination determines its actual carrier.
+            let local_array: bool = local_array_domain(cast.semantic_domain.name, @typed.pool, base_produced);
+            let domain_sym: u32 = match resolved_sym != |rside|::SYMBOL_NONE && !local_array {
                 true -> resolved_sym,
                 false -> resolve_cast_domain_symbol(source, @tables.type_references, resolved, cast.semantic_domain, base_produced, typed)
             };
@@ -5826,7 +5850,7 @@ machine drain_expr_worklist(
                                     match slot < tables.expressions.count && slot < tables.expressions.nodes.length {
                                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                                         true -> {
-                                            let destination: u32 = argument_destination(resolved, typed, work);
+                                            let destination: u32 = expression_destination(resolved, typed, work);
                                             let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
                                             // Resolve a constructor once before its children. Both the
                                             // field destinations and the final check need this receiver.
@@ -6077,7 +6101,14 @@ machine drain_expr_worklist(
                                                 },
                                                 |flow|::StatementNode::Assignment { value } -> {
                                                     push_expr_work(stack, WORK_CHECK_ASSIGN, work.handle, 0u32, 0u32, typed);
+                                                    let rhs: u64 = stack.len;
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, value.value, 0u32, 0u32, typed);
+                                                    match rhs < stack.len && rhs < stack.items.length {
+                                                        true -> {
+                                                            stack.items[rhs].assignment_target = value.target;
+                                                        },
+                                                        false -> {}
+                                                    };
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, value.target, 0u32, 0u32, typed);
                                                 },
                                                 |flow|::StatementNode::Call { value } ->

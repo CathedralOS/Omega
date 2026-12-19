@@ -40,6 +40,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         {
             return self.remove_marker(&cast);
         }
+        // A bare domain name can be ambiguous until typing fixes the
+        // operand's carrier. Use one declaration for literal checks,
+        // nominal membership and the predicate attached to the cast.
+        let domain_symbol = self
+            .context
+            .resolved
+            .expression_symbol(self.context.dense_index, handle)
+            .or_else(|| {
+                let [name] = self
+                    .context
+                    .syntax
+                    .expressions
+                    .identifier_path_members(cast.semantic_domain)
+                else {
+                    return None;
+                };
+                let definition = self
+                    .context
+                    .domain_for_subject(name.as_str(self.context.syntax), cast.value)?;
+                let subject = self.context.effective_expression_type(None, cast.value)?;
+                let carrier = self.context.typed.type_pool.peel_references(subject);
+                if self.context.type_reference_type(definition.target_type) != Some(carrier) {
+                    return None;
+                }
+                super::super::access::domain_symbol(self.context, definition)
+                    .and_then(symbol_resolved_trees::side_table::SymbolId::new)
+            });
         if let Some(access) = cast.form.recast_access() {
             let mut target = result_type;
             if !cast.semantic_domain.is_empty()
@@ -63,10 +90,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .collect::<Vec<_>>()
                     .join("::");
                 let raw = raw.as_str();
-                let definition = self
-                    .context
-                    .resolved
-                    .expression_symbol(self.context.dense_index, handle)
+                let definition = domain_symbol
                     .and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
                     .and_then(|item| match self.context.syntax.items.item(item) {
                         syntax_trees::item::Item::Domain(domain) => Some(domain),
@@ -123,10 +147,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 }
                 if routed.is_empty()
-                    && let Some(domain) = self
-                        .context
-                        .resolved
-                        .expression_symbol(self.context.dense_index, handle)
+                    && let Some(domain) = domain_symbol
                     && let Some(instance) = self.context.nominal_instance(
                         self.machine_id,
                         nominal_carrier,
@@ -241,6 +262,24 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 });
             }
         }
+        // The syntax node still holds the decoded bytes. Lowering an
+        // owned array expands it into individual integer expressions.
+        if let ExpressionNode::String(bytes) =
+            self.context.syntax.expressions.expression(cast.value)
+            && cast
+                .form
+                .entry()
+                .is_some_and(|entry| entry.kind == language_core::cast_form::CastEntryKind::Add)
+            && let Some(domain) = domain_symbol
+            && let Some(predicate) = self.context.whole_byte_predicate(self.machine_id, domain)?
+            && !predicate.holds_for(bytes)
+        {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "a byte literal's contents do not establish its primitive byte-domain qualifications",
+            ));
+        }
         let mut operand = self.lower_expression(cast.value)?;
         // Removing a policy from a call constrains the overload before
         // erasure. Rebind only within the same group and parameter signature.
@@ -249,11 +288,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .entry()
             .is_some_and(|entry| entry.kind == language_core::cast_form::CastEntryKind::Remove)
             && matches!(operand.kind, ExpressionKind::Call { .. })
-            && let Some(policy) = self
-                .context
-                .resolved
-                .expression_symbol(self.context.dense_index, handle)
-                .and_then(|symbol| self.context.policy_for_symbol(symbol.raw()))
+            && let Some(policy) =
+                domain_symbol.and_then(|symbol| self.context.policy_for_symbol(symbol.raw()))
             && let Some(required) = operand
                 .result
                 .and_then(|ty| ty.qualified(crate::body::Qualification::of_policy(policy)))
@@ -268,33 +304,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         {
             return Ok(operand);
         }
-        // The literal has already been decoded. Check the sealed observation
-        // before coercion can turn it into a view or an owned array.
-        if let ExpressionKind::ByteLiteral(bytes) = &operand.kind
-            && cast
-                .form
-                .entry()
-                .is_some_and(|entry| entry.kind == language_core::cast_form::CastEntryKind::Add)
-            && let Some(domain) = self
-                .context
-                .resolved
-                .expression_symbol(self.context.dense_index, handle)
-            && let Some(predicate) = self.context.whole_byte_predicate(self.machine_id, domain)?
-            && !predicate.holds_for(bytes)
-        {
-            return Err(crate::reject(
-                self.machine_id,
-                source,
-                "a byte literal's contents do not establish its primitive byte-domain qualifications",
-            ));
-        }
         if let language_core::cast_form::CastForm::Entry(entry) = cast.form
             && cast.semantic_domain_arguments.is_empty()
             && let Some(ValueType::Scalar(scalar, mut qualification)) = operand.result
-            && let Some(domain) = self
-                .context
-                .resolved
-                .expression_symbol(self.context.dense_index, handle)
+            && let Some(domain) = domain_symbol
             && let Some(instance) =
                 self.context
                     .scalar_nominal_instance(self.machine_id, scalar, domain)?
@@ -321,10 +334,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
         if let language_core::cast_form::CastForm::Entry(entry) = cast.form
             && let Some(ValueType::Record(carrier, mut qualification, regions)) = operand.result
-            && let Some(domain) = self
-                .context
-                .resolved
-                .expression_symbol(self.context.dense_index, handle)
+            && let Some(domain) = domain_symbol
             && let Some(instance) = {
                 let nominal_carrier = match self.context.records.get(carrier).map(|row| &row.shape)
                 {
@@ -529,10 +539,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     other => other,
                 });
-                let definition = self
-                    .context
-                    .resolved
-                    .expression_symbol(self.context.dense_index, handle)
+                let definition = domain_symbol
                     .and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
                     .and_then(|item| match self.context.syntax.items.item(item) {
                         syntax_trees::item::Item::Domain(domain) => Some(domain),
@@ -990,11 +997,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             // Policy domain entry/exit (`as +Wrapping`, `as -Wrapping`, etc.) requalifies
             // the integer carrier with the matching arithmetic policy.
             if !cast.semantic_domain.is_empty() {
-                let semantic_policy = self
-                    .context
-                    .resolved
-                    .expression_symbol(self.context.dense_index, handle)
-                    .and_then(|symbol| self.context.policy_for_symbol(symbol.raw()));
+                let semantic_policy =
+                    domain_symbol.and_then(|symbol| self.context.policy_for_symbol(symbol.raw()));
                 if let Some(pol) = semantic_policy {
                     let new_qual = match cast.form {
                         language_core::cast_form::CastForm::Entry(entry)
