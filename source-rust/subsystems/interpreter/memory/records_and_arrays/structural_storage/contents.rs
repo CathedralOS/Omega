@@ -52,6 +52,49 @@ fn lookup_replacement_value<'a>(
         .map(|offset| &values[offset + 1])
 }
 
+fn lookup_replacement_value_cursor<'a>(
+    values: &'a [TerminalBoundaryStorageValue],
+    cursor: &mut usize,
+    path: &[Path],
+) -> Option<&'a TerminalBoundaryStorageValue> {
+    let mut index = *cursor;
+    if index < values.len() {
+        match values[index].path.as_slice().cmp(path) {
+            std::cmp::Ordering::Equal => {
+                *cursor = index + 1;
+                return Some(&values[index]);
+            }
+            std::cmp::Ordering::Less => {
+                let mut steps = 0;
+                while index < values.len() && steps < 8 {
+                    match values[index].path.as_slice().cmp(path) {
+                        std::cmp::Ordering::Equal => {
+                            *cursor = index + 1;
+                            return Some(&values[index]);
+                        }
+                        std::cmp::Ordering::Greater => return None,
+                        std::cmp::Ordering::Less => {
+                            index += 1;
+                            steps += 1;
+                        }
+                    }
+                }
+                if index < values.len() {
+                    if let Ok(offset) =
+                        values[index..].binary_search_by(|value| value.path.as_slice().cmp(path))
+                    {
+                        *cursor = index + offset + 1;
+                        return Some(&values[index + offset]);
+                    }
+                    return None;
+                }
+            }
+            std::cmp::Ordering::Greater => {}
+        }
+    }
+    lookup_replacement_value(values, path)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum TerminalStorageContents {
     Scalar {
@@ -242,12 +285,15 @@ impl StorageDescription {
         replacement: Option<&[TerminalBoundaryStorageValue]>,
         prefix: &[Path],
     ) -> Result<(), TerminalInterpretError> {
+        let mut destination = StructuralRuntimePlace::from(referent);
+        let mut replacement_cursor = 0;
         collect(
             execution,
             referent.structural_type,
-            &StructuralRuntimePlace::from(referent),
+            &mut destination,
             access,
             replacement,
+            &mut replacement_cursor,
             None,
             &mut prefix.to_vec(),
             self,
@@ -264,12 +310,15 @@ pub(crate) fn select(
         observation_root: Some((referent.clone(), 0)),
         ..Default::default()
     };
+    let mut destination = StructuralRuntimePlace::from(referent);
+    let mut replacement_cursor = 0;
     collect(
         execution,
         referent.structural_type,
-        &StructuralRuntimePlace::from(referent),
+        &mut destination,
         StructuralAccess::SharedBorrow,
         None,
+        &mut replacement_cursor,
         Some(selected_path),
         &mut Vec::new(),
         &mut leaves,
@@ -292,9 +341,10 @@ pub(crate) fn select(
 fn collect(
     execution: &TerminalExecution,
     root: StructuralTypeId,
-    destination: &StructuralRuntimePlace,
+    destination: &mut StructuralRuntimePlace,
     access: StructuralAccess,
     replacement: Option<&[TerminalBoundaryStorageValue]>,
+    replacement_cursor: &mut usize,
     selected_path: Option<&[Path]>,
     path: &mut Vec<Path>,
     leaves: &mut StorageDescription,
@@ -330,6 +380,7 @@ fn collect(
             destination,
             access,
             replacement,
+            replacement_cursor,
             selected_path,
             path,
             leaves,
@@ -382,12 +433,14 @@ fn collect(
                 )
                 .map_err(|error| error.in_argument_preparation("retain selected backing source"))?;
                 leaves.observation_root = Some((actual, path.len()));
+                let mut nested_cursor = 0;
                 collect(
                     execution,
                     *element,
-                    &child,
+                    &mut child,
                     access,
                     None,
+                    &mut nested_cursor,
                     selected_path,
                     path,
                     leaves,
@@ -454,36 +507,34 @@ fn collect(
                 },
             };
             if elements.start < elements.end {
-                let mut child_path = Vec::with_capacity(destination.path.len() + 1);
-                child_path.extend_from_slice(&destination.path);
-                child_path.push(StructuralPathSegment::FixedIndex(0));
-                let mut child = StructuralRuntimePlace {
-                    opaque_identity: destination.opaque_identity,
-                    path: child_path,
-                };
+                let saved_len = destination.path.len();
+                destination.path.push(StructuralPathSegment::FixedIndex(0));
                 for element_index in elements {
                     path.push(Path::FixedIndex(element_index));
-                    *child.path.last_mut().expect("pushed element index") =
+                    *destination.path.last_mut().expect("pushed element index") =
                         StructuralPathSegment::FixedIndex(element_index);
                     collect(
                         execution,
                         *element,
-                        &child,
+                        destination,
                         access,
                         replacement,
+                        replacement_cursor,
                         selected_path,
                         path,
                         leaves,
                     )?;
                     path.pop();
                 }
+                destination.path.truncate(saved_len);
             }
         }
         StructuralTypeShape::Sum { cases }
         | StructuralTypeShape::Mixed { cases, .. }
         | StructuralTypeShape::TargetSum { cases, .. } => {
             let case = if let Some(values) = replacement {
-                let value = lookup_replacement_value(values, path).ok_or_else(malformed)?;
+                let value = lookup_replacement_value_cursor(values, replacement_cursor, path)
+                    .ok_or_else(malformed)?;
                 let TerminalStorageContents::Case(case) = value.contents else {
                     return Err(malformed());
                 };
@@ -519,6 +570,7 @@ fn collect(
                     destination,
                     access,
                     replacement,
+                    replacement_cursor,
                     selected_path,
                     path,
                     leaves,
@@ -537,6 +589,7 @@ fn collect(
                 destination,
                 access,
                 replacement,
+                replacement_cursor,
                 selected_path,
                 path,
                 leaves,
@@ -562,9 +615,10 @@ fn collect(
 fn collect_fields(
     execution: &TerminalExecution,
     fields: &[StructuralFieldDeclaration],
-    parent: &StructuralRuntimePlace,
+    parent: &mut StructuralRuntimePlace,
     access: StructuralAccess,
     replacement: Option<&[TerminalBoundaryStorageValue]>,
+    replacement_cursor: &mut usize,
     selected_path: Option<&[Path]>,
     path: &mut Vec<Path>,
     leaves: &mut StorageDescription,
@@ -614,29 +668,29 @@ fn collect_fields(
                 },
             });
         } else if let Some(child_type) = field.field_type.as_structural() {
-            let mut child_path = Vec::with_capacity(parent.path.len() + 1 + usize::from(payload));
-            child_path.extend_from_slice(&parent.path);
+            let saved_len = parent.path.len();
             if payload {
                 let Some(Path::Case(case)) = path.iter().rev().nth(1) else {
                     return Err(malformed());
                 };
-                child_path.push(StructuralPathSegment::Case(*case));
+                parent.path.push(StructuralPathSegment::Case(*case));
             }
-            child_path.push(StructuralPathSegment::Field(field.identity));
-            let child = StructuralRuntimePlace {
-                opaque_identity: parent.opaque_identity,
-                path: child_path,
-            };
-            collect(
+            parent
+                .path
+                .push(StructuralPathSegment::Field(field.identity));
+            let result = collect(
                 execution,
                 child_type,
-                &child,
+                parent,
                 access,
                 replacement,
+                replacement_cursor,
                 selected_path,
                 path,
                 leaves,
-            )?;
+            );
+            parent.path.truncate(saved_len);
+            result?;
         } else {
             leaves.leaves.push(StorageLeaf {
                 path: path.clone(),

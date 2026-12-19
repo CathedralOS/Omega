@@ -992,6 +992,27 @@ impl ConstructorStorage {
         }
         Ok(())
     }
+
+    pub(crate) fn stage_batched_contents(
+        &mut self,
+        scalars: Vec<(
+            StructuralScalarRuntimeField,
+            crate::storage::scalar_storage::ScalarCell,
+        )>,
+        primitives: Vec<(
+            StructuralRuntimePlace,
+            crate::storage::scalar_storage::ScalarCell,
+        )>,
+        cases: Vec<(
+            StructuralRuntimePlace,
+            crate::boundary::structural_inputs::case_membership::StructuralCaseContents,
+        )>,
+    ) -> Result<(), TerminalInterpretError> {
+        self.scalars.extend_cells_batch(scalars)?;
+        self.primitives.extend_cells_batch(primitives)?;
+        self.cases.extend_batch(cases)?;
+        Ok(())
+    }
     pub(crate) fn stage_atomic_field(
         &mut self,
         execution: &TerminalExecution<'_>,
@@ -1316,16 +1337,22 @@ impl ConstructorStorage {
     ) -> Result<(), TerminalInterpretError> {
         macro_rules! relocate_cells {
             ($table:expr, |$home:ident, $val:ident, $target:ident| $body:block) => {
-                for ($home, $val) in crate::storage::structural_storage::cells(&$table, source) {
-                    if let Some($target) = relocate_place(source, destination, $home) {
-                        $body
+                if !$table.is_empty() {
+                    for ($home, $val) in crate::storage::structural_storage::cells(&$table, source)
+                    {
+                        if let Some($target) = relocate_place(source, destination, $home) {
+                            $body
+                        }
                     }
                 }
             };
             (@field $table:expr, |$field:ident, $val:ident, $parent:ident| $body:block) => {
-                for ($field, $val) in crate::storage::structural_storage::cells(&$table, source) {
-                    if let Some($parent) = relocate_place(source, destination, &$field.parent) {
-                        $body
+                if !$table.is_empty() {
+                    for ($field, $val) in crate::storage::structural_storage::cells(&$table, source)
+                    {
+                        if let Some($parent) = relocate_place(source, destination, &$field.parent) {
+                            $body
+                        }
                     }
                 }
             };
@@ -1410,16 +1437,35 @@ impl ConstructorStorage {
             self.references.insert(target, referent.clone())?;
         });
         let mut copied_groups = Vec::new();
-        relocate_cells!(@field execution.structural_scalar_fields, |field, scalar, parent| {
-            let cell = field.relocated(parent);
-            if !transfers_custody && let Some(member) = scalar.overlay_field() {
-                let group = execution.program.target_layouts.as_ref().and_then(|layout| layout.overlay_fields.group(member.record,member.field)).ok_or(malformed())?;
-                if group.first().is_some_and(|first| first.field==member.field) {
-                    copied_groups.push((cell.clone(),group));
+        if !execution.structural_scalar_fields.is_empty() {
+            let mut staged_scalars = Vec::new();
+            for (field, scalar) in crate::storage::structural_storage::cells(
+                &execution.structural_scalar_fields,
+                source,
+            ) {
+                if let Some(parent) = relocate_place(source, destination, &field.parent) {
+                    let cell = field.relocated(parent);
+                    if !transfers_custody && let Some(member) = scalar.overlay_field() {
+                        let group = execution
+                            .program
+                            .target_layouts
+                            .as_ref()
+                            .and_then(|layout| {
+                                layout.overlay_fields.group(member.record, member.field)
+                            })
+                            .ok_or(malformed())?;
+                        if group
+                            .first()
+                            .is_some_and(|first| first.field == member.field)
+                        {
+                            copied_groups.push((cell.clone(), group));
+                        }
+                    }
+                    staged_scalars.push((cell, scalar.relocated(transfers_custody)?));
                 }
             }
-            self.scalars.insert_cell(cell,scalar.relocated(transfers_custody)?)?;
-        });
+            self.scalars.extend_cells_batch(staged_scalars)?;
+        }
         for (cell, group) in copied_groups {
             self.scalars.bind_overlay_group(&cell, group)?;
         }
@@ -1429,24 +1475,31 @@ impl ConstructorStorage {
             }
             self.bytes.insert(field.relocated(parent), bytes.clone())?;
         });
-        relocate_cells!(
-            execution.structural_primitive_storage,
-            |_h, value, target| {
-                self.primitives
-                    .insert_cell(target, value.relocated(transfers_custody)?)?;
+        if !execution.structural_primitive_storage.is_empty() {
+            let mut staged_primitives = Vec::new();
+            for (home, value) in crate::storage::structural_storage::cells(
+                &execution.structural_primitive_storage,
+                source,
+            ) {
+                if let Some(target) = relocate_place(source, destination, home) {
+                    staged_primitives.push((target, value.relocated(transfers_custody)?));
+                }
             }
-        );
+            self.primitives.extend_cells_batch(staged_primitives)?;
+        }
         relocate_cells!(execution.structural_byte_storage, |_h, bytes, target| {
             self.byte_arrays
                 .insert(target, bytes.relocated(transfers_custody)?)?;
         });
-        self.array_initialization.stage_subtree(
-            &execution.structural_types(),
-            &execution.array_initialization,
-            &execution.structural_byte_storage,
-            source,
-            destination,
-        )?;
+        if !execution.array_initialization.rows.is_empty() {
+            self.array_initialization.stage_subtree(
+                &execution.structural_types(),
+                &execution.array_initialization,
+                &execution.structural_byte_storage,
+                source,
+                destination,
+            )?;
+        }
         relocate_cells!(execution.structural_host_atoms, |_h, atom, target| {
             if matches!(
                 atom,
@@ -1460,9 +1513,17 @@ impl ConstructorStorage {
         relocate_cells!(execution.package_owner_storage, |_h, ty, target| {
             self.package_owner_storage.insert(target, *ty)?;
         });
-        relocate_cells!(execution.structural_cases, |_h, case, target| {
-            self.cases.insert(target, *case)?;
-        });
+        if !execution.structural_cases.is_empty() {
+            let mut staged_cases = Vec::new();
+            for (home, case) in
+                crate::storage::structural_storage::cells(&execution.structural_cases, source)
+            {
+                if let Some(target) = relocate_place(source, destination, home) {
+                    staged_cases.push((target, *case));
+                }
+            }
+            self.cases.extend_batch(staged_cases)?;
+        }
         Ok(())
     }
 

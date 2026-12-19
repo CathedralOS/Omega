@@ -114,6 +114,18 @@ pub(crate) fn identity_cells<'a, K: StorageKey + 'a, V: 'a>(
 }
 
 #[inline]
+pub(crate) fn identity_has_cells<K: StorageKey, V>(
+    map: &impl std::borrow::Borrow<BTreeMap<K, V>>,
+    identity: u64,
+) -> bool {
+    let map = map.borrow();
+    if map.is_empty() {
+        return false;
+    }
+    identity_cells(map, identity).next().is_some()
+}
+
+#[inline]
 pub(crate) fn identity_span<K: StorageKey, V>(
     map: &impl std::borrow::Borrow<BTreeMap<K, V>>,
 ) -> Option<(u64, u64)> {

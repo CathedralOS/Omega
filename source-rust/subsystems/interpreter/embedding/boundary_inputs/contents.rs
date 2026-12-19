@@ -380,6 +380,23 @@ impl TerminalExecution<'_> {
             ));
         }
         let mut in_byte_array = byte_array_prefix_cursor(&deferred_arrays, byte_array_count);
+        let mut staged_scalars = Vec::new();
+        let mut staged_primitives = Vec::new();
+        let mut staged_cases = Vec::new();
+        let flush_batches = |staged: &mut ConstructorStorage,
+                             scalars: &mut Vec<_>,
+                             primitives: &mut Vec<_>,
+                             cases: &mut Vec<_>|
+         -> Result<(), TerminalInterpretError> {
+            if !scalars.is_empty() || !primitives.is_empty() || !cases.is_empty() {
+                staged.stage_batched_contents(
+                    std::mem::take(scalars),
+                    std::mem::take(primitives),
+                    std::mem::take(cases),
+                )?;
+            }
+            Ok(())
+        };
         for (leaf, value) in ordered_contents_leaves(leaves, visible_count).zip(values) {
             let plain_root;
             let root = if matches!(
@@ -396,6 +413,12 @@ impl TerminalExecution<'_> {
                 root
             };
             if let TerminalStorageContents::Elements { length, values } = &value.contents {
+                flush_batches(
+                    staged,
+                    &mut staged_scalars,
+                    &mut staged_primitives,
+                    &mut staged_cases,
+                )?;
                 if leaf.path != value.path {
                     return Err(invalid(
                         "sequence contents do not name the complete active path",
@@ -417,6 +440,12 @@ impl TerminalExecution<'_> {
                 continue;
             }
             if let TerminalStorageContents::Bytes(bytes) = &value.contents {
+                flush_batches(
+                    staged,
+                    &mut staged_scalars,
+                    &mut staged_primitives,
+                    &mut staged_cases,
+                )?;
                 if leaf.path != value.path {
                     return Err(invalid(
                         "byte contents do not name the complete active path",
@@ -435,7 +464,29 @@ impl TerminalExecution<'_> {
                     TerminalStorageContents::Scalar { value, .. },
                 ) => {
                     if !in_byte_array(&leaf.path) {
-                        staged.stage_scalar_endpoint(destination, value.clone())?;
+                        match destination {
+                            crate::storage::primitive_storage::PrimitiveStorageEndpoint::Scalar(
+                                home,
+                            ) => {
+                                staged_primitives.push((
+                                    home.clone(),
+                                    crate::storage::scalar_storage::ScalarCell::Local(
+                                        value.clone(),
+                                    ),
+                                ));
+                            }
+                            crate::storage::primitive_storage::PrimitiveStorageEndpoint::ScalarField(
+                                field,
+                            ) => {
+                                staged_scalars.push((
+                                    field.clone(),
+                                    crate::storage::scalar_storage::ScalarCell::Local(
+                                        value.clone(),
+                                    ),
+                                ));
+                            }
+                            _ => return Err(crate::boundary::errors::malformed()),
+                        }
                     }
                 }
                 (
@@ -446,11 +497,23 @@ impl TerminalExecution<'_> {
                     },
                     TerminalStorageContents::Case(_),
                 ) => {
-                    staged.stage_case(destination.clone(), *structural_type, *case)?;
+                    staged_cases.push((
+                        destination.clone(),
+                        crate::boundary::structural_inputs::case_membership::StructuralCaseContents {
+                            structural_type: *structural_type,
+                            case: *case,
+                        },
+                    ));
                 }
                 _ => return Err(invalid("contents do not select a scalar or case")),
             }
         }
+        flush_batches(
+            staged,
+            &mut staged_scalars,
+            &mut staged_primitives,
+            &mut staged_cases,
+        )?;
         for &leaf in &deferred_arrays {
             match &leaf.kind {
                 StorageLeafKind::ByteArray {
