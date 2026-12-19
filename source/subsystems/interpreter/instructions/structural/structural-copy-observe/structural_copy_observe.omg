@@ -159,6 +159,21 @@ public machine verify_copied_referents_shared_slice(
     |lc|::verify_copied_referents_shared_slice(rows, row_count, identity, filter_by_segment, root_segment, require_exact_referent)
 }
 
+public machine should_transplant_leaf_copy_subtree(
+    carrier_kind: u64
+) -> bool {
+    |lc|::should_transplant_leaf_copy_subtree(carrier_kind)
+}
+
+public machine validate_leaf_copy_subtree_transplant(
+    carrier_kind: u64,
+    descriptors: @[|lc|::ByteDescriptorRow],
+    descriptor_count: u64,
+    source_identity: u64
+) -> |lc|::LeafCopyCheckResult {
+    |lc|::validate_leaf_copy_subtree_transplant(carrier_kind, descriptors, descriptor_count, source_identity)
+}
+
 public machine resolve_package_owner_member_slice(
     owners: @[|obs|::OwnerStorageRow],
     owner_count: u64,

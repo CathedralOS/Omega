@@ -631,3 +631,50 @@ public machine test_structural_copy_observe_unbounded_slices()
     let seq_oob: |obs|::ByteSeqReadResult = |entry|::execute_byte_sequence_read_slice(@seq_32[..], 25u64, 32u64, 64u64);
     assert_true(seq_oob.status == |obs|::OBS_MALFORMED);
 }
+
+public machine test_leaf_copy_shared_byte_view_reborrow_skips_transplant()
+    satisfies StructuralCopyObserveTests::run
+    crashes? Trap
+{
+    // Mirrors Rust `#20629` (`byte_carrier_leaf_copy_tests.rs`):
+    // 1. Positive twin: shared byte-view reborrow (`CARRIER_BYTE_SEQUENCE`) skips
+    //    `transplant_subtree` even when `source_identity` holds a live mutable
+    //    `ByteSequenceBinding` in `structural_byte_descriptors`.
+    assert_true(!|entry|::should_transplant_leaf_copy_subtree(|lc|::CARRIER_BYTE_SEQUENCE));
+    assert_true(|entry|::should_transplant_leaf_copy_subtree(|lc|::CARRIER_OTHER));
+    assert_true(|entry|::should_transplant_leaf_copy_subtree(|lc|::CARRIER_REFERENCE));
+    assert_true(|entry|::should_transplant_leaf_copy_subtree(|lc|::CARRIER_ELEMENT_VIEW));
+
+    let descriptors: [|lc|::ByteDescriptorRow; 3] = [
+        |lc|::ByteDescriptorRow {
+            opaque_identity: 100u64,
+            is_root_path: true,
+            is_immutable_binding: false
+        },
+        |lc|::ByteDescriptorRow {
+            opaque_identity: 200u64,
+            is_root_path: false,
+            is_immutable_binding: true
+        },
+        |lc|::ByteDescriptorRow {
+            opaque_identity: 300u64,
+            is_root_path: false,
+            is_immutable_binding: false
+        }
+    ];
+    let reborrow_ok: |lc|::LeafCopyCheckResult = |entry|::validate_leaf_copy_subtree_transplant(|lc|::CARRIER_BYTE_SEQUENCE, @descriptors[..], 3u64, 100u64);
+    assert_true(reborrow_ok.status == |lc|::COPY_OK && reborrow_ok.rows_scanned == 0u64);
+
+    // 2. Negative twin: record leaf-copy (`CARRIER_OTHER`) still runs `transplant_subtree`
+    //    and refuses nested mutable byte descriptors as malformed.
+    let nested_mut_refused: |lc|::LeafCopyCheckResult = |entry|::validate_leaf_copy_subtree_transplant(|lc|::CARRIER_OTHER, @descriptors[..], 3u64, 300u64);
+    assert_true(nested_mut_refused.status == |lc|::COPY_MALFORMED);
+
+    // Record leaf-copy with only immutable nested byte descriptors succeeds.
+    let nested_immut_ok: |lc|::LeafCopyCheckResult = |entry|::validate_leaf_copy_subtree_transplant(|lc|::CARRIER_OTHER, @descriptors[..], 3u64, 200u64);
+    assert_true(nested_immut_ok.status == |lc|::COPY_OK && nested_immut_ok.rows_scanned == 3u64);
+
+    // Fail-closed on descriptor_count > slice length.
+    let bad_count: |lc|::LeafCopyCheckResult = |entry|::validate_leaf_copy_subtree_transplant(|lc|::CARRIER_OTHER, @descriptors[..], 4u64, 200u64);
+    assert_true(bad_count.status == |lc|::COPY_MALFORMED);
+}

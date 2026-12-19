@@ -300,3 +300,77 @@ public machine verify_copied_referents_shared_slice(
         }
     }
 }
+
+// =========================================================================
+// Leaf-copy subtree transplant gating (`leaf_copy.rs`, #20629)
+// =========================================================================
+
+public data ByteDescriptorRow [copy] {
+    opaque_identity: u64;
+    is_root_path: bool;
+    is_immutable_binding: bool;
+}
+
+// Mirrors `execute_structural_leaf_copy` (`#20629`):
+// `CARRIER_BYTE_SEQUENCE` (`result_kind == 2`) has already validated and
+// installed its reborrowed immutable view into `byte_sequence_values` and has
+// no nested structural children, so it must skip `transplant_subtree`.
+// Non-byte-sequence carriers (`CARRIER_OTHER`, `CARRIER_REFERENCE`,
+// `CARRIER_ELEMENT_VIEW`) still transplant and reject nested mutable byte
+// descriptors in `stage_subtree`.
+public machine should_transplant_leaf_copy_subtree(
+    carrier_kind: u64
+) -> bool {
+    carrier_kind != CARRIER_BYTE_SEQUENCE
+}
+
+// Mirrors `execute_structural_leaf_copy` + `stage_subtree` (`#20629`):
+// - For `CARRIER_BYTE_SEQUENCE`, skips subtree transplant even when the source
+//   carries a live mutable `ByteSequenceBinding` at its root (e.g. a cross-
+//   package `@mutable [u8]` reborrowed as `@[u8]`).
+// - For all other carriers, rejects any descriptor under `source_identity`
+//   whose binding is mutable (matching `stage_subtree` in `storage.rs:1326`,
+//   which enforces `!is_immutable_byte_binding` before skipping root paths).
+public machine validate_leaf_copy_subtree_transplant(
+    carrier_kind: u64,
+    descriptors: @[ByteDescriptorRow],
+    descriptor_count: u64,
+    source_identity: u64
+) -> LeafCopyCheckResult {
+    transition (!should_transplant_leaf_copy_subtree(carrier_kind)) {
+        true -> LeafCopyCheckResult { status: COPY_OK, rows_scanned: 0u64 },
+        false -> {
+            transition (descriptor_count > descriptors.length) {
+                true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: 0u64 },
+                false -> scan_descriptors(descriptors, 0u64, descriptor_count, source_identity, 0u64)
+            }
+        }
+    }
+
+    machine scan_descriptors(
+        rows: @[ByteDescriptorRow],
+        idx: u64,
+        count: u64,
+        identity: u64,
+        scanned: u64
+    ) -> LeafCopyCheckResult
+        requires count <= rows.length
+        requires idx <= count
+        terminates by count - idx
+    {
+        transition (idx >= count) {
+            true -> LeafCopyCheckResult { status: COPY_OK, rows_scanned: scanned },
+            false -> {
+                let row: ByteDescriptorRow = rows[idx];
+                let next_scanned: u64 = match scanned < 18446744073709551615u64 {
+                    true -> scanned + 1u64,
+                    false -> scanned
+                };
+                transition (row.opaque_identity == identity && !row.is_immutable_binding) {
+                    true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: next_scanned },
+                    false -> scan_descriptors(rows, idx + 1u64, count, identity, next_scanned)
+                }
+            }
+        }
+    }
+}
