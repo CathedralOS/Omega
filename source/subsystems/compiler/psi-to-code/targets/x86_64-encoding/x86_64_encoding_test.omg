@@ -1,6 +1,6 @@
 // Tests for `backend_x86_64_encoding` immediate port write and SSE/VEX/EVEX packed instruction codec.
 
-use {backend_target_x86_64}/inspection.omg as insp;
+use {backend_target_x86_64}/inspection/inspection.omg as insp;
 use port_write.omg as pw;
 use packed_types.omg as pt;
 use crypto.omg as cr;
