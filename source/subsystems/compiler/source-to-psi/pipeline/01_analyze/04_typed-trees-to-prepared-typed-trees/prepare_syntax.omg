@@ -2370,7 +2370,8 @@ machine extract_call_static_type_args(
                                     false -> |pside|::const_none()
                                 };
                                 match {
-                                    folded_const_expr.kind == |pside|::CONST_UINT && folded_const_expr.u64_val <= MAX_U32_U64 -> |rside|::SYMBOL_NONE,
+                                    (folded_const_expr.kind == |pside|::CONST_UINT && folded_const_expr.u64_val <= MAX_U32_U64) || folded_const_expr.kind == |pside|::CONST_BOOL ->
+                                        |rside|::SYMBOL_NONE,
                                     type_slot < |rside|::MAX_TYPE_SYMS -> resolved.type_syms[type_slot],
                                     _ -> |rside|::SYMBOL_NONE
                                 }
@@ -2418,7 +2419,7 @@ machine extract_call_static_type_args(
                                 match type_node {
                                     |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> {
                                         let folded: |pside|::ConstValue = get_expr_const(prepared, expression);
-                                        match folded.kind == |pside|::CONST_UINT && folded.u64_val <= MAX_U32_U64 {
+                                        match (folded.kind == |pside|::CONST_UINT && folded.u64_val <= MAX_U32_U64) || folded.kind == |pside|::CONST_BOOL {
                                             true -> folded,
                                             false -> |pside|::const_none()
                                         }
@@ -2439,13 +2440,15 @@ machine extract_call_static_type_args(
                         match static_arg {
                             |exprs|::StaticMachineArgument::ConstLiteral { value as written,.. } ->
                                 !written.negative && !written.is_large && written.magnitude == value,
-                            _ -> const_val_opt.kind == |pside|::CONST_NONE || const_val_opt.u64_val == value
+                            _ -> const_val_opt.kind == |pside|::CONST_NONE || (const_val_opt.kind == |pside|::CONST_UINT && const_val_opt.u64_val == value)
                         },
-                    _ -> !typed_integer
+                    |tside|::FixedArrayLength::Missing -> !typed_integer,
+                    |tside|::FixedArrayLength::ConstParameter { .. } -> !typed_integer,
+                    |tside|::FixedArrayLength::Expression { .. } -> !typed_integer
                 };
                 // A typed u64 index already owns the full value. Never publish
                 // both a type-pool ID and a second literal in one operand.
-                let is_valid_const_arg: bool = !typed_integer && const_val_opt.kind == |pside|::CONST_UINT;
+                let is_valid_const_arg: bool = !typed_integer && (const_val_opt.kind == |pside|::CONST_UINT || const_val_opt.kind == |pside|::CONST_BOOL);
                 let structured: u32 = match {
                     pending[offset].count != 0 || |pside|::callback_spec(@prepared.specs, resolved_arg_sym) != 0 -> |tside|::TYPE_NONE,
                     typed_integer -> supplied,
@@ -2466,9 +2469,14 @@ machine extract_call_static_type_args(
                         };
                         structures[offset] = structured;
                         has_const_out[offset] = is_valid_const_arg;
-                        const_vals_out[offset] = match is_valid_const_arg {
-                            true -> const_val_opt.u64_val,
-                            false -> 0u64
+                        const_vals_out[offset] = match {
+                            !is_valid_const_arg -> 0u64,
+                            const_val_opt.kind == |pside|::CONST_BOOL ->
+                                match const_val_opt.bool_val {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                },
+                            _ -> const_val_opt.u64_val
                         };
                         extract_loop(
                             tables,
@@ -2696,6 +2704,7 @@ data CallSite [copy] {
     receiver: |rel|::PageHandle;
     target_is_static: bool;
     machine_arguments: |rel|::PageHandleSpan;
+    arguments: |rel|::PageHandleSpan;
     arity: u32;
     lifetime_count: u32;
     evidence_count: u32;
@@ -3453,8 +3462,12 @@ machine prepare_call_expression(
                 !requirement && |pside|::value_formals(prepared, body_sym) != 0 ->
                     value_arguments(tables, resolved, typed, body_sym, member_arguments, expr_slot, span_start, span_end, prepared),
                 requirement || provider != 0 || expected_generic_count > 0u32 || supplied_static_count > 0u32 -> {
-                    match supplied_static_count != expected_generic_count || (inferred != 0 && (|tside|::type_kind(@typed.pool, inferred) != |tside|::TY_KIND_GENERIC_INSTANCE
-                            || |tside|::type_data_a(@typed.pool, inferred) != target_sym)) {
+                    let can_infer_trailing: bool = inferred == 0 && !requirement && supplied_static_count < expected_generic_count && call_value.arity > 0u32
+                        && (expected_generic_count as u64) <= MAX_SPEC_TYPE_ARGS;
+                    match (!can_infer_trailing && supplied_static_count != expected_generic_count) || (inferred != 0 && (|tside|::type_kind(
+                            @typed.pool,
+                            inferred
+                        ) != |tside|::TY_KIND_GENERIC_INSTANCE || |tside|::type_data_a(@typed.pool, inferred) != target_sym)) {
                         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, target_sym),
                         false -> {
                             let template_copyable: bool = |pside|::has_sym_flag_bits(prepared, target_sym, |pside|::SYM_FLAG_COPYABLE);
@@ -3481,21 +3494,46 @@ machine prepare_call_expression(
                                         false -> 0
                                     };
                                     let own: u64 = match inferred == 0 {
-                                        true ->
-                                            extract_call_static_type_args(
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                caller,
-                                                target_sym,
-                                                member_arguments,
-                                                @mutable static_type_args[captured..],
-                                                @mutable structures[captured..],
-                                                @mutable has_consts[captured..],
-                                                @mutable const_vals[captured..],
-                                                @mutable pending[captured..],
-                                                prepared
-                                            ),
+                                        true -> {
+                                            let explicit_own: u64 = match supplied_static_count > 0u32 {
+                                                true ->
+                                                    extract_call_static_type_args(
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        caller,
+                                                        target_sym,
+                                                        member_arguments,
+                                                        @mutable static_type_args[captured..],
+                                                        @mutable structures[captured..],
+                                                        @mutable has_consts[captured..],
+                                                        @mutable const_vals[captured..],
+                                                        @mutable pending[captured..],
+                                                        prepared
+                                                    ),
+                                                false -> 0u64
+                                            };
+                                            match can_infer_trailing && |pside|::is_ok(prepared) && explicit_own == (supplied_static_count as u64)
+                                                    && captured <= MAX_SPEC_TYPE_ARGS {
+                                                true ->
+                                                    infer_trailing_static_arguments(
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        caller,
+                                                        target_sym,
+                                                        call_value.arguments,
+                                                        explicit_own,
+                                                        expected_generic_count as u64,
+                                                        @mutable static_type_args[captured..],
+                                                        @mutable structures[captured..],
+                                                        @mutable has_consts[captured..],
+                                                        @mutable const_vals[captured..]
+                                                    ),
+                                                false -> explicit_own
+                                            }
+                                        },
                                         false ->
                                             extract_inferred_arguments(
                                                 resolved,
@@ -3809,51 +3847,71 @@ machine finish_prep_expr(
                         },
                         |exprs|::ExpressionNode::Unary { expression } -> {
                             let operand: |pside|::ConstValue = get_expr_const(prepared, expression.operand);
-                            match expression.operator {
-                                |exprs|::UnaryOperator::LogicalNot ->
-                                    match operand.kind == |pside|::CONST_BOOL {
-                                        true -> |pside|::const_bool(!operand.bool_val),
-                                        false -> {
-                                            match require_const {
-                                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
-                                                false -> {}
-                                            };
-                                            |pside|::const_none()
-                                        }
+                            match require_const && operand.kind == |pside|::CONST_DEFERRED_CALL {
+                                true ->
+                                    |pside|::ConstValue {
+                                        kind: |pside|::CONST_DEFERRED_CALL,
+                                        source_expression: handle.arena_index,
+                                        source_module: resolved.active_module,
+                                        ..
                                     },
-                                |exprs|::UnaryOperator::BitwiseNot ->
-                                    match is_integer(operand) {
-                                        true -> {
-                                            let limits: IntegerRange = integer_range(typed, typed.expr_types[expr_slot]);
-                                            let literal: |numbers|::IntegerLiteral = as_literal(operand);
-                                            // Check before masking. Signed complement is -x - 1,
-                                            // including at the minimum of a two's-complement carrier.
-                                            match {
-                                                !admits(limits, literal) -> {
-                                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
+                                false ->
+                                    match expression.operator {
+                                        |exprs|::UnaryOperator::LogicalNot ->
+                                            match operand.kind == |pside|::CONST_BOOL {
+                                                true -> |pside|::const_bool(!operand.bool_val),
+                                                false -> {
+                                                    match require_const {
+                                                        true ->
+                                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                                                        false -> {}
+                                                    };
                                                     |pside|::const_none()
+                                                }
+                                            },
+                                        |exprs|::UnaryOperator::BitwiseNot ->
+                                            match is_integer(operand) {
+                                                true -> {
+                                                    let limits: IntegerRange = integer_range(typed, typed.expr_types[expr_slot]);
+                                                    let literal: |numbers|::IntegerLiteral = as_literal(operand);
+                                                    // Check before masking. Signed complement is -x - 1,
+                                                    // including at the minimum of a two's-complement carrier.
+                                                    match {
+                                                        !admits(limits, literal) -> {
+                                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
+                                                            |pside|::const_none()
+                                                        },
+                                                        literal.negative && literal.magnitude > 0 -> |pside|::const_uint(literal.magnitude - 1),
+                                                        limits.negative != 0 && !limits.anonymous && literal.magnitude < MIN_I64_MAGNITUDE ->
+                                                            integer_result(
+                                                                true,
+                                                                literal.magnitude + 1,
+                                                                limits,
+                                                                |numeric|::ARITH_EXACT,
+                                                                span_start,
+                                                                span_end,
+                                                                prepared
+                                                            ),
+                                                        _ -> |pside|::const_uint(limits.positive ^ literal.magnitude)
+                                                    }
                                                 },
-                                                literal.negative && literal.magnitude > 0 -> |pside|::const_uint(literal.magnitude - 1),
-                                                limits.negative != 0 && !limits.anonymous && literal.magnitude < MIN_I64_MAGNITUDE ->
-                                                    integer_result(true, literal.magnitude + 1, limits, |numeric|::ARITH_EXACT, span_start, span_end, prepared),
-                                                _ -> |pside|::const_uint(limits.positive ^ literal.magnitude)
-                                            }
-                                        },
-                                        false -> {
+                                                false -> {
+                                                    match require_const {
+                                                        true ->
+                                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                                                        false -> {}
+                                                    };
+                                                    |pside|::const_none()
+                                                }
+                                            },
+                                        _ -> {
                                             match require_const {
                                                 true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
                                                 false -> {}
                                             };
                                             |pside|::const_none()
                                         }
-                                    },
-                                _ -> {
-                                    match require_const {
-                                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
-                                        false -> {}
-                                    };
-                                    |pside|::const_none()
-                                }
+                                    }
                             }
                         },
                         |exprs|::ExpressionNode::Binary { expression } -> {
@@ -3888,6 +3946,20 @@ machine finish_prep_expr(
                                     );
                                     |pside|::const_none()
                                 },
+                                require_const && (left.kind == |pside|::CONST_DEFERRED_CALL || right.kind == |pside|::CONST_DEFERRED_CALL) && left.kind != |pside|::CONST_NONE && right.kind != |pside|::CONST_NONE ->
+                                    match expression.policy != |numeric|::ARITH_EXACT {
+                                        true -> {
+                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32);
+                                            |pside|::const_none()
+                                        },
+                                        false ->
+                                            |pside|::ConstValue {
+                                                kind: |pside|::CONST_DEFERRED_CALL,
+                                                source_expression: handle.arena_index,
+                                                source_module: resolved.active_module,
+                                                ..
+                                            }
+                                    },
                                 _ ->
                                     eval_binary_const(
                                         expression.operator,
@@ -3919,13 +3991,13 @@ machine finish_prep_expr(
                                 true -> typed.domain_predicates[row].facts.count > 0,
                                 false -> false
                             };
-                            let needs_proof: bool = adding && carrier == |tside|::TY_KIND_INT && domain_has_facts;
+                            let needs_proof: bool = adding && (carrier == |tside|::TY_KIND_INT || carrier == |tside|::TY_KIND_DATA) && domain_has_facts;
                             let cast_val: |pside|::ConstValue = match needs_proof {
                                 true -> |pside|::const_none(),
                                 false -> get_expr_const(prepared, expression.value)
                             };
                             match {
-                                (adding && carrier == |tside|::TY_KIND_DATA && domain_has_facts) || (adding && expression.semantic_domain.arguments.count > 0 && domain_has_facts && (!needs_proof || !valid_indexed_entry(tables, resolved, typed, prepared, domain, expression))) || (require_const && needs_proof) ->
+                                (adding && expression.semantic_domain.arguments.count > 0 && domain_has_facts && (!needs_proof || !valid_indexed_entry(tables, resolved, typed, prepared, domain, expression))) || (require_const && needs_proof) ->
                                     |pside|::record_refusal(
                                         prepared,
                                         |pside|::PREP_REFUSAL_DOMAIN_APPLICATION,
@@ -3939,7 +4011,16 @@ machine finish_prep_expr(
                                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
                                 _ -> {}
                             };
-                            cast_val
+                            match require_const && !needs_proof && cast_val.kind == |pside|::CONST_DEFERRED_CALL {
+                                true ->
+                                    |pside|::ConstValue {
+                                        kind: |pside|::CONST_DEFERRED_CALL,
+                                        source_expression: handle.arena_index,
+                                        source_module: resolved.active_module,
+                                        ..
+                                    },
+                                false -> cast_val
+                            }
                         },
                         |exprs|::ExpressionNode::Membership { expression } -> {
                             let domain_sym: u32 = typed.membership_domains[expr_slot];
@@ -3978,6 +4059,7 @@ machine finish_prep_expr(
                                             receiver: value.receiver,
                                             target_is_static: value.target_is_static,
                                             machine_arguments: written_arguments(tables, value),
+                                            arguments: value.arguments,
                                             arity: value.arguments.count,
                                             lifetime_count: value.lifetime_arguments.count,
                                             evidence_count: value.evidence_arguments.count,
@@ -3993,12 +4075,24 @@ machine finish_prep_expr(
                             match {
                                 !|pside|::is_ok(prepared) -> |pside|::const_none(),
                                 prepared.calls[expr_slot].target in |pside|::CallTarget::Layout -> {
-                                    let folded: |pside|::ConstValue = |layout_queries|::fold(resolved, typed, prepared.calls[expr_slot].target, require_const);
+                                    let folded: |pside|::ConstValue = |layout_queries|::fold(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        prepared.calls[expr_slot].target,
+                                        require_const
+                                    );
                                     match require_const && folded.kind == |pside|::CONST_NONE {
-                                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0),
-                                        false -> {}
-                                    };
-                                    folded
+                                        true ->
+                                            |pside|::ConstValue {
+                                                kind: |pside|::CONST_DEFERRED_CALL,
+                                                source_expression: handle.arena_index,
+                                                source_module: resolved.active_module,
+                                                ..
+                                            },
+                                        false -> folded
+                                    }
                                 },
                                 !require_const -> |pside|::const_none(),
                                 _ -> {
@@ -6747,6 +6841,492 @@ machine extract_inferred_arguments(
             ty == 0 || index >= |rside|::MAX_SYMBOLS || index >= typed.sym_types.length || index >= (resolved.symbol_count as u64) -> 0,
             resolved.symbol_kind[index] == |rside|::KIND_BUILTIN_TYPE && typed.sym_types[index] == ty -> (index + 1) as u32,
             _ -> builtin_scan(resolved, typed, ty, index + 1)
+        }
+    }
+}
+
+data InferredStaticArg [copy] {
+    found: bool;
+    symbol: u32;
+    structure: u32;
+    has_const: bool;
+    const_val: u64;
+}
+
+machine find_generic_param_symbol(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    target_offset: u64
+) -> u32 {
+    transition {
+        owner == |rside|::SYMBOL_NONE || (owner as u64) > |rside|::MAX_SYMBOLS -> |rside|::SYMBOL_NONE,
+        |rside|::child_list_ready(resolved) ->
+            walk_children(resolved, owner, |rside|::first_child_symbol(resolved, owner), 0u64, target_offset, |rside|::MAX_SYMBOLS),
+        _ -> walk_all(resolved, owner, 0u64, 0u64, target_offset)
+    }
+
+    machine walk_children(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32,
+        child: u32,
+        seen: u64,
+        target_offset: u64,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        transition child == |rside|::SYMBOL_NONE || remaining == 0u64 {
+            true -> |rside|::SYMBOL_NONE,
+            false -> {
+                let slot: u64 = (child - 1u32) as u64;
+                let next: u32 = |rside|::next_sibling_symbol(resolved, child);
+                transition slot < |rside|::MAX_SYMBOLS && slot < (resolved.symbol_count as u64) && resolved.symbol_parent[slot] == owner && resolved.symbol_kind[slot] == |rside|::KIND_GENERIC_PARAM {
+                    true ->
+                        match seen == target_offset {
+                            true -> child,
+                            false -> walk_children(resolved, owner, next, seen +| 1u64, target_offset, remaining - 1u64)
+                        },
+                    false -> walk_children(resolved, owner, next, seen, target_offset, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine walk_all(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32,
+        index: u64,
+        seen: u64,
+        target_offset: u64
+    ) -> u32
+        requires index <= |rside|::MAX_SYMBOLS
+        terminates by |rside|::MAX_SYMBOLS - index
+    {
+        transition {
+            index >= |rside|::MAX_SYMBOLS || index >= (resolved.symbol_count as u64) -> |rside|::SYMBOL_NONE,
+            resolved.symbol_parent[index] == owner && resolved.symbol_kind[index] == |rside|::KIND_GENERIC_PARAM ->
+                match seen == target_offset {
+                    true -> (index + 1u64) as u32,
+                    false -> walk_all(resolved, owner, index + 1u64, seen +| 1u64, target_offset)
+                },
+            _ -> walk_all(resolved, owner, index + 1u64, seen, target_offset)
+        }
+    }
+}
+
+machine inferred_builtin_symbol(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    type_id: u32
+) -> u32 {
+    transition type_id == |tside|::TYPE_NONE {
+        true -> |rside|::SYMBOL_NONE,
+        false ->
+            match |rside|::child_list_ready(resolved) {
+                true -> walk_root(resolved, typed, type_id, |rside|::first_child_symbol(resolved, |rside|::ROOT_SYMBOL), |rside|::MAX_SYMBOLS),
+                false -> scan_all(resolved, typed, type_id, 0u64)
+            }
+    }
+
+    machine walk_root(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        type_id: u32,
+        symbol: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        transition symbol == |rside|::SYMBOL_NONE || remaining == 0u64 {
+            true -> |rside|::SYMBOL_NONE,
+            false -> {
+                let slot: u64 = (symbol - 1u32) as u64;
+                transition slot < |rside|::MAX_SYMBOLS && slot < typed.sym_types.length && slot < (resolved.symbol_count as u64) && resolved.symbol_kind[slot] == |rside|::KIND_BUILTIN_TYPE
+                        && typed.sym_types[slot] == type_id {
+                    true -> symbol,
+                    false -> walk_root(resolved, typed, type_id, |rside|::next_sibling_symbol(resolved, symbol), remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_all(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        type_id: u32,
+        index: u64
+    ) -> u32
+        requires index <= |rside|::MAX_SYMBOLS
+        terminates by |rside|::MAX_SYMBOLS - index
+    {
+        transition {
+            index >= |rside|::MAX_SYMBOLS || index >= typed.sym_types.length || index >= (resolved.symbol_count as u64) -> |rside|::SYMBOL_NONE,
+            resolved.symbol_kind[index] == |rside|::KIND_BUILTIN_TYPE && typed.sym_types[index] == type_id -> (index + 1u64) as u32,
+            _ -> scan_all(resolved, typed, type_id, index + 1u64)
+        }
+    }
+}
+
+machine inferred_arg_from_type(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    caller: u32,
+    actual_type: u32
+) -> InferredStaticArg {
+    transition actual_type == |tside|::TYPE_NONE {
+        true -> InferredStaticArg { .. },
+        false -> {
+            let structure: u32 = match |tside|::type_kind(@typed.pool, actual_type) == |tside|::TY_KIND_CONST_INTEGER {
+                true -> actual_type,
+                false -> static_structure(resolved, typed, caller, actual_type)
+            };
+            let symbol: u32 = match {
+                structure != |tside|::TYPE_NONE -> |rside|::SYMBOL_NONE,
+                |tside|::type_kind(@typed.pool, actual_type) == |tside|::TY_KIND_DATA || |tside|::type_kind(@typed.pool, actual_type) == |tside|::TY_KIND_GENERIC_PARAM ->
+                    |tside|::type_data_a(@typed.pool, actual_type),
+                _ -> inferred_builtin_symbol(resolved, typed, actual_type)
+            };
+            match structure == |tside|::TYPE_NONE && concrete_type_symbol(resolved, symbol) == |rside|::SYMBOL_NONE && !caller_binder(resolved, caller, symbol) {
+                true -> InferredStaticArg { .. },
+                false -> InferredStaticArg {
+                        found: true,
+                        symbol: symbol,
+                        structure: structure,
+                        has_const: false,
+                        const_val: 0u64
+                    }
+            }
+        }
+    }
+}
+
+machine match_generic_param(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    caller: u32,
+    param_symbol: u32,
+    formal_type: u32,
+    actual_type: u32,
+    depth: u64
+) -> InferredStaticArg
+    terminates by (depth, 0u64)
+{
+    let formal_kind: u8 = |tside|::type_kind(@typed.pool, formal_type);
+    let actual_kind: u8 = |tside|::type_kind(@typed.pool, actual_type);
+    transition {
+        depth == 0u64 || formal_type == |tside|::TYPE_NONE || actual_type == |tside|::TYPE_NONE -> InferredStaticArg { .. },
+        formal_kind == |tside|::TY_KIND_GENERIC_PARAM ->
+            match |tside|::type_data_a(@typed.pool, formal_type) == param_symbol {
+                true -> inferred_arg_from_type(resolved, typed, caller, actual_type),
+                false -> InferredStaticArg { .. }
+            },
+        (formal_kind == |tside|::TY_KIND_REFERENCE && actual_kind == |tside|::TY_KIND_REFERENCE) || (formal_kind == |tside|::TY_KIND_SLICE && actual_kind == |tside|::TY_KIND_SLICE) ->
+            match_generic_param(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                caller,
+                param_symbol,
+                |tside|::type_data_a(@typed.pool, formal_type),
+                |tside|::type_data_a(@typed.pool, actual_type),
+                depth - 1u64
+            ),
+        formal_kind == |tside|::TY_KIND_ARRAY && actual_kind == |tside|::TY_KIND_ARRAY -> {
+            let from_extent: InferredStaticArg = match |tside|::array_length(@typed.pool, formal_type) {
+                |tside|::FixedArrayLength::ConstParameter { symbol } if symbol == param_symbol ->
+                    match |tside|::array_length(@typed.pool, actual_type) {
+                        |tside|::FixedArrayLength::Literal { value } ->
+                            match value <= MAX_U32_U64 {
+                                true ->
+                                    InferredStaticArg {
+                                        found: true,
+                                        symbol: |rside|::SYMBOL_NONE,
+                                        structure: |tside|::TYPE_NONE,
+                                        has_const: true,
+                                        const_val: value
+                                    },
+                                false -> InferredStaticArg { .. }
+                            },
+                        |tside|::FixedArrayLength::ConstParameter { symbol as arg_symbol } ->
+                            match caller_binder(resolved, caller, arg_symbol) {
+                                true -> InferredStaticArg {
+                                        found: true,
+                                        symbol: arg_symbol,
+                                        structure: |tside|::TYPE_NONE,
+                                        has_const: false,
+                                        const_val: 0u64
+                                    },
+                                false -> InferredStaticArg { .. }
+                            },
+                        |tside|::FixedArrayLength::Expression { module, type_reference } -> {
+                            let type_index: u64 = type_reference.arena_index as u64;
+                            transition module == resolved.active_module && type_index > 0u64 && type_index <= tables.type_references.nodes.length {
+                                false -> InferredStaticArg { .. },
+                                true ->
+                                    match tables.type_references.nodes[type_index - 1u64] {
+                                        |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> {
+                                            let folded: |pside|::ConstValue = get_expr_const(prepared, expression);
+                                            match folded.kind == |pside|::CONST_UINT && folded.u64_val <= MAX_U32_U64 {
+                                                true ->
+                                                    InferredStaticArg {
+                                                        found: true,
+                                                        symbol: |rside|::SYMBOL_NONE,
+                                                        structure: |tside|::TYPE_NONE,
+                                                        has_const: true,
+                                                        const_val: folded.u64_val
+                                                    },
+                                                false -> InferredStaticArg { .. }
+                                            }
+                                        },
+                                        _ -> InferredStaticArg { .. }
+                                    }
+                            }
+                        },
+                        |tside|::FixedArrayLength::Missing -> InferredStaticArg { .. }
+                    },
+                |tside|::FixedArrayLength::ConstParameter { .. } -> InferredStaticArg { .. },
+                |tside|::FixedArrayLength::Literal { .. } -> InferredStaticArg { .. },
+                |tside|::FixedArrayLength::Expression { .. } -> InferredStaticArg { .. },
+                |tside|::FixedArrayLength::Missing -> InferredStaticArg { .. }
+            };
+            transition from_extent.found {
+                true -> from_extent,
+                false ->
+                    match_generic_param(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        caller,
+                        param_symbol,
+                        |tside|::type_data_a(@typed.pool, formal_type),
+                        |tside|::type_data_a(@typed.pool, actual_type),
+                        depth - 1u64
+                    )
+            }
+        },
+        formal_kind == |tside|::TY_KIND_GENERIC_INSTANCE && actual_kind == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_a(@typed.pool, formal_type) == |tside|::type_data_a(@typed.pool, actual_type) && |tside|::type_data_c(@typed.pool, formal_type) == |tside|::type_data_c(@typed.pool, actual_type) ->
+            match_instance_args(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                caller,
+                param_symbol,
+                |tside|::type_data_b(@typed.pool, formal_type) as u64,
+                |tside|::type_data_b(@typed.pool, actual_type) as u64,
+                |tside|::type_data_c(@typed.pool, formal_type) as u64,
+                0u64,
+                depth - 1u64
+            ),
+        _ -> InferredStaticArg { .. }
+    }
+
+    machine match_instance_args(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        caller: u32,
+        param_symbol: u32,
+        formal_base: u64,
+        actual_base: u64,
+        count: u64,
+        offset: u64,
+        depth: u64
+    ) -> InferredStaticArg
+        requires offset <= count
+        terminates by (depth, count - offset)
+    {
+        transition {
+            offset >= count -> InferredStaticArg { .. },
+            formal_base > typed.pool.args.length || offset >= typed.pool.args.length - formal_base -> InferredStaticArg { .. },
+            actual_base > typed.pool.args.length || offset >= typed.pool.args.length - actual_base -> InferredStaticArg { .. },
+            _ -> {
+                let candidate: InferredStaticArg = match_generic_param(
+                    tables,
+                    resolved,
+                    typed,
+                    prepared,
+                    caller,
+                    param_symbol,
+                    typed.pool.args[formal_base + offset],
+                    typed.pool.args[actual_base + offset],
+                    depth
+                );
+                transition candidate.found {
+                    true -> candidate,
+                    false -> match_instance_args(tables, resolved, typed, prepared, caller, param_symbol, formal_base, actual_base, count, offset + 1u64, depth)
+                }
+            }
+        }
+    }
+}
+
+machine infer_trailing_static_arguments(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    caller: u32,
+    target_sym: u32,
+    arguments: |rel|::PageHandleSpan,
+    start_offset: u64,
+    expected_count: u64,
+    type_args_out: @mutable [u32],
+    structures_out: @mutable [u32],
+    has_consts_out: @mutable [bool],
+    const_vals_out: @mutable [u64]
+) -> u64
+    requires start_offset <= expected_count
+{
+    let target_slot: u64 = (target_sym as u64) -| 1u64;
+    let signature: u32 = match target_sym > 0u32 && target_slot < typed.sym_types.length {
+        true -> typed.sym_types[target_slot],
+        false -> |tside|::TYPE_NONE
+    };
+    let param_base: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
+    let param_count: u64 = |tside|::type_data_b(@typed.pool, signature) as u64;
+    let arg_count: u64 = arguments.count as u64;
+    let arg_base: u64 = (arguments.start.arena_index as u64) -| 1u64;
+    transition {
+        |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE -> start_offset,
+        arguments.start.arena_index == 0u32 || arg_count == 0u64 || arg_count != param_count -> start_offset,
+        arg_base > tables.expressions.expression_handles.length || param_count > tables.expressions.expression_handles.length - arg_base -> start_offset,
+        param_base > typed.pool.args.length || param_count > typed.pool.args.length - param_base -> start_offset,
+        expected_count > type_args_out.length || expected_count > structures_out.length || expected_count > has_consts_out.length || expected_count > const_vals_out.length ->
+            start_offset,
+        _ ->
+            infer_loop(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                caller,
+                target_sym,
+                param_base,
+                arg_base,
+                param_count,
+                start_offset,
+                expected_count,
+                type_args_out,
+                structures_out,
+                has_consts_out,
+                const_vals_out
+            )
+    }
+
+    machine infer_loop(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        caller: u32,
+        target_sym: u32,
+        param_base: u64,
+        arg_base: u64,
+        param_count: u64,
+        offset: u64,
+        expected_count: u64,
+        type_args_out: @mutable [u32],
+        structures_out: @mutable [u32],
+        has_consts_out: @mutable [bool],
+        const_vals_out: @mutable [u64]
+    ) -> u64
+        requires offset <= expected_count
+        requires expected_count <= type_args_out.length && expected_count <= structures_out.length
+        requires expected_count <= has_consts_out.length && expected_count <= const_vals_out.length
+        requires param_base <= typed.pool.args.length && param_count <= typed.pool.args.length - param_base
+        requires arg_base <= tables.expressions.expression_handles.length && param_count <= tables.expressions.expression_handles.length - arg_base
+        terminates by expected_count - offset
+    {
+        transition offset >= expected_count {
+            true -> expected_count,
+            false -> {
+                let param_symbol: u32 = find_generic_param_symbol(resolved, target_sym, offset);
+                transition param_symbol == |rside|::SYMBOL_NONE {
+                    true -> offset,
+                    false -> {
+                        let inferred_arg: InferredStaticArg = scan_params(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            caller,
+                            param_symbol,
+                            param_base,
+                            arg_base,
+                            param_count,
+                            0u64
+                        );
+                        transition inferred_arg.found {
+                            false -> offset,
+                            true -> {
+                                type_args_out[offset] = inferred_arg.symbol;
+                                structures_out[offset] = inferred_arg.structure;
+                                has_consts_out[offset] = inferred_arg.has_const;
+                                const_vals_out[offset] = inferred_arg.const_val;
+                                infer_loop(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    caller,
+                                    target_sym,
+                                    param_base,
+                                    arg_base,
+                                    param_count,
+                                    offset + 1u64,
+                                    expected_count,
+                                    type_args_out,
+                                    structures_out,
+                                    has_consts_out,
+                                    const_vals_out
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_params(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        caller: u32,
+        param_symbol: u32,
+        param_base: u64,
+        arg_base: u64,
+        param_count: u64,
+        arg_index: u64
+    ) -> InferredStaticArg
+        requires arg_index <= param_count
+        requires param_base <= typed.pool.args.length && param_count <= typed.pool.args.length - param_base
+        requires arg_base <= tables.expressions.expression_handles.length && param_count <= tables.expressions.expression_handles.length - arg_base
+        terminates by param_count - arg_index
+    {
+        transition arg_index >= param_count {
+            true -> InferredStaticArg { .. },
+            false -> {
+                let arg_handle: |rel|::PageHandle = tables.expressions.expression_handles[arg_base + arg_index];
+                let arg_slot: u64 = (arg_handle.arena_index as u64) -| 1u64;
+                let actual_type: u32 = match arg_handle.arena_index > 0u32 && arg_slot < typed.expr_types.length {
+                    true -> typed.expr_types[arg_slot],
+                    false -> |tside|::TYPE_NONE
+                };
+                let formal_type: u32 = typed.pool.args[param_base + arg_index];
+                let candidate: InferredStaticArg = match_generic_param(tables, resolved, typed, prepared, caller, param_symbol, formal_type, actual_type, 8u64);
+                transition candidate.found {
+                    true -> candidate,
+                    false -> scan_params(tables, resolved, typed, prepared, caller, param_symbol, param_base, arg_base, param_count, arg_index + 1u64)
+                }
+            }
         }
     }
 }

@@ -3,13 +3,16 @@
 use {compiler_psi}/layouts/geometry/geometry.omg as geom;
 use {compiler_psi}/layouts/geometry/packing.omg as pack;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg as type_nodes;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 
 public machine fold(
+    tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     target: |pside|::CallTarget,
     require_const: bool
 ) -> |pside|::ConstValue {
@@ -22,7 +25,7 @@ public machine fold(
                     let subject: u32 = typed.static_types[index - 1];
                     transition {
                         |tside|::type_kind(@typed.pool, subject) == |tside|::TY_KIND_DATA ->
-                            record_query(resolved, typed, |tside|::type_data_a(@typed.pool, subject), alignment),
+                            record_query(tables, resolved, typed, prepared, |tside|::type_data_a(@typed.pool, subject), alignment),
                         // Runtime scalar queries retain their typed operation.
                         !require_const -> |pside|::const_none(),
                         _ -> {
@@ -41,8 +44,10 @@ public machine fold(
 }
 
 machine record_query(
+    tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     owner: u32,
     alignment: bool
 ) -> |pside|::ConstValue {
@@ -55,8 +60,10 @@ machine record_query(
             mutable fields: [|geom|::StorageGeometry; |trees|::DATA_MEMBER_CAPACITY];
             mutable offsets: [u64; |trees|::DATA_MEMBER_CAPACITY];
             let count: u64 = collect_fields(
+                tables,
                 resolved,
                 typed,
+                prepared,
                 owner,
                 |rside|::first_child_symbol(resolved, owner),
                 @mutable fields[..],
@@ -82,8 +89,10 @@ machine record_query(
 // checked types survive page changes and are available to forward references.
 // Zero means there is no complete nonempty record to pack.
 machine collect_fields(
+    tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     owner: u32,
     child: u32,
     fields: @mutable [|geom|::StorageGeometry],
@@ -101,15 +110,15 @@ machine collect_fields(
             let next: u32 = |rside|::next_sibling_symbol(resolved, child);
             transition {
                 resolved.symbol_kind[id - 1] != |rside|::KIND_FIELD || resolved.erased_field[id - 1] ->
-                    collect_fields(resolved, typed, owner, next, fields, count, remaining - 1),
+                    collect_fields(tables, resolved, typed, prepared, owner, next, fields, count, remaining - 1),
                 count >= fields.length -> 0,
                 _ -> {
-                    let storage: |geom|::StorageGeometry = field_geometry(@typed.pool, typed.sym_types[id - 1]);
+                    let storage: |geom|::StorageGeometry = field_geometry(tables, resolved, @typed.pool, prepared, typed.sym_types[id - 1]);
                     transition storage.byte_alignment == 0 {
                         true -> 0,
                         false -> {
                             fields[count] = storage;
-                            collect_fields(resolved, typed, owner, next, fields, count + 1, remaining - 1)
+                            collect_fields(tables, resolved, typed, prepared, owner, next, fields, count + 1, remaining - 1)
                         }
                     }
                 }
@@ -118,8 +127,24 @@ machine collect_fields(
     }
 }
 
+machine array_geometry(
+    size: u64,
+    align: u64,
+    count: u64
+) -> |geom|::StorageGeometry {
+    let element: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(size, align, |geom|::TYF_NONE);
+    let result: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(element, count);
+    match result.error == |geom|::AGG_ERR_NONE {
+        true -> result.summary.geometry,
+        false -> |geom|::StorageGeometry { .. }
+    }
+}
+
 machine field_geometry(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     pool: @|tside|::TypePool,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     subject: u32
 ) -> |geom|::StorageGeometry {
     let array: bool = |tside|::type_kind(pool, subject) == |tside|::TY_KIND_ARRAY;
@@ -136,15 +161,32 @@ machine field_geometry(
                 false -> |geom|::storage_geometry(size, align),
                 true ->
                     match |tside|::array_length(pool, subject) {
-                        |tside|::FixedArrayLength::Literal { value } -> {
-                            let element: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(size, align, |geom|::TYF_NONE);
-                            let result: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(element, value);
-                            match result.error == |geom|::AGG_ERR_NONE {
-                                true -> result.summary.geometry,
-                                false -> |geom|::StorageGeometry { .. }
+                        |tside|::FixedArrayLength::Literal { value } -> array_geometry(size, align, value),
+                        |tside|::FixedArrayLength::Expression { module, type_reference } -> {
+                            let type_index: u64 = type_reference.arena_index as u64;
+                            transition module == resolved.active_module && type_index > 0u64 && type_index <= tables.type_references.nodes.length {
+                                false -> |geom|::StorageGeometry { .. },
+                                true ->
+                                    match tables.type_references.nodes[type_index - 1u64] {
+                                        |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> {
+                                            let expr_slot: u64 = (expression.arena_index as u64) -| 1u64;
+                                            transition expression.arena_index > 0u32 && expr_slot < prepared.expr_const.length {
+                                                false -> |geom|::StorageGeometry { .. },
+                                                true -> {
+                                                    let extent: |pside|::ConstValue = prepared.expr_const[expr_slot];
+                                                    match extent.kind == |pside|::CONST_UINT {
+                                                        true -> array_geometry(size, align, extent.u64_val),
+                                                        false -> |geom|::StorageGeometry { .. }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> |geom|::StorageGeometry { .. }
+                                    }
                             }
                         },
-                        _ -> |geom|::StorageGeometry { .. }
+                        |tside|::FixedArrayLength::ConstParameter { .. } -> |geom|::StorageGeometry { .. },
+                        |tside|::FixedArrayLength::Missing -> |geom|::StorageGeometry { .. }
                     }
             }
         }
