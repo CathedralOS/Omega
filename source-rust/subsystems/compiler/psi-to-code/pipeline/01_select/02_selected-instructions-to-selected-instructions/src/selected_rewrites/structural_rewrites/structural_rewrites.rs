@@ -84,6 +84,11 @@ impl StructuralRewrite {
         environment: &ValidatedTargetRegisterEnvironment,
     ) -> Result<Vec<selected_instructions::InlinedCalleeRecord>, StructuralRewriteError> {
         let contracts = &input.contracts;
+        let requires_assembly_sequence = |machine| {
+            contracts.function_abi(machine).is_some_and(|abi| {
+                abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
+            })
+        };
         match self {
             Self::ScalarCleanup => {
                 // Addressing and scalar cleanup runs in `normalize_baseline_addressing`
@@ -103,7 +108,12 @@ impl StructuralRewrite {
                 let mut model =
                     crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target());
                 model.search = policy.resolved();
-                for function in functions {
+                // Assembly edges observe intermediate register versions even when
+                // the scalar result graph only consumes the final definition.
+                for function in functions
+                    .iter_mut()
+                    .filter(|function| !requires_assembly_sequence(function.machine))
+                {
                     // Each preceding stage invalidates register ranges for changed bodies.
                     // The surviving intervals name this exact input until we rewrite it.
                     let ranges =
@@ -145,11 +155,7 @@ impl StructuralRewrite {
                 let outcome = crate::selected_rewrites::call_inlining::inline_and_simplify(
                     functions,
                     environment,
-                    |machine| {
-                        contracts.function_abi(machine).is_some_and(|abi| {
-                            abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
-                        })
-                    },
+                    requires_assembly_sequence,
                 )?;
                 let mut candidates = outcome.pruned_candidates.into_iter();
                 functions.retain(|function| {
