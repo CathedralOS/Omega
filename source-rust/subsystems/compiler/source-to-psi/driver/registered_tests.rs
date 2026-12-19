@@ -938,11 +938,11 @@ pub fn compile_adapted_cohort(
 
     let entry_selection_declarations: Vec<
         semantic_vocabulary::source_selections::SelectionDeclaration,
-    > = prepared_entry_contracts
+    > = entry_contract_inputs
         .iter()
         .map(
             |entry| semantic_vocabulary::source_selections::SelectionDeclaration {
-                identity: entry.boundary_schema.to_owned(),
+                identity: entry.schema_identity(),
                 callable_identity: None,
                 name: entry.boundary_schema.to_owned(),
                 custody: entry.custody,

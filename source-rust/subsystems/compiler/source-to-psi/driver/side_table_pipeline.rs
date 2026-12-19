@@ -1169,6 +1169,7 @@ fn lower_syntax_to_psi_via_side_tables_inner(
             sources,
             crate::driver::declaration_usage::AdvisoryRoots::Product {
                 entry: entry_name_for_usage.as_deref(),
+                bindings: &[],
                 subject: None,
             },
         );
@@ -1408,6 +1409,31 @@ pub(crate) fn side_table_request_from_stage_source(
     let mut source_items = syntax_copy.take_selected_items(&parsed.files)?;
     syntax_copy.materialize_deferred(&parsed.files, &mut source_items, timings)?;
     let syntax = Arc::unwrap_or_clone(syntax_copy.trees);
+    if let Some(name) = entry_machine_name {
+        let mut matches = syntax.root_item_handles().iter().filter(|&&handle| {
+            let Some(machine) = syntax.root_item(handle).as_machine() else {
+                return false;
+            };
+            let source = machine.name.source_span().source_id;
+            machine.name.as_str(&syntax) == name
+                && parsed.files.source_is_selected(source)
+                && parsed.files.get(source).is_some_and(|file| {
+                    file.origin == source_admission::SourceOrigin::User
+                        && file.dependency_scope == source_provenance::DependencyScope::Product
+                        && file.package_identity == product.subject
+                })
+        });
+        let reason = match (matches.next(), matches.next()) {
+            (None, _) => Some("no declaration has that source name"),
+            (Some(_), Some(_)) => Some("the source name is ambiguous"),
+            (Some(_), None) => None,
+        };
+        if let Some(reason) = reason {
+            return Err(vec![Diagnostic::error(format!(
+                "cannot inspect machine `{name}`: {reason}"
+            ))]);
+        }
+    }
     let top_level_bindings = parsed.imports.clone();
     let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
     request.resolution.sources = Some(Arc::clone(&parsed.files));

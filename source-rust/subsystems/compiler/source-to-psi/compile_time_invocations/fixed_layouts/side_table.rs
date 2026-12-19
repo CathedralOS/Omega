@@ -375,10 +375,9 @@ pub fn validate_returned_layout_from_side_tables_with_endianness(
                 }
             }
             semantic_vocabulary::AuthoredFieldStorage::Fragmented(recipe) => {
-                let width = source_field
-                    .byte_size
-                    .checked_mul(8)
-                    .ok_or_else(|| format!("layout field key {key} bit width overflows u64"))?;
+                let width = source_field.representation_bits.ok_or_else(|| {
+                    format!("layout field key {key} requires a known scalar representation width")
+                })?;
                 recipe
                     .validate(width, plan.size)
                     .map_err(|reason| format!("layout field key {key}: {reason}"))?;
@@ -458,6 +457,24 @@ fn side_table_type_geometry_and_source(
         PlanLaidSchemaFieldKind::Nested => PlanLaidFieldLayoutSource::Default,
     };
     Ok((geometry, kind, layout_source))
+}
+
+fn representation_bits(
+    context: &SideTableContext<'_>,
+    field_type: TypeId,
+    target: &LayoutTargetFacts,
+) -> Option<u64> {
+    let row = context.typed.type_pool.row(field_type)?;
+    match row.kind {
+        TypeKind::Bool => Some(1),
+        TypeKind::Int if row.data_second == 0 => target.pointer_size.checked_mul(8),
+        TypeKind::Int => Some(u64::from(row.data_second)),
+        TypeKind::Float => Some(u64::from(row.data_first)),
+        TypeKind::PolicyInteger | TypeKind::ConstInteger => {
+            representation_bits(context, TypeId::new(row.data_first)?, target)
+        }
+        _ => None,
+    }
 }
 
 fn is_scalar_array_type(context: &SideTableContext<'_>, type_id: TypeId) -> bool {
@@ -970,6 +987,7 @@ fn reflect_data_layout_schema_with_args(
                 let (geometry, kind, layout_source) =
                     side_table_type_geometry_and_source(context, field_type, target)?;
                 let schema_field = PlanLaidSchemaField {
+                    representation_bits: representation_bits(context, field_type, target),
                     schema_field: SymbolHandle::invalid(),
                     declaration_position: live_field_pos,
                     key: next_key()?,
@@ -1009,6 +1027,7 @@ fn reflect_data_layout_schema_with_args(
                     let (geometry, kind, layout_source) =
                         side_table_type_geometry_and_source(context, field_type, target)?;
                     payload_fields.push(PlanLaidSchemaField {
+                        representation_bits: representation_bits(context, field_type, target),
                         schema_field: SymbolHandle::invalid(),
                         declaration_position: u32::try_from(payload_pos)
                             .map_err(|_| "layout payload field position exceeds u32")?,

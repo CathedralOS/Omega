@@ -464,10 +464,9 @@ impl TerminalExecution<'_> {
                     TerminalStorageContents::Scalar { value, .. },
                 ) => {
                     if !in_byte_array(&leaf.path) {
+                        use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
                         match destination {
-                            crate::storage::primitive_storage::PrimitiveStorageEndpoint::Scalar(
-                                home,
-                            ) => {
+                            PrimitiveStorageEndpoint::Scalar(home) => {
                                 staged_primitives.push((
                                     home.clone(),
                                     crate::storage::scalar_storage::ScalarCell::Local(
@@ -475,9 +474,7 @@ impl TerminalExecution<'_> {
                                     ),
                                 ));
                             }
-                            crate::storage::primitive_storage::PrimitiveStorageEndpoint::ScalarField(
-                                field,
-                            ) => {
+                            PrimitiveStorageEndpoint::ScalarField(field) => {
                                 staged_scalars.push((
                                     field.clone(),
                                     crate::storage::scalar_storage::ScalarCell::Local(
@@ -485,7 +482,14 @@ impl TerminalExecution<'_> {
                                     ),
                                 ));
                             }
-                            _ => return Err(crate::boundary::errors::malformed()),
+                            PrimitiveStorageEndpoint::CaseTagByte { .. }
+                            | PrimitiveStorageEndpoint::RepresentationByte(_)
+                            | PrimitiveStorageEndpoint::Projection { .. }
+                            | PrimitiveStorageEndpoint::ArrayElement { .. }
+                            | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+                            | PrimitiveStorageEndpoint::ViewByte { .. } => {
+                                return Err(crate::boundary::errors::malformed());
+                            }
                         }
                     }
                 }

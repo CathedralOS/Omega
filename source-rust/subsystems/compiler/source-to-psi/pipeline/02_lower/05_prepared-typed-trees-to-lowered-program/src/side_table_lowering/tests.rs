@@ -8505,6 +8505,7 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
                 policy_identity: "SignedByte".to_owned(),
                 plan_identity: "SignedByte::plan".to_owned(),
                 schema_fields: vec![typed_trees::PlanLaidSchemaField {
+                    representation_bits: Some(8),
                     schema_field: Default::default(),
                     declaration_position: 0,
                     key: 1,

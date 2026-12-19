@@ -6048,7 +6048,7 @@ public machine main() -> u64 {{
             );
             publish_inline_with_bundled_library("overloaded_byte_domain", &program)
         };
-        publish(valid).unwrap();
+        drop(publish(valid).unwrap());
         let errors = publish(invalid).expect_err("cast used the other carrier's observation");
         assert!(
             errors.iter().any(|error| error
