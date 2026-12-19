@@ -1914,6 +1914,32 @@ machine OmegaScalarCompiler::entry_word_upper(
             OmegaEntryBoundKind::UnsignedCeiling -> apply_bound(index, row, row.maximum, row.ceiling_high, best)
             OmegaEntryBoundKind::Interval -> apply_small(index, row, best)
             OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> apply_small(index, row, best)
+            OmegaEntryBoundKind::StrictOrder -> apply_strict_order(index, row, best)
+            _ -> next(index + 1, best)
+        }
+    }
+    machine apply_strict_order(index: i32, row: OmegaEntryBound, best: OmegaWordUpper) {
+        transition (row.root >= 0) && (row.right >= 0) && (row.right < 65536) {
+            true -> apply_strict_rhs(index, row, best, self.entry_order_rhs_width(row.right, row.right_offset, row.right_field))
+            _ -> next(index + 1, best)
+        }
+    }
+    machine apply_strict_rhs(index: i32, row: OmegaEntryBound, best: OmegaWordUpper, width: i32) {
+        transition width > 0 {
+            true -> apply_strict_carrier(index, row, best, omega_carrier_word_upper(width))
+            _ -> next(index + 1, best)
+        }
+    }
+    machine apply_strict_carrier(index: i32, row: OmegaEntryBound, best: OmegaWordUpper, cap: OmegaWordUpper) {
+        transition cap {
+            OmegaWordUpper::AtMost{low, high} -> apply_strict_match(index, row, low, high, best)
+            _ -> next(index + 1, best)
+        }
+    }
+    machine apply_strict_match(index: i32, row: OmegaEntryBound, low: i32, high: i32, best: OmegaWordUpper) {
+        transition ((row.root == root) && (row.offset == offset) && ((field < 0) || (row.field == field))) ||
+            (self.entry_order_path(state_index, root, offset, row.root, row.offset, row.field, 0) == 1) {
+            true -> apply_strict(index, low, high, best)
             _ -> next(index + 1, best)
         }
     }
@@ -1946,6 +1972,27 @@ machine OmegaScalarCompiler::entry_word_upper(
         transition self.entry_order_path(state_index, root, offset, row.root, row.offset, row.field, 0) == 1 {
             true -> next(index + 1, omega_word_upper_min(best, OmegaWordUpper::AtMost(low, high)))
             _ -> next(index + 1, best)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::entry_order_rhs_width(
+    @mutable self, right: i32, right_offset: i32, right_field: i32
+) -> i32 {
+    transition right_field >= 0 {
+        true -> omega_unsigned_width(self.field_types[right_field])
+        _ -> slot_width()
+    }
+    machine slot_width() {
+        transition (right_offset == 8) && (omega_slice_element(self.parameter_types[right]) > 0) {
+            true -> 64
+            _ -> scalar_width()
+        }
+    }
+    machine scalar_width() {
+        transition right_offset == 0 {
+            true -> omega_unsigned_width(self.parameter_types[right])
+            _ -> 0
         }
     }
 }
