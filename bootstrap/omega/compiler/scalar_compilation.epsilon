@@ -1642,59 +1642,77 @@ machine OmegaScalarCompiler::value_cell(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     start: i32, end: i32
 ) -> i32 {
-    transition self.span_equals(source, start, end, "_") == 1 {
+    let want_len: i32 = end - start;
+    transition (want_len == 1) && (source[start] == '_') {
         true -> -1
-        _ -> parameter(0)
+        _ -> begin(self.parser.machine_states[self.local_state_row(state_index)], want_len)
     }
-    machine parameter(offset: i32) {
-        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
-        transition offset < body.parameter_count {
-            true -> parameter_name(offset)
-            _ -> local(0)
+    machine begin(body: OmegaMachineStateSyntax, want_len: i32) {
+        transition true {
+            true -> parameter(body.first_parameter, body.parameter_count, body.first_statement, want_len, 0)
         }
     }
-    machine parameter_name(offset: i32) {
-        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
-        let slot: i32 = body.first_parameter + offset;
+    machine parameter(first_param: i32, param_count: i32, first_stmt: i32, want_len: i32, offset: i32) {
+        transition offset < param_count {
+            true -> parameter_name(first_param, param_count, first_stmt, want_len, offset, first_param + offset)
+            _ -> local(first_stmt, want_len, 0)
+        }
+    }
+    machine parameter_name(first_param: i32, param_count: i32, first_stmt: i32, want_len: i32, offset: i32, slot: i32) {
         let name: OmegaRelativeSpan = self.parser.machine_parameters[self.parameter_syntax_row(slot)].name;
-        transition self.span_equals(source, start, end, source[name.start..name.end]) {
-            1 -> slot
-            _ -> parameter(offset + 1)
+        transition (name.end - name.start == want_len) && (want_len > 0) &&
+            (source[start] == source[name.start]) &&
+            (self.span_equals(source, start, end, source[name.start..name.end]) == 1) {
+            true -> slot
+            _ -> parameter(first_param, param_count, first_stmt, want_len, offset + 1)
         }
     }
-    machine local(offset: i32) {
+    machine local(first_stmt: i32, want_len: i32, offset: i32) {
         transition offset < before {
-            true -> local_kind(offset)
+            true -> local_kind(first_stmt, want_len, offset, self.parser.statements[first_stmt + offset])
             _ -> -1
         }
     }
-    machine local_kind(offset: i32) {
-        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
-        let row: OmegaStatementSyntax = self.parser.statements[body.first_statement + offset];
+    machine local_kind(first_stmt: i32, want_len: i32, offset: i32, row: OmegaStatementSyntax) {
         transition row.kind {
-            OmegaStatementKind::LocalData -> local_scope(offset, row.item_index)
-            _ -> local(offset + 1)
+            OmegaStatementKind::LocalData -> local_scope(first_stmt, want_len, offset, row.item_index)
+            OmegaStatementKind::CaseArmBody -> skip_case_arm(first_stmt, want_len, offset,
+                self.parser.arm_scope_ends[first_stmt + offset])
+            _ -> local(first_stmt, want_len, offset + 1)
         }
     }
-    machine local_scope(offset: i32, local_index: i32) {
+    machine skip_case_arm(first_stmt: i32, want_len: i32, offset: i32, arm_end: i32) {
+        transition (arm_end > first_stmt + offset) && (arm_end <= first_stmt + before) {
+            true -> local(first_stmt, want_len, arm_end - first_stmt)
+            _ -> local(first_stmt, want_len, offset + 1)
+        }
+    }
+    machine local_scope(first_stmt: i32, want_len: i32, offset: i32, local_index: i32) {
         let arm: i32 = self.parser.local_data_statements[local_index].arm_scope;
         transition arm < 0 {
-            true -> local_name(offset, local_index)
-            _ -> arm_local_scope(offset, local_index, arm)
+            true -> local_name(first_stmt, want_len, offset, local_index)
+            _ -> arm_local_scope(first_stmt, want_len, offset, local_index, self.parser.arm_scope_ends[arm])
         }
     }
-    machine arm_local_scope(offset: i32, local_index: i32, arm: i32) {
-        let first: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
-        transition first + before < self.parser.arm_scope_ends[arm] {
-            true -> local_name(offset, local_index)
-            _ -> local(offset + 1)
+    machine arm_local_scope(first_stmt: i32, want_len: i32, offset: i32, local_index: i32, arm_end: i32) {
+        transition first_stmt + before < arm_end {
+            true -> local_name(first_stmt, want_len, offset, local_index)
+            _ -> skip_closed_arm(first_stmt, want_len, offset, arm_end)
         }
     }
-    machine local_name(offset: i32, local_index: i32) {
+    machine skip_closed_arm(first_stmt: i32, want_len: i32, offset: i32, arm_end: i32) {
+        transition arm_end > first_stmt + offset {
+            true -> local(first_stmt, want_len, arm_end - first_stmt)
+            _ -> local(first_stmt, want_len, offset + 1)
+        }
+    }
+    machine local_name(first_stmt: i32, want_len: i32, offset: i32, local_index: i32) {
         let name: OmegaRelativeSpan = self.parser.local_data_statements[local_index].name;
-        transition self.span_equals(source, start, end, source[name.start..name.end]) {
-            1 -> 65536 + local_index
-            _ -> local(offset + 1)
+        transition (name.end - name.start == want_len) && (want_len > 0) &&
+            (source[start] == source[name.start]) &&
+            (self.span_equals(source, start, end, source[name.start..name.end]) == 1) {
+            true -> 65536 + local_index
+            _ -> local(first_stmt, want_len, offset + 1)
         }
     }
 }
@@ -2299,8 +2317,8 @@ machine OmegaScalarCompiler::check_value(
     self.value_states[expression] = state_index;
     self.value_befores[expression] = before;
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition self.uninhabited_type(expected) {
-        1 -> uninhabited_result(row)
+    transition (expected >= 100000) && (self.uninhabited_type(expected) == 1) {
+        true -> uninhabited_result(row)
         _ -> value_storage(row)
     }
     machine uninhabited_result(row: OmegaExpressionSyntax) {
@@ -7998,7 +8016,7 @@ machine omega_fixed_array_type(row: i32, trapping: i32) -> i32 {
 machine omega_array_reference(array: i32, access: i32) -> i32 { return 410000 + access * 100000 + array; }
 machine omega_array_reference_row(kind: i32) -> i32 {
     let row: i32 = kind % 100000 - 10000;
-    transition (kind >= 400000) && (kind < 600000) && (row >= 0) && (row < 65536) {
+    transition (kind >= 400000) && (kind < 700000) && (row >= 0) && (row < 65536) {
         true -> row
         _ -> -1
     }
@@ -8033,12 +8051,13 @@ machine OmegaScalarCompiler::family_reference(@mutable self, kind: i32, access: 
 
 // A reference stores one address. Preserve its exact scalar target.
 machine OmegaScalarCompiler::scalar_referent(@mutable self, kind: i32) -> i32 {
-    transition ((kind >= 490000) && (kind < 492000)) || ((kind >= 590000) && (kind < 592000)) {
+    transition ((kind >= 490000) && (kind < 492000)) || ((kind >= 590000) && (kind < 592000)) ||
+        ((kind >= 690000) && (kind < 692000)) {
         true -> kind % 100000 - 90000
         _ -> qualified(kind % 100000 - 96096)
     }
     machine qualified(slot: i32) {
-        transition (kind >= 400000) && (kind < 600000) && (slot >= 0) && (slot < self.family_reference_count) {
+        transition (kind >= 400000) && (kind < 700000) && (slot >= 0) && (slot < self.family_reference_count) {
             true -> self.family_referents[slot]
             _ -> -1
         }
@@ -8051,7 +8070,8 @@ machine OmegaScalarCompiler::reference_target(@mutable self, kind: i32) -> i32 {
         _ -> record()
     }
     machine record() {
-        transition ((kind >= 400000) && (kind < 404096)) || ((kind >= 500000) && (kind < 504096)) {
+        transition ((kind >= 400000) && (kind < 404096)) || ((kind >= 500000) && (kind < 504096)) ||
+            ((kind >= 600000) && (kind < 604096)) {
             true -> 100000 + kind % 100000
             _ -> self.scalar_referent(kind)
         }
@@ -8096,7 +8116,8 @@ machine OmegaScalarCompiler::can_forward_reference(@mutable self, source: @[u8],
         _ -> access()
     }
     machine access() {
-        transition (actual / 100000 == 5) && (expected / 100000 == 4) && (omega_byte_domain_type(expected) == 0) {
+        transition (actual / 100000 == 5) && ((expected / 100000 == 4) || (expected / 100000 == 6)) &&
+            (omega_byte_domain_type(expected) == 0) {
             true -> weaken()
             _ -> 0
         }
@@ -8617,7 +8638,7 @@ machine OmegaScalarCompiler::scalar_type(
 
 // The caller checks the lifetime wherever a named signature permits one.
 machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], view: OmegaTypeReferenceSyntax) -> i32 {
-    transition view.payload1 < 2 {
+    transition view.payload1 <= 2 {
         true -> referent(view, self.parser.type_references[view.payload0])
         _ -> 0
     }
@@ -9903,7 +9924,7 @@ machine OmegaScalarCompiler::backing_available(@mutable self, root_slot: i32, of
     }
     machine root(index: i32, size: i32) {
         transition (self.loan_roots[index] == root_slot) &&
-            ((access == 1) || (self.loan_access[index] == 1)) &&
+            ((access >= 1) || (self.loan_access[index] >= 1)) &&
             ((access != 0) || (self.reading_copy_value == 0) || (self.loan_context[index] != 2)) {
             true -> overlap(index, size)
             _ -> next(index + 1, size)
@@ -9948,8 +9969,14 @@ machine OmegaScalarCompiler::check_place_value_inner(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, expected: i32
 ) -> i32 {
     transition self.check_place(source, state_index, before, expression, 0) {
-        1 -> type()
+        1 -> readable()
         _ -> 0
+    }
+    machine readable() {
+        transition self.place_writable[expression] < 2 {
+            true -> type()
+            _ -> rejected()
+        }
     }
     machine type() {
         transition self.matches_array_or_value(source, self.place_types[expression], expected) {
@@ -10201,7 +10228,8 @@ machine OmegaScalarCompiler::check_borrow(
         _ -> access_mismatch()
     }
     machine access_mismatch() {
-        transition (access == 0) && (expected / 100000 == 5) && (self.scalar_referent(expected) > 0) {
+        transition ((access == 0) && (expected / 100000 >= 5) && (self.scalar_referent(expected) > 0)) ||
+            ((access == 2) && (expected / 100000 < 6)) || ((access < 2) && (expected / 100000 == 6)) {
             true -> rejected()
             _ -> unsupported()
         }
@@ -10243,7 +10271,9 @@ machine OmegaScalarCompiler::check_borrow(
         }
     }
     machine permission() {
-        transition (access == 0) || (self.place_writable[place_expression] == 1) {
+        transition ((access == 0) && (self.place_writable[place_expression] < 2)) ||
+            ((access == 1) && (self.place_writable[place_expression] == 1)) ||
+            ((access == 2) && (self.place_writable[place_expression] >= 1)) {
             true -> storage()
             _ -> rejected()
         }
@@ -10315,8 +10345,8 @@ machine OmegaScalarCompiler::record_path_unconstrained(
         _ -> 0
     }
     machine root(row: OmegaExpressionSyntax, kind: i32) {
-        transition (kind >= 500000) && (kind < 504096) {
-            true -> step(row, 1, kind - 500000)
+        transition ((kind >= 500000) && (kind < 504096)) || ((kind >= 600000) && (kind < 604096)) {
+            true -> step(row, 1, kind % 100000)
             _ -> owned(row, kind)
         }
     }
@@ -11098,7 +11128,7 @@ machine OmegaScalarCompiler::check_index(
     self.index_plans[expression].owner_state = state_index;
     self.index_plans[expression].before = before;
     self.index_plans[expression].access = access;
-    transition ((access == 0) || (access == 1)) && (self.slice_cell(source, state_index, before, row.base) >= 0) {
+    transition ((access >= 0) && (access <= 2)) && (self.slice_cell(source, state_index, before, row.base) >= 0) {
         true -> self.check_slice_index_place(source, state_index, before, expression, row,
             self.slice_cell(source, state_index, before, row.base), access)
         _ -> storage(row)
@@ -11140,13 +11170,13 @@ machine OmegaScalarCompiler::check_index(
     machine borrowed(value: OmegaExpressionSyntax, removed: i32) {
         // A shared view cannot yield writable storage. Other attenuation or
         // parent/child reborrow schedules stay outside this initial schema.
-        transition value.payload1 == access {
+        transition (value.payload1 == access) || ((access == 2) && (value.payload1 == 1)) {
             true -> place(value.payload0, removed)
             _ -> borrowed_access(value)
         }
     }
     machine borrowed_access(value: OmegaExpressionSyntax) {
-        transition (access == 1) && (value.payload1 == 0) {
+        transition ((access >= 1) && (value.payload1 == 0)) || ((access == 0) && (value.payload1 == 2)) {
             true -> rejected()
             _ -> unsupported()
         }
@@ -11193,7 +11223,9 @@ machine OmegaScalarCompiler::check_index(
         }
     }
     machine authority(base: i32, removed: i32, kind: i32, count: i32) {
-        transition (access == 0) || (self.place_writable[base] == 1) {
+        transition ((access == 0) && (self.place_writable[base] < 2)) ||
+            ((access == 1) && (self.place_writable[base] == 1)) ||
+            ((access == 2) && (self.place_writable[base] >= 1)) {
             true -> capture(base, removed, kind, count)
             _ -> rejected()
         }
@@ -11385,14 +11417,14 @@ machine OmegaScalarCompiler::emit_index_address(@mutable self, expression: i32) 
         _ -> layout(plan)
     }
     machine descriptor(plan: OmegaIndexPlan) {
-        transition ((plan.schema == 1) || (plan.schema == 2)) && (plan.parent_root == self.place_roots[expression]) &&
+        transition ((plan.schema >= 1) && (plan.schema <= 3)) && (plan.parent_root == self.place_roots[expression]) &&
             (plan.element_type == self.place_types[expression]) && (plan.stride > 0) {
             true -> self.emit_slice_address(plan.parent_root, plan.selector)
             _ -> self.tape.fail_internal(expression)
         }
     }
     machine layout(plan: OmegaIndexPlan) {
-        transition ((plan.schema == 1) || (plan.schema == 2)) &&
+        transition ((plan.schema >= 1) && (plan.schema <= 3)) &&
             (plan.element_type == self.place_types[expression]) && (plan.stride > 0) &&
             (plan.extent > 0) && (plan.extent <= omega_storage_capacity() / plan.stride) &&
             (plan.bound_limit >= 0) && (plan.bound_limit < plan.extent) &&

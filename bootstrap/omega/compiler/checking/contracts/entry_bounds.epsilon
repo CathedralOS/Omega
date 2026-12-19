@@ -4222,7 +4222,18 @@ machine OmegaScalarCompiler::prove_offset_order(
          ((rwidth == 64) && (shift <= 1073741824) &&
           (self.prove_word_ceiling(source, state_index, before, right_arg, -1 - shift, -1, guard, truth) == 1))) {
         true -> direct()
-        _ -> 0
+        _ -> check_u64(rkind)
+    }
+    machine check_u64(rkind: i32) {
+        transition (shift >= 1) && (rkind == 64) &&
+            (omega_word_upper_fits_width(
+                omega_u64_add_upper(
+                    self.expr_u64_upper(source, state_index, before, right_arg, guard, truth, 8),
+                    OmegaWordUpper::AtMost(shift, 0)),
+                64) == 1) {
+            true -> direct()
+            _ -> 0
+        }
     }
     machine direct() {
         let llit: i32 = self.interval_literal(left_arg);
