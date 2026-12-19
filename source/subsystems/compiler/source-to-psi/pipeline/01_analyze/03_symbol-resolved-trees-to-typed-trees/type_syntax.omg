@@ -5936,7 +5936,7 @@ machine drain_expr_worklist(
                                                                     && resolved.expr_syms[slot] == work.index) || |projections|::selected(
                                                                     typed,
                                                                     resolved.expr_syms[slot]
-                                                                ) {
+                                                                ) || |type_declarations|::lookup_symbol_kind(resolved, resolved.expr_syms[slot]) == |rside|::KIND_BUILTIN_FUNCTION {
                                                                 true -> {},
                                                                 false -> push_expr_work(stack, WORK_EXPR_EXPAND, value.callee, 0u32, 0u32, typed)
                                                             };
