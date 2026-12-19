@@ -2,9 +2,9 @@
 // before re-encoding, retaining text spans only for this surface.
 use {psi_declaration_encoding}/error.omg as codec;
 use service_schema_wire.omg as wire;
-use schema_header.omg as header;
-use receiver.omg;
-use method_body.omg as method;
+use schema/schema_header.omg as header;
+use methods/receiver.omg;
+use methods/method_body.omg as method;
 
 public data Decoded [copy] {
     status: u8;

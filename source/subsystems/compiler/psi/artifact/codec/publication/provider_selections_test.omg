@@ -7,9 +7,9 @@ use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.om
 use codec_test.omg as fixture;
 use publication/provider_surface.omg as services;
 use {psi_service_surface}/commitment.omg;
-use {psi_wire_service_schema_wire}/schema_header.omg as schema;
-use {psi_wire_service_schema_wire}/receiver.omg;
-use {psi_wire_service_schema_wire}/service_method.omg as method;
+use {psi_wire_service_schema_wire}/schema/schema_header.omg as schema;
+use {psi_wire_service_schema_wire}/methods/receiver.omg;
+use {psi_wire_service_schema_wire}/methods/service_method.omg as method;
 use tests/fixtures/entry/program.omg;
 use publication/provider_selections.omg as providers;
 use publication/canonical_publish.omg as canon;

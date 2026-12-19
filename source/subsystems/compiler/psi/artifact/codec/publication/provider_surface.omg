@@ -9,10 +9,10 @@ use {wire}/hashes/digest_encoder.omg as digest;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_publication_records}/published_entry.omg as owners;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
-use {psi_wire_service_schema_wire}/schema_header.omg as schema;
-use {psi_wire_service_schema_wire}/receiver.omg;
-use {psi_wire_service_schema_wire}/service_method.omg as method;
-use {psi_wire_service_schema_wire}/method_body.omg as body;
+use {psi_wire_service_schema_wire}/schema/schema_header.omg as schema;
+use {psi_wire_service_schema_wire}/methods/receiver.omg;
+use {psi_wire_service_schema_wire}/methods/service_method.omg as method;
+use {psi_wire_service_schema_wire}/methods/method_body.omg as body;
 use publication/canonical_publish.omg as canon;
 
 public data Method [copy] {

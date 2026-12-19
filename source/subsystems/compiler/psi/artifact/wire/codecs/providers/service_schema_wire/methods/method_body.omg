@@ -4,7 +4,7 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use service_schema_wire.omg as schema_wire;
-use service_method.omg as method;
+use methods/service_method.omg as method;
 
 public data ListView [copy] {
     start: u64;

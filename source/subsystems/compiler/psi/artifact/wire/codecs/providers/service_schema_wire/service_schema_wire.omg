@@ -1,3 +1,10 @@
+// Service schema wire entry point (`psi_wire_service_schema_wire`).
+//
+// Directory map:
+// - `service_schema_wire.omg`: shared wire cursor, carry policies, and provider identity tables
+// - `schema/`: schema envelope (`schema.omg`), header (`schema_header.omg`), and entry contracts (`entry_contract.omg`)
+// - `methods/`: receiver (`receiver.omg`), method header (`service_method.omg`), and method body (`method_body.omg`)
+//
 // 1:1 Omega port of
 // source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/service_schema_wire.rs
 //
