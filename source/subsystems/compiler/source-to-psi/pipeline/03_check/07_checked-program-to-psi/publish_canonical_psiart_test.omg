@@ -11008,3 +11008,156 @@ public machine test_direct_array_and_prefix_subslices()
         }
     }
 }
+
+public machine test_copyable_record_slice_projected_field_read_and_write()
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    mutable bufs: CanonicalPsiartTestBufs;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    |resolved_table|::init_side_table(@mutable resolved);
+    |typed_table|::init_typed_side_table(@mutable typed);
+    |lowered_ir|::init_lowered_program(@mutable program);
+
+    let item_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Item");
+    let field_a_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, item_sym, "a");
+    let field_b_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, item_sym, "b");
+    let fn_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "update_item");
+    let param_xs_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, fn_sym, "xs");
+    let param_idx_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, fn_sym, "idx");
+
+    require_ok(item_sym > 0u32 && (item_sym as u64) <= resolved.multiplicity.length && (item_sym as u64) <= typed.sym_types.length && (item_sym as u64) <= program.records.length
+        && field_a_sym > 0u32 && (field_a_sym as u64) <= typed.sym_types.length && field_b_sym > 0u32 && (field_b_sym as u64) <= typed.sym_types.length
+        && fn_sym > 0u32 && (fn_sym as u64) <= typed.sym_types.length && param_xs_sym > 0u32 && (param_xs_sym as u64) <= typed.sym_types.length
+        && param_idx_sym > 0u32 && (param_idx_sym as u64) <= typed.sym_types.length);
+    resolved.multiplicity[(item_sym - 1u32) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+
+    let item_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, item_sym, 0u32, 0u32);
+    let slice_item_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, item_ty, 0u32, 0u32);
+    let mut_view_ty: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        slice_item_ty,
+        |typed_table|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let shared_view_ty: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        slice_item_ty,
+        |typed_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let fn_args_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, mut_view_ty));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let fn_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, fn_args_start, 2u32, |typed_table|::TYPE_U32);
+
+    typed.sym_types[(item_sym - 1u32) as u64] = item_ty;
+    typed.sym_types[(field_a_sym - 1u32) as u64] = |typed_table|::TYPE_U8;
+    typed.sym_types[(field_b_sym - 1u32) as u64] = |typed_table|::TYPE_U32;
+    typed.sym_types[(fn_sym - 1u32) as u64] = fn_ty;
+    typed.sym_types[(param_xs_sym - 1u32) as u64] = mut_view_ty;
+    typed.sym_types[(param_idx_sym - 1u32) as u64] = |typed_table|::TYPE_U64;
+
+    program.records[(item_sym - 1u32) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0u32, count: 2u32 };
+    program.fields[0u64] = |lowered_ir|::SourceField { symbol: field_a_sym, type_id: |typed_table|::TYPE_U8, .. };
+    program.fields[1u64] = |lowered_ir|::SourceField { symbol: field_b_sym, type_id: |typed_table|::TYPE_U32, .. };
+    program.field_count = 2u64;
+
+    let xs_local: u32 = |lowered_ir|::append_local(@mutable program, param_xs_sym, mut_view_ty, true, false);
+    let idx_local: u32 = |lowered_ir|::append_local(@mutable program, param_idx_sym, |typed_table|::TYPE_U64, true, false);
+    let entry: u32 = |lowered_ir|::append_block(@mutable program);
+
+    // 1. xs[idx].b = 42u32 (note intervening OP_CONST_UINT between OP_INDEX_READ and OP_FIELD_WRITE!)
+    let xs_param: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_PARAM, mut_view_ty, xs_local, 0u32, 0u64);
+    let idx_param: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_PARAM, |typed_table|::TYPE_U64, idx_local, 0u32, 0u64);
+    let elem_for_write: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_INDEX_READ, item_ty, xs_param, idx_param, 0u64);
+    let val_42: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U32, 0u32, 0u32, 42u64);
+    _ = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_FIELD_WRITE, |typed_table|::TYPE_U32, elem_for_write, val_42, 1u64);
+
+    // 2. return xs[idx].b
+    let elem_for_read: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_INDEX_READ, item_ty, xs_param, idx_param, 0u64);
+    let read_b: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_FIELD_READ, |typed_table|::TYPE_U32, elem_for_read, 1u32, 0u64);
+    |lowered_ir|::set_block_terminator(@mutable program, entry, |lowered_ir|::TERM_RETURN, read_b, 0u32, 0u32, 0u32);
+
+    _ = |lowered_ir|::append_machine(
+        @mutable program,
+        |lowered_ir|::LoweredMachine {
+            sym_id: fn_sym,
+            spec_id: 1u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            return_type: |typed_table|::TYPE_U32,
+            entry_block: entry,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 2u32
+        }
+    );
+
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.checked_machine_count = program.machine_count;
+    require_ok(idx_param > 0u32 && (idx_param as u64) <= verdict.ranges.length && val_42 > 0u32 && (val_42 as u64) <= verdict.ranges.length && elem_for_write > 0u32
+        && (elem_for_write as u64) <= verdict.index_minimum_length.length && elem_for_read > 0u32 && (elem_for_read as u64) <= verdict.index_minimum_length.length
+        && xs_local > 0u32 && (xs_local as u64) <= program.locals.length && xs_param > 0u32 && (xs_param as u64) <= program.insts.length && (val_42 as u64) <= program.insts.length);
+    verdict.ranges[(idx_param - 1u32) as u64] = |checked_verdict|::unsigned_interval(0u64, 0u64);
+    verdict.ranges[(val_42 - 1u32) as u64] = |checked_verdict|::unsigned_interval(42u64, 42u64);
+    verdict.index_minimum_length[(elem_for_write - 1u32) as u64] = 1u64;
+    verdict.index_minimum_length[(elem_for_read - 1u32) as u64] = 1u64;
+
+    let ok_pub: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(ok_pub.ok && ok_pub.written > 0u64);
+    require_ok(count_tag(@bufs.workspace.input, |structural|::OP_ELEMENT_VIEW_WRITE, 0u64, 0u64) == 1u64);
+    require_ok(count_tag(@bufs.workspace.input, |stores|::OP_ELEMENT_VIEW_READ_PROJECTED, 0u64, 0u64) == 1u64);
+    require_ok(count_tag(@bufs.workspace.input, |structural|::OP_STRUCTURAL_LEAF_COPY, 0u64, 0u64) == 0u64);
+    let write_op: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[1u64];
+    require_ok(write_op.op_tag == |structural|::OP_ELEMENT_VIEW_WRITE && write_op.count_a == 1u32);
+    require_ok((write_op.first_a as u64) < bufs.workspace.input.path_segs.length && bufs.workspace.input.path_segs[write_op.first_a as u64].tag == |declaration|::SEG_FIELD);
+
+    // Negative twin 1: writing through a shared @[Item] slice parameter fails closed.
+    program.locals[(xs_local - 1u32) as u64].type_id = shared_view_ty;
+    program.insts[(xs_param - 1u32) as u64].type_id = shared_view_ty;
+    typed.sym_types[(param_xs_sym - 1u32) as u64] = shared_view_ty;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // Negative twin 2: mismatched scalar value type on projected write (u8 into u32 field) fails closed.
+    program.locals[(xs_local - 1u32) as u64].type_id = mut_view_ty;
+    program.insts[(xs_param - 1u32) as u64].type_id = mut_view_ty;
+    typed.sym_types[(param_xs_sym - 1u32) as u64] = mut_view_ty;
+    program.insts[(val_42 - 1u32) as u64].type_id = |typed_table|::TYPE_U8;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    machine count_tag(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        wanted_tag: u8,
+        op_index: u64,
+        acc: u64
+    ) -> u64
+        requires op_index <= input.struct_ops.length
+        terminates by input.struct_ops.length - op_index
+    {
+        transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
+            true -> acc,
+            false -> {
+                let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
+                    true -> acc +| 1u64,
+                    false -> acc
+                };
+                count_tag(input, wanted_tag, op_index + 1u64, next_acc)
+            }
+        }
+    }
+}
