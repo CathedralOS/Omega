@@ -13,7 +13,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     ) -> Checked<Expression> {
         let source = self.origin_for_expression(handle);
         let node = self.context.syntax.expressions.expression(handle).clone();
-        let result_type = if matches!(&node,ExpressionNode::Name{members,application} if members.len()>=2 || application.as_ref().is_some_and(|arguments|arguments.member.is_valid())) && expected.is_some_and(|ty|matches!(ty,ValueType::Scalar(ScalarType::Callable(_),_)) || matches!(ty,ValueType::Record(record,..) if self.context.finite_contracts.iter().any(|(known,_)|*known==record))){expected} else if let ExpressionNode::StructLiteral(literal) = &node
+        let result_type = if (matches!(&node, ExpressionNode::RequirementBinding(_))
+            || matches!(&node,ExpressionNode::Name{members,application} if members.len()>=2 || application.as_ref().is_some_and(|arguments|arguments.member.is_valid())))
+            && expected.is_some_and(|ty|matches!(ty,ValueType::Scalar(ScalarType::Callable(_),_)) || matches!(ty,ValueType::Record(record,..) if self.context.finite_contracts.iter().any(|(known,_)|*known==record)))
+        {
+            expected
+        } else if let ExpressionNode::StructLiteral(literal) = &node
             && let Some(ValueType::Record(record_id, ..)) = expected
             && self
                 .context
@@ -1397,7 +1402,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             let call_result = if lower_binary_operator(other).is_comparison() {
                                 Some(ValueType::plain(ScalarType::Boolean))
                             } else {
-                                result_type.or(left.result)
+                                match resolved_target {
+                                    ResolvedSideTableCall::Machine(machine_id) => self
+                                        .signatures
+                                        .get(machine_id)
+                                        .and_then(|sig| sig.result)
+                                        .or(result_type)
+                                        .or(left.result),
+                                    ResolvedSideTableCall::Boundary(_) => {
+                                        result_type.or(left.result)
+                                    }
+                                }
                             };
                             return Ok(Expression {
                                 call_context: None,
@@ -1855,7 +1870,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         // another nominal trait (`Other { apply: source.apply }`) must not be
                         // rebound to a different trait, and a named machine must satisfy the
                         // target trait requirement.
-                        if let Some(ref target_trait) = target_trait_name {
+                        if let Some(ref target_trait) = target_trait_name
+                            && self
+                                .context
+                                .trait_field_is_machine_requirement(target_trait, field_name)
+                        {
                             match self.context.syntax.expressions.expression(field.value) {
                                 ExpressionNode::Member(member) => {
                                     let recv_expr = self.lower_expression(member.receiver)?;
@@ -1867,7 +1886,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         recv_base.result
                                         && let Some(src_trait) =
                                             self.context.trait_name_for_record(src_rec_id)
-                                        && src_trait != target_trait
+                                        && !self
+                                            .context
+                                            .trait_inherits_or_equals(target_trait, src_trait)
                                     {
                                         return Err(crate::reject(
                                             self.machine_id,

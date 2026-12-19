@@ -713,39 +713,73 @@ impl<'a> SideTableContext<'a> {
 
         // Collect all machine signatures declared on this trait and its parent traits,
         // carrying each trait's concrete type arguments along inheritance edges.
-        let mut collected_signatures: Vec<(String, StateSignatureHandle, Vec<u32>)> = Vec::new();
+        let mut collected_signatures: Vec<(
+            String,
+            StateSignatureHandle,
+            Vec<u32>,
+            Option<bool>,
+            Option<bool>,
+        )> = Vec::new();
+        let mut collected_data_fields: Vec<(syntax_trees::item::DataField, Vec<u32>)> = Vec::new();
+        let mut collected_requires: Vec<(syntax_trees::item::ProofFact, Vec<u32>)> = Vec::new();
+        let mut collected_refinements: Vec<syntax_trees::item::TraitRefinementClause> = Vec::new();
         let mut visited_traits: Vec<(u32, Vec<u32>)> = Vec::new();
         let mut worklist: Vec<(syntax_trees::item::TraitDefinition, Vec<u32>)> =
             vec![(trait_def.clone(), type_args.to_vec())];
         while let Some((current_trait, current_args)) = worklist.pop() {
             let current_trait_name = current_trait.name.as_str(self.syntax).to_owned();
             for &sig_handle in self.syntax.items.state_signatures(current_trait.machines) {
-                let sig_name = self
-                    .syntax
-                    .items
-                    .state_signature(sig_handle)
-                    .name
-                    .as_str(self.syntax);
-                let already_covered =
-                    collected_signatures
-                        .iter()
-                        .any(|(existing_origin, existing, _)| {
-                            self.syntax
-                                .items
-                                .state_signature(*existing)
-                                .name
-                                .as_str(self.syntax)
-                                == sig_name
-                                && (existing_origin == &current_trait_name
-                                    || existing_origin == &trait_name)
-                        });
-                if !already_covered {
+                let state_sig = self.syntax.items.state_signature(sig_handle);
+                let sig_name = state_sig.name.as_str(self.syntax);
+                if let Some((_, _, _, blocks_override, suspends_override)) = collected_signatures
+                    .iter_mut()
+                    .find(|(existing_origin, existing, _, _, _)| {
+                        self.syntax
+                            .items
+                            .state_signature(*existing)
+                            .name
+                            .as_str(self.syntax)
+                            == sig_name
+                            && (existing_origin == &current_trait_name
+                                || existing_origin == &trait_name)
+                    })
+                {
+                    if blocks_override.is_none() && state_sig.blocks {
+                        *blocks_override = Some(true);
+                    }
+                    if suspends_override.is_none() && state_sig.suspends {
+                        *suspends_override = Some(true);
+                    }
+                } else {
+                    let blocks_explicit = (!state_sig.blocks_keyword_source_spans.is_empty()
+                        || state_sig.blocks)
+                        .then_some(state_sig.blocks);
+                    let suspends_explicit = (!state_sig.suspends_keyword_source_spans.is_empty()
+                        || state_sig.suspends)
+                        .then_some(state_sig.suspends);
                     collected_signatures.push((
                         current_trait_name.clone(),
                         sig_handle,
                         current_args.clone(),
+                        blocks_explicit,
+                        suspends_explicit,
                     ));
                 }
+            }
+            for field in self.syntax.items.trait_fields(current_trait.fields) {
+                let fname = field.name.as_str(self.syntax);
+                if !collected_data_fields
+                    .iter()
+                    .any(|(existing, _)| existing.name.as_str(self.syntax) == fname)
+                {
+                    collected_data_fields.push((field.clone(), current_args.clone()));
+                }
+            }
+            for fact in self.syntax.items.proof_facts(current_trait.requires_facts) {
+                collected_requires.push((fact.clone(), current_args.clone()));
+            }
+            for clause in &current_trait.refinement_clauses {
+                collected_refinements.push(clause.clone());
             }
             let parent_refs: Vec<TypeReferenceHandle> = self
                 .syntax
@@ -803,11 +837,14 @@ impl<'a> SideTableContext<'a> {
             }
         }
 
-        let mut fields = Vec::with_capacity(collected_signatures.len());
-        let mut field_names = Vec::with_capacity(collected_signatures.len());
+        let mut fields =
+            Vec::with_capacity(collected_signatures.len() + collected_data_fields.len());
+        let mut field_names =
+            Vec::with_capacity(collected_signatures.len() + collected_data_fields.len());
+        let mut erased_fields = Vec::new();
         let short_name_counts: Vec<String> = collected_signatures
             .iter()
-            .map(|(_, sig_handle, _)| {
+            .map(|(_, sig_handle, _, _, _)| {
                 self.syntax
                     .items
                     .state_signature(*sig_handle)
@@ -817,7 +854,9 @@ impl<'a> SideTableContext<'a> {
             })
             .collect();
 
-        for (origin_trait_name, sig_handle, sig_type_args) in collected_signatures {
+        for (origin_trait_name, sig_handle, sig_type_args, blocks_effective, suspends_effective) in
+            collected_signatures
+        {
             let state_sig = self.syntax.items.state_signature(sig_handle);
             let method_name = state_sig.name.as_str(self.syntax).to_owned();
             let ambiguous_short_name = short_name_counts
@@ -916,15 +955,40 @@ impl<'a> SideTableContext<'a> {
                 .items
                 .state_signature(sig_handle)
                 .service_reaches;
-            let reaches = if !reaches_span.is_empty() {
-                Ceiling::Authored(self.lower_service_reaches(reaches_span))
+            let mut effective_blocks = blocks_effective.unwrap_or(state_sig.blocks);
+            let mut effective_suspends = suspends_effective.unwrap_or(state_sig.suspends);
+            let mut effective_reaches_span = reaches_span;
+            for clause in collected_refinements.iter().rev() {
+                let matches_method = clause
+                    .requirement
+                    .as_ref()
+                    .is_none_or(|req| req.as_str(self.syntax) == method_name);
+                if !matches_method {
+                    continue;
+                }
+                if !clause.signature.blocks_keyword_source_spans.is_empty() {
+                    effective_blocks = clause.signature.blocks;
+                }
+                if !clause.signature.suspends_keyword_source_spans.is_empty() {
+                    effective_suspends = clause.signature.suspends;
+                }
+                if !clause
+                    .signature
+                    .service_reach_keyword_source_spans
+                    .is_empty()
+                {
+                    effective_reaches_span = clause.signature.service_reaches;
+                }
+            }
+            let reaches = if !effective_reaches_span.is_empty() {
+                Ceiling::Authored(self.lower_service_reaches(effective_reaches_span))
             } else {
                 Ceiling::Authored(Vec::new())
             };
             let mut contract_sig = Signature {
                 operational: OperationalCeilings {
-                    suspension: Some(state_sig.suspends),
-                    blocking: Some(state_sig.blocks),
+                    suspension: Some(effective_suspends),
+                    blocking: Some(effective_blocks),
                     must_suspend: false,
                     must_block: false,
                     must_crash: false,
@@ -969,6 +1033,48 @@ impl<'a> SideTableContext<'a> {
             field_names.push(field_key);
         }
 
+        for (field, field_args) in collected_data_fields {
+            let field_name = field.name.as_str(self.syntax).to_owned();
+            if field.relevance == language_core::BindingRelevance::Erased {
+                let pos = fields.len() + erased_fields.len();
+                erased_fields.push(self.erased_scalar_field(
+                    machine_id,
+                    field_name,
+                    field.type_reference,
+                    &field_args,
+                    None,
+                    pos,
+                )?);
+                continue;
+            }
+            let field_type_id =
+                self.type_reference_type(field.type_reference)
+                    .ok_or_else(|| {
+                        refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Type("trait data field missing TypeId"),
+                        )
+                    })?;
+            let Some(value_type) = self.lower_type_for_reference(
+                machine_id,
+                field.type_reference,
+                field_type_id,
+                &field_args,
+            )?
+            else {
+                continue;
+            };
+            let field_id = self.allocate_field_id();
+            fields.push(RecordField {
+                id: field_id,
+                identity: field_name.clone(),
+                value_type,
+                byte_predicates: ByteSequencePredicateSet::EMPTY,
+            });
+            field_names.push(field_name);
+        }
+
         let record_id = self.records.push(RecordType {
             multiplicity: StructuralMultiplicity::Unrestricted,
             cleanup: None,
@@ -977,7 +1083,7 @@ impl<'a> SideTableContext<'a> {
             requires: Vec::new(),
             authored_layout: None,
             has_erased_lifetimes: !trait_def.lifetime_parameters.is_empty(),
-            erased: Vec::new(),
+            erased: erased_fields,
         });
         self.record_metadata.push(LoweredRecordMetadata {
             owner: None,
@@ -988,6 +1094,19 @@ impl<'a> SideTableContext<'a> {
         self.trait_records.push((record_id, trait_name));
         if let Some(type_id) = cache_type_id {
             self.bind_type_record(type_id, record_id);
+        }
+        if !collected_requires.is_empty() {
+            let lowered_requires = super::super::contracts::lower_record_requires_facts(
+                self,
+                machine_id,
+                record_id,
+                &collected_requires,
+            )?;
+            if !lowered_requires.is_empty()
+                && let Some(record) = self.records.get_mut(record_id)
+            {
+                record.requires = lowered_requires;
+            }
         }
         Ok(record_id)
     }

@@ -679,14 +679,24 @@ pub(super) fn resolve_static_type_arg_for_call(
         })?
     });
     if let Some(first_arg) = first_static_arg {
-        if first_arg.type_reference.is_valid()
-            && let Some(raw_ty) = context.type_reference_type(first_arg.type_reference)
-        {
-            return Some(substitute_generic_param_type(
-                context,
-                raw_ty,
-                scope.spec_type_args,
-            ));
+        if first_arg.type_reference.is_valid() {
+            if let Some(sym) = context
+                .resolved
+                .type_symbol(context.dense_index, first_arg.type_reference)
+                && let Some(&(_, ty)) = scope
+                    .type_param_bindings
+                    .iter()
+                    .find(|(parameter, _)| *parameter == sym)
+            {
+                return Some(ty);
+            }
+            if let Some(raw_ty) = context.type_reference_type(first_arg.type_reference) {
+                return Some(substitute_generic_param_type(
+                    context,
+                    raw_ty,
+                    scope.spec_type_args,
+                ));
+            }
         }
         if first_arg.path.len() == 1 {
             let symbol = context
@@ -891,7 +901,7 @@ pub(super) fn try_lower_callback_contract_call(
             .syntax
             .expressions
             .expression_handles(call.arguments);
-        return lower_inlined_machine_proposition(context, scope, method_machine, call_args);
+        return lower_inlined_machine_proposition(context, scope, method_machine, call_args, call);
     }
     let want_ensures = route.kind == CallRouteKind::Ensures;
     let callee_machine = if (raw_arg & 0x4000_0000) != 0 {
@@ -1337,6 +1347,164 @@ pub(super) fn type_ids_equivalent(
     }
 }
 
+fn integer_value_to_u64(value: &semantic_vocabulary::IntegerValue) -> Option<u64> {
+    match value {
+        semantic_vocabulary::IntegerValue::Unsigned(v) => u64::try_from(*v).ok(),
+        semantic_vocabulary::IntegerValue::Signed(v) => u64::try_from(*v).ok(),
+    }
+}
+
+fn resolve_static_arg_u64(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    arg: &syntax_trees::expression::StaticMachineArgument,
+) -> Option<u64> {
+    if arg.type_reference.is_valid() {
+        match context
+            .syntax
+            .type_references
+            .type_reference(arg.type_reference)
+        {
+            syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                let name = ident.as_str(context.syntax);
+                if let Some((_, ScalarTerm::Integer { value, .. }, _)) = scope
+                    .const_bindings
+                    .iter()
+                    .find(|(bound, _, _)| bound == name)
+                {
+                    return integer_value_to_u64(value);
+                }
+            }
+            syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) => {
+                if let ExpressionNode::Integer(lit) =
+                    context.syntax.expressions.expression(*expr_handle)
+                    && let Some(val) = lit.value_bignum()
+                {
+                    return u64::try_from(&val).ok();
+                }
+                if let ExpressionNode::Name { members, .. } =
+                    context.syntax.expressions.expression(*expr_handle)
+                    && let [ident] = context.syntax.expressions.identifier_path_members(*members)
+                {
+                    let name = ident.as_str(context.syntax);
+                    if let Some((_, ScalarTerm::Integer { value, .. }, _)) = scope
+                        .const_bindings
+                        .iter()
+                        .find(|(bound, _, _)| bound == name)
+                    {
+                        return integer_value_to_u64(value);
+                    }
+                }
+            }
+            _ => {}
+        }
+        if let Some(sym) = context
+            .resolved
+            .type_symbol(context.dense_index, arg.type_reference)
+            && let Some(const_id) = context.prepared.symbol_const_id(sym.raw())
+        {
+            return match context.prepared.const_value(const_id)? {
+                prepared_source::side_table::PreparedConstValue::Uint(v) => Some(v),
+                prepared_source::side_table::PreparedConstValue::Int(v) => u64::try_from(v).ok(),
+                _ => None,
+            };
+        }
+        if let Some(raw_ty) = context.type_reference_type(arg.type_reference)
+            && let Some(spec_raw) = specialized_type_argument(context, scope, raw_ty.raw())
+            && let Some(val) = context.resolve_raw_const_arg_u64(spec_raw)
+        {
+            return Some(val);
+        }
+    }
+    if arg.path.len() == 1 {
+        let name = arg.path[0].as_str(context.syntax);
+        if let Some((_, ScalarTerm::Integer { value, .. }, _)) = scope
+            .const_bindings
+            .iter()
+            .find(|(bound, _, _)| bound == name)
+        {
+            return integer_value_to_u64(value);
+        }
+        if let Some(sym) = context
+            .resolved
+            .static_argument_symbol(context.dense_index, arg)
+            && let Some(const_id) = context.prepared.symbol_const_id(sym.raw())
+        {
+            return match context.prepared.const_value(const_id)? {
+                prepared_source::side_table::PreparedConstValue::Uint(v) => Some(v),
+                prepared_source::side_table::PreparedConstValue::Int(v) => u64::try_from(v).ok(),
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
+fn try_compare_applied_type_expr(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    applied_expr: ExpressionHandle,
+    other_expr: ExpressionHandle,
+) -> Option<bool> {
+    let ExpressionNode::Name {
+        members,
+        application: Some(app),
+    } = context.syntax.expressions.expression(applied_expr)
+    else {
+        return None;
+    };
+    let (other_ty, _) = resolve_type_expr_to_type_id(context, scope, other_expr)?;
+    let other_row = context.typed.type_pool.row(other_ty)?;
+    let idents = context.syntax.expressions.identifier_path_members(*members);
+    if idents.len() == 1 && matches!(idents[0].as_str(context.syntax), "u" | "i") {
+        let want_signed = u32::from(idents[0].as_str(context.syntax) == "i");
+        if app.arguments.len() != 1 {
+            return None;
+        }
+        let want_bits = resolve_static_arg_u64(context, scope, &app.arguments[0])?;
+        if other_row.kind != TypeKind::Int {
+            return Some(false);
+        }
+        return Some(
+            other_row.data_first == want_signed && u64::from(other_row.data_second) == want_bits,
+        );
+    }
+    let owner_sym = context
+        .resolved
+        .expression_symbol(context.dense_index, applied_expr)?;
+    if other_row.kind != TypeKind::GenericInstance || other_row.data_first != owner_sym.raw() {
+        return Some(false);
+    }
+    let other_args = context
+        .typed
+        .type_pool
+        .arguments_slice(other_row.data_second, other_row.data_third);
+    if other_args.len() != app.arguments.len() {
+        return Some(false);
+    }
+    for (arg, &other_raw) in app.arguments.iter().zip(other_args.iter()) {
+        let other_spec = specialized_type_argument(context, scope, other_raw).unwrap_or(other_raw);
+        if let Some(expected_val) = resolve_static_arg_u64(context, scope, arg) {
+            let actual_val = context.resolve_raw_const_arg_u64(other_spec)?;
+            if expected_val != actual_val {
+                return Some(false);
+            }
+            continue;
+        }
+        let expected_ty = if arg.type_reference.is_valid() {
+            let raw = context.type_reference_type(arg.type_reference)?;
+            substitute_generic_param_type(context, raw, scope.spec_type_args)
+        } else {
+            return None;
+        };
+        let actual_ty = TypeId::new(other_spec)?;
+        if !type_ids_equivalent(context, scope, expected_ty, actual_ty, 0)? {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
 pub(super) fn try_lower_type_equality_proposition(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -1346,6 +1514,20 @@ pub(super) fn try_lower_type_equality_proposition(
 ) -> Option<Proposition> {
     if scope.type_param_bindings.is_empty() {
         return None;
+    }
+    if let Some(equal) = try_compare_applied_type_expr(context, scope, left, right)
+        .or_else(|| try_compare_applied_type_expr(context, scope, right, left))
+    {
+        let holds = match operator {
+            BinaryOperator::Equal => equal,
+            BinaryOperator::NotEqual => !equal,
+            _ => return None,
+        };
+        return Some(if holds {
+            Proposition::Truth
+        } else {
+            Proposition::Falsehood
+        });
     }
     if let Some(equal) = try_compare_fixed_array_type_expr(context, scope, left, right)
         .or_else(|| try_compare_fixed_array_type_expr(context, scope, right, left))

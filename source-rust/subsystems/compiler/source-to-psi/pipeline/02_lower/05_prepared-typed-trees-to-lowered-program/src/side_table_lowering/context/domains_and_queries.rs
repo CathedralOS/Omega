@@ -1412,6 +1412,18 @@ impl<'a> SideTableContext<'a> {
             if decl.spelling != Some(expected_spelling) {
                 continue;
             }
+            let caller_source_id = self
+                .machine_plans
+                .iter()
+                .find(|caller| caller.machine_id == current_machine_id)
+                .and_then(|caller| self.machine_decl(caller.source))
+                .map(|caller| caller.name.source_span().source_id);
+            if !decl.is_public
+                && caller_source_id
+                    .is_some_and(|caller_sid| caller_sid != decl.name.source_span().source_id)
+            {
+                continue;
+            }
             let Some(sig) = signatures.get(plan.machine_id) else {
                 continue;
             };

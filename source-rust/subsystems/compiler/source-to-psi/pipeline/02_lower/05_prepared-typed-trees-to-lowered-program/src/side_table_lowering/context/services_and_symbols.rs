@@ -823,6 +823,115 @@ impl<'a> SideTableContext<'a> {
             .map(|(_, name)| name.as_str())
     }
 
+    pub(crate) fn trait_inherits_or_equals(
+        &self,
+        target_trait: &str,
+        candidate_trait: &str,
+    ) -> bool {
+        let target_base = target_trait.split('<').next().unwrap_or(target_trait);
+        let candidate_base = candidate_trait.split('<').next().unwrap_or(candidate_trait);
+        if target_base == candidate_base {
+            return true;
+        }
+        let mut allowed = vec![target_base.to_owned()];
+        let mut cursor = 0;
+        while let Some(current_name) = allowed.get(cursor).cloned() {
+            cursor += 1;
+            for item in self.syntax.root_items() {
+                if let Item::Trait(trait_def) = item
+                    && trait_def.name.as_str(self.syntax) == current_name
+                {
+                    let parent_refs = self
+                        .syntax
+                        .type_references
+                        .type_reference_handles(trait_def.parents)
+                        .iter()
+                        .copied()
+                        .chain(trait_def.refines);
+                    for parent_ref in parent_refs {
+                        let pname = match self.syntax.type_references.type_reference(parent_ref) {
+                            syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                                Some(ident.as_str(self.syntax))
+                            }
+                            syntax_trees::types::TypeReferenceNode::Generic {
+                                base_name, ..
+                            } => Some(base_name.as_str(self.syntax)),
+                            _ => None,
+                        };
+                        if let Some(pname) = pname {
+                            if pname == candidate_base {
+                                return true;
+                            }
+                            if !allowed.iter().any(|existing| existing == pname) {
+                                allowed.push(pname.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    pub(crate) fn trait_field_is_machine_requirement(
+        &self,
+        target_trait: &str,
+        field_name: &str,
+    ) -> bool {
+        let target_base = target_trait.split('<').next().unwrap_or(target_trait);
+        let mut queue = vec![target_base.to_owned()];
+        let mut cursor = 0;
+        while let Some(current_name) = queue.get(cursor).cloned() {
+            cursor += 1;
+            for item in self.syntax.root_items() {
+                if let Item::Trait(trait_def) = item
+                    && trait_def.name.as_str(self.syntax) == current_name
+                {
+                    if self
+                        .syntax
+                        .items
+                        .state_signatures(trait_def.machines)
+                        .iter()
+                        .any(|&sig| {
+                            self.syntax
+                                .items
+                                .state_signature(sig)
+                                .name
+                                .as_str(self.syntax)
+                                == field_name
+                        })
+                    {
+                        return true;
+                    }
+                    let parent_refs = self
+                        .syntax
+                        .type_references
+                        .type_reference_handles(trait_def.parents)
+                        .iter()
+                        .copied()
+                        .chain(trait_def.refines);
+                    for parent_ref in parent_refs {
+                        let pname = match self.syntax.type_references.type_reference(parent_ref) {
+                            syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                                Some(ident.as_str(self.syntax))
+                            }
+                            syntax_trees::types::TypeReferenceNode::Generic {
+                                base_name, ..
+                            } => Some(base_name.as_str(self.syntax)),
+                            _ => None,
+                        };
+                        if let Some(pname) = pname
+                            && !queue.iter().any(|existing| existing == pname)
+                        {
+                            queue.push(pname.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
     pub(in super::super) fn conformance_owner(&self, handle: ItemHandle) -> Option<SymbolId> {
         self.resolved
             .conformance_trait(self.resolved.item_symbol(self.dense_index, handle)?)
