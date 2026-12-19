@@ -1568,3 +1568,416 @@ public machine execute_resident_extraction(
         }
     }
 }
+
+// =========================================================================
+// FlatSegmentSpans CSR custody & vacancy pools (`owned_value.rs` &
+// `resident_fields.rs`, #21113) — removes both MAX_VACANCIES = 8 and
+// MAX_PATH_SEGMENTS = 8.
+// =========================================================================
+
+public const FLAT_SPANS_COMPACT_THRESHOLD: u64 = 256u64;
+
+public data SegmentSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data FlatSegmentSpansState [copy] {
+    span_count: u64;
+    segment_count: u64;
+}
+
+public data FlatSpanMutationResult [copy] {
+    status: u8;
+    state: FlatSegmentSpansState;
+}
+
+public machine flat_spans_empty(
+) -> FlatSegmentSpansState {
+    FlatSegmentSpansState { span_count: 0u64, segment_count: 0u64 }
+}
+
+public machine flat_spans_is_empty(
+    state: FlatSegmentSpansState
+) -> bool {
+    state.span_count == 0u64
+}
+
+machine copy_segments_loop(
+    src: @[PathSegment],
+    src_start: u64,
+    dst: @mutable [PathSegment],
+    dst_start: u64,
+    len: u64,
+    idx: u64
+)
+    requires src_start <= src.length && len <= src.length - src_start
+    requires dst_start <= dst.length && len <= dst.length - dst_start
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> {},
+        true -> {
+            dst[dst_start + idx] = src[src_start + idx];
+            copy_segments_loop(src, src_start, dst, dst_start, len, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `FlatSegmentSpans::push` (`owned_value.rs`).
+public machine flat_spans_push(
+    state: FlatSegmentSpansState,
+    spans: @mutable [SegmentSpan],
+    segments: @mutable [PathSegment],
+    path: @[PathSegment]
+) -> FlatSpanMutationResult {
+    transition state.span_count < spans.length && state.segment_count <= segments.length && path.length <= segments.length - state.segment_count {
+        false -> FlatSpanMutationResult { status: RESIDENT_ERR_CAPACITY, state: state },
+        true -> {
+            copy_segments_loop(path, 0u64, segments, state.segment_count, path.length, 0u64);
+            spans[state.span_count] = SegmentSpan { start: state.segment_count, len: path.length };
+            FlatSpanMutationResult {
+                status: RESIDENT_OK,
+                state: FlatSegmentSpansState {
+                    span_count: state.span_count + 1u64,
+                    segment_count: state.segment_count + path.length
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `FlatSegmentSpans::push_joined` (`owned_value.rs`): appends
+// `prefix + suffix` directly into the flat segment buffer without intermediate
+// allocations.
+public machine flat_spans_push_joined(
+    state: FlatSegmentSpansState,
+    spans: @mutable [SegmentSpan],
+    segments: @mutable [PathSegment],
+    prefix: @[PathSegment],
+    suffix: @[PathSegment]
+) -> FlatSpanMutationResult {
+    let seg_count: u64 = state.segment_count;
+    let p_len: u64 = prefix.length;
+    let s_len: u64 = suffix.length;
+    transition state.span_count < spans.length && seg_count <= segments.length && p_len <= segments.length - seg_count {
+        false -> FlatSpanMutationResult { status: RESIDENT_ERR_CAPACITY, state: state },
+        true -> {
+            let after_prefix: u64 = seg_count + p_len;
+            transition after_prefix <= segments.length && s_len <= segments.length - after_prefix && p_len <= U64_MAX_RESIDENT - s_len && s_len <= U64_MAX_RESIDENT - after_prefix {
+                false -> FlatSpanMutationResult { status: RESIDENT_ERR_CAPACITY, state: state },
+                true -> {
+                    let total_len: u64 = p_len + s_len;
+                    let next_seg_count: u64 = after_prefix + s_len;
+                    copy_segments_loop(prefix, 0u64, segments, seg_count, p_len, 0u64);
+                    copy_segments_loop(suffix, 0u64, segments, after_prefix, s_len, 0u64);
+                    spans[state.span_count] = SegmentSpan { start: seg_count, len: total_len };
+                    FlatSpanMutationResult {
+                        status: RESIDENT_OK,
+                        state: FlatSegmentSpansState {
+                            span_count: state.span_count + 1u64,
+                            segment_count: next_seg_count
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `FlatSegmentSpans::swap_remove` (`owned_value.rs`):
+// resets on empty, tail-truncates in O(1) when removing the trailing slice,
+// and lazily compacts live segments when `segment_count > 256` and
+// `live_segments * 2 < segment_count`.
+public machine flat_spans_swap_remove(
+    state: FlatSegmentSpansState,
+    spans: @mutable [SegmentSpan],
+    segments: @mutable [PathSegment],
+    compact_scratch: @mutable [PathSegment],
+    index: u64
+) -> FlatSpanMutationResult {
+    transition state.span_count <= spans.length && state.segment_count <= segments.length && index < state.span_count {
+        false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
+        true -> {
+            let removed: SegmentSpan = spans[index];
+            let new_span_count: u64 = state.span_count - 1u64;
+            spans[index] = spans[new_span_count];
+            transition new_span_count == 0u64 {
+                true -> FlatSpanMutationResult {
+                        status: RESIDENT_OK,
+                        state: FlatSegmentSpansState { span_count: 0u64, segment_count: 0u64 }
+                    },
+                false -> {
+                    let is_tail: bool = removed.start <= state.segment_count && removed.len == state.segment_count - removed.start;
+                    transition is_tail {
+                        true ->
+                            FlatSpanMutationResult {
+                                status: RESIDENT_OK,
+                                state: FlatSegmentSpansState { span_count: new_span_count, segment_count: removed.start }
+                            },
+                        false -> {
+                            transition state.segment_count > FLAT_SPANS_COMPACT_THRESHOLD {
+                                false ->
+                                    FlatSpanMutationResult {
+                                        status: RESIDENT_OK,
+                                        state: FlatSegmentSpansState {
+                                            span_count: new_span_count,
+                                            segment_count: state.segment_count
+                                        }
+                                    },
+                                true -> {
+                                    let live_segments: u64 = sum_live_segments(@spans[..], new_span_count, 0u64, 0u64);
+                                    let should_compact: bool = live_segments <= U64_MAX_RESIDENT / 2u64 && live_segments * 2u64 < state.segment_count
+                                        && live_segments <= compact_scratch.length && live_segments <= segments.length;
+                                    transition should_compact {
+                                        false ->
+                                            FlatSpanMutationResult {
+                                                status: RESIDENT_OK,
+                                                state: FlatSegmentSpansState {
+                                                    span_count: new_span_count,
+                                                    segment_count: state.segment_count
+                                                }
+                                            },
+                                        true -> {
+                                            let compacted_len: u64 = compact_into_scratch(
+                                                spans,
+                                                new_span_count,
+                                                @segments[..],
+                                                state.segment_count,
+                                                compact_scratch,
+                                                0u64,
+                                                0u64
+                                            );
+                                            transition compacted_len <= segments.length && compacted_len <= compact_scratch.length {
+                                                false ->
+                                                    FlatSpanMutationResult {
+                                                        status: RESIDENT_ERR_MALFORMED,
+                                                        state: FlatSegmentSpansState {
+                                                            span_count: new_span_count,
+                                                            segment_count: state.segment_count
+                                                        }
+                                                    },
+                                                true -> {
+                                                    copy_segments_loop(@compact_scratch[..], 0u64, segments, 0u64, compacted_len, 0u64);
+                                                    FlatSpanMutationResult {
+                                                        status: RESIDENT_OK,
+                                                        state: FlatSegmentSpansState { span_count: new_span_count, segment_count: compacted_len }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sum_live_segments(
+        sp: @[SegmentSpan],
+        count: u64,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires count <= sp.length
+        requires idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> acc,
+            true -> {
+                let slen: u64 = sp[idx].len;
+                let next_acc: u64 = match slen <= U64_MAX_RESIDENT - acc {
+                    true -> acc + slen,
+                    false -> U64_MAX_RESIDENT
+                };
+                sum_live_segments(sp, count, idx + 1u64, next_acc)
+            }
+        }
+    }
+
+    machine compact_into_scratch(
+        sp: @mutable [SegmentSpan],
+        count: u64,
+        src_segs: @[PathSegment],
+        seg_limit: u64,
+        dst_scratch: @mutable [PathSegment],
+        idx: u64,
+        cursor: u64
+    ) -> u64
+        requires count <= sp.length
+        requires seg_limit <= src_segs.length
+        requires idx <= count
+        requires cursor <= dst_scratch.length
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> cursor,
+            true -> {
+                let s: SegmentSpan = sp[idx];
+                transition s.start <= seg_limit && s.start <= src_segs.length && s.len <= seg_limit - s.start && s.len <= src_segs.length - s.start
+                        && s.len <= dst_scratch.length - cursor {
+                    false -> cursor,
+                    true -> {
+                        copy_segments_loop(src_segs, s.start, dst_scratch, cursor, s.len, 0u64);
+                        sp[idx] = SegmentSpan { start: cursor, len: s.len };
+                        compact_into_scratch(sp, count, src_segs, seg_limit, dst_scratch, idx + 1u64, cursor + s.len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `OccupancyChange::prepare` (`resident_fields.rs`, #21113) directly
+// over `FlatSegmentSpans` CSR pools with unbounded path depth and vacancy count.
+public machine prepare_occupancy_change_csr(
+    state: FlatSegmentSpansState,
+    spans: @[SegmentSpan],
+    segments: @[PathSegment],
+    path: @[PathSegment],
+    accessor_kind: u8
+) -> OccupancyPrepareResult {
+    let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
+    transition state.span_count <= spans.length && state.segment_count <= segments.length && accessor_kind <= ACCESSOR_SWAP {
+        false -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
+        true -> {
+            let scan: OverlapScan = scan_csr_overlaps(spans, state.span_count, segments, state.segment_count, path, 0u64, 0u64, 0u64);
+            transition scan.overlap_count == U64_MAX_RESIDENT {
+                true -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
+                false -> {
+                    transition scan.overlap_count == 0u64 {
+                        true -> {
+                            transition accessor_kind == ACCESSOR_TAKE {
+                                true -> OccupancyPrepareResult {
+                                        status: RESIDENT_OK,
+                                        change: OccupancyChange { kind: OCCUPANCY_TAKE, refill_index: 0u64 }
+                                    },
+                                false -> OccupancyPrepareResult { status: RESIDENT_OK, change: default_change }
+                            }
+                        },
+                        false -> {
+                            transition scan.overlap_count == 1u64 && accessor_kind == ACCESSOR_WRITE && scan.first_index < state.span_count {
+                                false -> OccupancyPrepareResult {
+                                        status: RESIDENT_ERR_CONTENT_MISMATCH,
+                                        change: default_change
+                                    },
+                                true -> {
+                                    let hole: SegmentSpan = spans[scan.first_index];
+                                    let h_start: u64 = hole.start;
+                                    let h_len: u64 = hole.len;
+                                    transition h_start <= state.segment_count && h_start <= segments.length && h_len <= state.segment_count - h_start
+                                            && h_len <= segments.length - h_start {
+                                        false -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
+                                        true -> {
+                                            let hole_slice: @[PathSegment] = @segments[h_start..h_start + h_len];
+                                            transition structural_paths_equal_slices(hole_slice, h_len, path, path.length) {
+                                                true ->
+                                                    OccupancyPrepareResult {
+                                                        status: RESIDENT_OK,
+                                                        change: OccupancyChange { kind: OCCUPANCY_REFILL, refill_index: scan.first_index }
+                                                    },
+                                                false -> OccupancyPrepareResult {
+                                                        status: RESIDENT_ERR_CONTENT_MISMATCH,
+                                                        change: default_change
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_csr_overlaps(
+        sp: @[SegmentSpan],
+        count: u64,
+        segs: @[PathSegment],
+        seg_limit: u64,
+        target: @[PathSegment],
+        idx: u64,
+        overlap_count: u64,
+        first_index: u64
+    ) -> OverlapScan
+        requires count <= sp.length
+        requires seg_limit <= segs.length
+        requires idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> OverlapScan { overlap_count: overlap_count, first_index: first_index },
+            true -> {
+                let s: SegmentSpan = sp[idx];
+                transition s.start <= seg_limit && s.len <= seg_limit - s.start {
+                    false -> OverlapScan { overlap_count: U64_MAX_RESIDENT, first_index: 0u64 },
+                    true -> {
+                        let cand: @[PathSegment] = @segs[s.start..s.start + s.len];
+                        transition structural_paths_may_overlap_slices(cand, s.len, target, target.length) {
+                            false -> scan_csr_overlaps(sp, count, segs, seg_limit, target, idx + 1u64, overlap_count, first_index),
+                            true -> {
+                                let next_first: u64 = match overlap_count == 0u64 {
+                                    true -> idx,
+                                    false -> first_index
+                                };
+                                let next_count: u64 = match overlap_count < 2u64 {
+                                    true -> overlap_count + 1u64,
+                                    false -> overlap_count
+                                };
+                                scan_csr_overlaps(sp, count, segs, seg_limit, target, idx + 1u64, next_count, next_first)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `OccupancyChange::commit` (`resident_fields.rs`, #21113) directly
+// over `FlatSegmentSpans` CSR pools.
+public machine commit_occupancy_change_csr(
+    change: OccupancyChange,
+    state: FlatSegmentSpansState,
+    spans: @mutable [SegmentSpan],
+    segments: @mutable [PathSegment],
+    compact_scratch: @mutable [PathSegment],
+    path: @[PathSegment]
+) -> FlatSpanMutationResult {
+    transition change.kind == OCCUPANCY_PRESERVE {
+        true -> FlatSpanMutationResult { status: RESIDENT_OK, state: state },
+        false -> {
+            transition change.kind == OCCUPANCY_TAKE {
+                true -> flat_spans_push(state, spans, segments, path),
+                false -> {
+                    transition change.kind == OCCUPANCY_REFILL && state.span_count <= spans.length && state.segment_count <= segments.length && change.refill_index < state.span_count {
+                        false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
+                        true -> {
+                            let hole: SegmentSpan = spans[change.refill_index];
+                            let h_start: u64 = hole.start;
+                            let h_len: u64 = hole.len;
+                            transition h_start <= state.segment_count && h_start <= segments.length && h_len <= state.segment_count - h_start
+                                    && h_len <= segments.length - h_start {
+                                false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
+                                true -> {
+                                    let hole_slice: @[PathSegment] = @segments[h_start..h_start + h_len];
+                                    transition structural_paths_equal_slices(hole_slice, h_len, path, path.length) {
+                                        false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
+                                        true -> flat_spans_swap_remove(state, spans, segments, compact_scratch, change.refill_index)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -4,6 +4,7 @@
 
 use memory_providers.omg as mprove;
 use lifecycle/profiles.omg as prof;
+use lifecycle/resident_fields.omg as rf;
 use backing/provider_backing.omg as pb;
 use backing/provider_storage.omg as ps;
 use backing/value_image_codec.omg as vi;
@@ -554,4 +555,184 @@ public machine test_profiles_unbounded_decode_and_heapsort_reach()
     raw_reach[47u64] = 0u64;
     let reach_zero: |prof|::DecodeReachHeaderOutcome = |mprove|::mprov_decode_boundary_reach_into(48u64, 48u64, @raw_reach[..], @mutable out_reach[..]);
     assert_true(reach_zero.status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
+}
+
+public machine test_flat_segment_spans_csr_vacancies_and_compaction()
+    satisfies InterpreterMemoryProvidersTests::run
+    crashes? Trap
+{
+    // 1. Deep 12-segment path (> legacy MAX_PATH_SEGMENTS = 8) via push_joined + occupancy Take/Refill.
+    mutable spans: [|rf|::SegmentSpan; 32] = zero_value::<[|rf|::SegmentSpan; 32]>();
+    mutable segments: [|rf|::PathSegment; 320] = zero_value::<[|rf|::PathSegment; 320]>();
+    mutable scratch: [|rf|::PathSegment; 320] = zero_value::<[|rf|::PathSegment; 320]>();
+    mutable state: |rf|::FlatSegmentSpansState = |rf|::flat_spans_empty();
+    assert_true(|rf|::flat_spans_is_empty(state));
+
+    let prefix_6: [|rf|::PathSegment; 6] = [
+        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_FIELD, identity: 1u64 },
+        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 2u64 },
+        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_FIELD, identity: 3u64 },
+        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 4u64 },
+        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_FIELD, identity: 5u64 },
+        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 6u64 }
+    ];
+    let suffix_6: [|rf|::PathSegment; 6] = [
+        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_FIELD, identity: 7u64 },
+        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 8u64 },
+        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_FIELD, identity: 9u64 },
+        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 10u64 },
+        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_FIELD, identity: 11u64 },
+        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 12u64 }
+    ];
+    let deep_12: [|rf|::PathSegment; 12] = [
+        prefix_6[0u64],
+        prefix_6[1u64],
+        prefix_6[2u64],
+        prefix_6[3u64],
+        prefix_6[4u64],
+        prefix_6[5u64],
+        suffix_6[0u64],
+        suffix_6[1u64],
+        suffix_6[2u64],
+        suffix_6[3u64],
+        suffix_6[4u64],
+        suffix_6[5u64]
+    ];
+    let joined: |rf|::FlatSpanMutationResult = |mprove|::mprov_flat_spans_push_joined(
+        state,
+        @mutable spans[..],
+        @mutable segments[..],
+        @prefix_6[..],
+        @suffix_6[..]
+    );
+    assert_true(joined.status == |rf|::RESIDENT_OK && joined.state.span_count == 1u64 && joined.state.segment_count == 12u64);
+    state = joined.state;
+
+    // Ancestor / descendant / read / swap against the deep 12-segment hole are rejected; exact Write refills it.
+    let ancestor_write: |rf|::OccupancyPrepareResult = |mprove|::mprov_prepare_occupancy_change_csr(
+        state,
+        @spans[..],
+        @segments[..],
+        @prefix_6[..],
+        |rf|::ACCESSOR_WRITE
+    );
+    assert_true(ancestor_write.status == |rf|::RESIDENT_ERR_CONTENT_MISMATCH);
+    let exact_read: |rf|::OccupancyPrepareResult = |mprove|::mprov_prepare_occupancy_change_csr(
+        state,
+        @spans[..],
+        @segments[..],
+        @deep_12[..],
+        |rf|::ACCESSOR_READ
+    );
+    assert_true(exact_read.status == |rf|::RESIDENT_ERR_CONTENT_MISMATCH);
+    let exact_write: |rf|::OccupancyPrepareResult = |mprove|::mprov_prepare_occupancy_change_csr(
+        state,
+        @spans[..],
+        @segments[..],
+        @deep_12[..],
+        |rf|::ACCESSOR_WRITE
+    );
+    assert_true(exact_write.status == |rf|::RESIDENT_OK && exact_write.change.kind == |rf|::OCCUPANCY_REFILL && exact_write.change.refill_index == 0u64);
+
+    // Negative twin: committing Refill with a mismatched path fails closed.
+    let bad_commit: |rf|::FlatSpanMutationResult = |mprove|::mprov_commit_occupancy_change_csr(
+        exact_write.change,
+        state,
+        @mutable spans[..],
+        @mutable segments[..],
+        @mutable scratch[..],
+        @prefix_6[..]
+    );
+    assert_true(bad_commit.status == |rf|::RESIDENT_ERR_MALFORMED);
+
+    let refill_ok: |rf|::FlatSpanMutationResult = |mprove|::mprov_commit_occupancy_change_csr(
+        exact_write.change,
+        state,
+        @mutable spans[..],
+        @mutable segments[..],
+        @mutable scratch[..],
+        @deep_12[..]
+    );
+    assert_true(refill_ok.status == |rf|::RESIDENT_OK && refill_ok.state.span_count == 0u64 && refill_ok.state.segment_count == 0u64);
+    state = refill_ok.state;
+
+    // 2. Push 12 distinct 24-segment vacancies (> legacy MAX_VACANCIES = 8, total 288 > 256 threshold),
+    //    tail-truncate the last one, then remove interior holes until lazy compaction triggers.
+    state = push_twelve_vacancies(state, @mutable spans[..], @mutable segments[..], 0u64);
+    assert_true(state.span_count == 12u64 && state.segment_count == 288u64);
+
+    // Tail swap_remove truncates segment_count in O(1) from 288 to 264.
+    let tail_rm: |rf|::FlatSpanMutationResult = |mprove|::mprov_flat_spans_swap_remove(
+        state,
+        @mutable spans[..],
+        @mutable segments[..],
+        @mutable scratch[..],
+        11u64
+    );
+    assert_true(tail_rm.status == |rf|::RESIDENT_OK && tail_rm.state.span_count == 11u64 && tail_rm.state.segment_count == 264u64);
+    state = tail_rm.state;
+
+    // Remove index 0 once (parking the tail span [240..264] at index 0), then remove
+    // 5 more interior spans at index 1 so segment_count stays 264 (> 256) until
+    // 5 live spans (120 segments, 120 * 2 < 264) trigger lazy compaction!
+    let pin_tail: |rf|::FlatSpanMutationResult = |mprove|::mprov_flat_spans_swap_remove(
+        state,
+        @mutable spans[..],
+        @mutable segments[..],
+        @mutable scratch[..],
+        0u64
+    );
+    assert_true(pin_tail.status == |rf|::RESIDENT_OK && pin_tail.state.span_count == 10u64 && pin_tail.state.segment_count == 264u64);
+    state = remove_interior_loop(pin_tail.state, @mutable spans[..], @mutable segments[..], @mutable scratch[..], 5u64);
+    assert_true(state.span_count == 5u64 && state.segment_count == 120u64);
+
+    machine push_twelve_vacancies(
+        cur: |rf|::FlatSegmentSpansState,
+        sp: @mutable [|rf|::SegmentSpan],
+        segs: @mutable [|rf|::PathSegment],
+        idx: u64
+    ) -> |rf|::FlatSegmentSpansState
+        requires idx <= 12u64
+        terminates by 12u64 - idx
+        crashes? Trap
+    {
+        transition idx < 12u64 {
+            false -> cur,
+            true -> {
+                mutable path_24: [|rf|::PathSegment; 24] = zero_value::<[|rf|::PathSegment; 24]>();
+                path_24[0u64] = |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 100u64 + idx };
+                let prep: |rf|::OccupancyPrepareResult = |mprove|::mprov_prepare_occupancy_change_csr(
+                    cur,
+                    @sp[..],
+                    @segs[..],
+                    @path_24[..],
+                    |rf|::ACCESSOR_TAKE
+                );
+                assert_true(prep.status == |rf|::RESIDENT_OK && prep.change.kind == |rf|::OCCUPANCY_TAKE);
+                let pushed: |rf|::FlatSpanMutationResult = |mprove|::mprov_flat_spans_push(cur, sp, segs, @path_24[..]);
+                assert_true(pushed.status == |rf|::RESIDENT_OK);
+                push_twelve_vacancies(pushed.state, sp, segs, idx + 1u64)
+            }
+        }
+    }
+
+    machine remove_interior_loop(
+        cur: |rf|::FlatSegmentSpansState,
+        sp: @mutable [|rf|::SegmentSpan],
+        segs: @mutable [|rf|::PathSegment],
+        scr: @mutable [|rf|::PathSegment],
+        rem: u64
+    ) -> |rf|::FlatSegmentSpansState
+        terminates by rem
+        crashes? Trap
+    {
+        transition rem > 0u64 {
+            false -> cur,
+            true -> {
+                let res: |rf|::FlatSpanMutationResult = |mprove|::mprov_flat_spans_swap_remove(cur, sp, segs, scr, 1u64);
+                assert_true(res.status == |rf|::RESIDENT_OK);
+                remove_interior_loop(res.state, sp, segs, scr, rem - 1u64)
+            }
+        }
+    }
 }
