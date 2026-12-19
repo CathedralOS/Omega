@@ -213,6 +213,7 @@ pub(crate) fn compute_reusing(
                 && prev_leg.class == register.class
                 && prev_reg.fragments == register.fragments
                 && prev_reg.fixed_constraints == register.fixed_constraints
+                && prev_reg.occurrences == register.occurrences
             {
                 return Ok(prev_leg.clone());
             }
@@ -276,4 +277,166 @@ pub(crate) fn compute_reusing(
         machine: function.machine,
         virtual_registers,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_reusing;
+    use crate::materialize_allocator_availability;
+    use register_environment::baseline_target_register_environment;
+    use register_homes::AllocatorAvailabilityPolicy;
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::{
+        ArchitecturalUnitLiveRange, BlockPointDomain, FunctionLiveRanges, LiveRangeFragment,
+        LiveRangePoint, LivenessPosition, SelectedBlockId, SelectedInstructionId, VirtualLiveRange,
+        VirtualOccurrence, VirtualRegisterId,
+    };
+    use semantic_vocabulary::{BlockId, MachineId};
+    use target::NativeTarget;
+
+    #[test]
+    fn compute_reusing_recomputes_when_write_occurrence_changes_with_extra_write_units() {
+        let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let availability = materialize_allocator_availability(
+            env.identity(),
+            env.target(),
+            env.physical(),
+            env.constraints(),
+            env.reservations(),
+            &env.allocation_constraint_keys(),
+            AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+        )
+        .unwrap();
+        let model = env.physical().model();
+        let reserved = env.reservations().reserved_units();
+
+        // Pick any allocatable class + view that has an extra write-only unit
+        // (e.g., x86-64 32-bit GPR writing the upper half of its 64-bit register
+        // or 128-bit XMM writing the upper half of its YMM register).
+        let (class_id, target_view_id, extra_write_unit) = model
+            .classes
+            .iter()
+            .find_map(|class| {
+                let unconstrained = availability.unconstrained_views(class.id)?;
+                class.views.iter().find_map(|&view_id| {
+                    if unconstrained.binary_search(&view_id).is_err() {
+                        return None;
+                    }
+                    let view = model.view(view_id)?;
+                    if !view.allocatable
+                        || view
+                            .units
+                            .iter()
+                            .chain(&view.write_units)
+                            .any(|u| reserved.binary_search(u).is_ok())
+                    {
+                        return None;
+                    }
+                    let extra = view
+                        .write_units
+                        .iter()
+                        .copied()
+                        .find(|u| !view.units.contains(u))?;
+                    Some((class.id, view_id, extra))
+                })
+            })
+            .expect("x86-64 register model has a class with extra write units");
+
+        let make_ranges = |access: RegisterOperandAccess| FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: vec![BlockPointDomain {
+                block: SelectedBlockId(0),
+                source_block: BlockId::new(1).unwrap(),
+                start: LiveRangePoint(0),
+                end: LiveRangePoint(6),
+            }],
+            virtual_registers: vec![VirtualLiveRange {
+                virtual_register: VirtualRegisterId(0),
+                class: class_id,
+                fragments: vec![LiveRangeFragment {
+                    block: SelectedBlockId(0),
+                    start: LiveRangePoint(0),
+                    end: LiveRangePoint(5),
+                }],
+                edge_connectors: Vec::new(),
+                occurrences: vec![VirtualOccurrence {
+                    position: LivenessPosition(1),
+                    instruction: SelectedInstructionId(1),
+                    operand: 0,
+                    point: LiveRangePoint(2),
+                    access,
+                }],
+                fixed_constraints: Vec::new(),
+            }],
+            architectural_units: vec![ArchitecturalUnitLiveRange {
+                unit: extra_write_unit,
+                fragments: vec![LiveRangeFragment {
+                    block: SelectedBlockId(0),
+                    start: LiveRangePoint(2),
+                    end: LiveRangePoint(3),
+                }],
+                edge_connectors: Vec::new(),
+                actions: Vec::new(),
+            }],
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities: Vec::new(),
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+            interference: Default::default(),
+        };
+
+        let prev_ranges = make_ranges(RegisterOperandAccess::Use);
+        let prev_legality = compute_reusing(
+            0,
+            &prev_ranges,
+            &availability,
+            env.physical(),
+            env.reservations(),
+            None,
+        )
+        .unwrap();
+        assert!(
+            prev_legality.virtual_registers[0]
+                .spans
+                .iter()
+                .find(|s| s.start <= LiveRangePoint(2) && LiveRangePoint(2) < s.end)
+                .unwrap()
+                .candidates
+                .contains(&target_view_id),
+            "read-only Use at point 2 must allow view whose extra write unit is active"
+        );
+
+        let next_ranges = make_ranges(RegisterOperandAccess::UseDef);
+        let fresh = compute_reusing(
+            0,
+            &next_ranges,
+            &availability,
+            env.physical(),
+            env.reservations(),
+            None,
+        )
+        .unwrap();
+        let reused = compute_reusing(
+            0,
+            &next_ranges,
+            &availability,
+            env.physical(),
+            env.reservations(),
+            Some((&prev_ranges, &prev_legality)),
+        )
+        .unwrap();
+
+        assert_eq!(reused, fresh);
+        assert!(
+            !reused.virtual_registers[0]
+                .spans
+                .iter()
+                .find(|s| s.start <= LiveRangePoint(2) && LiveRangePoint(2) < s.end)
+                .unwrap()
+                .candidates
+                .contains(&target_view_id),
+            "UseDef at point 2 must exclude view whose extra write unit is active"
+        );
+    }
 }
