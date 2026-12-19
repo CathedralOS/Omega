@@ -41,10 +41,15 @@ public data Reservations {
     entries: [bool; |authored|::IMPORT_CAPACITY];
 }
 
+// The frozen snapshot spans the successor and all its local imports.
+// The hosted compiler alone exceeds 2 MiB including relative paths.
+// This storage is independent of the currently active parse batch.
+const SUCCESSOR_BYTES: u64 = 4194304;
+
 public data Successors {
     reservations: Reservations;
     absent: [u64; |authored|::IMPORT_CAPACITY];
-    pool: [u8; 2097152];
+    pool: [u8; SUCCESSOR_BYTES];
     captured: |local|::Captured;
 }
 
