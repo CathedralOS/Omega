@@ -3633,7 +3633,8 @@ public machine test_boundary_inferred_generics_const_float_struct_and_nominal_da
     |prep|::prepare_const_declaration(@tables, @resolved, @typed, c_rec_decl, c_rec_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
 
-    // Negative twin 3: predicate-bearing data domain addition (`facts.count > 0`) still fails closed with DOMAIN_APPLICATION.
+    // Positive + negative twin 3: runtime predicate-bearing data domain addition (`facts.count > 0`)
+    // prepares without folding (leaving the predicate to Stage 06), while const-context addition still fails closed.
     tables.expressions.fields[0] = |exprs|::TableStructLiteralField { value: make_handle(1u64), .. };
     match issued_sym > 0u32 && (issued_sym as u64) <= typed.domain_predicates.length {
         false -> require_ok(false),
@@ -3651,7 +3652,443 @@ public machine test_boundary_inferred_generics_const_float_struct_and_nominal_da
         main_sym,
         @mutable prepared
     );
+    require_ok(|prep|::is_ok(@prepared) && prepared.expr_const[5].kind == |pside|::CONST_NONE);
+
+    let c_dom_decl: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(5u64), .. };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, c_dom_decl, c_rec_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_DOMAIN_APPLICATION);
+}
+
+public machine test_stage04_deferred_layout_data_domain_trailing_inference_and_bool_const_args()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+
+    // 1. Deferred layout query in derived const (`size_of::<Main>() + 1u64`) and fail-closed non-const sibling.
+    let size_of_name: u32 = |rside|::intern_name(@mutable resolved.names, "size_of");
+    let main_record_name: u32 = |rside|::intern_name(@mutable resolved.names, "Main");
+    let observed_name: u32 = |rside|::intern_name(@mutable resolved.names, "OBSERVED_SIZE");
+    let local_name: u32 = |rside|::intern_name(@mutable resolved.names, "runtime_local");
+    let size_of_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_FUNCTION,
+        |rside|::ROOT_SYMBOL,
+        size_of_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        7u64
+    );
+    let main_record_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        main_record_name,
+        true,
+        0u32,
+        8u64,
+        12u64
+    );
+    let observed_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, observed_name, true, 1u32, 13u64, 26u64);
+    let local_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_LOCAL,
+        |rside|::ROOT_SYMBOL,
+        local_name,
+        false,
+        |rside|::NO_ROOT_DECLARATION,
+        27u64,
+        40u64
+    );
+    let main_record_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, main_record_sym, 0u32, 0u32);
+    require_ok(main_record_sym > 0u32 && (main_record_sym as u64) <= typed.sym_types.length);
+    require_ok(observed_sym > 0u32 && (observed_sym as u64) <= typed.sym_types.length);
+    typed.sym_types[(main_record_sym - 1u32) as u64] = main_record_ty;
+    typed.sym_types[(observed_sym - 1u32) as u64] = |tside|::TYPE_U64;
+
+    // Expressions: 0 = size_of name, 1 = size_of::<Main>(), 2 = 1u64, 3 = size_of::<Main>() + 1u64,
+    // 4 = runtime_local, 5 = size_of::<Main>() + runtime_local.
+    tables.expressions.nodes[0] = make_name_node();
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), .. };
+    tables.expressions.static_count = 1u32;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(0u64),
+            machine_arguments: make_span(0u64, 1u64),
+            ..
+        }
+    };
+    tables.expressions.nodes[2] = make_uint_node(1u64);
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(1u64),
+            right: make_handle(2u64),
+            operator: |exprs|::BinaryOperator::Add,
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    tables.expressions.nodes[4] = make_name_node();
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(1u64),
+            right: make_handle(4u64),
+            operator: |exprs|::BinaryOperator::Add,
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    tables.expressions.count = 6u64;
+    resolved.expr_syms[0] = size_of_sym;
+    resolved.expr_syms[1] = size_of_sym;
+    resolved.expr_syms[4] = local_sym;
+    resolved.static_syms[0] = main_record_sym;
+    typed.static_types[0] = main_record_ty;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    typed.expr_types[2] = |tside|::TYPE_U64;
+    typed.expr_types[3] = |tside|::TYPE_U64;
+    typed.expr_types[4] = |tside|::TYPE_U64;
+    typed.expr_types[5] = |tside|::TYPE_U64;
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(3u64),.. }, observed_sym, @mutable prepared);
+    let observed_val: |pside|::ConstValue = |pside|::get_sym_const(@prepared, observed_sym);
+    require_ok(|prep|::is_ok(@prepared) && observed_val.kind == |pside|::CONST_DEFERRED_CALL && observed_val.source_expression == 4u32);
+
+    // Negative twin: deferred layout combined with non-const local fails closed with PREP_REFUSAL_NON_CONST_EXPR.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(5u64),.. }, observed_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
+
+    // 2. Trailing type parameter inference (`visit_runtime_fields::<Value, scalar_field>(val, ctx)`)
+    // and omitted const array extent inference (`encode_packet(val, buf)`), plus uninferrable negative twin.
+    let value_name: u32 = |rside|::intern_name(@mutable resolved.names, "Value");
+    let ctx_name: u32 = |rside|::intern_name(@mutable resolved.names, "EncodeContext");
+    let scalar_name: u32 = |rside|::intern_name(@mutable resolved.names, "scalar_field");
+    let visit_name: u32 = |rside|::intern_name(@mutable resolved.names, "visit_runtime_fields");
+    let encode_name: u32 = |rside|::intern_name(@mutable resolved.names, "encode_packet");
+    let ghost_name: u32 = |rside|::intern_name(@mutable resolved.names, "ghost");
+    let caller_name: u32 = |rside|::intern_name(@mutable resolved.names, "caller");
+    let param_t_name: u32 = |rside|::intern_name(@mutable resolved.names, "T");
+    let param_v_name: u32 = |rside|::intern_name(@mutable resolved.names, "Visitor");
+    let param_c_name: u32 = |rside|::intern_name(@mutable resolved.names, "Context");
+    let param_n_name: u32 = |rside|::intern_name(@mutable resolved.names, "N");
+    let param_u_name: u32 = |rside|::intern_name(@mutable resolved.names, "U");
+
+    let value_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, value_name, true, 2u32, 0u64, 5u64);
+    let ctx_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, ctx_name, true, 3u32, 6u64, 19u64);
+    let scalar_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, scalar_name, true, 4u32, 20u64, 32u64);
+    let visit_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, visit_name, true, 5u32, 33u64, 53u64);
+    let visit_t: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, visit_sym, param_t_name, false, 0u32, 0u64, 1u64);
+    let visit_v: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, visit_sym, param_v_name, false, 0u32, 0u64, 1u64);
+    let visit_c: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, visit_sym, param_c_name, false, 0u32, 0u64, 1u64);
+    let encode_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, encode_name, true, 6u32, 54u64, 67u64);
+    let encode_n: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, encode_sym, param_n_name, false, 0u32, 0u64, 1u64);
+    let ghost_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, ghost_name, true, 7u32, 68u64, 73u64);
+    let ghost_t: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, ghost_sym, param_t_name, false, 0u32, 0u64, 1u64);
+    let ghost_u: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, ghost_sym, param_u_name, false, 0u32, 0u64, 1u64);
+    let caller_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, caller_name, true, 8u32, 74u64, 80u64);
+
+    require_ok(visit_v > 0u32 && ghost_u > 0u32);
+    let value_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, value_sym, 0u32, 0u32);
+    let ctx_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, ctx_sym, 0u32, 0u32);
+    let ref_value_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, value_ty, 0u32, 0u32);
+    let ref_ctx_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, ctx_ty, 1u32, 0u32);
+    let visit_t_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, visit_t, 0u32, 0u32);
+    let visit_c_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, visit_c, 0u32, 0u32);
+    let ref_visit_t_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, visit_t_ty, 0u32, 0u32);
+    let ref_visit_c_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, visit_c_ty, 1u32, 0u32);
+    require_ok(typed.pool.args_count == 0u32);
+    typed.pool.args[0] = ref_visit_t_ty;
+    typed.pool.args[1] = ref_visit_c_ty;
+    let visit_sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 2u32, |tside|::TYPE_UNIT);
+
+    let formal_arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::ConstParameter { symbol: encode_n });
+    let actual_arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 16u64 });
+    let ref_formal_arr_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, formal_arr_ty, 1u32, 0u32);
+    let ref_actual_arr_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, actual_arr_ty, 1u32, 0u32);
+    typed.pool.args[2] = ref_formal_arr_ty;
+    let encode_sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 2u32, 1u32, |tside|::TYPE_UNIT);
+
+    let ghost_t_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, ghost_t, 0u32, 0u32);
+    let ref_ghost_t_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, ghost_t_ty, 0u32, 0u32);
+    typed.pool.args[3] = ref_ghost_t_ty;
+    typed.pool.args_count = 4u32;
+    let ghost_sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 3u32, 1u32, |tside|::TYPE_UNIT);
+
+    require_ok(visit_sym > 0u32 && (visit_sym as u64) <= typed.sym_types.length);
+    require_ok(encode_sym > 0u32 && (encode_sym as u64) <= typed.sym_types.length);
+    require_ok(ghost_sym > 0u32 && (ghost_sym as u64) <= typed.sym_types.length);
+    typed.sym_types[(visit_sym - 1u32) as u64] = visit_sig;
+    typed.sym_types[(encode_sym - 1u32) as u64] = encode_sig;
+    typed.sym_types[(ghost_sym - 1u32) as u64] = ghost_sig;
+
+    // Expressions 6..15:
+    // 6: val (@Value), 7: ctx (@mutable EncodeContext), 8: buf (@mutable [u8; 16])
+    // 9: visit_sym callee, 10: visit_runtime_fields::<Value, scalar_field>(val, ctx)
+    // 11: encode_sym callee, 12: encode_packet(buf)
+    // 13: ghost_sym callee, 14: ghost::<Value>(val)
+    tables.expressions.nodes[6] = make_name_node();
+    tables.expressions.nodes[7] = make_name_node();
+    tables.expressions.nodes[8] = make_name_node();
+    tables.expressions.nodes[9] = make_name_node();
+    tables.expressions.nodes[11] = make_name_node();
+    tables.expressions.nodes[13] = make_name_node();
+    typed.expr_types[6] = ref_value_ty;
+    typed.expr_types[7] = ref_ctx_ty;
+    typed.expr_types[8] = ref_actual_arr_ty;
+    resolved.expr_syms[9] = visit_sym;
+    resolved.expr_syms[11] = encode_sym;
+    resolved.expr_syms[13] = ghost_sym;
+
+    tables.expressions.static_arguments[1] = |exprs|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), .. };
+    tables.expressions.static_arguments[2] = |exprs|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), .. };
+    tables.expressions.static_arguments[3] = |exprs|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), .. };
+    tables.expressions.static_count = 4u32;
+    resolved.static_syms[1] = value_sym;
+    resolved.static_syms[2] = scalar_sym;
+    resolved.static_syms[3] = value_sym;
+    typed.static_types[1] = value_ty;
+    typed.static_types[3] = value_ty;
+
+    tables.expressions.expression_handles[0] = make_handle(6u64);
+    tables.expressions.expression_handles[1] = make_handle(7u64);
+    tables.expressions.expression_handles[2] = make_handle(8u64);
+    tables.expressions.expression_handles[3] = make_handle(6u64);
+    tables.expressions.handle_count = 4u32;
+
+    tables.expressions.nodes[10] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(9u64),
+            machine_arguments: make_span(1u64, 2u64),
+            arguments: make_span(0u64, 2u64),
+            ..
+        }
+    };
+    tables.expressions.nodes[12] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(11u64),
+            arguments: make_span(2u64, 1u64),
+            ..
+        }
+    };
+    tables.expressions.nodes[14] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(13u64),
+            machine_arguments: make_span(3u64, 1u64),
+            arguments: make_span(3u64, 1u64),
+            ..
+        }
+    };
+    resolved.expr_syms[10] = visit_sym;
+    resolved.expr_syms[12] = encode_sym;
+    resolved.expr_syms[14] = ghost_sym;
+
+    // 3. Bool const expression + binary const expression in static machine arguments (`configure::<true, (8u64 + 9u64)>`).
+    let configure_name: u32 = |rside|::intern_name(@mutable resolved.names, "configure");
+    let configure_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        |rside|::ROOT_SYMBOL,
+        configure_name,
+        true,
+        9u32,
+        81u64,
+        90u64
+    );
+    // Expressions 15..22:
+    // 15: true, 16: 8u64, 17: 9u64, 18: 8u64 + 9u64, 19: configure callee,
+    // 20: configure::<true, (8u64 + 9u64)>(), 21: configure::<runtime_local, (8u64 + 9u64)>()
+    tables.expressions.nodes[15] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.nodes[16] = make_uint_node(8u64);
+    tables.expressions.nodes[17] = make_uint_node(9u64);
+    tables.expressions.nodes[18] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(16u64),
+            right: make_handle(17u64),
+            operator: |exprs|::BinaryOperator::Add,
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    tables.expressions.nodes[19] = make_name_node();
+    typed.expr_types[15] = |tside|::TYPE_BOOL;
+    typed.expr_types[16] = |tside|::TYPE_U64;
+    typed.expr_types[17] = |tside|::TYPE_U64;
+    typed.expr_types[18] = |tside|::TYPE_U64;
+    resolved.expr_syms[19] = configure_sym;
+
+    tables.type_references.nodes[0] = |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(15u64) };
+    tables.type_references.nodes[1] = |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(18u64) };
+    tables.type_references.nodes[2] = |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(4u64) };
+    tables.type_references.count = 3u64;
+
+    tables.expressions.static_arguments[4] = |exprs|::StaticMachineArgument::TypeReference { type_reference: make_handle(0u64) };
+    tables.expressions.static_arguments[5] = |exprs|::StaticMachineArgument::TypeReference { type_reference: make_handle(1u64) };
+    tables.expressions.static_arguments[6] = |exprs|::StaticMachineArgument::TypeReference { type_reference: make_handle(2u64) };
+    tables.expressions.static_arguments[7] = |exprs|::StaticMachineArgument::TypeReference { type_reference: make_handle(1u64) };
+    tables.expressions.static_count = 8u32;
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Type,
+        ..
+    };
+    tables.generics.types[1] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Type,
+        ..
+    };
+    tables.generics.types[2] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Type,
+        ..
+    };
+    tables.generics.type_count = 3u32;
+
+    tables.expressions.nodes[20] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(19u64),
+            machine_arguments: make_span(4u64, 2u64),
+            ..
+        }
+    };
+    tables.expressions.nodes[21] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(19u64),
+            machine_arguments: make_span(6u64, 2u64),
+            ..
+        }
+    };
+    tables.expressions.count = 22u64;
+    resolved.expr_syms[20] = configure_sym;
+    resolved.expr_syms[21] = configure_sym;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(10u64) };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(12u64) };
+    tables.statements.statements[2] = |flow|::StatementNode::Expression { expression: make_handle(20u64) };
+    tables.statements.statements[3] = |flow|::StatementNode::Expression { expression: make_handle(14u64) };
+    tables.statements.statements[4] = |flow|::StatementNode::Expression { expression: make_handle(21u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.handles[2] = make_handle(2u64);
+    tables.statements.handles[3] = make_handle(3u64);
+    tables.statements.handles[4] = make_handle(4u64);
+    tables.statements.count = 5u32;
+    tables.statements.handle_count = 5u32;
+
+    let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, |machines|::Machine { .. }, scalar_sym, 4u32, @mutable prepared);
+    |prep|::prepare_machine_spec(
+        @tables,
+        @resolved,
+        @typed,
+        |machines|::Machine {
+            generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 3u64), .. },
+            parameters: make_span(0u64, 2u64),
+            ..
+        },
+        visit_sym,
+        5u32,
+        @mutable prepared
+    );
+    |prep|::prepare_machine_spec(
+        @tables,
+        @resolved,
+        @typed,
+        |machines|::Machine {
+            generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+            parameters: make_span(0u64, 1u64),
+            ..
+        },
+        encode_sym,
+        6u32,
+        @mutable prepared
+    );
+    |prep|::prepare_machine_spec(
+        @tables,
+        @resolved,
+        @typed,
+        |machines|::Machine {
+            generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 2u64), .. },
+            parameters: make_span(0u64, 1u64),
+            ..
+        },
+        ghost_sym,
+        7u32,
+        @mutable prepared
+    );
+    |prep|::prepare_machine_spec(
+        @tables,
+        @resolved,
+        @typed,
+        |machines|::Machine {
+            generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 2u64), .. },
+            ..
+        },
+        configure_sym,
+        9u32,
+        @mutable prepared
+    );
+    |prep|::prepare_machine_body(
+        @tables,
+        @resolved,
+        @typed,
+        @clauses,
+        |machines|::Machine { statements: make_span(0u64, 3u64), .. },
+        caller_sym,
+        @mutable prepared
+    );
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(|pside|::machine_spec(prepared.calls[10]) != |pside|::SPEC_NONE);
+    require_ok(|pside|::machine_spec(prepared.calls[12]) != |pside|::SPEC_NONE);
+    require_ok(|pside|::machine_spec(prepared.calls[20]) != |pside|::SPEC_NONE);
+
+    // Negative twin: uninferrable trailing generic parameter fails closed with PREP_REFUSAL_STATIC_ARITY_MISMATCH.
+    |prep|::prepare_machine_body(
+        @tables,
+        @resolved,
+        @typed,
+        @clauses,
+        |machines|::Machine { statements: make_span(3u64, 1u64), .. },
+        caller_sym,
+        @mutable prepared
+    );
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
+
+    // Negative twin: non-const expression in static argument fails closed with PREP_REFUSAL_UNRESOLVED_CALL_TARGET.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(
+        @tables,
+        @resolved,
+        @typed,
+        |machines|::Machine {
+            generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 2u64), .. },
+            ..
+        },
+        configure_sym,
+        9u32,
+        @mutable prepared
+    );
+    |prep|::prepare_machine_body(
+        @tables,
+        @resolved,
+        @typed,
+        @clauses,
+        |machines|::Machine { statements: make_span(4u64, 1u64), .. },
+        caller_sym,
+        @mutable prepared
+    );
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
 }
 
 public trait SpecializationTests {
