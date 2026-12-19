@@ -1,9 +1,13 @@
-// Package facade wiring all 20 Stage 02 `selected_aegraph_bridge` modules
-// (`placement`, `pressure_and_accept`, 7 `analysis/*`, 4 `audit/*`, and
-// 7 `bytes/*`) behind a single package entrypoint.
+// AEGraph bridge entry point (`selected_aegraph_bridge`).
+//
+// Directory map:
+// - `schedule/`: result placement (`placement.omg`) and register-pressure/acceptance guards (`pressure_and_accept.omg`)
+// - `analysis/`: algebra, dominance, known bits, region partitioning, literal sharing, shifts, and visibility
+// - `audit/`: bindings/arguments, replay, sealed invocations, and arm-input audits
+// - `bytes/`: byte capture, matrices/reports, sites/invocations, copy/packed replay, and correspondence checks
 
-use placement.omg as pl;
-use pressure_and_accept.omg as pa;
+use schedule/placement.omg as pl;
+use schedule/pressure_and_accept.omg as pa;
 use analysis/algebra_values.omg as av;
 use analysis/flow_dominance.omg as fd;
 use analysis/known_bits_and_entry_ranges.omg as kb;

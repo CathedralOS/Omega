@@ -1,8 +1,8 @@
-// Focused unit test for Alpha placement architecture parity in `aegraph/bridge/placement.omg`.
+// Focused unit test for Alpha placement architecture parity in `aegraph/bridge/schedule/placement.omg`.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/placement.rs`.
 
 use {compiler_foundation}/optimization-selections/selections.omg;
-use placement.omg as pl;
+use schedule/placement.omg as pl;
 
 public data PlacementAlphaBufs {
     ws: |pl|::PlacementWorkspace;
