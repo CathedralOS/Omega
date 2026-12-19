@@ -6541,3 +6541,33 @@ public machine test_field_join_skips_only_a_proved_dead_call()
     ops[1].result_interval.lo = 1;
     require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 0, 2) in |conditions|::Term::Invalid);
 }
+
+public machine test_only_a_preserving_call_can_forward_a_prior_field()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 2,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
+    };
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult { entry_block: 1, block_count: 1, operation_count: 2, .. };
+    mutable args: [u64; 0];
+    mutable ops: [|body|::ScalarOperation; 2];
+    ops[0] = |body|::ScalarOperation {
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 1,
+        right: 2,
+        ..
+    };
+    ops[1].kind = |body|::UNIT_CALL;
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0) in |conditions|::Term::Invalid);
+    ops[1].preserves_inputs = true;
+    require_true(|conditions|::same(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0), |conditions|::Term::Constant { bits: 0 }));
+    ops[1].record_result.place = 1;
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0) in |conditions|::Term::Invalid);
+}

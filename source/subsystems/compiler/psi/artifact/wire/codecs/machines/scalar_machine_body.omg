@@ -305,6 +305,8 @@ public data RuntimeIndex [copy] {
 }
 
 public data ScalarOperation [copy] {
+    // Derived from the checked callee write frame during call validation.
+    preserves_inputs: bool;
     routes: |crash_routes|::RoutePredicates;
     has_binding: bool;
     binder: u32;
@@ -1948,7 +1950,24 @@ machine pass_argument(
             let status: u8 = |local_records|::operand_field_path(@source.path, @mutable path);
             transition {
                 source.access != |tags|::ACCESS_MUTABLE_BORROW || place == 0 || place > locals.slots.length -> false,
-                status != |err|::CODEC_OK || path.len == 0 || path.len > path.segments.length || path.segments[path.len - 1].tag != |paths|::SEG_FIELD -> false,
+                status != |err|::CODEC_OK || path.len == 0 || path.len > path.segments.length -> false,
+                path.len == 1 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX -> {
+                    let home: |local_records|::Place = locals.slots[place - 1];
+                    let index: u64 = path.segments[0].value;
+                    transition {
+                        home.producer == 0 || home.block != 0 || home.count != 0 || home.requirements.end != 0 || home.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED ->
+                            false,
+                        !|local_records|::array_index(locals, place, index) -> false,
+                        _ -> {
+                            input.projection = |inputs|::Projection { position: index +| 1, owner_width: home.extent, .. };
+                            input.primitive = home.element;
+                            input.count = 1;
+                            input.array_extent = 0;
+                            true
+                        }
+                    }
+                },
+                path.segments[path.len - 1].tag != |paths|::SEG_FIELD -> false,
                 _ -> {
                     let home: |local_records|::Place = locals.slots[place - 1];
                     let field: u64 = path.segments[path.len - 1].value;
@@ -4738,7 +4757,8 @@ machine storage_arguments(
                 },
                 false -> {}
             };
-            transition input.array_extent == 0 || array_use(table, body, definitions, slot, input.place, true) {
+            let projected: bool = input.projection.position != 0 && input.place > 0 && input.place <= body.layout.array_elements.length && body.layout.array_elements[input.place - 1].tag != 0;
+            transition (input.array_extent == 0 && !projected) || array_use(table, body, definitions, slot, input.place, true) {
                 true -> storage_arguments(table, body, definitions, slot, row + 1, remaining - 1),
                 false -> false
             }
@@ -6547,7 +6567,11 @@ machine projected_loans(
                 row.place == 0 || row.place > caller.layout.first.length || callee.record_result.reference -> false,
                 _ -> {
                     let field: u64 = projection.position - 1;
-                    let ty: ScalarType = local_field_type(@caller.layout, row.place, field);
+                    let element: ScalarType = caller.layout.array_elements[row.place - 1];
+                    let ty: ScalarType = match element.tag != 0 {
+                        true -> element,
+                        false -> local_field_type(@caller.layout, row.place, field)
+                    };
                     let check: |obligations|::Obligation = |obligations|::Obligation {
                         clauses: projection.requirements,
                         first: caller.layout.first[row.place - 1] as u64,
@@ -6561,7 +6585,10 @@ machine projected_loans(
                     };
                     transition {
                         ty.tag == 0 || !same_qualified_type(ty, local_field_type(@callee.layout, remaining, 0)) -> false,
-                        !|obligations|::restores(bytes, caller, check, field, output) -> false,
+                        // Scalar elements occupy no flattened record slots. Their
+                        // qualified type was checked above and the owner has no clauses.
+                        element.tag != 0 && (row.place <= (caller.layout.parameters.span.count as u64) || projection.requirements.end != 0) -> false,
+                        element.tag == 0 && !|obligations|::restores(bytes, caller, check, field, output) -> false,
                         _ -> projected_loans(bytes, caller, callee, table, actual, recursive, remaining - 1)
                     }
                 }

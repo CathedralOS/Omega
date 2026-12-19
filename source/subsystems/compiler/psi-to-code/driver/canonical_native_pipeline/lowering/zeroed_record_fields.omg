@@ -26,8 +26,8 @@ public data LocalField [copy] {
     written: bool;
 }
 
-// An immutable array needs only a span in the dense operand table. A
-// zero first value denotes zeroed storage. Other spans use one-based starts.
+// A nonzero first value indexes immutable operands from one. Otherwise
+// read from the materialized address, or use zero before allocation.
 public data ArrayHome [copy] {
     live: bool;
     extent: u32;
@@ -979,10 +979,14 @@ machine reference(
             let field: u64 = row.projection.position - 1;
             let selected: Location = location(locals, row.place, row.projection.position);
             transition {
-                row.count != 1 || !|inputs|::writable(row.access) || selected.alignment == 0 || selected.stride != 0 -> false,
-                row.projection.owner_width != locals.homes[row.place - 1].count || field >= row.projection.owner_width -> false,
+                row.count != 1 || !|inputs|::writable(row.access) || selected.alignment == 0 || field >= row.projection.owner_width -> false,
+                selected.stride == 0 && row.projection.owner_width != locals.homes[row.place - 1].count -> false,
+                selected.stride != 0 && row.projection.owner_width != (locals.arrays[row.place - 1].extent as u64) -> false,
                 _ -> {
-                    let base: u64 = record_address(locals, row.place, in_entry_chain, operations, cursor);
+                    let base: u64 = match selected.stride == 0 {
+                        true -> record_address(locals, row.place, in_entry_chain, operations, cursor),
+                        false -> locals.homes[row.place - 1].address
+                    };
                     let address: u64 = locals.next_register +| 1;
                     transition {
                         base == 0 -> false,
@@ -1445,8 +1449,8 @@ machine install_array(
     }
 }
 
-// A scalar array has no writable alias. Reuse its initializer registers
-// for normal reads and materialize the storage only when its address escapes.
+// Once materialized the frame is authoritative. A callee can mutate a
+// projected element, so later reads and copies must observe that frame.
 machine array_address(
     locals: @mutable LocalFields,
     place: u64,
@@ -1492,6 +1496,7 @@ machine array_address(
                 false -> 0,
                 true -> {
                     locals.homes[place - 1].address = pointer;
+                    locals.arrays[place - 1].first_value = 0;
                     pointer
                 }
             }
