@@ -1006,43 +1006,25 @@ impl<'artifact> TerminalProgram<'artifact> {
         }
         crate::boundary::structural_inputs::initialization::validate(structural_inputs)
             .map_err(TerminalArtifactInterpretError::Execution)?;
-        let converted_boolean_fields;
-        let scalar_fields = if structural_inputs.boolean_fields.is_empty() {
-            structural_inputs.scalar_fields
-        } else {
-            converted_boolean_fields = structural_inputs
-            .boolean_fields
-            .iter()
-            .map(crate::boundary::structural_inputs::scalar_fields::TerminalStructuralScalarFieldValue::from)
-            .collect::<Vec<_>>();
-            &converted_boolean_fields
-        };
+        let scalar_fields = merge_entry_scalar_fields(
+            structural_inputs.scalar_fields,
+            structural_inputs.boolean_fields,
+        );
         let mut execution = crate::engine::execution::TerminalExecution::start_with_program(
             program,
             scalar_arguments,
             TerminalStructuralInputs {
-                scalar_fields,
+                scalar_fields: scalar_fields.as_ref(),
                 ..structural_inputs
             },
             installation,
             account.cloned(),
         )
-        .map_err(TerminalArtifactInterpretError::Execution)
-        .map_err(|error| match error {
-            TerminalArtifactInterpretError::Execution(
-                TerminalInterpretError::StructuralScalarFieldArgumentInvalid {
-                    argument_index,
-                    field,
-                },
-            ) if !structural_inputs.boolean_fields.is_empty() => {
-                TerminalArtifactInterpretError::Execution(
-                    TerminalInterpretError::StructuralBooleanFieldArgumentInvalid {
-                        argument_index,
-                        field,
-                    },
-                )
-            }
-            other => other,
+        .map_err(|error| {
+            TerminalArtifactInterpretError::Execution(classify_scalar_field_argument_error(
+                error,
+                structural_inputs.boolean_fields,
+            ))
         })?;
         execution.float_evaluation = float_evaluation;
         if let Some(request) = scalar_application {
@@ -1153,4 +1135,106 @@ fn supplies_equal_checked_providers(
         }
     }
     expected.next().is_none()
+}
+
+fn merge_entry_scalar_fields<'input>(
+    scalar_fields: &'input [crate::boundary::structural_inputs::scalar_fields::TerminalStructuralScalarFieldValue],
+    boolean_fields: &[crate::boundary::values::TerminalStructuralBooleanFieldValue],
+) -> std::borrow::Cow<
+    'input,
+    [crate::boundary::structural_inputs::scalar_fields::TerminalStructuralScalarFieldValue],
+> {
+    if boolean_fields.is_empty() {
+        return std::borrow::Cow::Borrowed(scalar_fields);
+    }
+    let mut merged = Vec::with_capacity(scalar_fields.len() + boolean_fields.len());
+    merged.extend_from_slice(scalar_fields);
+    merged.extend(boolean_fields.iter().map(
+        crate::boundary::structural_inputs::scalar_fields::TerminalStructuralScalarFieldValue::from,
+    ));
+    std::borrow::Cow::Owned(merged)
+}
+
+fn classify_scalar_field_argument_error(
+    error: TerminalInterpretError,
+    boolean_fields: &[crate::boundary::values::TerminalStructuralBooleanFieldValue],
+) -> TerminalInterpretError {
+    match error {
+        TerminalInterpretError::StructuralScalarFieldArgumentInvalid {
+            argument_index,
+            field,
+        } if boolean_fields
+            .iter()
+            .any(|entry| entry.argument_index == argument_index && entry.field == field) =>
+        {
+            TerminalInterpretError::StructuralBooleanFieldArgumentInvalid {
+                argument_index,
+                field,
+            }
+        }
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod entry_field_merge_tests {
+    use super::{classify_scalar_field_argument_error, merge_entry_scalar_fields};
+    use crate::boundary::errors::TerminalInterpretError;
+    use crate::boundary::structural_inputs::scalar_fields::TerminalStructuralScalarFieldValue;
+    use crate::boundary::values::{TerminalScalarValue, TerminalStructuralBooleanFieldValue};
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, StructuralFieldId};
+
+    #[test]
+    fn merging_scalar_and_boolean_fields_retains_both_and_attributes_errors_by_source() {
+        let scalar_field_id = StructuralFieldId::new(1).unwrap();
+        let boolean_field_id = StructuralFieldId::new(2).unwrap();
+        let scalar_fields = [TerminalStructuralScalarFieldValue {
+            argument_index: 0,
+            path: Vec::new(),
+            field: scalar_field_id,
+            value: TerminalScalarValue::Integer {
+                scalar_type: IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+                value: IntegerValue::Unsigned(42),
+            },
+        }];
+        let boolean_fields = [TerminalStructuralBooleanFieldValue {
+            argument_index: 0,
+            path: Vec::new(),
+            field: boolean_field_id,
+            value: true,
+        }];
+
+        let merged = merge_entry_scalar_fields(&scalar_fields, &boolean_fields);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].field, scalar_field_id);
+        assert_eq!(merged[1].field, boolean_field_id);
+        assert_eq!(merged[1].value, TerminalScalarValue::Boolean(true));
+
+        assert_eq!(
+            classify_scalar_field_argument_error(
+                TerminalInterpretError::StructuralScalarFieldArgumentInvalid {
+                    argument_index: 0,
+                    field: scalar_field_id,
+                },
+                &boolean_fields,
+            ),
+            TerminalInterpretError::StructuralScalarFieldArgumentInvalid {
+                argument_index: 0,
+                field: scalar_field_id,
+            }
+        );
+        assert_eq!(
+            classify_scalar_field_argument_error(
+                TerminalInterpretError::StructuralScalarFieldArgumentInvalid {
+                    argument_index: 0,
+                    field: boolean_field_id,
+                },
+                &boolean_fields,
+            ),
+            TerminalInterpretError::StructuralBooleanFieldArgumentInvalid {
+                argument_index: 0,
+                field: boolean_field_id,
+            }
+        );
+    }
 }
