@@ -3571,6 +3571,8 @@ machine typed(
         match operand {
             |conditions|::Operand::Value { id } -> id != 0 && same_type(parameter_type(params, n, id), ty),
             |conditions|::Operand::Constant { bits } -> literal_range(bits, ty).valid,
+            // The predicate reader checked the shared formal and its layout.
+            |conditions|::Operand::Field { place, width,.. } -> place != 0 && width != 0 && width <= ty.width && fixed_integer(ty),
             _ -> false
         }
     }
@@ -3816,9 +3818,30 @@ machine result_operand(
     value: u64
 ) -> |conditions|::Operand {
     let slot: u64 = producer(ops, end, value);
-    transition slot < ops.length && ops[slot].kind == INTEGER_CONSTANT {
-        true -> |conditions|::Operand::Constant { bits: ops[slot].constant },
-        false -> |conditions|::Operand::Value { id: value }
+    let identity: |conditions|::Operand = |conditions|::Operand::Value { id: value };
+    transition {
+        slot >= ops.length -> identity,
+        ops[slot].kind == INTEGER_CONSTANT -> |conditions|::Operand::Constant { bits: ops[slot].constant },
+        _ -> {
+            let op: ScalarOperation = ops[slot];
+            let cast: bool = op.kind == INTEGER_WIDEN || normal_return_kind(@op) == |structural|::OP_INTEGER_EXACT_CAST;
+            let source: u64 = match cast {
+                true -> producer(ops, slot, op.left),
+                false -> slot
+            };
+            transition {
+                source >= ops.length || ops[source].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD -> identity,
+                _ -> {
+                    let field: ScalarOperation = ops[source];
+                    let input: ScalarType = field.result.scalar_type;
+                    let output: ScalarType = op.result.scalar_type;
+                    transition fixed_integer(input) && fixed_integer(output) && input.signed == output.signed && input.width <= output.width {
+                        true -> |conditions|::Operand::Field { place: field.left, slot: field.constant, width: input.width },
+                        false -> identity
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -7414,7 +7437,29 @@ machine operand_range(
     match atom {
         |conditions|::Operand::Value { id } -> |operand_ranges|::of_value(caller, table, arguments, params, prior, id),
         |conditions|::Operand::Constant { bits } -> literal_range(bits, ty),
+        |conditions|::Operand::Widened { id, width } -> extended(|operand_ranges|::of_value(caller, table, arguments, params, prior, id), width, ty),
+        |conditions|::Operand::Field { place, slot, width } -> {
+            let actual: ScalarType = local_field_type(@caller.layout, place, slot);
+            let field: |conditions|::Term = |conditions|::Term::Field { place: place, slot: slot };
+            extended(narrow(@caller.requirements, field, |ranges|::full_range(actual), caller.requirements.count), width, ty)
+        },
         _ -> |ranges|::ScalarInterval { .. }
+    }
+}
+
+machine extended(
+    source: |ranges|::ScalarInterval,
+    width: u16,
+    target: ScalarType
+) -> |ranges|::ScalarInterval {
+    transition source.valid && fixed_integer(source.ty) && fixed_integer(target) && source.ty.signed == target.signed && source.ty.width == width
+            && width <= target.width {
+        true -> {
+            mutable result: |ranges|::ScalarInterval = source;
+            result.ty = target;
+            result
+        },
+        false -> |ranges|::ScalarInterval { .. }
     }
 }
 
@@ -7502,17 +7547,22 @@ machine satisfies_range(
 public machine substitute(
     term: |conditions|::Term,
     params: @[ScalarValue],
-    args: @[u64]
+    args: @[u64],
+    table: @ScalarBlocks,
+    caller: @ScalarBodyResult,
+    arguments: @[u64],
+    inputs: |inputs|::Span,
+    prior: @[ScalarOperation]
 ) -> |conditions|::Term {
     match term {
         |conditions|::Term::Value { id } ->
-            match bind(|conditions|::Operand::Value { id: id }, params, args) {
+            match bind(|conditions|::Operand::Value { id: id }, params, args, table, caller, arguments, inputs, prior) {
                 |conditions|::Operand::Value { id as actual } -> |conditions|::Term::Value { id: actual },
                 _ -> |conditions|::Term::Invalid
             },
         |conditions|::Term::Additive { left, right, subtract } -> {
-            let a: |conditions|::Operand = bind(left, params, args);
-            let b: |conditions|::Operand = bind(right, params, args);
+            let a: |conditions|::Operand = bind(left, params, args, table, caller, arguments, inputs, prior);
+            let b: |conditions|::Operand = bind(right, params, args, table, caller, arguments, inputs, prior);
             transition a in |conditions|::Operand::Invalid || b in |conditions|::Operand::Invalid {
                 true -> |conditions|::Term::Invalid,
                 false -> |conditions|::Term::Additive { left: a, right: b, subtract: subtract }
@@ -7524,7 +7574,12 @@ public machine substitute(
     machine bind(
         operand: |conditions|::Operand,
         params: @[ScalarValue],
-        args: @[u64]
+        args: @[u64],
+        table: @ScalarBlocks,
+        caller: @ScalarBodyResult,
+        arguments: @[u64],
+        inputs: |inputs|::Span,
+        prior: @[ScalarOperation]
     ) -> |conditions|::Operand {
         match operand {
             |conditions|::Operand::Value { id } -> {
@@ -7534,9 +7589,34 @@ public machine substitute(
                     false -> |conditions|::Operand::Invalid
                 }
             },
-            _ -> operand
+            |conditions|::Operand::Field { place, slot, width } -> {
+                let block: u64 = operation_block(table, caller, prior.length, caller.block_count);
+                let original: |conditions|::Term = actual_field(table, caller, block, arguments, inputs, prior, place, slot);
+                match original {
+                    |conditions|::Term::Value { id } -> |conditions|::Operand::Widened { id: id, width: width },
+                    |conditions|::Term::Field { place as p, slot as field } -> |conditions|::Operand::Field { place: p, slot: field, width: width },
+                    |conditions|::Term::Constant { bits } -> |conditions|::Operand::Constant { bits: bits },
+                    _ -> |conditions|::Operand::Invalid
+                }
+            },
+            |conditions|::Operand::Constant { .. } -> operand,
+            _ -> |conditions|::Operand::Invalid
         }
     }
+}
+
+machine actual_field(
+    table: @ScalarBlocks,
+    caller: @ScalarBodyResult,
+    block: u64,
+    arguments: @[u64],
+    inputs: |inputs|::Span,
+    prior: @[ScalarOperation],
+    place: u64,
+    slot: u64
+) -> |conditions|::Term {
+    let input: |inputs|::Input = record_input(@table.records, inputs, place, slot, 1);
+    |field_sources|::source(table, caller, arguments, prior, input.place, slot +| (input.projection.position -| 1), block)
 }
 
 machine proves_call(
@@ -7595,10 +7675,9 @@ machine proves_call(
             |conditions|::Term::Invalid -> |conditions|::Term::Invalid,
             |conditions|::Term::Returned { .. } -> |conditions|::Term::Invalid,
             |conditions|::Term::Constant { .. } -> term,
-            |conditions|::Term::Additive { .. } -> substitute(term, params, args),
+            |conditions|::Term::Additive { .. } -> substitute(term, params, args, table, caller, arguments, inputs, prior),
             |conditions|::Term::Field { place, slot } -> {
-                let input: |inputs|::Input = record_input(@table.records, inputs, place, slot, 1);
-                |field_sources|::source(table, caller, arguments, prior, input.place, slot +| (input.projection.position -| 1), block)
+                actual_field(table, caller, block, arguments, inputs, prior, place, slot)
             },
             _ -> {
                 let index: u64 = parameter_position(params, params.length, |conditions|::formal_id(term));

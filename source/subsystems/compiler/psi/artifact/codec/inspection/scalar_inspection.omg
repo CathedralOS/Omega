@@ -730,30 +730,18 @@ machine check_calls(
                         true -> {
                             // Use a postcondition only after validating this invocation.
                             // The whole graph must close, without circular guarantees.
-                            match !recursive {
-                                true -> {
-                                    caller_ops[operation_index].returned = callee.body.result_bound.fields;
-                                    let start: u64 = callee.first_parameter;
-                                    let end: u64 = start +| callee.body.parameter_count;
-                                    let stop: u64 = op.argument_start +| op.argument_count;
-                                    match start <= end && end <= params.length && op.argument_start <= stop && stop <= arguments.length && !(callee.body.result_bound.expression in |conditions|::Term::Invalid) {
-                                        true -> {
-                                            caller_ops[operation_index].result_expression = |scalar|::substitute(
-                                                callee.body.result_bound.expression,
-                                                @params[start..end],
-                                                @arguments[op.argument_start..stop]
-                                            );
-                                        },
-                                        false -> {}
-                                    };
-                                },
-                                false -> {}
-                            };
-                            caller_ops[operation_index].preserves_inputs = callee.body.has_empty_write_frame;
-                            caller_ops[operation_index].result_interval = match !recursive && callee.body.result_bound.present {
-                                true -> callee.body.result_bound.range,
-                                false -> |ranges|::full_range(op.result.scalar_type)
-                            };
+                            let linked: |scalar|::ScalarOperation = link_result(
+                                op,
+                                recursive,
+                                @callee,
+                                @summary.blocks,
+                                @caller.body,
+                                params,
+                                caller_params,
+                                arguments,
+                                @caller_ops[..operation_index]
+                            );
+                            caller_ops[operation_index] = linked;
                             check_calls(
                                 bytes,
                                 graph,
@@ -773,6 +761,69 @@ machine check_calls(
                     }
                 }
             }
+        }
+    }
+}
+
+// Exact equations and intervals describe the same normal return. Use
+// the caller's argument values only after substituting every operand.
+machine link_result(
+    op: |scalar|::ScalarOperation,
+    recursive: bool,
+    callee: @MachineSummary,
+    blocks: @|scalar|::ScalarBlocks,
+    caller: @|scalar|::ScalarBodyResult,
+    params: @[|scalar|::ScalarValue],
+    caller_params: @[|scalar|::ScalarValue],
+    arguments: @[u64],
+    prior: @[|scalar|::ScalarOperation]
+) -> |scalar|::ScalarOperation {
+    mutable result: |scalar|::ScalarOperation = op;
+    result.preserves_inputs = callee.body.has_empty_write_frame;
+    match !recursive {
+        true -> {
+            result.returned = callee.body.result_bound.fields;
+        },
+        false -> {}
+    };
+    let available: bool = !recursive && callee.body.result_bound.present;
+    result.result_interval = match available {
+        true -> callee.body.result_bound.range,
+        false -> |ranges|::full_range(op.result.scalar_type)
+    };
+    let start: u64 = callee.first_parameter;
+    let end: u64 = start +| callee.body.parameter_count;
+    let stop: u64 = op.argument_start +| op.argument_count;
+    transition {
+        !available || callee.body.result_bound.expression in |conditions|::Term::Invalid -> result,
+        start > end || end > params.length || op.argument_start > stop || stop > arguments.length -> result,
+        _ -> {
+            result.result_expression = |scalar|::substitute(
+                callee.body.result_bound.expression,
+                @params[start..end],
+                @arguments[op.argument_start..stop],
+                blocks,
+                caller,
+                arguments,
+                op.record_arguments,
+                prior
+            );
+            let derived: |ranges|::ScalarInterval = |scalar|::term_range(
+                result.result_expression,
+                op.result.scalar_type,
+                blocks,
+                caller,
+                arguments,
+                caller_params,
+                prior
+            );
+            match derived.valid {
+                true -> {
+                    result.result_interval = |ranges|::intersection(callee.body.result_bound.range, derived);
+                },
+                false -> {}
+            };
+            result
         }
     }
 }
