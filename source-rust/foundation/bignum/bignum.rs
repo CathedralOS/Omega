@@ -1363,22 +1363,59 @@ impl BigRational {
 
     fn to_ieee_bits(&self, exponent_bits: u32, fraction_bits: u32, rounding: IeeeRounding) -> u64 {
         let sign_shift = exponent_bits + fraction_bits;
-        let sign = u64::from(self.is_negative()) << sign_shift;
+        let negative = self.is_negative();
+        let sign = u64::from(negative) << sign_shift;
         if self.numerator.is_zero() {
             return sign;
         }
 
         let numerator_magnitude = &self.numerator.magnitude;
         let denominator_magnitude = &self.denominator.magnitude;
-        let bias = (1i32 << (exponent_bits - 1)) - 1;
+        let bias = (1i128 << (exponent_bits - 1)) - 1;
         let minimum_exponent = 1 - bias;
         let maximum_exponent = bias;
         let precision = fraction_bits + 1;
+        // 0.5 * MIN_SUBNORMAL = 2^(minimum_exponent - fraction_bits - 1).
+        // Any nonzero value with floor(log2(|self|)) < half_subnormal_exponent is
+        // strictly smaller than 0.5 * MIN_SUBNORMAL.
+        let half_subnormal_exponent = minimum_exponent - i128::from(fraction_bits) - 1;
+
+        let overflow_bits = || {
+            let all_exponent_bits = (1u64 << exponent_bits) - 1;
+            if rounding_overflows_to_infinity(negative, rounding) {
+                sign | (all_exponent_bits << fraction_bits)
+            } else {
+                let maximum_finite_exponent = all_exponent_bits - 1;
+                let maximum_finite_fraction = (1u64 << fraction_bits) - 1;
+                sign | (maximum_finite_exponent << fraction_bits) | maximum_finite_fraction
+            }
+        };
+        let strict_underflow_bits = || {
+            let rounds_to_min_subnormal = match rounding {
+                IeeeRounding::NearestTiesToEven | IeeeRounding::TowardZero => false,
+                IeeeRounding::TowardPositive => !negative,
+                IeeeRounding::TowardNegative => negative,
+            };
+            if rounds_to_min_subnormal {
+                sign | 1
+            } else {
+                sign
+            }
+        };
 
         // Since 2^(b-1) <= x < 2^b, num/den lies in (2^(num_bits - den_bits - 1), 2^(num_bits - den_bits + 1)),
-        // so one shifted comparison pins down floor(log2(num/den)) without dividing.
-        let mut exponent =
-            self.numerator.bit_length() as i32 - self.denominator.bit_length() as i32;
+        // so floor(log2(num/den)) is either `rough_exponent` or `rough_exponent - 1`.
+        // Short-circuit strict overflow/underflow before shifting or dividing huge integers.
+        let rough_exponent =
+            self.numerator.bit_length() as i128 - self.denominator.bit_length() as i128;
+        if rough_exponent - 1 > maximum_exponent {
+            return overflow_bits();
+        }
+        if rough_exponent < half_subnormal_exponent {
+            return strict_underflow_bits();
+        }
+
+        let mut exponent = rough_exponent;
         if exponent >= 0 {
             if cmp_shifted_magnitudes(
                 numerator_magnitude,
@@ -1397,13 +1434,20 @@ impl BigRational {
             exponent -= 1;
         }
 
+        if exponent > maximum_exponent {
+            return overflow_bits();
+        }
+        if exponent < half_subnormal_exponent {
+            return strict_underflow_bits();
+        }
+
         let (mut significand, subnormal) = if exponent < minimum_exponent {
             (
                 rounded_scaled_quotient(
                     numerator_magnitude,
                     denominator_magnitude,
-                    (fraction_bits as i32 - minimum_exponent) as isize,
-                    self.is_negative(),
+                    (i128::from(fraction_bits) - minimum_exponent) as isize,
+                    negative,
                     rounding,
                 ),
                 true,
@@ -1413,8 +1457,8 @@ impl BigRational {
                 rounded_scaled_quotient(
                     numerator_magnitude,
                     denominator_magnitude,
-                    (precision as i32 - 1 - exponent) as isize,
-                    self.is_negative(),
+                    (i128::from(precision) - 1 - exponent) as isize,
+                    negative,
                     rounding,
                 ),
                 false,
@@ -1438,14 +1482,7 @@ impl BigRational {
             exponent += 1;
         }
         if exponent > maximum_exponent {
-            let all_exponent_bits = (1u64 << exponent_bits) - 1;
-            return if rounding_overflows_to_infinity(self.is_negative(), rounding) {
-                sign | (all_exponent_bits << fraction_bits)
-            } else {
-                let maximum_finite_exponent = all_exponent_bits - 1;
-                let maximum_finite_fraction = (1u64 << fraction_bits) - 1;
-                sign | (maximum_finite_exponent << fraction_bits) | maximum_finite_fraction
-            };
+            return overflow_bits();
         }
         let exponent_field = u64::try_from(exponent + bias).expect("normal exponent is positive");
         let fraction = significand - (1u64 << fraction_bits);
