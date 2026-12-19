@@ -701,3 +701,107 @@ public machine test_knuth_multi_limb_division_and_shifted_gcd(
     require_true(|bn|::bi_eq(|bn|::bi_gcd(|bn|::bi_negate(shifted_a), shifted_b), expected_gcd));
     bufs.out[0u64] = 0u8;
 }
+
+public machine test_symmetric_squaring_and_padded_decimals(
+    bufs: @mutable BignumTestBufs
+)
+    satisfies BignumTests::run
+    crashes? Trap
+{
+    // 1. Symmetric squaring agrees with `bi_mul(x, x)` across 0, 1, 2, 4, 8 limbs (pos/neg) and all-ones limbs.
+    require_true(|bn|::bi_eq(|bn|::bi_square(|bn|::bi_zero()), |bn|::bi_zero()));
+    let one: |bn|::BigInt = |bn|::bi_one();
+    require_true(|bn|::bi_eq(|bn|::bi_square(|bn|::bi_negate(one)), one));
+
+    let umax: |bn|::BigInt = |bn|::bi_from_u64(0xffffffffffffffffu64);
+    require_true(|bn|::bi_eq(|bn|::bi_square(umax), |bn|::bi_mul(umax, umax)));
+
+    let w2: [u64; 2] = [0xffffffffffffffffu64, 0xffffffffffffffffu64];
+    let x2: |bn|::BigInt = |bn|::bi_from_canonical_words(true, @w2[..]);
+    require_true(|bn|::bi_eq(|bn|::bi_square(x2), |bn|::bi_mul(x2, x2)));
+
+    let w4: [u64; 4] = [
+        0xffffffffffffffffu64,
+        0x0000000000000000u64,
+        0xdeadbeefcafebabeu64,
+        0xffffffffffffffffu64
+    ];
+    let x4: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @w4[..]);
+    require_true(|bn|::bi_eq(|bn|::bi_square(x4), |bn|::bi_mul(x4, x4)));
+
+    // Full 8-limb max (2^512 - 1): squaring hits maximum carry cascades and still fits in 16 limbs.
+    let w8_max: [u64; 8] = [
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64
+    ];
+    let x8_max: |bn|::BigInt = |bn|::bi_from_canonical_words(true, @w8_max[..]);
+    let sq8_max: |bn|::BigInt = |bn|::bi_square(x8_max);
+    require_true(sq8_max.overflow == 0 && sq8_max.neg == 0 && sq8_max.len == 16);
+    require_true(|bn|::bi_eq(sq8_max, |bn|::bi_mul(x8_max, x8_max)));
+
+    let w8_mix: [u64; 8] = [
+        0x123456789abcdef1u64,
+        0x0000000000000000u64,
+        0x8000000000000001u64,
+        0xfffffffffffffffeu64,
+        0x0fedcba987654321u64,
+        0x7fffffffffffffffu64,
+        0xaaaaaaaaaaaaaaaau64,
+        0x9999999999999999u64
+    ];
+    let x8_mix: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @w8_mix[..]);
+    require_true(|bn|::bi_eq(|bn|::bi_square(x8_mix), |bn|::bi_mul(x8_mix, x8_mix)));
+
+    // Negative twin: 9-limb value (2^512) overflows 16-limb square cleanly.
+    let x9: |bn|::BigInt = |bn|::bi_shl_bits(one, 512u64);
+    require_true(|bn|::bi_square(x9).overflow != 0);
+    require_true(|bn|::bi_square(|bn|::bi_overflow()).overflow != 0);
+
+    // 2. #21502 padded decimal leading-zero trimming (310 leading zeros) for BigInt & BigRational.
+    mutable padded_int: [u8; 313];
+    padded_int[0u64] = 45u8; // '-'
+    fill_zeros(@mutable padded_int[..], 1u64, 311u64);
+    padded_int[311u64] = 52u8; // '4'
+    padded_int[312u64] = 50u8; // '2'
+    require_true(|bn|::bi_eq(|bt|::bi_from_decimal(@padded_int[..]), |bn|::bi_from_i64(-42)));
+
+    // All-zero padded integer parses cleanly as 0.
+    mutable padded_zero: [u8; 64];
+    fill_zeros(@mutable padded_zero[..], 0u64, 64u64);
+    require_true(|bn|::bi_eq(|bt|::bi_from_decimal(@padded_zero[..]), |bn|::bi_zero()));
+
+    // Padded decimal rational "-000...000.005" retains fractional scale (-1/200).
+    mutable padded_rat: [u8; 70];
+    padded_rat[0u64] = 45u8; // '-'
+    fill_zeros(@mutable padded_rat[..], 1u64, 66u64);
+    padded_rat[66u64] = 46u8; // '.'
+    padded_rat[67u64] = 48u8; // '0'
+    padded_rat[68u64] = 48u8; // '0'
+    padded_rat[69u64] = 53u8; // '5'
+    let rat: |bn|::BigRational = |bt|::br_from_decimal(@padded_rat[..]);
+    require_true(rat.valid != 0 && |bn|::bi_eq(rat.num, |bn|::bi_from_i64(-1)) && |bn|::bi_eq(rat.den, |bn|::bi_from_u64(200u64)));
+    bufs.out[0u64] = 0u8;
+
+    machine fill_zeros(
+        dst: @mutable [u8],
+        pos: u64,
+        end_pos: u64
+    )
+        requires pos <= end_pos && end_pos <= dst.length
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            false -> {},
+            true -> {
+                dst[pos] = 48u8;
+                fill_zeros(dst, pos + 1u64, end_pos)
+            }
+        }
+    }
+}
