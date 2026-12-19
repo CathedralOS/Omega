@@ -1,3 +1,9 @@
+// Syntax-trees representation entry point (`syntax_trees`).
+//
+// Directory map:
+// - Root: `syntax_trees.omg` (syntax tree tables), `declarations.omg`, `mathematics.omg`
+// - `expressions/`, `names/`, `statements/`, `storage/`, `types/`: AST node arenas, spans, and type-prep tables
+//
 // syntax_trees.rs::SyntaxTreeTables. Declarations and their nested types
 // and expressions refer to the same file's pages by one-based handles.
 use storage/owner.omg;

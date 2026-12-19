@@ -1,3 +1,11 @@
+// Source-files representation entry point (`source_files`).
+//
+// Directory map:
+// - `source_files.omg`: loaded source tables and toolchain origin classification
+// - `file_set.omg`: inline-256 growable file bitsets
+// - `project_pool.omg`: bounded sliding project source byte pool
+// - `bundled-declarations/`, `custody/`: bundled core file recognition and source custody
+//
 // Loaded source files supplied to the lexer (`LoadedSource`, `LoadedSources`, `SourceOrigin`).
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/source-files/source_files.rs` 1:1
 // using flat byte arenas for paths and source text.
