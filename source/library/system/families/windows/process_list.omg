@@ -1,3 +1,4 @@
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use process_list.omg as listing;
 use arguments.omg;
 use families/windows/arguments.omg as encoding;
@@ -105,7 +106,8 @@ machine collect(
                             entries[count] = |listing|::ProcessEntry {
                                 process_id: (record[1] & 4294967295u64) as u32,
                                 name_start: used,
-                                name_end: end
+                                name_end: end,
+                                has_visible_window: false
                             };
                             record[0] = ENTRY_BYTES;
                             let next: i32 = WindowsProcessIo::next(handle, record);
@@ -160,6 +162,105 @@ machine encode_name(
                 }
             },
             false -> 260
+        }
+    }
+}
+
+boundary trait DesktopWindowIo {
+    machine first(
+        parent: u64
+    ) -> u64
+        requires parent == 0
+        reaches |presentation|::WindowManagement;
+    machine next(
+        window: u64,
+        order: u32
+    ) -> u64
+        requires order == 2
+        reaches |presentation|::WindowManagement;
+    machine visible(
+        window: u64
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+    machine owner(
+        window: u64,
+        process_id: @mutable u32
+    ) -> u32
+        reaches |presentation|::WindowManagement;
+}
+
+public DesktopWindowOwners satisfies |listing|::ProcessWindowHost {
+    machine mark_visible(
+        entries: @mutable [|listing|::ProcessEntry],
+        visit_limit: u64
+    ) -> bool
+        reaches |presentation|::WindowManagement
+    {
+        reset(entries, 0);
+        walk(entries, DesktopWindowIo::first(0), visit_limit)
+    }
+}
+
+machine reset(
+    entries: @mutable [|listing|::ProcessEntry],
+    index: u64
+)
+    terminates by (index, entries.length) -> |nat|::Nat::BoundedDistance
+{
+    transition index < entries.length {
+        true -> {
+            entries[index].has_visible_window = false;
+            reset(entries, index + 1)
+        },
+        false -> {}
+    }
+}
+
+// GetWindow(GW_HWNDNEXT) follows a live Z order. A destroyed or
+// reordered window can invalidate a handle or cause a repeat. Keep
+// the walk bounded and ignore owners that have already disappeared.
+machine walk(
+    entries: @mutable [|listing|::ProcessEntry],
+    window: u64,
+    remaining: u64
+) -> bool
+    reaches |presentation|::WindowManagement
+    terminates by remaining
+{
+    transition {
+        window == 0 -> true,
+        remaining == 0 -> false,
+        _ -> {
+            mutable owner: u32 = 0;
+            match DesktopWindowIo::visible(window) != 0 && DesktopWindowIo::owner(window, @mutable owner) != 0 {
+                true -> mark(entries, owner, 0),
+                false -> {}
+            };
+            let next: u64 = DesktopWindowIo::next(window, 2);
+            transition next == window {
+                true -> false,
+                false -> walk(entries, next, remaining - 1)
+            }
+        }
+    }
+
+    machine mark(
+        entries: @mutable [|listing|::ProcessEntry],
+        process_id: u32,
+        index: u64
+    )
+        terminates by (index, entries.length) -> |nat|::Nat::BoundedDistance
+    {
+        transition index < entries.length {
+            true -> {
+                transition entries[index].process_id == process_id {
+                    true -> {
+                        entries[index].has_visible_window = true;
+                    },
+                    false -> mark(entries, process_id, index + 1)
+                }
+            },
+            false -> {}
         }
     }
 }

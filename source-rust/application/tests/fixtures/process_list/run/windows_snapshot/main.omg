@@ -1,10 +1,11 @@
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/arguments.omg;
 use {system}/process_list.omg as listing;
 use {omega}/language/core/math/nat.omg;
 
 public machine main()
-    reaches |listing|::ProcessListHost + |process|::ProcessArguments
+    reaches |listing|::ProcessListHost + |process|::ProcessArguments + |presentation|::WindowManagement
     crashes? Trap
 {
     mutable rows: [|listing|::ProcessEntry; 4096];
@@ -20,14 +21,10 @@ public machine main()
     let full: |listing|::ProcessListResult = |listing|::ProcessListHost::read(@mutable rows[..], @mutable names[..]);
     transition full {
         |listing|::ProcessListResult::Complete { count, bytes } -> {
-            transition current != 0 && prefix && empty_prefix(small) && empty_prefix(short) && count > 0 && count <= 4096 && bytes <= 262144 && valid(
-                    @rows[0..count],
-                    @names[0..bytes],
-                    current,
-                    0,
-                    0,
-                    false
-                ) {
+            transition current != 0 && prefix && empty_prefix(small) && empty_prefix(short) && count > 0 && count <= 4096 && bytes <= 262144 && |listing|::ProcessWindowHost::mark_visible(
+                    @mutable rows[0..count],
+                    65536
+                ) && valid(@rows[0..count], @names[0..bytes], current, 0, 0, false) {
                 true -> {},
                 false -> {
                     crash Trap;
@@ -111,6 +108,22 @@ machine own_name(
                 }
             },
             false -> actual.length == expected.length
+        }
+    }
+}
+
+public machine check_names()
+    crashes? Trap
+{
+    let names: @[u8] = "abcΩxyz";
+    let middle: |listing|::ProcessEntry = |listing|::ProcessEntry { name_start: 3, name_end: 5, .. };
+    let reversed: |listing|::ProcessEntry = |listing|::ProcessEntry { name_start: 5, name_end: 3, .. };
+    let beyond: |listing|::ProcessEntry = |listing|::ProcessEntry { name_start: 0, name_end: 9, .. };
+    let view: @[u8] = |listing|::name(middle, names);
+    transition view.length == 2 && view[0] == 206 && view[1] == 169 && |listing|::name(reversed, names).length == 0 && |listing|::name(beyond, names).length == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
         }
     }
 }

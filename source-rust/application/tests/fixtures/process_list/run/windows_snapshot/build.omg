@@ -1,18 +1,34 @@
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as process;
 use main.omg as app;
 use {omega}/build/dependency.omg;
 use {system}/process_list.omg;
 
+machine build_profile_names(
+    plan: @mutable BuildPlan
+) {
+    common(plan);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::check_names);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::check_names);
+}
+
 machine build(
+    plan: @mutable BuildPlan
+) {
+    common(plan);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}
+
+machine common(
     plan: @mutable BuildPlan
 ) {
     plan.product = BuildProduct::Application { name: "windows_snapshot" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let reach: [BoundaryServiceReference; 2] = [
+    let reach: [BoundaryServiceReference; 3] = [
         Build::service::<|process_list|::ProcessListHost>(plan),
-        Build::service::<|process|::ProcessArguments>(plan)
+        Build::service::<|process|::ProcessArguments>(plan),
+        Build::service::<|presentation|::WindowManagement>(plan)
     ];
     _ = |dependency|::add(plan, system, @reach[..]);
-    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
-    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
 }

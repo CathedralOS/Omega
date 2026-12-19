@@ -1,9 +1,12 @@
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
 // A process snapshot for task lists and application pickers. Reading the
 // list does not open any of the listed processes. IDs can be reused.
 public data ProcessEntry [copy] {
     process_id: u32;
     name_start: u64;
     name_end: u64;
+    // False until ProcessWindowHost marks the visible owners.
+    has_visible_window: bool;
 }
 
 public data ProcessListResult [copy] {
@@ -36,4 +39,16 @@ public machine name<'names>(
         true -> (@names[entry.name_start..entry.name_end]),
         false -> (@names[0..0])
     }
+}
+
+// Window ownership is a separate desktop observation. A caller that
+// only needs process names need not request window management. Refresh
+// the flags on the initialized rows. False reports an incomplete walk
+// when the desktop changes faster than the caller's visit budget allows.
+public boundary trait ProcessWindowHost {
+    machine mark_visible(
+        entries: @mutable [ProcessEntry],
+        visit_limit: u64
+    ) -> bool
+        reaches |presentation|::WindowManagement;
 }

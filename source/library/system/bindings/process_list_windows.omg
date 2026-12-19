@@ -91,4 +91,62 @@ machine configure_windows_process_list(
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
         }
     );
+    Build::select_provider::<|process_list|::ProcessWindowHost, |windows_processes|::DesktopWindowOwners>(builder, windows_x86_64);
+    Build::select_provider::<|process_list|::ProcessWindowHost, |windows_processes|::DesktopWindowOwners>(builder, windows_arm64);
+    Build::bind_native::<|windows_processes|::DesktopWindowIo::first>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetTopWindow" }
+        }
+    );
+    Build::bind_native::<|windows_processes|::DesktopWindowIo::first>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetTopWindow" }
+        }
+    );
+    Build::bind_native::<|windows_processes|::DesktopWindowIo::next>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetWindow" }
+        }
+    );
+    Build::bind_native::<|windows_processes|::DesktopWindowIo::next>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetWindow" }
+        }
+    );
+    Build::bind_native::<|windows_processes|::DesktopWindowIo::visible>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "IsWindowVisible" }
+        }
+    );
+    Build::bind_native::<|windows_processes|::DesktopWindowIo::visible>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "IsWindowVisible" }
+        }
+    );
+    Build::bind_native::<|windows_processes|::DesktopWindowIo::owner>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetWindowThreadProcessId" }
+        }
+    );
+    Build::bind_native::<|windows_processes|::DesktopWindowIo::owner>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetWindowThreadProcessId" }
+        }
+    );
 }
