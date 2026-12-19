@@ -6,8 +6,8 @@ use std::collections::VecDeque;
 use crate::selected_rewrites::rewrites::block_edges::{block_instructions, terminator_successors};
 use register_model::{RegisterOperandAccess, RegisterUnitId};
 use selected_instructions::{
-    SelectedFunction, SelectedInstruction, SelectedInstructionKind, VirtualRegisterId,
-    terminator_instruction,
+    SelectedCasePayloadTransport, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
+    SelectedValueTransport, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
 };
 use semantic_vocabulary::IntegerValue;
 
@@ -81,6 +81,17 @@ pub(crate) fn materialized_bits(
     register: VirtualRegisterId,
     work: &mut ConditionWork,
 ) -> Result<u64, ConditionStateError> {
+    let Some(vreg) = function.virtual_register(register) else {
+        work.charge_state(1)?;
+        return Err(ConditionStateError::Producer);
+    };
+    if vreg.origin.is_entry_defined()
+        || vreg.entry_fixed_view.is_some()
+        || matches!(vreg.origin, VirtualRegisterOrigin::BlockParameter { .. })
+    {
+        work.charge_state(1)?;
+        return Err(ConditionStateError::Producer);
+    }
     let mut found: Option<&SelectedInstruction> = None;
     let mut scanned = 0usize;
     for block in &function.blocks {
@@ -94,6 +105,26 @@ pub(crate) fn materialized_bits(
                     return Err(ConditionStateError::Producer);
                 }
                 found = Some(instruction);
+            }
+        }
+        for successor in terminator_successors(&block.terminator) {
+            if successor.bindings.iter().any(|binding| {
+                matches!(
+                    binding.transport,
+                    SelectedValueTransport::Registers { parameter, .. } if parameter == register
+                )
+            }) || successor.structural_case.as_ref().is_some_and(|case| {
+                case.payloads.iter().any(|payload| {
+                    matches!(
+                        payload.transport,
+                        SelectedCasePayloadTransport::Unmaterialized { parameter }
+                            | SelectedCasePayloadTransport::Registers { parameter, .. }
+                            if parameter == register
+                    )
+                })
+            }) {
+                work.charge_state(scanned.max(1))?;
+                return Err(ConditionStateError::Producer);
             }
         }
     }
@@ -609,4 +640,162 @@ pub(crate) fn reaching_events(
         return Err(ConditionStateError::Use);
     }
     Ok(arriving)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
+    use optimization_core::OptimizationWorkBudget;
+    use register_environment::baseline_target_register_environment;
+    use selected_instruction_analyses::rewriting::instruction;
+    use selected_instructions::{
+        SelectedBlockId, SelectedCaseDispatchSource, SelectedCasePayloadBinding,
+        SelectedInstructionId, SelectedStructuralCaseEdge, SelectedSuccessor,
+        SelectedSuccessorRole, SelectedTerminator, SelectedValueBinding,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, PlaceId, StructuralCaseId, StructuralFieldId, ValueId,
+    };
+
+    #[test]
+    fn materialized_bits_rejects_entry_block_param_and_edge_defined_registers() {
+        let environment =
+            baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+        let keys = environment.selected_keys();
+        let mut base_fn = caller_and_callee(&environment).caller;
+        let arg = VirtualRegisterId(0);
+        let value = VirtualRegisterId(1);
+        let mat_id = SelectedInstructionId(0);
+        base_fn.virtual_registers[1].origin = VirtualRegisterOrigin::InstructionResult {
+            instruction: mat_id,
+            source_value: ValueId::new(8).unwrap(),
+        };
+        base_fn.virtual_registers[1].entry_fixed_view = None;
+        base_fn.blocks[0].instructions = vec![instruction(
+            mat_id,
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(42),
+            },
+            environment.constraint(keys.materialize_i64).unwrap(),
+            &[value],
+        )];
+
+        let run = |function: &SelectedFunction| {
+            let mut work =
+                ConditionWork::new(OptimizationWorkBudget::new(1, 1, 10_000, 1, 1).unwrap());
+            materialized_bits(function, value, &mut work)
+        };
+
+        // Positive twin: pure single-def MaterializeI64 resolves to 42.
+        assert_eq!(run(&base_fn), Ok(42));
+
+        // Negative twin 1: EntryParameter origin alongside MaterializeI64.
+        let mut entry_fn = base_fn.clone();
+        entry_fn.virtual_registers[1].origin = VirtualRegisterOrigin::EntryParameter {
+            source_value: ValueId::new(8).unwrap(),
+            parameter_index: 1,
+        };
+        assert_eq!(run(&entry_fn), Err(ConditionStateError::Producer));
+
+        // Negative twin 2: entry_fixed_view set alongside MaterializeI64.
+        let mut fixed_entry_fn = base_fn.clone();
+        fixed_entry_fn.virtual_registers[1].entry_fixed_view =
+            base_fn.virtual_registers[0].entry_fixed_view;
+        assert!(
+            fixed_entry_fn.virtual_registers[1]
+                .entry_fixed_view
+                .is_some()
+        );
+        assert_eq!(run(&fixed_entry_fn), Err(ConditionStateError::Producer));
+
+        // Negative twin 3: BlockParameter origin alongside MaterializeI64.
+        let mut block_param_fn = base_fn.clone();
+        block_param_fn.virtual_registers[1].origin = VirtualRegisterOrigin::BlockParameter {
+            block: SelectedBlockId(0),
+            source_value: ValueId::new(8).unwrap(),
+            parameter_index: 0,
+        };
+        assert_eq!(run(&block_param_fn), Err(ConditionStateError::Producer));
+
+        // Negative twin 4: CFG edge value binding defines `value` as parameter.
+        let mut edge_binding_fn = base_fn.clone();
+        let jump_inst = instruction(
+            SelectedInstructionId(1),
+            SelectedInstructionKind::Jump,
+            environment.constraint(keys.jump).unwrap(),
+            &[],
+        );
+        edge_binding_fn.blocks[0].terminator = SelectedTerminator::Jump {
+            instruction: jump_inst.clone(),
+            successor: SelectedSuccessor {
+                block: SelectedBlockId(0),
+                psi_edge: Some(EdgeId::new(1).unwrap()),
+                source_target: BlockId::new(1).unwrap(),
+                role: SelectedSuccessorRole::Semantic,
+                bindings: vec![SelectedValueBinding {
+                    semantic: operation_operands::values::ValueBinding {
+                        argument: ValueId::new(1).unwrap(),
+                        parameter: ValueId::new(8).unwrap(),
+                        scalar_type: base_fn.virtual_registers[1].scalar_type,
+                    },
+                    transport: SelectedValueTransport::Registers {
+                        argument: arg,
+                        parameter: value,
+                    },
+                }],
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            },
+        };
+        assert_eq!(run(&edge_binding_fn), Err(ConditionStateError::Producer));
+
+        // Negative twin 5: CFG structural-case payload defines `value` as parameter.
+        let mut case_payload_fn = base_fn.clone();
+        case_payload_fn.blocks[0].terminator = SelectedTerminator::Jump {
+            instruction: jump_inst,
+            successor: SelectedSuccessor {
+                block: SelectedBlockId(0),
+                psi_edge: Some(EdgeId::new(1).unwrap()),
+                source_target: BlockId::new(1).unwrap(),
+                role: SelectedSuccessorRole::Semantic,
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_case: Some(SelectedStructuralCaseEdge {
+                    source: SelectedCaseDispatchSource::Borrowed {
+                        place: PlaceId::new(1).unwrap(),
+                        pointer: arg,
+                        byte_size: 8,
+                    },
+                    case: StructuralCaseId::new(1).unwrap(),
+                    case_tag: 0,
+                    payloads: vec![SelectedCasePayloadBinding {
+                        semantic: target_vocabulary::LegalizedStructuralCasePayload {
+                            field: StructuralFieldId::new(1).unwrap(),
+                            field_byte_offset: 0,
+                            parameter: target_vocabulary::LegalizedValueDefinition {
+                                value: ValueId::new(8).unwrap(),
+                                scalar_type: semantic_vocabulary::ClosedScalarType::try_from(
+                                    base_fn.virtual_registers[1].scalar_type,
+                                )
+                                .unwrap(),
+                                definition_site:
+                                    operation_evidence::provenance::ValueDefinitionSite::Node {
+                                        block: BlockId::new(1).unwrap(),
+                                        node: 0,
+                                    },
+                            },
+                        },
+                        transport: SelectedCasePayloadTransport::Unmaterialized {
+                            parameter: value,
+                        },
+                    }],
+                    cleanup_actions: Vec::new(),
+                }),
+                work: Vec::new(),
+            },
+        };
+        assert_eq!(run(&case_payload_fn), Err(ConditionStateError::Producer));
+    }
 }

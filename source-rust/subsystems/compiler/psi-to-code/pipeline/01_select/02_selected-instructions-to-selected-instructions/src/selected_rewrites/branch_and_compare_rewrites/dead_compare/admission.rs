@@ -366,6 +366,12 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
             }
         }
         if defined {
+            if !unit_sites
+                .iter()
+                .any(|&site| site != (block_index, compare_index))
+            {
+                return Err(refusals.unsupported_use);
+            }
             if unit_sites.len() > 1 {
                 unit_sites.sort_unstable();
                 unit_sites.dedup();
@@ -724,5 +730,80 @@ mod tests {
         compare.operands[0].access = RegisterOperandAccess::Use;
         compare.implicit_defs.clear();
         assert_eq!(canonical_compare_arity(&compare), None);
+    }
+
+    #[test]
+    fn shadowed_compare_refuses_self_only_shadow_in_unreachable_cycle() {
+        use crate::selected_rewrites::SelectedProgramRef;
+        use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
+        use optimization_core::OptimizationWorkBudget;
+        use register_environment::baseline_target_register_environment;
+        use selected_instruction_analyses::rewriting::instruction;
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockOrigin, SelectedProgram, SelectedSuccessor,
+            SelectedSuccessorRole, SelectedTerminator,
+        };
+        use semantic_vocabulary::{BlockId, EdgeId};
+        use std::sync::Arc;
+
+        let environment =
+            baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+        let keys = environment.selected_keys();
+        let mut function = caller_and_callee(&environment).caller;
+        let cmp_id = SelectedInstructionId(10);
+        let cmp_inst = instruction(
+            cmp_id,
+            SelectedInstructionKind::CompareI64Zero,
+            environment.constraint(keys.compare_i64_zero).unwrap(),
+            &[VirtualRegisterId(0)],
+        );
+        let jump_id = SelectedInstructionId(11);
+        let dead_block_id = SelectedBlockId(function.blocks.len() as u32);
+        function.blocks.push(SelectedBlock {
+            id: dead_block_id,
+            origin: SelectedBlockOrigin::Source(BlockId::new(99).unwrap()),
+            instructions: vec![cmp_inst],
+            terminator: SelectedTerminator::Jump {
+                instruction: instruction(
+                    jump_id,
+                    SelectedInstructionKind::Jump,
+                    environment.constraint(keys.jump).unwrap(),
+                    &[],
+                ),
+                successor: SelectedSuccessor {
+                    block: dead_block_id,
+                    psi_edge: Some(EdgeId::new(99).unwrap()),
+                    source_target: BlockId::new(99).unwrap(),
+                    role: SelectedSuccessorRole::Semantic,
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        });
+
+        let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+        plan.target = environment.target();
+        plan.entry = function.machine;
+        plan.functions = vec![function].into();
+        let program = SelectedProgram {
+            work_schedule: plan.work_schedule,
+            plan: Arc::new(plan),
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([1; 32]),
+        };
+        let mut work = ConditionWork::new(OptimizationWorkBudget::new(1, 1, 10_000, 1, 1).unwrap());
+        let program_ref = SelectedProgramRef::new(&program);
+        let result = super::super::redundant::admission::admit(
+            &program_ref,
+            0,
+            cmp_id,
+            &environment,
+            &mut work,
+        );
+        assert!(matches!(
+            result,
+            Err(super::super::RedundantCompareError::UnsupportedUse)
+        ));
     }
 }

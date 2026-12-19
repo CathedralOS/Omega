@@ -28,10 +28,12 @@ fn indexed_subscript_requires_one_unchanged_literal_carrier() {
         environment.constraint(keys.materialize_i64).unwrap(),
         &[carrier],
     );
+    let saved_entry_fixed_view = function.virtual_registers[1].entry_fixed_view;
     function.virtual_registers[1].origin = VirtualRegisterOrigin::InstructionResult {
         instruction: literal_id,
         source_value: value,
     };
+    function.virtual_registers[1].entry_fixed_view = None;
     let load_id = SelectedInstructionId(10);
     let output = VirtualRegisterId(function.virtual_registers.len() as u32);
     let mut register = function.virtual_registers[1].clone();
@@ -70,6 +72,12 @@ fn indexed_subscript_requires_one_unchanged_literal_carrier() {
     };
     assert_eq!(resolve(&function), Some(7));
 
+    if saved_entry_fixed_view.is_some() {
+        function.virtual_registers[1].entry_fixed_view = saved_entry_fixed_view;
+        assert_eq!(resolve(&function), None);
+        function.virtual_registers[1].entry_fixed_view = None;
+    }
+
     let mut duplicate = literal;
     duplicate.id = SelectedInstructionId(12);
     function.blocks[0].instructions.push(duplicate);
@@ -78,6 +86,11 @@ fn indexed_subscript_requires_one_unchanged_literal_carrier() {
 
     let origin = function.virtual_registers[0].origin;
     function.virtual_registers[0].origin = function.virtual_registers[1].origin;
+    assert_eq!(resolve(&function), None);
+    function.virtual_registers[0].origin = VirtualRegisterOrigin::EntryParameter {
+        source_value: value,
+        parameter_index: 0,
+    };
     assert_eq!(resolve(&function), None);
     function.virtual_registers[0].origin = origin;
 
