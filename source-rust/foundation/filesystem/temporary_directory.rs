@@ -5,7 +5,23 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+const MAXIMUM_CREATE_ATTEMPTS: usize = 1024;
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+
+fn validate_purpose(purpose: &str) -> io::Result<()> {
+    if purpose.is_empty()
+        || purpose.contains("..")
+        || purpose
+            .bytes()
+            .any(|byte| matches!(byte, b'/' | b'\\' | b'\0' | b':'))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "temporary directory purpose must be a single path-safe label",
+        ));
+    }
+    Ok(())
+}
 
 fn push_u64_decimal(output: &mut String, mut value: u64) {
     let mut digits = [0_u8; 20];
@@ -29,6 +45,7 @@ pub struct TemporaryDirectory {
 
 impl TemporaryDirectory {
     pub fn create(purpose: &str, keep: bool) -> io::Result<Self> {
+        validate_purpose(purpose)?;
         let directory_builder = &mut std::fs::DirBuilder::new();
         // Restrict scratch directories to the owning user on Unix.
         #[cfg(unix)]
@@ -43,7 +60,7 @@ impl TemporaryDirectory {
         let prefix_length = candidate_name.len();
         // Advance the sequence counter on `AlreadyExists` so leftover kept
         // directories from an earlier process that reused this PID do not fail creation.
-        loop {
+        for _ in 0..MAXIMUM_CREATE_ATTEMPTS {
             let candidate_sequence = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
             candidate_name.truncate(prefix_length);
             push_u64_decimal(&mut candidate_name, candidate_sequence);
@@ -59,6 +76,10 @@ impl TemporaryDirectory {
                 Err(error) => return Err(error),
             }
         }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "temporary directory name space exhausted",
+        ))
     }
 
     pub fn path(&self) -> &Path {
@@ -101,5 +122,22 @@ mod tests {
         drop(scratch);
         assert!(!path.try_exists().unwrap());
         assert_eq!(std::fs::read(other.path().join("entry")).unwrap(), b"other");
+    }
+
+    #[test]
+    fn create_rejects_empty_and_path_traversal_purposes() {
+        for bad_purpose in [
+            "",
+            "../escape",
+            "sub/dir",
+            "sub\\dir",
+            "bad\0name",
+            "C:drive",
+        ] {
+            let error = TemporaryDirectory::create(bad_purpose, false)
+                .err()
+                .expect("invalid purpose must be rejected");
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        }
     }
 }

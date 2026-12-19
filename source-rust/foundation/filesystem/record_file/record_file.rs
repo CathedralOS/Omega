@@ -236,13 +236,12 @@ impl RecordFileRoot {
         enforce_byte_limit(bytes.len(), limits)?;
         let file_name = single_file_name(relative_path)?;
         let display_path = self.display_path.join(file_name);
-        let destination_metadata =
-            io_at(self.directory.symlink_metadata(file_name), &display_path)?;
-        if destination_metadata.file_type().is_symlink() || !destination_metadata.is_file() {
-            return Err(RecordFileError::NotRegularFile { path: display_path });
-        }
+        let (previous_file, _) = self
+            .open_regular_optional(file_name, &display_path)?
+            .ok_or_else(|| io_error(&display_path, std::io::ErrorKind::NotFound.into()))?;
 
         let stage = stage::prepare(self, bytes, limits, None)?;
+        self.verify_regular(file_name, &previous_file, &display_path)?;
         stage::replace(self, stage, file_name, &display_path, bytes, limits, true)
     }
 }
@@ -402,7 +401,11 @@ fn read_bytes_bounded(
     }
     let mut read_buffer = [0_u8; 8192];
     loop {
-        let bytes_read = io_at(reader.read(&mut read_buffer), path)?;
+        let bytes_read = match reader.read(&mut read_buffer) {
+            Ok(bytes_read) => bytes_read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(io_error(path, error)),
+        };
         if bytes_read == 0 {
             break;
         }
@@ -471,8 +474,13 @@ fn verify_exact_file_bytes(
             return Err(contents_changed());
         }
     }
-    if io_at(file.read(&mut read_buffer[..1]), path)? != 0 {
-        return Err(contents_changed());
+    loop {
+        match file.read(&mut read_buffer[..1]) {
+            Ok(0) => break,
+            Ok(_) => return Err(contents_changed()),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(io_error(path, error)),
+        }
     }
     Ok(())
 }
@@ -524,5 +532,96 @@ mod tests {
         assert_eq!(current.bytes(), b"v3-concurrent");
         current.remove(limits).unwrap();
         assert!(root.read_optional(name, limits).unwrap().is_none());
+    }
+
+    #[test]
+    fn read_bytes_bounded_retries_interrupted_reads_and_enforces_limit() {
+        struct InterruptingReader {
+            chunks: Vec<Result<&'static [u8], std::io::ErrorKind>>,
+            position: usize,
+        }
+        impl Read for InterruptingReader {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                let Some(next) = self.chunks.get(self.position) else {
+                    return Ok(0);
+                };
+                self.position += 1;
+                match next {
+                    Ok(chunk) => {
+                        let count = chunk.len().min(buffer.len());
+                        buffer[..count].copy_from_slice(&chunk[..count]);
+                        Ok(count)
+                    }
+                    Err(kind) => Err(std::io::Error::from(*kind)),
+                }
+            }
+        }
+
+        let reader = InterruptingReader {
+            chunks: vec![
+                Err(std::io::ErrorKind::Interrupted),
+                Ok(b"hello "),
+                Err(std::io::ErrorKind::Interrupted),
+                Ok(b"world"),
+            ],
+            position: 0,
+        };
+        let bytes = read_bytes_bounded(
+            reader,
+            Path::new("interrupted.rec"),
+            RecordFileLimits { maximum_bytes: 16 },
+            0,
+        )
+        .unwrap();
+        assert_eq!(bytes, b"hello world");
+
+        let oversized = InterruptingReader {
+            chunks: vec![
+                Err(std::io::ErrorKind::Interrupted),
+                Ok(b"0123456789"),
+                Ok(b"extra"),
+            ],
+            position: 0,
+        };
+        assert!(matches!(
+            read_bytes_bounded(
+                oversized,
+                Path::new("oversized.rec"),
+                RecordFileLimits { maximum_bytes: 10 },
+                0,
+            ),
+            Err(RecordFileError::ByteLimitExceeded {
+                actual: 15,
+                maximum: 10
+            })
+        ));
+    }
+
+    #[test]
+    fn replace_existing_refuses_missing_and_symlink_destinations() {
+        let dir = TemporaryDirectory::create("record-file-replace-guard", false).unwrap();
+        let root = RecordFileRoot::open_directory(dir.path()).unwrap();
+        let limits = RecordFileLimits { maximum_bytes: 64 };
+
+        assert!(matches!(
+            root.replace_existing(Path::new("absent.rec"), b"data", limits),
+            Err(RecordFileError::Io { .. })
+        ));
+
+        #[cfg(unix)]
+        {
+            root.write_new(Path::new("target.rec"), b"orig", limits)
+                .unwrap();
+            std::os::unix::fs::symlink(dir.path().join("target.rec"), dir.path().join("link.rec"))
+                .unwrap();
+            assert!(matches!(
+                root.replace_existing(Path::new("link.rec"), b"new", limits),
+                Err(RecordFileError::NotRegularFile { .. })
+            ));
+            assert_eq!(
+                root.read(Path::new("target.rec"), limits).unwrap().bytes(),
+                b"orig"
+            );
+        }
     }
 }
