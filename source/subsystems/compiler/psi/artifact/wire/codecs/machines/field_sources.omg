@@ -145,8 +145,9 @@ machine walk(
                         _ -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1)
                     }
                 },
-                write.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW && write.left == place && field == 1 ->
+                (write.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || write.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW) && write.left == place && field == 1 ->
                     |conditions|::Term::Constant { bits: write.constant },
+                write.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW && write.right == place -> invalid,
                 // Zero initialization writes each scalar in the new home.
                 // A record carries its field count, an array its extent.
                 write.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {

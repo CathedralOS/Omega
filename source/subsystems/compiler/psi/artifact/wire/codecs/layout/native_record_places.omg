@@ -57,11 +57,22 @@ machine shared_scalar_view(
     limit: u64
 ) -> |places|::ScalarTypeWire {
     let absent: |places|::ScalarTypeWire = |places|::ScalarTypeWire { .. };
+    let h: |types|::DeclarationHeader = row.header;
+    let anonymous: bool = h.declaration_identity == 0;
+    let declaration: bool = match anonymous {
+        true -> h.declaration_identity == 0,
+        false -> h.identity != 0 && h.identity == h.declaration_identity
+    };
+    let mutable_view: bool = row.target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW;
+    let multiplicity_ok: bool = match mutable_view {
+        true -> h.multiplicity == |tags|::MULTIPLICITY_AFFINE || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED,
+        false -> h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+    };
+    let access_ok: bool = row.target_access == 0 || row.target_access == |fields|::TAG_ACCESS_SHARED_BORROW || mutable_view;
     let element: u64 = storage_index(records, row.target_type, 0);
     transition {
-        !plain_storage(row, |types|::TAG_ELEMENT_VIEW, row.header.declaration_identity == 0) -> absent,
-        row.target_access != 0 && row.target_access != |fields|::TAG_ACCESS_SHARED_BORROW -> absent,
-        element >= limit || element >= records.length -> absent,
+        !declaration || h.shape.shape_tag != |types|::TAG_ELEMENT_VIEW || !multiplicity_ok || !plain_local(row) -> absent,
+        !access_ok || element >= limit || element >= records.length -> absent,
         _ -> scalar_type(bytes, @records[element], records[element].header.declaration_identity == 0)
     }
 }
@@ -281,6 +292,7 @@ public data Place [copy] {
     count: u64;
     primitive: bool;
     byte_view: bool;
+    view_mutable: bool;
     view_element: |places|::ScalarTypeWire;
     // A reference has its own affine identity. Its scalar layout describes
     // the referent, with access fixed by the storage declaration.
@@ -573,9 +585,13 @@ machine read_parameter_layout(
         },
         records[row].header.shape.shape_tag == |types|::TAG_ELEMENT_VIEW -> {
             let element: |places|::ScalarTypeWire = shared_scalar_view(bytes, records, @records[row], records.length);
+            let target_access: u8 = records[row].target_access;
+            let allow_shared: bool = parameter.access == |tags|::ACCESS_SHARED_BORROW && (target_access == 0 || target_access == |fields|::TAG_ACCESS_SHARED_BORROW);
+            let allow_mutable: bool = parameter.access == |tags|::ACCESS_MUTABLE_BORROW && (target_access == 0 || target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW);
             home.element_storage = records[row].target_type;
             home.view_element = element;
-            parameter.access == |tags|::ACCESS_SHARED_BORROW && element.tag != 0 && describe_view(locals, home)
+            home.view_mutable = allow_mutable;
+            (allow_shared || allow_mutable) && element.tag != 0 && describe_view(locals, home)
         },
         sum_storage(@records[row]) ->
             (parameter.access == |tags|::ACCESS_OWNED || (parameter.access == |tags|::ACCESS_MUTABLE_BORROW && plain_sum(@records[row]) && records[row].header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED))
@@ -643,6 +659,10 @@ machine read_parameters(
                     parameters[index].requirements = home.requirements;
                     parameters[index].count = home.count;
                     parameters[index].array_extent = home.extent;
+                    parameters[index].view_element = match home.byte_view {
+                        true -> home.element_storage,
+                        false -> 0
+                    };
                     match home.primitive && home.count == 1 && start < locals.scalars.length {
                         true -> {
                             parameters[index].primitive = locals.scalars[start];
@@ -961,6 +981,7 @@ machine read_storage(
             let element: |places|::ScalarTypeWire = shared_scalar_view(bytes, records, @records[index], records.length);
             place.element_storage = records[index].target_type;
             place.view_element = element;
+            place.view_mutable = records[index].target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW;
             element.tag != 0 && describe_view(locals, place)
         },
         records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {

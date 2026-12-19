@@ -2054,6 +2054,58 @@ machine store_element(
     }
 }
 
+// A mutable scalar element view carries its backing pointer in slot 0 and
+// has already checked index bounds against the view measurement.
+machine store_view_element(
+    locals: @mutable LocalFields,
+    op: |body|::ScalarOperation,
+    dest: u64,
+    operations: @mutable [|ir|::AdmittedOpInput]
+) -> FieldStep {
+    let rejected: FieldStep = FieldStep { next_dest: dest, .. };
+    let place: u64 = op.left;
+    let value: u64 = op.right;
+    let index: |body|::RuntimeIndex = op.runtime_index;
+    let stride: u64 = op.constant;
+    let reg: u64 = locals.next_register;
+    let pointer: u64 = match stride == 1 {
+        true -> reg,
+        false -> reg +| 2
+    };
+    let mul_at: u64 = dest +| 1;
+    let at: u64 = dest +| (pointer -| reg);
+    transition {
+        stride != 1 && stride != 2 && stride != 4 && stride != 8 -> rejected,
+        place == 0 || place > locals.homes.length || !|sets|::contains (locals.layout.byte_views, place) -> rejected,
+        value == 0 || value >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
+        index.value == 0 || index.value >= |ir|::MAX_ABSTRACT_VREGS || index.measurement == 0 || index.obligation == 0 || index.extent != 0 -> rejected,
+        !|body|::same_type(index.carrier, |body|::unsigned_type(64)) -> rejected,
+        dest >= operations.length || at >= operations.length -> rejected,
+        stride != 1 && mul_at >= operations.length -> rejected,
+        reg == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
+        _ -> {
+            let base: u64 = byte_pointer(locals, place);
+            transition base == 0 {
+                true -> rejected,
+                false -> {
+                    let offset: u64 = match stride == 1 {
+                        true -> index.value,
+                        false -> {
+                            operations[dest] = constant(reg, stride);
+                            operations[mul_at] = address_math(op.id, |ir|::ADMIT_OP_MUL, reg +| 1, index.value, reg);
+                            reg +| 1
+                        }
+                    };
+                    operations[at] = address_math(op.id, |ir|::ADMIT_OP_ADD, pointer, base, offset);
+                    locals.next_register = pointer +| 1;
+                    let field: LocalField = LocalField { address: pointer, byte_size: stride as u32, .. };
+                    access_field(operations, at +| 1, field, value, 0, |ir|::SCALAR_TYPE_UNIT)
+                }
+            }
+        }
+    }
+}
+
 public machine lower(
     records: @|inputs|::Table,
     arguments: @[u64],
@@ -2068,7 +2120,9 @@ public machine lower(
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     transition {
         unit && op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE -> subslice(locals, op, dest, @mutable out_input.operations[..]),
-        unit && op.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW -> borrow_bytes(locals, op, dest, @mutable out_input.operations[..]),
+        unit && (op.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || op.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW) ->
+            borrow_bytes(locals, op, dest, @mutable out_input.operations[..]),
+        unit && op.kind == |structural|::OP_ELEMENT_VIEW_WRITE -> store_view_element(locals, op, dest, @mutable out_input.operations[..]),
         |body|::reference_operation(op.kind) -> {
             mutable cursor: u64 = dest;
             let ok: bool = match {
