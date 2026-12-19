@@ -2993,8 +2993,9 @@ machine OmegaScalarCompiler::expr_unchanged_walk(
     machine place() {
         transition (self.place_offsets[e] >= 0) && (self.place_extent[e] > 0) &&
             (self.index_plans[e].schema == 0) {
-            true -> self.place_unchanged_between(state, from_before, to_before,
-                self.place_roots[e], self.place_offsets[e], self.place_extent[e])
+            true -> (self.immutable_slice_length_cell(state, self.place_roots[e], self.place_offsets[e], self.place_fields[e]) == 1) ||
+                (self.place_unchanged_between(state, from_before, to_before,
+                    self.place_roots[e], self.place_offsets[e], self.place_extent[e]) == 1)
             _ -> 0
         }
     }
@@ -3092,41 +3093,67 @@ machine OmegaScalarCompiler::guard_diff_upper_operand(
     @mutable self, state: i32, before: i32, left: i32, right: i32,
     guard: i32, truth: i32, strict: i32, try_enclosing: i32
 ) -> i32 {
+    let uleft: i32 = self.unwrap_preserved_local_place(state, before, left);
+    let uright: i32 = self.unwrap_preserved_local_place(state, before, right);
     transition guard >= 0 {
-        true -> try_active(self.guard_diff_upper_in_expr(left, right, guard, truth, strict, 8))
-        _ -> enclosing()
+        true -> try_active(self.guard_diff_upper_in_expr(left, right, guard, truth, strict, 8), uleft, uright)
+        _ -> enclosing(uleft, uright)
     }
-    machine try_active(found: i32) {
+    machine try_active(found: i32, ul: i32, ur: i32) {
         transition found >= 0 {
             true -> found
-            _ -> enclosing()
+            _ -> try_active_unwrapped(ul, ur)
         }
     }
-    machine enclosing() {
+    machine try_active_unwrapped(ul: i32, ur: i32) {
+        transition (ul != left) || (ur != right) {
+            true -> try_active_unwrapped_check(self.guard_diff_upper_in_expr(ul, ur, guard, truth, strict, 8), ul, ur)
+            _ -> enclosing(ul, ur)
+        }
+    }
+    machine try_active_unwrapped_check(found: i32, ul: i32, ur: i32) {
+        transition found >= 0 {
+            true -> found
+            _ -> enclosing(ul, ur)
+        }
+    }
+    machine enclosing(ul: i32, ur: i32) {
         let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
         transition (try_enclosing == 1) && (before >= 0) && (before < body.statement_count) {
-            true -> enc_next(body.first_statement, self.enclosing_match_edges[body.first_statement + before])
+            true -> enc_next(body.first_statement, self.enclosing_match_edges[body.first_statement + before], ul, ur)
             _ -> -1
         }
     }
-    machine enc_next(base: i32, edge: i32) {
-        transition edge > 0 { true -> enc_check(base, edge - 1, 1) _ -> enc_neg(base, edge) }
+    machine enc_next(base: i32, edge: i32, ul: i32, ur: i32) {
+        transition edge > 0 { true -> enc_check(base, edge - 1, 1, ul, ur) _ -> enc_neg(base, edge, ul, ur) }
     }
-    machine enc_neg(base: i32, edge: i32) {
-        transition edge < 0 { true -> enc_check(base, -1 - edge, 0) _ -> -1 }
+    machine enc_neg(base: i32, edge: i32, ul: i32, ur: i32) {
+        transition edge < 0 { true -> enc_check(base, -1 - edge, 0, ul, ur) _ -> -1 }
     }
-    machine enc_check(base: i32, test: i32, ctruth: i32) {
+    machine enc_check(base: i32, test: i32, ctruth: i32, ul: i32, ur: i32) {
         let cond: i32 = self.parser.statements[test].item_index;
         transition (self.pure_value(cond) == 1) &&
             (self.expr_unchanged_between(state, test - base, before, cond) == 1) {
-            true -> enc_try(base, test, self.guard_diff_upper_in_expr(left, right, cond, ctruth, strict, 8))
-            _ -> enc_next(base, self.enclosing_match_edges[test])
+            true -> enc_try(base, test, ctruth, cond, self.guard_diff_upper_in_expr(left, right, cond, ctruth, strict, 8), ul, ur)
+            _ -> enc_next(base, self.enclosing_match_edges[test], ul, ur)
         }
     }
-    machine enc_try(base: i32, test: i32, found: i32) {
+    machine enc_try(base: i32, test: i32, ctruth: i32, cond: i32, found: i32, ul: i32, ur: i32) {
         transition found >= 0 {
             true -> found
-            _ -> enc_next(base, self.enclosing_match_edges[test])
+            _ -> enc_try_unwrapped(base, test, ctruth, cond, ul, ur)
+        }
+    }
+    machine enc_try_unwrapped(base: i32, test: i32, ctruth: i32, cond: i32, ul: i32, ur: i32) {
+        transition (ul != left) || (ur != right) {
+            true -> enc_try_unwrapped_check(base, test, self.guard_diff_upper_in_expr(ul, ur, cond, ctruth, strict, 8), ul, ur)
+            _ -> enc_next(base, self.enclosing_match_edges[test], ul, ur)
+        }
+    }
+    machine enc_try_unwrapped_check(base: i32, test: i32, found: i32, ul: i32, ur: i32) {
+        transition found >= 0 {
+            true -> found
+            _ -> enc_next(base, self.enclosing_match_edges[test], ul, ur)
         }
     }
 }

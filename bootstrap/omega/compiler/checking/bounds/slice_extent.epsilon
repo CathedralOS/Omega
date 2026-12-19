@@ -50,8 +50,8 @@ machine OmegaScalarCompiler::decode_slice_extent(@mutable self, source: @[u8], s
     machine unsupported() { self.record_incomplete(4, coordinate); return 0; }
 }
 
-// Decode `part.length == whole.length - offset` (and its symmetric spelling) into
-// `SliceExtent(Addition(SliceLength(part), term(offset)), Equal, 64)` on `whole.length`.
+// Decode part.length == whole.length - offset (and its symmetric spelling) into
+// SliceExtent(Addition(SliceLength(part), term(offset)), Equal, 64) on whole.length.
 machine OmegaScalarCompiler::decode_slice_diff_equality(
     @mutable self, source: @[u8], state: i32, part_slice: i32,
     op: OmegaBinaryExpressionSyntax, coordinate: i32
@@ -228,10 +228,22 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
     }
     machine forward(strict: i32, slot: i32, slot_offset: i32) {
         let bindings: OmegaEquationBindings = OmegaEquationBindings::Call(first, count, target);
-        return (self.extent_fact(state, before, slot, slot_offset, relation, term, width, bindings) == 1) ||
-            (self.guard_implies(OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, strict), guard, truth) == 1) ||
+        transition self.extent_fact(state, before, slot, slot_offset, relation, term, width, bindings) {
+            1 -> 1
+            _ -> forward_guard(strict, slot, slot_offset, bindings, self.arm_query_state, self.arm_query_before)
+        }
+    }
+    machine forward_guard(strict: i32, slot: i32, slot_offset: i32, bindings: OmegaEquationBindings,
+        prev_state: i32, prev_before: i32) {
+        self.arm_query_state = state;
+        self.arm_query_before = before;
+        let ok: i32 = self.guard_implies(OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, strict), guard, truth);
+        self.arm_query_state = prev_state;
+        self.arm_query_before = prev_before;
+        return (ok == 1) ||
             (self.statement_arm_stable_goal(state, before,
                 OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, strict)) == 1) ||
+            (self.slice_term_statement_arm(state, before, slot, slot_offset, term, width, strict, bindings) == 1) ||
             (self.slice_term_const_floor(source, state, before, slot, slot_offset, term, strict, first, count, target, guard, truth) == 1) ||
             ((slot_offset == 8) && (self.slice_term_cancelled(source, state, before, slot, term, width, strict, first, count, target, guard, truth) == 1)) ||
             ((slot_offset == 8) && (width == 64) && (self.slice_term_zero_addend(source, state, before, slot, slice, term, strict, first, count, target, guard, truth) == 1)) ||
@@ -240,7 +252,7 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
     }
 }
 
-// Discharge `term <= ceiling` against a known nonnegative ceiling (such as a
+// Discharge term <= ceiling against a known nonnegative ceiling (such as a
 // fixed-array slice length or literal scalar endpoint), handling single
 // parameters, slice lengths, two-parameter sums, constant addends, and
 // positive constant factors.
@@ -330,7 +342,7 @@ machine OmegaScalarCompiler::prove_slice_term_ceiling(
 }
 
 // When a SliceExtent term evaluates to a nonnegative constant at a call site,
-// discharge `term <=/< endpoint` directly from the proved lower bound on the
+// discharge term <=/< endpoint directly from the proved lower bound on the
 // target slice length or scalar parameter.
 machine OmegaScalarCompiler::slice_term_const_floor(
     @mutable self, source: @[u8], state: i32, before: i32, slot: i32, slot_offset: i32,
@@ -367,9 +379,9 @@ machine OmegaScalarCompiler::slice_term_const_equal(
     }
 }
 
-// For a binary sum term `a + b <=/< slot.length`, transfer any caller
-// SliceExtent `p + q <=/< slot.length` when `arg(a) <= p` and `arg(b) <= q`
-// (and strictly if needed) via `slice_sum_order`.
+// For a binary sum term a + b <=/< slot.length, transfer any caller
+// SliceExtent p + q <=/< slot.length when arg(a) <= p and arg(b) <= q
+// (and strictly if needed) via slice_sum_order.
 machine OmegaScalarCompiler::slice_term_monotone_sum(
     @mutable self, source: @[u8], state: i32, before: i32, slot: i32, term: i32,
     width: i32, strict: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32
@@ -449,8 +461,8 @@ machine OmegaScalarCompiler::stable_equation_term(
     }
 }
 
-// A checked unsigned subtraction `slot.length - k` satisfies `(slot.length - k) + x <= slot.length`
-// whenever `x <= k` (and strictly when `x < k`).
+// A checked unsigned subtraction slot.length - k satisfies (slot.length - k) + x <= slot.length
+// whenever x <= k (and strictly when x < k).
 machine OmegaScalarCompiler::slice_term_cancelled(
     @mutable self, source: @[u8], state: i32, before: i32, slot: i32, term: i32,
     width: i32, strict: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32
@@ -492,8 +504,8 @@ machine OmegaScalarCompiler::slice_sub_cancels_addend(
             _ -> cancel_general(row, self.equation_terms[other_term])
         }
     }
-    // For any checked exact unsigned subtraction `hi - lo`, `lo + (hi - lo) == hi`,
-    // so `lo + (hi - lo) <=/< slot.length` whenever `hi <=/< slot.length`.
+    // For any checked exact unsigned subtraction hi - lo, lo + (hi - lo) == hi,
+    // so lo + (hi - lo) <=/< slot.length whenever hi <=/< slot.length.
     machine cancel_general(row: OmegaBinaryExpressionSyntax, node: OmegaEquationTerm) {
         transition node {
             OmegaEquationTerm::Parameter{param} -> cancel_arg(row, self.equation_argument(param, first, count, target))
@@ -583,10 +595,10 @@ machine OmegaScalarCompiler::extent_fact(@mutable self, state: i32, before: i32,
     }
 }
 
-// Discharge `term <relation> endpoint` from an available `SliceExtent` fact
-// `o_base + k_fact <order> endpoint` when `relation` is `AtMost` or `Strict`
-// and `term` (including constant-shifted call arguments) adds `k_req <= k_fact`
-// to `o_base`. Extra constant slack (`k_req < k_fact`) also proves `Strict`.
+// Discharge term <relation> endpoint from an available SliceExtent fact
+// o_base + k_fact <order> endpoint when relation is AtMost or Strict
+// and term (including constant-shifted call arguments) adds k_req <= k_fact
+// to o_base. Extra constant slack (k_req < k_fact) also proves Strict.
 machine OmegaScalarCompiler::extent_const_slack(
     @mutable self, state: i32, term: i32, other: i32,
     order: OmegaSumRelation, relation: OmegaSumRelation, bindings: OmegaEquationBindings
@@ -708,9 +720,9 @@ machine OmegaScalarCompiler::extent_const_slack_shifted(
             _ -> 0
         }
     }
-    // A checked unsigned subtraction `base - sub` satisfies `base - sub <= base`,
-    // and when `sub` is a nonnegative constant `k_sub`, `(base - k_sub) + k_req`
-    // is bounded by `base + k_fact` whenever `k_req - k_sub <= k_fact`.
+    // A checked unsigned subtraction base - sub satisfies base - sub <= base,
+    // and when sub is a nonnegative constant k_sub, (base - k_sub) + k_req
+    // is bounded by base + k_fact whenever k_req - k_sub <= k_fact.
     machine shifted_sub(arg: i32, src: i32, row: OmegaBinaryExpressionSyntax) {
         let k_sub: i32 = self.interval_literal(row.right);
         return ((k_req <= k_fact) || ((k_sub >= 0) && (k_req - k_fact <= k_sub))) &&
@@ -795,16 +807,118 @@ machine OmegaScalarCompiler::guard_slice_term(@mutable self, state: i32, term: i
     }
     machine terms(second: i32) {
         transition self.equation_terms[term] {
-            OmegaEquationTerm::Addition{a, b} -> 
-                ((self.match_equation_term(state, a, OmegaEquationValue::Checked(subject), bindings) == 1) &&
-                 (self.match_equation_term(state, b, OmegaEquationValue::Checked(second), bindings) == 1)) ||
-                ((self.match_equation_term(state, b, OmegaEquationValue::Checked(subject), bindings) == 1) &&
-                 (self.match_equation_term(state, a, OmegaEquationValue::Checked(second), bindings) == 1))
+            OmegaEquationTerm::Addition{a, b} ->
+                ((self.match_slice_term_addend(state, a, subject, bindings) == 1) &&
+                 (self.match_slice_term_addend(state, b, second, bindings) == 1)) ||
+                ((self.match_slice_term_addend(state, b, subject, bindings) == 1) &&
+                 (self.match_slice_term_addend(state, a, second, bindings) == 1))
             _ -> 0
         }
     }
     machine value(expression: i32) {
         return (expression >= 0) && (self.match_equation_term(state, term, OmegaEquationValue::Checked(expression), bindings) == 1);
+    }
+}
+
+// Match an equation addend against a guard operand, allowing a parameter or
+// reference place (or an immutable local copied from one) when that place is
+// preserved from machine entry up to the active query point arm_query_before.
+machine OmegaScalarCompiler::match_slice_term_addend(
+    @mutable self, state: i32, term: i32, actual_expr: i32, bindings: OmegaEquationBindings
+) -> i32 {
+    transition self.match_equation_term(state, term, OmegaEquationValue::Checked(actual_expr), bindings) {
+        1 -> 1
+        _ -> preserved_check()
+    }
+    machine preserved_check() {
+        transition (self.arm_query_state == state) && (self.arm_query_before >= 0) && (actual_expr >= 0) {
+            true -> actual_kind()
+            _ -> 0
+        }
+    }
+    machine actual_kind() {
+        transition self.value_kinds[actual_expr] {
+            OmegaCheckedValueKind::Place -> term_kind()
+            _ -> 0
+        }
+    }
+    machine term_kind() {
+        transition self.equation_terms[term] {
+            OmegaEquationTerm::Parameter{slot} -> call_binding(slot)
+            _ -> 0
+        }
+    }
+    machine call_binding(slot: i32) {
+        transition bindings {
+            OmegaEquationBindings::Call{first, count, target} -> check_arg(self.equation_argument(slot, first, count, target))
+            _ -> 0
+        }
+    }
+    machine check_arg(arg: i32) {
+        let resolved: i32 = self.unwrap_preserved_local_place(state, self.arm_query_before, arg);
+        let root: i32 = self.place_roots[actual_expr];
+        return (arg >= 0) && (root >= 0) && (root < 65536) &&
+            (self.same_scalar_place(resolved, actual_expr) == 1) &&
+            (self.preserve_entry_place(state, self.arm_query_before, root, self.place_offsets[actual_expr]) == 1);
+    }
+}
+
+// Retain an enclosing statement-level MatchTest guard for a SliceTerm when an
+// addition addend is a mutable parameter/reference place (or an immutable local
+// copied from one) that has not been modified anywhere before the call site.
+machine OmegaScalarCompiler::slice_term_statement_arm(
+    @mutable self, state: i32, before: i32, slot: i32, slot_offset: i32,
+    term: i32, width: i32, strict: i32, bindings: OmegaEquationBindings
+) -> i32 {
+    transition (slot_offset == 8) && (width == 64) {
+        true -> term_kind()
+        _ -> 0
+    }
+    machine term_kind() {
+        transition self.equation_terms[term] {
+            OmegaEquationTerm::Addition{a, b} -> call_bindings(a, b)
+            _ -> 0
+        }
+    }
+    machine call_bindings(a: i32, b: i32) {
+        transition bindings {
+            OmegaEquationBindings::Call{first, count, target} -> try_addend(a, b, first, count, target)
+            _ -> 0
+        }
+    }
+    machine try_next(next_addend: i32, first: i32, count: i32, target: i32) {
+        transition next_addend >= 0 {
+            true -> try_addend(next_addend, -1, first, count, target)
+            _ -> 0
+        }
+    }
+    machine try_addend(addend: i32, next_addend: i32, first: i32, count: i32, target: i32) {
+        transition self.equation_terms[addend] {
+            OmegaEquationTerm::Parameter{pslot} -> check_arg(self.equation_argument(pslot, first, count, target), next_addend, first, count, target)
+            _ -> try_next(next_addend, first, count, target)
+        }
+    }
+    machine check_arg(arg: i32, next_addend: i32, first: i32, count: i32, target: i32) {
+        transition arg >= 0 {
+            true -> check_resolved(self.unwrap_preserved_local_place(state, before, arg), next_addend, first, count, target)
+            _ -> try_next(next_addend, first, count, target)
+        }
+    }
+    machine check_resolved(resolved: i32, next_addend: i32, first: i32, count: i32, target: i32) {
+        transition self.value_kinds[resolved] {
+            OmegaCheckedValueKind::Place -> check_place(resolved, self.place_roots[resolved], self.place_offsets[resolved], next_addend, first, count, target)
+            _ -> try_next(next_addend, first, count, target)
+        }
+    }
+    machine check_place(resolved: i32, root: i32, off: i32, next_addend: i32, first: i32, count: i32, target: i32) {
+        transition (root >= 0) && (root < 65536) &&
+            (self.preserve_entry_place(state, before, root, off) == 1) &&
+            (self.statement_arm_goal(state, before, root, off,
+                self.place_fields[resolved], self.place_types[resolved],
+                OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, strict)) == 1) {
+            true -> 1
+            _ -> try_next(next_addend, first, count, target)
+        }
     }
 }
 
@@ -1053,8 +1167,8 @@ machine OmegaScalarCompiler::term_order_offset(@mutable self, term: i32) -> i32 
     }
 }
 
-// For upper-bound sum proofs (`x + y <= limit`), a checked unsigned subtraction
-// `a - b` is always at most its minuend `a` (preserving stability when unwrapped).
+// For upper-bound sum proofs (x + y <= limit), a checked unsigned subtraction
+// a - b is always at most its minuend a (preserving stability when unwrapped).
 machine OmegaScalarCompiler::upper_sum_order_expr(@mutable self, state: i32, expression: i32) -> i32 {
     transition (self.checked_slice_length_slot(expression) >= 0) || (self.sum_operand(state, expression) >= 0) {
         true -> expression
@@ -1597,7 +1711,7 @@ machine OmegaScalarCompiler::slice_term_split_conservation(
 }
 
 // Compute a sound non-negative lower bound for an unsigned OmegaEquationTerm
-// (e.g. `block_count + 1` has minimum `1`), capped at 1073741823.
+// (e.g. block_count + 1 has minimum 1), capped at 1073741823.
 machine OmegaScalarCompiler::equation_term_unsigned_min(@mutable self, term: i32, depth: i32) -> i32 {
     transition (term >= 0) && (depth > 0) {
         true -> node(self.equation_terms[term])
