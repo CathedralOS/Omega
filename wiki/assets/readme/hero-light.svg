@@ -2010,10 +2010,10 @@
     <linearGradient id="ws-light" x1=".5" y1="0" x2=".25" y2="1"><stop offset="0.000" stop-color="#fffdef"/><stop offset="0.333" stop-color="#fff9d3"/><stop offset="0.667" stop-color="#ffe899"/><stop offset="1.000" stop-color="#e79b52"/></linearGradient>
     <linearGradient id="ws-sable" x1=".25" y1="0" x2=".82" y2="1"><stop offset="0.000" stop-color="#260f25"/><stop offset="0.500" stop-color="#481232"/><stop offset="1.000" stop-color="#260e23"/></linearGradient>
     <linearGradient id="ws-evening" x1=".5" y1="1" x2=".5" y2="0"><stop offset="0.000" stop-color="#282249"/><stop offset="0.500" stop-color="#211a3e"/><stop offset="1.000" stop-color="#100f24"/></linearGradient>
-    <radialGradient id="ws-amberWing" cx=".56" cy=".06" r=".94"><stop offset="0.000" stop-color="#ffffc3"/><stop offset="0.250" stop-color="#ffd36e"/><stop offset="0.500" stop-color="#e18b34"/><stop offset="0.750" stop-color="#b44e24"/><stop offset="1.000" stop-color="#653025"/></radialGradient>
-    <linearGradient id="ws-innerWing" x1=".05" y1=".17" x2=".89" y2=".75"><stop offset="0.000" stop-color="#ffde7e"/><stop offset="0.333" stop-color="#df7c23"/><stop offset="0.667" stop-color="#ab4525"/><stop offset="1.000" stop-color="#632031"/></linearGradient>
-    <linearGradient id="ws-wingTip" x1=".3" y1=".07" x2=".68" y2=".99"><stop offset="0.000" stop-color="#ffed9e"/><stop offset="0.333" stop-color="#ffc95c"/><stop offset="0.667" stop-color="#e38427"/><stop offset="1.000" stop-color="#a03c24"/></linearGradient>
-    <linearGradient id="ws-brass" x1="0" y1=".05" x2=".9" y2=".75"><stop offset="0.000" stop-color="#ffd463"/><stop offset="0.333" stop-color="#e58222"/><stop offset="0.667" stop-color="#9b4426"/><stop offset="1.000" stop-color="#5e2335"/></linearGradient>
+    <radialGradient id="ws-amberWing" cx=".56" cy=".06" r=".94"><stop offset="0.000" stop-color="#ffffa0"/><stop offset="0.250" stop-color="#ffd35a"/><stop offset="0.500" stop-color="#f58a2b"/><stop offset="0.750" stop-color="#c44c1e"/><stop offset="1.000" stop-color="#6e2d1e"/></radialGradient>
+    <linearGradient id="ws-innerWing" x1=".05" y1=".17" x2=".89" y2=".75"><stop offset="0.000" stop-color="#ffde67"/><stop offset="0.333" stop-color="#f37a1d"/><stop offset="0.667" stop-color="#ba421e"/><stop offset="1.000" stop-color="#6c1d28"/></linearGradient>
+    <linearGradient id="ws-wingTip" x1=".3" y1=".07" x2=".68" y2=".99"><stop offset="0.000" stop-color="#ffee82"/><stop offset="0.333" stop-color="#ffc94b"/><stop offset="0.667" stop-color="#f78320"/><stop offset="1.000" stop-color="#ae391e"/></linearGradient>
+    <linearGradient id="ws-brass" x1="0" y1=".05" x2=".9" y2=".75"><stop offset="0.000" stop-color="#ffd451"/><stop offset="0.333" stop-color="#fa811c"/><stop offset="0.667" stop-color="#a9411f"/><stop offset="1.000" stop-color="#66202b"/></linearGradient>
     <radialGradient id="ws-hair" cx=".52" cy=".52" r=".5"><stop offset="0.000" stop-color="#fffffa"/><stop offset="0.250" stop-color="#fffcdc"/><stop offset="0.500" stop-color="#ffe677"/><stop offset="0.750" stop-color="#f8b332"/><stop offset="1.000" stop-color="#ec8130"/></radialGradient>
     <radialGradient id="ws-lum" cx=".54" cy=".45" r=".59"><stop offset="0.000" stop-color="#fffffa"/><stop offset="0.333" stop-color="#fffbcd"/><stop offset="0.667" stop-color="#ffe486"/><stop offset="1.000" stop-color="#ffd14d"/></radialGradient>
     <linearGradient id="ws-hand" x1=".5" y1="0" x2=".45" y2=".97"><stop offset="0.000" stop-color="#fffef3"/><stop offset="0.333" stop-color="#fff7be"/><stop offset="0.667" stop-color="#ffd075"/><stop offset="1.000" stop-color="#eb9237"/></linearGradient>
@@ -2022,237 +2022,869 @@
     <linearGradient id="ws-flax" x1=".02" y1="0" x2=".87" y2=".56"><stop offset="0.000" stop-color="#fffff4"/><stop offset="0.333" stop-color="#fff7a7"/><stop offset="0.667" stop-color="#f9c94e"/><stop offset="1.000" stop-color="#d67216"/></linearGradient>
     <radialGradient id="ws-lightpool"><stop stop-color="#fffde6"/><stop offset=".43" stop-color="#ffed7a" stop-opacity=".88"/><stop offset=".76" stop-color="#fca62a" stop-opacity=".32"/><stop offset="1" stop-color="#ffbb4b" stop-opacity="0"/></radialGradient>
     <linearGradient id="ws-darklimb" x1=".13" y1="0" x2=".75" y2="1"><stop offset="0.000" stop-color="#a92231"/><stop offset="0.333" stop-color="#701632"/><stop offset="0.667" stop-color="#481328"/><stop offset="1.000" stop-color="#241431"/></linearGradient>
-    <linearGradient id="ws-heather" x1=".08" y1=".19" x2=".99" y2=".83"><stop offset="0.000" stop-color="#731329"/><stop offset="0.333" stop-color="#b21a31"/><stop offset="0.667" stop-color="#e83531"/><stop offset="1.000" stop-color="#ff9a63"/></linearGradient>
-    <linearGradient id="ws-rose" x1=".8" y1=".04" x2=".4" y2=".99"><stop offset="0.000" stop-color="#e63d36"/><stop offset="0.333" stop-color="#a42036"/><stop offset="0.667" stop-color="#681232"/><stop offset="1.000" stop-color="#370f2a"/></linearGradient>
-    <linearGradient id="ws-sienna" x1=".6" y1=".92" x2=".5" y2=".09"><stop offset="0.000" stop-color="#ffaf64"/><stop offset="0.333" stop-color="#ed4931"/><stop offset="0.667" stop-color="#981635"/><stop offset="1.000" stop-color="#4b112d"/></linearGradient>
-    <linearGradient id="ws-shell" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0.000" stop-color="#f1774a"/><stop offset="0.333" stop-color="#d1372f"/><stop offset="0.667" stop-color="#a51d32"/><stop offset="1.000" stop-color="#4f142d"/></linearGradient>
-    <radialGradient id="ws-dusk" cx=".62" cy=".42" r=".75"><stop offset="0.000" stop-color="#e87254"/><stop offset="0.333" stop-color="#b13635"/><stop offset="0.667" stop-color="#6a1e31"/><stop offset="1.000" stop-color="#331531"/></radialGradient>
+    <linearGradient id="ws-heather" x1=".08" y1=".19" x2=".99" y2=".83"><stop offset="0.000" stop-color="#7d0622"/><stop offset="0.333" stop-color="#c20e28"/><stop offset="0.667" stop-color="#fd2928"/><stop offset="1.000" stop-color="#ff9051"/></linearGradient>
+    <linearGradient id="ws-rose" x1=".8" y1=".04" x2=".4" y2=".99"><stop offset="0.000" stop-color="#fb312c"/><stop offset="0.333" stop-color="#b3142c"/><stop offset="0.667" stop-color="#710529"/><stop offset="1.000" stop-color="#3c0222"/></linearGradient>
+    <linearGradient id="ws-sienna" x1=".6" y1=".92" x2=".5" y2=".09"><stop offset="0.000" stop-color="#ffa652"/><stop offset="0.333" stop-color="#ff3d28"/><stop offset="0.667" stop-color="#a6092b"/><stop offset="1.000" stop-color="#520425"/></linearGradient>
+    <linearGradient id="ws-shell" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0.000" stop-color="#ff6c3d"/><stop offset="0.333" stop-color="#e42b27"/><stop offset="0.667" stop-color="#b41129"/><stop offset="1.000" stop-color="#560725"/></linearGradient>
+    <radialGradient id="ws-dusk" cx=".62" cy=".42" r=".75"><stop offset="0.000" stop-color="#fd6745"/><stop offset="0.333" stop-color="#c12a2b"/><stop offset="0.667" stop-color="#741228"/><stop offset="1.000" stop-color="#380828"/></radialGradient>
     <linearGradient id="ws-bronz" x1=".75" y1=".97" x2=".28" y2=".15"><stop offset="0.000" stop-color="#efc88c"/><stop offset="0.333" stop-color="#e6a358"/><stop offset="0.667" stop-color="#af653e"/><stop offset="1.000" stop-color="#653635"/></linearGradient>
     <linearGradient id="ws-lightHorn" x1=".23" y1=".8" x2=".88" y2=".03"><stop offset="0.000" stop-color="#ffe5a2"/><stop offset="0.333" stop-color="#f7bc6b"/><stop offset="0.667" stop-color="#e49046"/><stop offset="1.000" stop-color="#ab582b"/></linearGradient>
     <linearGradient id="ws-sideHorn" x1=".8" y1=".04" x2=".4" y2=".99"><stop offset="0.000" stop-color="#eeb879"/><stop offset="0.500" stop-color="#c58145"/><stop offset="1.000" stop-color="#784836"/></linearGradient>
-    <linearGradient id="ws-beast" x1=".16" y1=".08" x2=".65" y2=".85"><stop offset="0.000" stop-color="#ff9b62"/><stop offset="0.333" stop-color="#eb5238"/><stop offset="0.667" stop-color="#a8282c"/><stop offset="1.000" stop-color="#5f1630"/></linearGradient>
-    <radialGradient id="ws-backplane" cx=".74" cy=".28" r=".85"><stop offset="0.000" stop-color="#ff9667"/><stop offset="0.333" stop-color="#d54a33"/><stop offset="0.667" stop-color="#9c2233"/><stop offset="1.000" stop-color="#501229"/></radialGradient>
+    <linearGradient id="ws-beast" x1=".16" y1=".08" x2=".65" y2=".85"><stop offset="0.000" stop-color="#ff9150"/><stop offset="0.333" stop-color="#ff472e"/><stop offset="0.667" stop-color="#b71c24"/><stop offset="1.000" stop-color="#680927"/></linearGradient>
+    <radialGradient id="ws-backplane" cx=".74" cy=".28" r=".85"><stop offset="0.000" stop-color="#ff8c54"/><stop offset="0.333" stop-color="#e83e2a"/><stop offset="0.667" stop-color="#aa162a"/><stop offset="1.000" stop-color="#570522"/></radialGradient>
     <linearGradient id="ws-membrane" x1=".44" y1=".05" x2=".52" y2=".94"><stop offset="0.000" stop-color="#af2434"/><stop offset="0.333" stop-color="#7a1834"/><stop offset="0.667" stop-color="#451532"/><stop offset="1.000" stop-color="#241533"/></linearGradient>
     <linearGradient id="ws-armshade" x1=".42" y1=".18" x2=".53" y2=".79"><stop offset="0.000" stop-color="#b63438"/><stop offset="0.333" stop-color="#761630"/><stop offset="0.667" stop-color="#45172f"/><stop offset="1.000" stop-color="#20152d"/></linearGradient>
     <linearGradient id="ws-veil" x1=".26" y1="0" x2=".35" y2=".98"><stop offset="0.000" stop-color="#922835"/><stop offset="0.333" stop-color="#741a31"/><stop offset="0.667" stop-color="#411431"/><stop offset="1.000" stop-color="#251531"/></linearGradient>
-    <radialGradient id="ws-flying" cx=".52" cy=".2" r=".74"><stop offset="0.000" stop-color="#ab2a32"/><stop offset="0.333" stop-color="#69142b"/><stop offset="0.667" stop-color="#461329"/><stop offset="1.000" stop-color="#27132d"/></radialGradient>
-    <linearGradient id="ws-belly" x1=".55" y1=".19" x2=".55" y2=".98"><stop offset="0.000" stop-color="#5d122a"/><stop offset="0.333" stop-color="#90132c"/><stop offset="0.667" stop-color="#db382c"/><stop offset="1.000" stop-color="#ff9650"/></linearGradient>
+    <radialGradient id="ws-flying" cx=".52" cy=".2" r=".74"><stop offset="0.000" stop-color="#ba1e29"/><stop offset="0.333" stop-color="#720723"/><stop offset="0.667" stop-color="#4c0622"/><stop offset="1.000" stop-color="#2b0625"/></radialGradient>
+    <linearGradient id="ws-belly" x1=".55" y1=".19" x2=".55" y2=".98"><stop offset="0.000" stop-color="#650522"/><stop offset="0.333" stop-color="#9d0624"/><stop offset="0.667" stop-color="#ef2c24"/><stop offset="1.000" stop-color="#ff8c42"/></linearGradient>
     <linearGradient id="ws-behind" x1=".55" y1=".88" x2=".38" y2=".07"><stop offset="0.000" stop-color="#bd3432"/><stop offset="0.333" stop-color="#94192a"/><stop offset="0.667" stop-color="#6b0e2a"/><stop offset="1.000" stop-color="#530e28"/></linearGradient>
-    <linearGradient id="ws-loop" x1=".16" y1=".06" x2=".64" y2=".85"><stop offset="0.000" stop-color="#f9744c"/><stop offset="0.333" stop-color="#e62d2c"/><stop offset="0.667" stop-color="#a3162d"/><stop offset="1.000" stop-color="#730e25"/></linearGradient>
+    <linearGradient id="ws-loop" x1=".16" y1=".06" x2=".64" y2=".85"><stop offset="0.000" stop-color="#ff693e"/><stop offset="0.333" stop-color="#fb2124"/><stop offset="0.667" stop-color="#b20925"/><stop offset="1.000" stop-color="#7d011e"/></linearGradient>
     <linearGradient id="ws-tip" x1=".23" y1=".94" x2=".75" y2=".14"><stop offset="0.000" stop-color="#fc8c4e"/><stop offset="0.333" stop-color="#c22225"/><stop offset="0.667" stop-color="#7b1329"/><stop offset="1.000" stop-color="#46112a"/></linearGradient>
-    <linearGradient id="ws-armsun" x1=".25" y1=".28" x2=".47" y2=".68"><stop offset="0.000" stop-color="#ffc383"/><stop offset="0.333" stop-color="#e2714b"/><stop offset="0.667" stop-color="#b44039"/><stop offset="1.000" stop-color="#5b1831"/></linearGradient>
-    <radialGradient id="ws-barrel" cx=".4" cy=".2" r=".81"><stop offset="0.000" stop-color="#ff9d60"/><stop offset="0.250" stop-color="#e26949"/><stop offset="0.500" stop-color="#ae3736"/><stop offset="0.750" stop-color="#611831"/><stop offset="1.000" stop-color="#35122c"/></radialGradient>
+    <linearGradient id="ws-armsun" x1=".25" y1=".28" x2=".47" y2=".68"><stop offset="0.000" stop-color="#ffba6b"/><stop offset="0.333" stop-color="#f6663d"/><stop offset="0.667" stop-color="#c4342f"/><stop offset="1.000" stop-color="#630b28"/></linearGradient>
+    <radialGradient id="ws-barrel" cx=".4" cy=".2" r=".81"><stop offset="0.000" stop-color="#ff934f"/><stop offset="0.250" stop-color="#f65e3c"/><stop offset="0.500" stop-color="#be2b2c"/><stop offset="0.750" stop-color="#6a0b28"/><stop offset="1.000" stop-color="#3a0524"/></radialGradient>
     <linearGradient id="ws-sleeve" x1=".2" y1=".2" x2=".69" y2=".86"><stop offset="0.000" stop-color="#ffb571"/><stop offset="0.333" stop-color="#e46b4b"/><stop offset="0.667" stop-color="#ad3435"/><stop offset="1.000" stop-color="#5b122c"/></linearGradient>
     <radialGradient id="ws-honeyGlass" cx=".08" cy=".25" r=".83"><stop offset="0.000" stop-color="#fff2a6"/><stop offset="0.250" stop-color="#ffd765"/><stop offset="0.500" stop-color="#e68b2d"/><stop offset="0.750" stop-color="#c65d26"/><stop offset="1.000" stop-color="#883326"/></radialGradient>
+    <!-- Share each outline between its glass and the openings in the panes behind it. -->
+    <path id="sun-cut-wing" d="M100 137C94 106 50 121 29 97L0 69V19L40 24C63 41 89 60 100 100Z"/>
+    <path id="sun-cut-wing-base" d="M0 76C35 74 39 107 67 110Q49 115 22 104Z"/>
+    <path id="sun-cut-wing-rose" d="M28 33Q74 62 93 105L76 93Q67 75 45 73L19 48Z"/>
+    <path id="sun-cut-wing-shell" d="M14 37C50 50 76 78 91 105L76 93L49 81L19 60Z"/>
+    <path id="sun-cut-wing-fold" d="M0 66L20 62L49 81L76 93C60 94 58 105 47 99Z"/>
+    <path id="sun-cut-wing-rib" d="M100 102Q87 62 49 35L56 23Q92 57 100 82Z"/>
+    <path id="sun-cut-pinion" d="M18 106Q49 110 70 117L85 142Q57 150 8 160L10 134Z"/>
+    <path id="sun-cut-pinion-veil" d="M8 136Q53 117 81 122L84 146Q52 148 12 162Z"/>
+    <path id="sun-cut-pinion-edge" d="M21 165C40 157 45 145 67 135L85 138L68 155C57 163 36 176 21 165Z"/>
+    <path id="sun-cut-pinion-fold" d="M23 165C42 156 55 149 68 147Q46 159 35 170Q29 169 23 165Z"/>
+    <path id="sun-cut-pinion-tip" d="M47 165C57 151 68 144 85 142L102 149C83 168 65 171 47 165Z"/>
+    <path id="sun-cut-chest" d="M79 134C78 151 88 157 100 164C113 159 122 147 120 136Z"/>
+    <path id="sun-cut-outer-coil" d="M108.62 135.65C116.13 137.21 122.62 140.47 127.74 144.73C132.87 148.99 136.67 154.23 138.98 159.85C141.29 165.47 142.13 171.5 141.16 177.32C140.18 183.13 137.25 188.73 132.46 192.81C127.68 196.89 121.23 199.36 113.65 199.97L112.35 186.03C117.57 185.44 120.8 183.75 122.82 181.85C124.83 179.94 125.82 177.73 126.12 175.05C126.43 172.37 125.91 169.22 124.46 166.1C123.01 162.98 120.65 159.94 117.46 157.5C114.26 155.05 110.27 153.19 105.38 152.35Z"/>
+    <path id="sun-cut-middle-coil" d="M86.36 153.54C90.84 153.05 95.11 154.06 98.15 156.64C101.19 159.22 102.62 162.98 102.82 166.62C103.02 170.26 102.14 173.95 100.43 177.47C98.73 180.98 96.17 184.34 92.8 187.19C89.43 190.03 85.24 192.35 80.35 193.71L77.65 184.29C81.16 183.25 84.01 181.57 86.25 179.58C88.5 177.59 90.14 175.29 91.14 173.08C92.13 170.87 92.46 168.76 92.33 167.31C92.19 165.87 91.74 165.25 91.27 164.91C90.81 164.58 89.96 164.15 87.64 164.46Z"/>
+    <path id="sun-cut-inner-coil" d="M52.4 160.61C56.39 158.78 60.14 158.28 63.37 159.26C66.6 160.23 68.98 162.72 70.12 165.56C71.26 168.4 71.36 171.58 70.63 174.73C69.91 177.87 68.33 181 65.89 183.7C63.44 186.4 60.12 188.66 56 189.99L54 184.01C57.08 182.94 59.36 181.28 60.99 179.37C62.63 177.46 63.61 175.3 64.01 173.29C64.4 171.28 64.18 169.46 63.64 168.26C63.1 167.07 62.44 166.5 61.35 166.23C60.26 165.96 58.41 166.02 55.6 167.39Z"/>
+    <path id="sun-cut-tail-tip" d="M38.21 167.16C39.98 166.54 41.67 166.5 43.1 166.91C44.53 167.31 45.66 168.14 46.46 169.14C47.26 170.14 47.74 171.3 47.9 172.46C48.06 173.62 47.9 174.79 47.42 175.78C46.94 176.78 46.14 177.58 45.05 178.09L44.95 177.91C45.86 177.22 46.34 176.34 46.52 175.47C46.69 174.59 46.56 173.69 46.23 172.88C45.9 172.08 45.35 171.37 44.69 170.88C44.03 170.38 43.28 170.11 42.48 170.09C41.69 170.06 40.82 170.26 39.79 170.84Z"/>
+    <path id="sun-cut-inner-turn" d="M56.04 189.97C51.6 191.45 47.58 191.73 44.13 191.08C40.67 190.44 37.82 188.86 35.73 186.81C33.64 184.76 32.3 182.24 31.73 179.68C31.17 177.11 31.38 174.46 32.48 172.17C33.58 169.89 35.62 168.02 38.32 167.12L39.68 170.88C37.98 171.58 37.06 172.67 36.56 173.99C36.06 175.3 36.03 176.89 36.51 178.48C36.98 180.08 37.96 181.64 39.39 182.87C40.82 184.1 42.69 185 45.07 185.32C47.46 185.63 50.4 185.35 53.96 184.03Z"/>
+    <path id="sun-cut-middle-turn" d="M80.29 193.73C75.1 195.06 70.05 194.99 65.53 193.94C61.02 192.9 57.01 190.9 53.73 188.38C50.45 185.85 47.87 182.81 46.24 179.48C44.61 176.16 43.9 172.45 44.87 168.9C45.83 165.36 48.58 162.31 52.41 160.6L55.59 167.4C53.42 168.49 52.81 169.6 52.59 170.82C52.37 172.04 52.65 173.71 53.72 175.62C54.8 177.53 56.63 179.57 59.02 181.24C61.4 182.91 64.31 184.21 67.49 184.81C70.67 185.41 74.1 185.34 77.71 184.27Z"/>
+    <path id="sun-cut-outer-turn" d="M113.77 199.96C107.11 200.6 100.92 199.34 95.64 196.96C90.37 194.58 85.99 191.11 82.57 187.22C79.15 183.34 76.66 179.04 75.27 174.69C73.87 170.33 73.44 165.8 75.16 161.54C76.88 157.27 81.39 154.02 86.36 153.54L87.64 164.46C85.81 164.78 86.16 164.97 86.01 165.65C85.86 166.32 85.84 168.24 86.8 170.71C87.75 173.17 89.56 176.05 92.01 178.58C94.46 181.11 97.53 183.29 100.95 184.66C104.36 186.02 108.09 186.6 112.23 186.04Z"/>
+    <path id="sun-cut-arm" d="M98 101Q81 99 66 109C59 108 52 112 47 117C37 120 32 128 29 134L21 144L18 151Q18 156 23 155L26 153L28 149L31 149L34 142Q41 141 49 136C59 138 65 133 70 132L86 133L96 135Z"/>
+    <path id="sun-cut-forearm" d="M22 152Q26 141 33 137C41 133 44 127 52 128C47 137 38 138 33 140L29 147L29 142L24 151Z"/>
+    <path id="sun-cut-claw" d="M24 146Q31 137 34 137C30 140 31 145 29 148L29 143L25 151L20 154Z"/>
+    <path id="sun-cut-shoulder" d="M45 130C44 121 52 109 65 109Q74 107 83 112L80 132C69 130 66 143 48 137C55 134 59 128 59 126C56 130 48 133 45 130Z"/>
+    <path id="sun-cut-back" d="M61 111C75 108 82 102 87 98L100 102L100 130L74 123C73 118 70 113 61 111Z"/>
+    <path id="sun-cut-neck" d="M100 100C95 96 92 92 87 95C80 100 80 105 70 109C77 106 82 109 86 116L100 124Z"/>
+    <path id="sun-cut-head" d="M82 112Q93 114 100 105Q107 114 118 112L121 127L110 149L100 160L90 149L79 127Z"/>
+    <path id="sun-cut-forehead" d="M80 123L88 114Q94 112 100 115Q108 112 112 114L120 123L112 137L100 145L88 137Z"/>
+    <path id="sun-cut-jaw" d="M80 126Q85 133 92 134Q98 135 100 138Q102 135 108 134Q115 133 120 126L110 150L100 159L90 150Z"/>
+    <path id="sun-cut-chin" d="M82 129C87 138 97 132 100 145C103 132 113 138 118 129L115 148L100 157L85 148Z"/>
+    <path id="sun-cut-temple" d="M74 120C82 126 78 136 93 136L88 144L73 140Z"/>
+    <path id="sun-cut-horn" d="M61 132C60.8 143 66 151 75 154C83 156.8 91 155.1 95 150C99.5 144 97.5 134.4 91 136.4C87 137.5 85 138 82 138C78 138 76 136 76 131Z"/>
+    <path id="sun-cut-horn-ridge" d="M61 132C60.8 143 66 151 75 154Q76 144 82 138C78 138 76 136 76 131Z"/>
+    <path id="sun-cut-horn-curve" d="M61 132Q61 116 74 111Q88 106 92 128Q74 111 76 131Z"/>
+    <path id="sun-cut-horn-tip" d="M74 111Q88 106 92 128Q83 119 78 122Z"/>
+    <path id="sun-cut-left-wing" d="M100 255C74 231 90 194 55 196Q13 198 10 245C7 303 43 328 88 347L108 338Z"/>
+    <path id="sun-cut-right-wing" d="M96 260Q95 230 117 216C140 203 142 191 161 200C179 207 189 222 191 239C196 286 158 318 116 350L95 330Z"/>
+    <path id="sun-cut-left-edge" d="M56 196C21 214 14 263 36 296Q14 277 11 246C9 217 32 196 56 196Z"/>
+    <path id="sun-cut-left-feather" d="M82 219Q48 220 34 247Q29 265 39 283Q44 296 51 305L70 331L94 255Z"/>
+    <path id="sun-cut-left-flank" d="M39 283Q35 252 59 233L85 235Q53 256 51 305Q44 296 39 283Z"/>
+    <path id="sun-cut-left-fold" d="M51 305Q53 256 85 235L94 255L70 331Z"/>
+    <path id="sun-cut-right-edge" d="M151 197.8C167 206 176 229 173 248C169 284 146 303 120 341L162 311Q194 275 191 232C188 212 169 197 151 197.8Z"/>
+    <path id="sun-cut-right-feather" d="M113 250Q140 222 164 210Q176 230 166 257Q157 285 144 302L121 335Z"/>
+    <path id="sun-cut-right-flank" d="M103 257Q120 229 164 210Q143 227 141 256L112 291Z"/>
+    <path id="sun-cut-right-fold" d="M152 249Q151 274 111 305L121 335L144 302Q157 285 166 257L166 244Z"/>
+    <path id="sun-cut-right-inset" d="M115 271L141 248L158 241Q145 283 117 301Z"/>
+    <path id="sun-cut-halo" d="M82 237Q77 223 71 217L85 220L80 203L96 217L101 199L106 210L121 201L115 213L129 209L123 218Q120 231 104 242Z"/>
+    <path id="sun-cut-left-beam" d="M91 221L54 206L74 211Z"/>
+    <path id="sun-cut-right-beam" d="M104 224L146 203L131 216Z"/>
+    <path id="sun-cut-upper-right-beam" d="M106 217L126 192L121 208Z"/>
+    <path id="sun-cut-upper-left-beam" d="M89 219L75 193L87 205Z"/>
+    <path id="sun-cut-crown" d="M95 216L99 186L104 207L101 215Z"/>
+    <path id="sun-cut-right-lock" d="M103 236Q111 219 136 216Q124 226 103 236Z"/>
+    <path id="sun-cut-left-lock" d="M86 225Q71 225 54 206L88 221Z"/>
+    <path id="sun-cut-left-arm" d="M86 245C78 242 67 239 58 233L37 213L34 201L36 188L39 185L39 198L42 190L44 190L43 201L46 197L46 202L43 211Q55 217 66 226L81 232Z"/>
+    <path id="sun-cut-right-arm" d="M107 241L131 244Q150 241 163 239L172 224L175 225L172 232L177 228L175 236L166 248L148 256L119 262L110 259Z"/>
+    <path id="sun-cut-hair" d="M95 216C105 207.5 116 213 115 221Q114 228 103 233L95 232Z"/>
+    <path id="sun-cut-face" d="M82 235Q89 235 88 229C84 228 81 227 82 224L85 222L86 220L89 220L91 214L95 216C100 213 106 215 109 219C112 225 105 230 103 232Q100 237 106 243L102 253L90 253Z"/>
+    <path id="sun-cut-dress" d="M64 225L80 233L85 237Q91 257 99 253L106 242L123 243L135 243L131 260L111 264Q108 278 115 290C130 311 139 334 115 346Q99 356 64 353Q38 351 28 358Q23 347 37 340L55 336L62 315Q68 292 79 277Q80 260 74 248L67 240Z"/>
+    <path id="sun-cut-bodice" d="M64 225L80 233L85 237Q91 257 99 253L106 242L123 243Q120 253 113 263Q109 269 111 278Q92 271 73 290Q85 266 71 244Z"/>
+    <path id="sun-cut-sleeve" d="M123 243H135L131 260L111 264Q121 254 123 243Z"/>
+    <path id="sun-cut-bodice-edge" d="M67 229Q77 237 79 250Q74 247 71 241Z"/>
+    <path id="sun-cut-bodice-fold" d="M99 253Q108 259 108 276L101 273Q101 261 99 253Z"/>
+    <path id="sun-cut-skirt" d="M116 292Q130 313 117 331Q99 346 70 348L43 353L31 350L48 343Q60 343 66 315C71 295 79 280 97 278Q112 277 116 292Z"/>
+    <path id="sun-cut-pleat" d="M95 278Q68 286 68 310L62 332L44 341Q66 336 74 306Q78 287 95 278Z"/>
+    <path id="sun-cut-pleat-center" d="M104 282Q93 286 90 312Q83 337 42 346L61 344Q88 337 96 318Z"/>
+    <path id="sun-cut-pleat-right" d="M115 288Q118 310 103 324Q89 339 47 350L69 348Q98 345 114 332Q128 323 115 288Z"/>
+    <path id="sun-cut-hem" d="M124 307Q149 341 97 350Q128 333 124 307Z"/>
+    <path id="sun-cut-train" d="M53 339Q21 337 26 356Q30 348 41 351L59 348Q40 347 53 339Z"/>
+    <path id="sun-cut-crescent" d="M51 305C59 325 77 341 95 341C120 341 140 319 144 302C144 336 120 353 94 354C70 352 51 334 51 305Z"/>
+    <!-- The white field passes the background through. Black silhouettes remove hidden glass. -->
+    <mask id="sun-mask-sky" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-wing"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-wing"/>
+      </g>
+      <use href="#sun-cut-wing-base"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-wing-base"/>
+      </g>
+      <use href="#sun-cut-wing-rib"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-wing-rib"/>
+      </g>
+      <use href="#sun-cut-pinion"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-pinion"/>
+      </g>
+      <use href="#sun-cut-pinion-veil"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-pinion-veil"/>
+      </g>
+      <use href="#sun-cut-pinion-edge"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-pinion-edge"/>
+      </g>
+      <use href="#sun-cut-pinion-tip"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-pinion-tip"/>
+      </g>
+      <use href="#sun-cut-chest"/>
+      <use href="#sun-cut-arm"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-arm"/>
+      </g>
+      <use href="#sun-cut-shoulder"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-shoulder"/>
+      </g>
+      <use href="#sun-cut-back"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-back"/>
+      </g>
+      <use href="#sun-cut-neck"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-neck"/>
+      </g>
+      <use href="#sun-cut-horn"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-horn"/>
+      </g>
+      <use href="#sun-cut-horn-curve"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-horn-curve"/>
+      </g>
+      <use href="#sun-cut-head"/>
+      <use href="#sun-cut-outer-coil"/>
+      <use href="#sun-cut-middle-coil"/>
+      <use href="#sun-cut-inner-coil"/>
+      <use href="#sun-cut-tail-tip"/>
+      <use href="#sun-cut-inner-turn"/>
+      <use href="#sun-cut-middle-turn"/>
+      <use href="#sun-cut-outer-turn"/>
+      <use href="#sun-cut-left-wing"/>
+      <use href="#sun-cut-right-wing"/>
+      <use href="#sun-cut-left-edge"/>
+      <use href="#sun-cut-right-edge"/>
+      <use href="#sun-cut-halo"/>
+      <use href="#sun-cut-left-beam"/>
+      <use href="#sun-cut-right-beam"/>
+      <use href="#sun-cut-upper-right-beam"/>
+      <use href="#sun-cut-upper-left-beam"/>
+      <use href="#sun-cut-crown"/>
+      <use href="#sun-cut-right-lock"/>
+      <use href="#sun-cut-left-lock"/>
+      <use href="#sun-cut-hair"/>
+      <use href="#sun-cut-left-arm"/>
+      <use href="#sun-cut-right-arm"/>
+      <use href="#sun-cut-face"/>
+      <use href="#sun-cut-dress"/>
+      <use href="#sun-cut-bodice"/>
+      <use href="#sun-cut-sleeve"/>
+      <use href="#sun-cut-skirt"/>
+      <use href="#sun-cut-hem"/>
+      <use href="#sun-cut-train"/>
+      <use href="#sun-cut-crescent"/>
+    </mask>
+    <mask id="sun-mask-wing" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-wing-base"/>
+      <use href="#sun-cut-wing-rose"/>
+      <use href="#sun-cut-wing-shell"/>
+      <use href="#sun-cut-wing-fold"/>
+      <use href="#sun-cut-wing-rib"/>
+    </mask>
+    <mask id="sun-mask-wing-base" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-wing-rose"/>
+      <use href="#sun-cut-wing-shell"/>
+      <use href="#sun-cut-wing-fold"/>
+      <use href="#sun-cut-wing-rib"/>
+    </mask>
+    <mask id="sun-mask-wing-rose" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-wing-shell"/>
+      <use href="#sun-cut-wing-fold"/>
+      <use href="#sun-cut-wing-rib"/>
+    </mask>
+    <mask id="sun-mask-wing-shell" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-wing-fold"/>
+      <use href="#sun-cut-wing-rib"/>
+    </mask>
+    <mask id="sun-mask-wing-fold" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-wing-rib"/>
+    </mask>
+    <mask id="sun-mask-pinion" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-pinion-veil"/>
+      <use href="#sun-cut-pinion-edge"/>
+      <use href="#sun-cut-pinion-fold"/>
+      <use href="#sun-cut-pinion-tip"/>
+    </mask>
+    <mask id="sun-mask-pinion-veil" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-pinion-edge"/>
+      <use href="#sun-cut-pinion-fold"/>
+      <use href="#sun-cut-pinion-tip"/>
+    </mask>
+    <mask id="sun-mask-pinion-edge" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-pinion-fold"/>
+      <use href="#sun-cut-pinion-tip"/>
+    </mask>
+    <mask id="sun-mask-pinion-fold" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-pinion-tip"/>
+    </mask>
+    <mask id="sun-mask-pinions" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-pinion"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-pinion"/>
+      </g>
+      <use href="#sun-cut-pinion-veil"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-pinion-veil"/>
+      </g>
+      <use href="#sun-cut-pinion-edge"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-pinion-edge"/>
+      </g>
+      <use href="#sun-cut-pinion-fold"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-pinion-fold"/>
+      </g>
+      <use href="#sun-cut-pinion-tip"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-pinion-tip"/>
+      </g>
+    </mask>
+    <mask id="sun-mask-coils" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-outer-coil"/>
+      <use href="#sun-cut-middle-coil"/>
+      <use href="#sun-cut-inner-coil"/>
+      <use href="#sun-cut-tail-tip"/>
+      <use href="#sun-cut-inner-turn"/>
+      <use href="#sun-cut-middle-turn"/>
+      <use href="#sun-cut-outer-turn"/>
+    </mask>
+    <mask id="sun-mask-dragon" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-arm"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-arm"/>
+      </g>
+      <use href="#sun-cut-shoulder"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-shoulder"/>
+      </g>
+      <use href="#sun-cut-back"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-back"/>
+      </g>
+      <use href="#sun-cut-neck"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-neck"/>
+      </g>
+      <use href="#sun-cut-horn"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-horn"/>
+      </g>
+      <use href="#sun-cut-horn-curve"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-horn-curve"/>
+      </g>
+      <use href="#sun-cut-head"/>
+    </mask>
+    <mask id="sun-mask-middle-coil" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-outer-turn"/>
+    </mask>
+    <mask id="sun-mask-inner-coil" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-middle-turn"/>
+    </mask>
+    <mask id="sun-mask-tail-tip" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-inner-turn"/>
+      <use href="#sun-cut-middle-turn"/>
+    </mask>
+    <mask id="sun-mask-tail" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-arm"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-arm"/>
+      </g>
+      <use href="#sun-cut-shoulder"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-shoulder"/>
+      </g>
+      <use href="#sun-cut-back"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-back"/>
+      </g>
+      <use href="#sun-cut-neck"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-neck"/>
+      </g>
+      <use href="#sun-cut-horn"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-horn"/>
+      </g>
+      <use href="#sun-cut-horn-curve"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-horn-curve"/>
+      </g>
+      <use href="#sun-cut-head"/>
+      <use href="#sun-cut-left-arm"/>
+    </mask>
+    <mask id="sun-mask-arm" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-forearm"/>
+      <use href="#sun-cut-claw"/>
+      <use href="#sun-cut-shoulder"/>
+      <use href="#sun-cut-back"/>
+      <use href="#sun-cut-neck"/>
+    </mask>
+    <mask id="sun-mask-forearm" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-claw"/>
+      <use href="#sun-cut-shoulder"/>
+    </mask>
+    <mask id="sun-mask-shoulder" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-back"/>
+      <use href="#sun-cut-neck"/>
+    </mask>
+    <mask id="sun-mask-back" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-neck"/>
+    </mask>
+    <mask id="sun-mask-horn" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-horn-ridge"/>
+    </mask>
+    <mask id="sun-mask-horn-curve" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-horn-tip"/>
+    </mask>
+    <mask id="sun-mask-head" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-forehead"/>
+      <use href="#sun-cut-jaw"/>
+      <use href="#sun-cut-chin"/>
+    </mask>
+    <mask id="sun-mask-forehead" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-jaw"/>
+      <use href="#sun-cut-chin"/>
+    </mask>
+    <mask id="sun-mask-jaw" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-chin"/>
+    </mask>
+    <mask id="sun-mask-brow" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-head"/>
+      <use href="#sun-cut-forehead"/>
+      <use href="#sun-cut-jaw"/>
+      <use href="#sun-cut-chin"/>
+      <use href="#sun-cut-temple"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-temple"/>
+      </g>
+    </mask>
+    <mask id="sun-mask-horns" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-horn"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-horn"/>
+      </g>
+      <use href="#sun-cut-horn-curve"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-horn-curve"/>
+      </g>
+    </mask>
+    <mask id="sun-mask-left-wing" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-left-edge"/>
+      <use href="#sun-cut-left-feather"/>
+      <use href="#sun-cut-left-flank"/>
+      <use href="#sun-cut-left-fold"/>
+    </mask>
+    <mask id="sun-mask-right-wing" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-right-edge"/>
+      <use href="#sun-cut-right-feather"/>
+      <use href="#sun-cut-right-flank"/>
+      <use href="#sun-cut-right-fold"/>
+      <use href="#sun-cut-right-inset"/>
+    </mask>
+    <mask id="sun-mask-left-feather" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-left-flank"/>
+      <use href="#sun-cut-left-fold"/>
+    </mask>
+    <mask id="sun-mask-left-flank" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-left-fold"/>
+    </mask>
+    <mask id="sun-mask-right-edge" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-right-feather"/>
+      <use href="#sun-cut-right-flank"/>
+      <use href="#sun-cut-right-fold"/>
+      <use href="#sun-cut-right-inset"/>
+    </mask>
+    <mask id="sun-mask-right-feather" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-right-flank"/>
+      <use href="#sun-cut-right-fold"/>
+      <use href="#sun-cut-right-inset"/>
+    </mask>
+    <mask id="sun-mask-right-flank" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-right-fold"/>
+      <use href="#sun-cut-right-inset"/>
+    </mask>
+    <mask id="sun-mask-right-fold" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-right-inset"/>
+    </mask>
+    <mask id="sun-mask-hair" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-face"/>
+    </mask>
+    <mask id="sun-mask-dress" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-bodice"/>
+      <use href="#sun-cut-sleeve"/>
+      <use href="#sun-cut-skirt"/>
+      <use href="#sun-cut-pleat"/>
+      <use href="#sun-cut-pleat-center"/>
+      <use href="#sun-cut-pleat-right"/>
+      <use href="#sun-cut-hem"/>
+      <use href="#sun-cut-train"/>
+    </mask>
+    <mask id="sun-mask-bodice" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-sleeve"/>
+      <use href="#sun-cut-bodice-edge"/>
+      <use href="#sun-cut-bodice-fold"/>
+    </mask>
+    <mask id="sun-mask-skirt" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-pleat"/>
+      <use href="#sun-cut-pleat-center"/>
+      <use href="#sun-cut-pleat-right"/>
+      <use href="#sun-cut-hem"/>
+      <use href="#sun-cut-train"/>
+    </mask>
+    <mask id="sun-mask-pleat" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-pleat-center"/>
+      <use href="#sun-cut-pleat-right"/>
+      <use href="#sun-cut-hem"/>
+      <use href="#sun-cut-train"/>
+    </mask>
+    <mask id="sun-mask-pleat-center" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-pleat-right"/>
+      <use href="#sun-cut-hem"/>
+      <use href="#sun-cut-train"/>
+    </mask>
+    <mask id="sun-mask-pleat-right" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-hem"/>
+      <use href="#sun-cut-train"/>
+    </mask>
+    <mask id="sun-mask-hem" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-train"/>
+    </mask>
+    <mask id="sun-mask-light" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-halo"/>
+      <use href="#sun-cut-left-beam"/>
+      <use href="#sun-cut-right-beam"/>
+      <use href="#sun-cut-upper-right-beam"/>
+      <use href="#sun-cut-upper-left-beam"/>
+      <use href="#sun-cut-crown"/>
+      <use href="#sun-cut-right-lock"/>
+      <use href="#sun-cut-left-lock"/>
+      <use href="#sun-cut-hair"/>
+    </mask>
+    <mask id="sun-mask-hands" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-left-arm"/>
+      <use href="#sun-cut-right-arm"/>
+    </mask>
+    <mask id="sun-mask-profile" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-hair"/>
+      <use href="#sun-cut-face"/>
+    </mask>
+    <mask id="sun-mask-gown" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-dress"/>
+      <use href="#sun-cut-bodice"/>
+      <use href="#sun-cut-sleeve"/>
+      <use href="#sun-cut-skirt"/>
+      <use href="#sun-cut-hem"/>
+      <use href="#sun-cut-train"/>
+    </mask>
+    <mask id="sun-mask-moon" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
+      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
+      <use href="#sun-cut-crescent"/>
+    </mask>
   </defs>
   <g class="inlay" stroke-linejoin="round" stroke-linecap="round">
     <!-- Glass and ground -->
-    <path d="M100 0V59L58 84L0 27V0Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.4" fill-opacity="0.54"/>
-    <path d="M0 27L58 84L47 150L0 178Z" fill="url(#v-field3)" stroke="#111635" stroke-width="2.4" fill-opacity="0.53"/>
-    <path d="M100 59L58 84L47 150L100 201Z" fill="url(#v-field0)" stroke="#111635" stroke-width="2.4" fill-opacity="0.5"/>
-    <path d="M0 178L47 150L100 201V273L0 235Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.3" fill-opacity="0.56"/>
-    <path d="M0 235L100 273L0 323Z" fill="url(#v-field3)" stroke="#111635" stroke-width="2.3" fill-opacity="0.55"/>
-    <path d="M0 323L100 273V359L0 416Z" fill="url(#v-field0)" stroke="#111635" stroke-width="2.3" fill-opacity="0.55"/>
-    <path d="M0 416L100 359V480L0 570Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.3" fill-opacity="0.56"/>
-    <path d="M0 570L100 480V660Z" fill="url(#v-field0)" stroke="#111635" stroke-width="2.3" fill-opacity="0.51"/>
-    <path d="M0 570L100 660L0 750Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.3" fill-opacity="0.545"/>
-    <path d="M100 660L0 750H100Z" fill="url(#v-field2)" stroke="#111635" stroke-width="2.3" fill-opacity="0.51"/>
-    <g transform="translate(200 0) scale(-1 1)">
-      <path d="M100 0V59L58 84L0 27V0Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.4" fill-opacity="0.54"/>
-      <path d="M0 27L58 84L47 150L0 178Z" fill="url(#v-field3)" stroke="#111635" stroke-width="2.4" fill-opacity="0.53"/>
-      <path d="M100 59L58 84L47 150L100 201Z" fill="url(#v-field0)" stroke="#111635" stroke-width="2.4" fill-opacity="0.5"/>
-      <path d="M0 178L47 150L100 201V273L0 235Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.3" fill-opacity="0.56"/>
-      <path d="M0 235L100 273L0 323Z" fill="url(#v-field3)" stroke="#111635" stroke-width="2.3" fill-opacity="0.55"/>
-      <path d="M0 323L100 273V359L0 416Z" fill="url(#v-field0)" stroke="#111635" stroke-width="2.3" fill-opacity="0.55"/>
+    <g mask="url(#sun-mask-sky)">
       <path d="M0 416L100 359V480L0 570Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.3" fill-opacity="0.56"/>
       <path d="M0 570L100 480V660Z" fill="url(#v-field0)" stroke="#111635" stroke-width="2.3" fill-opacity="0.51"/>
       <path d="M0 570L100 660L0 750Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.3" fill-opacity="0.545"/>
       <path d="M100 660L0 750H100Z" fill="url(#v-field2)" stroke="#111635" stroke-width="2.3" fill-opacity="0.51"/>
+      <path d="M100 0V59L58 84L0 27V0Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.4" fill-opacity="0.41"/>
+      <path d="M0 27L58 84L44 108H0Z" fill="url(#v-field3)" stroke="#111635" stroke-width="2.4" fill-opacity="0.46"/>
+      <path d="M100 59L58 84L44 108H100Z" fill="url(#v-field0)" stroke="#111635" stroke-width="2.4" fill-opacity="0.35"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <path d="M0 416L100 359V480L0 570Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.3" fill-opacity="0.56"/>
+        <path d="M0 570L100 480V660Z" fill="url(#v-field0)" stroke="#111635" stroke-width="2.3" fill-opacity="0.51"/>
+        <path d="M0 570L100 660L0 750Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.3" fill-opacity="0.545"/>
+        <path d="M100 660L0 750H100Z" fill="url(#v-field2)" stroke="#111635" stroke-width="2.3" fill-opacity="0.51"/>
+        <path d="M100 0V59L58 84L0 27V0Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.4" fill-opacity="0.41"/>
+        <path d="M0 27L58 84L44 108H0Z" fill="url(#v-field3)" stroke="#111635" stroke-width="2.4" fill-opacity="0.46"/>
+        <path d="M100 59L58 84L44 108H100Z" fill="url(#v-field0)" stroke="#111635" stroke-width="2.4" fill-opacity="0.35"/>
+      </g>
+      <path d="M0 108L100 90L200 108V245L100 263L0 245Z" fill="url(#ws-evening)" fill-opacity="0.64"/>
+      <path d="M0 245L100 263L200 245V290L152 312L100 307L48 312L0 290Z" fill="url(#v-field3)" fill-opacity=".48"/>
+      <path d="M0 290L48 312L0 340Z" fill="url(#v-field2)" stroke="#131737" stroke-width="2.25" fill-opacity=".48"/>
+      <path d="M0 340L48 312L100 307V350L42 346L0 364Z" fill="url(#v-field1)" stroke="#17132c" stroke-width="2.3" fill-opacity=".42"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <path d="M0 290L48 312L0 340Z" fill="url(#v-field2)" stroke="#131737" stroke-width="2.25" fill-opacity=".48"/>
+        <path d="M0 340L48 312L100 307V350L42 346L0 364Z" fill="url(#v-field1)" stroke="#17132c" stroke-width="2.3" fill-opacity=".42"/>
+      </g>
+      <path d="M0 362L41 346L102 348L134 342L174 350L200 361V408L100 459L0 405Z" fill="url(#v-field3)" stroke="#111832" stroke-width="2.5" fill-opacity="0.65"/>
+      <path d="M38 356L93 336L141 344L133 362L98 386L55 377Z" fill="url(#v-azure)" stroke="#111832" stroke-width="2.3" fill-opacity="0.75"/>
+      <path d="M0 362L38 356L55 377L0 405Z" fill="url(#v-field0)" stroke="#101332" stroke-width="2" fill-opacity="0.6"/>
+      <path d="M146 349L188 334L180 347L200 352L157 356Z" fill="url(#v-field2)" stroke="#12112b" stroke-width="2.3" fill-opacity="0.56"/>
     </g>
-    <path d="M99 80L19 125L0 236L43 250L100 216Z" fill="url(#ws-evening)" stroke="#0c1126" stroke-width="2" fill-opacity="0.78"/>
-    <path d="M0 235L56 246L100 214L42 290L0 299Z" fill="url(#v-field3)" stroke="#14122c" stroke-width="2.6" fill-opacity="0.7"/>
-    <path d="M0 296L46 278L100 218L42 306L0 325Z" fill="url(#v-field2)" stroke="#12122c" stroke-width="2" fill-opacity="0.59"/>
-    <path d="M0 325L43 302L96 235L66 314L13 343Z" fill="url(#v-field1)" stroke="#191a37" stroke-width="2" fill-opacity="0.75"/>
-    <path d="M13 343L45 319L70 311L100 355L0 403Z" fill="url(#v-field3)" stroke="#171632" stroke-width="2.4" fill-opacity="0.66"/>
-    <g transform="translate(200 0) scale(-1 1)">
-      <path d="M99 80L19 125L0 236L43 250L100 216Z" fill="url(#ws-evening)" stroke="#0c1126" stroke-width="2" fill-opacity="0.78"/>
-      <path d="M0 235L56 246L100 214L42 290L0 299Z" fill="url(#v-field3)" stroke="#14122c" stroke-width="2.6" fill-opacity="0.7"/>
-      <path d="M0 296L46 278L100 218L42 306L0 325Z" fill="url(#v-field2)" stroke="#12122c" stroke-width="2" fill-opacity="0.59"/>
-      <path d="M0 325L43 302L96 235L66 314L13 343Z" fill="url(#v-field1)" stroke="#191a37" stroke-width="2" fill-opacity="0.75"/>
-      <path d="M13 343L45 319L70 311L100 355L0 403Z" fill="url(#v-field3)" stroke="#171632" stroke-width="2.4" fill-opacity="0.66"/>
-    </g>
-    <path d="M0 362L41 346L102 348L134 342L174 350L200 361V408L100 459L0 405Z" fill="url(#v-field3)" stroke="#111832" stroke-width="2.5" fill-opacity="0.65"/>
-    <path d="M38 356L93 336L141 344L133 362L98 386L55 377Z" fill="url(#v-azure)" stroke="#111832" stroke-width="2.3" fill-opacity="0.75"/>
-    <path d="M0 362L38 356L55 377L0 405Z" fill="url(#v-field0)" stroke="#101332" stroke-width="2" fill-opacity="0.6"/>
-    <path d="M146 349L188 334L180 347L200 352L157 356Z" fill="url(#v-field2)" stroke="#12112b" stroke-width="2.3" fill-opacity="0.56"/>
     <!-- Dragon wings -->
-    <path d="M100 137C94 106 50 121 29 97L0 69V19L40 24C63 41 89 60 100 100Z" fill="url(#ws-heather)" stroke="#261e30" stroke-width="3"/>
-    <path d="M0 76C35 74 39 107 67 110Q49 115 22 104Z" fill="url(#ws-sienna)" stroke="#261e30" stroke-width="2.25"/>
-    <path d="M28 33Q74 62 93 105L76 93Q67 75 45 73L19 48Z" fill="url(#ws-rose)" stroke="#261e30" stroke-width="2.5"/>
-    <path d="M14 37C50 50 76 78 91 105L76 93L49 81L19 60Z" fill="url(#ws-shell)" stroke="#261e30" stroke-width="2.25"/>
-    <path d="M0 66L20 62L49 81L76 93C60 94 58 105 47 99Z" fill="url(#ws-heather)" stroke="#261e30" stroke-width="2.3"/>
-    <path d="M100 102Q87 62 49 35L56 23Q92 57 100 82Z" fill="url(#ws-sienna)" stroke="#261e30" stroke-width="2.3"/>
-    <path d="M50 54Q79 73 90 101Q75 76 50 54Z" fill="#fac998" stroke="none"/>
-    <path d="M31 68L49 81L76 93Q54 89 31 68Z" fill="#fae5b0" stroke="none" fill-opacity="0.69"/>
-    <path d="M81 109Q64 101 47 99Q68 107 81 109Z" fill="#ffdc9d" stroke="none" fill-opacity="0.68"/>
-    <g transform="translate(200 0) scale(-1 1)">
-      <path d="M100 137C94 106 50 121 29 97L0 69V19L40 24C63 41 89 60 100 100Z" fill="url(#ws-heather)" stroke="#261e30" stroke-width="3"/>
-      <path d="M0 76C35 74 39 107 67 110Q49 115 22 104Z" fill="url(#ws-sienna)" stroke="#261e30" stroke-width="2.25"/>
-      <path d="M28 33Q74 62 93 105L76 93Q67 75 45 73L19 48Z" fill="url(#ws-rose)" stroke="#261e30" stroke-width="2.5"/>
-      <path d="M14 37C50 50 76 78 91 105L76 93L49 81L19 60Z" fill="url(#ws-shell)" stroke="#261e30" stroke-width="2.25"/>
-      <path d="M0 66L20 62L49 81L76 93C60 94 58 105 47 99Z" fill="url(#ws-heather)" stroke="#261e30" stroke-width="2.3"/>
-      <path d="M100 102Q87 62 49 35L56 23Q92 57 100 82Z" fill="url(#ws-sienna)" stroke="#261e30" stroke-width="2.3"/>
-      <path d="M50 54Q79 73 90 101Q75 76 50 54Z" fill="#fac998" stroke="none"/>
-      <path d="M31 68L49 81L76 93Q54 89 31 68Z" fill="#fae5b0" stroke="none" fill-opacity="0.69"/>
-      <path d="M81 109Q64 101 47 99Q68 107 81 109Z" fill="#ffdc9d" stroke="none" fill-opacity="0.68"/>
+    <g mask="url(#sun-mask-dragon)">
+      <g mask="url(#sun-mask-coils)">
+        <g mask="url(#sun-mask-pinions)">
+          <g mask="url(#sun-mask-wing)">
+            <use href="#sun-cut-wing" fill="url(#ws-heather)" stroke="#261e30" stroke-width="3" fill-opacity="0.81"/>
+          </g>
+          <g mask="url(#sun-mask-wing-base)">
+            <use href="#sun-cut-wing-base" fill="url(#ws-sienna)" stroke="#261e30" stroke-width="2.25" fill-opacity="0.71"/>
+          </g>
+          <g mask="url(#sun-mask-wing-rose)">
+            <use href="#sun-cut-wing-rose" fill="url(#ws-rose)" stroke="#261e30" stroke-width="2.5" fill-opacity="0.75"/>
+          </g>
+          <g mask="url(#sun-mask-wing-shell)">
+            <use href="#sun-cut-wing-shell" fill="url(#ws-shell)" stroke="#261e30" stroke-width="2.25" fill-opacity="0.62"/>
+          </g>
+          <g mask="url(#sun-mask-wing-fold)">
+            <use href="#sun-cut-wing-fold" fill="url(#ws-heather)" stroke="#261e30" stroke-width="2.3" fill-opacity="0.7"/>
+          </g>
+          <use href="#sun-cut-wing-rib" fill="url(#ws-sienna)" stroke="#261e30" stroke-width="2.3" fill-opacity="0.79"/>
+          <path d="M50 54Q79 73 90 101Q75 76 50 54Z" fill="#fac998" stroke="none" fill-opacity="0.55"/>
+          <path d="M31 68L49 81L76 93Q54 89 31 68Z" fill="#fae5b0" stroke="none" fill-opacity="0.55"/>
+          <path d="M81 109Q64 101 47 99Q68 107 81 109Z" fill="#ffdc9d" stroke="none" fill-opacity="0.5"/>
+          <g transform="translate(200 0) scale(-1 1)">
+            <g mask="url(#sun-mask-wing)">
+              <use href="#sun-cut-wing" fill="url(#ws-heather)" stroke="#261e30" stroke-width="3" fill-opacity="0.81"/>
+            </g>
+            <g mask="url(#sun-mask-wing-base)">
+              <use href="#sun-cut-wing-base" fill="url(#ws-sienna)" stroke="#261e30" stroke-width="2.25" fill-opacity="0.71"/>
+            </g>
+            <g mask="url(#sun-mask-wing-rose)">
+              <use href="#sun-cut-wing-rose" fill="url(#ws-rose)" stroke="#261e30" stroke-width="2.5" fill-opacity="0.75"/>
+            </g>
+            <g mask="url(#sun-mask-wing-shell)">
+              <use href="#sun-cut-wing-shell" fill="url(#ws-shell)" stroke="#261e30" stroke-width="2.25" fill-opacity="0.62"/>
+            </g>
+            <g mask="url(#sun-mask-wing-fold)">
+              <use href="#sun-cut-wing-fold" fill="url(#ws-heather)" stroke="#261e30" stroke-width="2.3" fill-opacity="0.7"/>
+            </g>
+            <use href="#sun-cut-wing-rib" fill="url(#ws-sienna)" stroke="#261e30" stroke-width="2.3" fill-opacity="0.79"/>
+            <path d="M50 54Q79 73 90 101Q75 76 50 54Z" fill="#fac998" stroke="none" fill-opacity="0.55"/>
+            <path d="M31 68L49 81L76 93Q54 89 31 68Z" fill="#fae5b0" stroke="none" fill-opacity="0.55"/>
+            <path d="M81 109Q64 101 47 99Q68 107 81 109Z" fill="#ffdc9d" stroke="none" fill-opacity="0.5"/>
+          </g>
+        </g>
+        <g mask="url(#sun-mask-pinion)">
+          <use href="#sun-cut-pinion" fill="url(#ws-membrane)" stroke="#25162c" stroke-width="2.4" fill-opacity="0.81"/>
+        </g>
+        <g mask="url(#sun-mask-pinion-veil)">
+          <use href="#sun-cut-pinion-veil" fill="url(#ws-veil)" stroke="#28162b" stroke-width="2" fill-opacity="0.79"/>
+        </g>
+        <g mask="url(#sun-mask-pinion-edge)">
+          <use href="#sun-cut-pinion-edge" fill="url(#ws-darklimb)" stroke="#21142a" stroke-width="2.25" fill-opacity="0.83"/>
+        </g>
+        <g mask="url(#sun-mask-pinion-fold)">
+          <use href="#sun-cut-pinion-fold" fill="url(#ws-armshade)" stroke="#261429" stroke-width="1.7" fill-opacity="0.85"/>
+        </g>
+        <path d="M27 165C37 161 45 155 56 152C46 157 39 165 27 165Z" fill="#fa8056" stroke="none" fill-opacity="0.77"/>
+        <use href="#sun-cut-pinion-tip" fill="url(#ws-flying)" stroke="#25162b" stroke-width="2.35" fill-opacity="0.85"/>
+        <g transform="translate(200 0) scale(-1 1)">
+          <g mask="url(#sun-mask-pinion)">
+            <use href="#sun-cut-pinion" fill="url(#ws-membrane)" stroke="#25162c" stroke-width="2.4" fill-opacity="0.81"/>
+          </g>
+          <g mask="url(#sun-mask-pinion-veil)">
+            <use href="#sun-cut-pinion-veil" fill="url(#ws-veil)" stroke="#28162b" stroke-width="2" fill-opacity="0.79"/>
+          </g>
+          <g mask="url(#sun-mask-pinion-edge)">
+            <use href="#sun-cut-pinion-edge" fill="url(#ws-darklimb)" stroke="#21142a" stroke-width="2.25" fill-opacity="0.83"/>
+          </g>
+          <g mask="url(#sun-mask-pinion-fold)">
+            <use href="#sun-cut-pinion-fold" fill="url(#ws-armshade)" stroke="#261429" stroke-width="1.7" fill-opacity="0.85"/>
+          </g>
+          <path d="M27 165C37 161 45 155 56 152C46 157 39 165 27 165Z" fill="#fa8056" stroke="none" fill-opacity="0.77"/>
+          <use href="#sun-cut-pinion-tip" fill="url(#ws-flying)" stroke="#25162b" stroke-width="2.35" fill-opacity="0.85"/>
+        </g>
+        <use href="#sun-cut-chest" fill="url(#ws-darklimb)" stroke="#271327" stroke-width="2.2" fill-opacity="0.98"/>
+      </g>
     </g>
-    <path d="M18 106Q49 110 70 117L85 142Q57 150 8 160L10 134Z" fill="url(#ws-membrane)" stroke="#25162c" stroke-width="2.4"/>
-    <path d="M8 136Q53 117 81 122L84 146Q52 148 12 162Z" fill="url(#ws-veil)" stroke="#28162b" stroke-width="2"/>
-    <path d="M21 165C40 157 45 145 67 135L85 138L68 155C57 163 36 176 21 165Z" fill="url(#ws-darklimb)" stroke="#21142a" stroke-width="2.25"/>
-    <path d="M23 165C42 156 55 149 68 147Q46 159 35 170Q29 169 23 165Z" fill="url(#ws-armshade)" stroke="#261429" stroke-width="1.7"/>
-    <path d="M27 165C37 161 45 155 56 152C46 157 39 165 27 165Z" fill="#fa8056" stroke="none" fill-opacity="0.92"/>
-    <path d="M47 165C57 151 68 144 85 142L102 149C83 168 65 171 47 165Z" fill="url(#ws-flying)" stroke="#25162b" stroke-width="2.35"/>
-    <g transform="translate(200 0) scale(-1 1)">
-      <path d="M18 106Q49 110 70 117L85 142Q57 150 8 160L10 134Z" fill="url(#ws-membrane)" stroke="#25162c" stroke-width="2.4"/>
-      <path d="M8 136Q53 117 81 122L84 146Q52 148 12 162Z" fill="url(#ws-veil)" stroke="#28162b" stroke-width="2"/>
-      <path d="M21 165C40 157 45 145 67 135L85 138L68 155C57 163 36 176 21 165Z" fill="url(#ws-darklimb)" stroke="#21142a" stroke-width="2.25"/>
-      <path d="M23 165C42 156 55 149 68 147Q46 159 35 170Q29 169 23 165Z" fill="url(#ws-armshade)" stroke="#261429" stroke-width="1.7"/>
-      <path d="M27 165C37 161 45 155 56 152C46 157 39 165 27 165Z" fill="#fa8056" stroke="none" fill-opacity="0.92"/>
-      <path d="M47 165C57 151 68 144 85 142L102 149C83 168 65 171 47 165Z" fill="url(#ws-flying)" stroke="#25162b" stroke-width="2.35"/>
-    </g>
-    <path d="M79 134C78 151 88 157 100 164C113 159 122 147 120 136Z" fill="url(#ws-darklimb)" stroke="#271327" stroke-width="2.2"/>
     <!-- Tail coils, with the foreground arcs drawn over the crossings -->
-    <path d="M108.62 135.65C116.13 137.21 122.62 140.47 127.74 144.73C132.87 148.99 136.67 154.23 138.98 159.85C141.29 165.47 142.13 171.5 141.16 177.32C140.18 183.13 137.25 188.73 132.46 192.81C127.68 196.89 121.23 199.36 113.65 199.97L112.35 186.03C117.57 185.44 120.8 183.75 122.82 181.85C124.83 179.94 125.82 177.73 126.12 175.05C126.43 172.37 125.91 169.22 124.46 166.1C123.01 162.98 120.65 159.94 117.46 157.5C114.26 155.05 110.27 153.19 105.38 152.35Z" fill="url(#ws-belly)" stroke="#982331" stroke-width="0.65"/>
-    <path d="M108.62 135.65C116.13 137.21 122.62 140.47 127.74 144.73C132.87 148.99 136.67 154.23 138.98 159.85C141.29 165.47 142.13 171.5 141.16 177.32C140.18 183.13 137.25 188.73 132.46 192.81C127.68 196.89 121.23 199.36 113.65 199.97M105.38 152.35C110.27 153.19 114.26 155.05 117.46 157.5C120.65 159.94 123.01 162.98 124.46 166.1C125.91 169.22 126.43 172.37 126.12 175.05C125.82 177.73 124.83 179.94 122.82 181.85C120.8 183.75 117.57 185.44 112.35 186.03" fill="none" stroke="#260f27" stroke-width="2.35"/>
-    <path d="M123.99 144.85C128.36 147.94 131.87 151.77 134.42 155.95C136.97 160.13 138.58 164.66 139.12 169.24C139.66 173.81 139.14 178.45 137.34 182.66C135.54 186.88 132.45 190.63 128.24 193.31L133.99 185.18C135.58 182.7 136.6 179.95 137.11 177.09C137.61 174.23 137.6 171.27 137.11 168.33C136.63 165.39 135.67 162.47 134.29 159.66C132.9 156.86 131.08 154.18 128.84 151.74Z" fill="#ffbf75" stroke="none" fill-opacity="0.57"/>
-    <path d="M86.36 153.54C90.84 153.05 95.11 154.06 98.15 156.64C101.19 159.22 102.62 162.98 102.82 166.62C103.02 170.26 102.14 173.95 100.43 177.47C98.73 180.98 96.17 184.34 92.8 187.19C89.43 190.03 85.24 192.35 80.35 193.71L77.65 184.29C81.16 183.25 84.01 181.57 86.25 179.58C88.5 177.59 90.14 175.29 91.14 173.08C92.13 170.87 92.46 168.76 92.33 167.31C92.19 165.87 91.74 165.25 91.27 164.91C90.81 164.58 89.96 164.15 87.64 164.46Z" fill="url(#ws-behind)" stroke="#982331" stroke-width="0.65"/>
-    <path d="M86.36 153.54C90.84 153.05 95.11 154.06 98.15 156.64C101.19 159.22 102.62 162.98 102.82 166.62C103.02 170.26 102.14 173.95 100.43 177.47C98.73 180.98 96.17 184.34 92.8 187.19C89.43 190.03 85.24 192.35 80.35 193.71M87.64 164.46C89.96 164.15 90.81 164.58 91.27 164.91C91.74 165.25 92.19 165.87 92.33 167.31C92.46 168.76 92.13 170.87 91.14 173.08C90.14 175.29 88.5 177.59 86.25 179.58C84.01 181.57 81.16 183.25 77.65 184.29" fill="none" stroke="#260f27" stroke-width="2.35"/>
-    <path d="M52.4 160.61C56.39 158.78 60.14 158.28 63.37 159.26C66.6 160.23 68.98 162.72 70.12 165.56C71.26 168.4 71.36 171.58 70.63 174.73C69.91 177.87 68.33 181 65.89 183.7C63.44 186.4 60.12 188.66 56 189.99L54 184.01C57.08 182.94 59.36 181.28 60.99 179.37C62.63 177.46 63.61 175.3 64.01 173.29C64.4 171.28 64.18 169.46 63.64 168.26C63.1 167.07 62.44 166.5 61.35 166.23C60.26 165.96 58.41 166.02 55.6 167.39Z" fill="url(#ws-behind)" stroke="#982331" stroke-width="0.65"/>
-    <path d="M52.4 160.61C56.39 158.78 60.14 158.28 63.37 159.26C66.6 160.23 68.98 162.72 70.12 165.56C71.26 168.4 71.36 171.58 70.63 174.73C69.91 177.87 68.33 181 65.89 183.7C63.44 186.4 60.12 188.66 56 189.99M55.6 167.39C58.41 166.02 60.26 165.96 61.35 166.23C62.44 166.5 63.1 167.07 63.64 168.26C64.18 169.46 64.4 171.28 64.01 173.29C63.61 175.3 62.63 177.46 60.99 179.37C59.36 181.28 57.08 182.94 54 184.01" fill="none" stroke="#260f27" stroke-width="2.35"/>
-    <path d="M38.21 167.16C39.98 166.54 41.67 166.5 43.1 166.91C44.53 167.31 45.66 168.14 46.46 169.14C47.26 170.14 47.74 171.3 47.9 172.46C48.06 173.62 47.9 174.79 47.42 175.78C46.94 176.78 46.14 177.58 45.05 178.09L44.95 177.91C45.86 177.22 46.34 176.34 46.52 175.47C46.69 174.59 46.56 173.69 46.23 172.88C45.9 172.08 45.35 171.37 44.69 170.88C44.03 170.38 43.28 170.11 42.48 170.09C41.69 170.06 40.82 170.26 39.79 170.84Z" fill="url(#ws-tip)" stroke="#982331" stroke-width="0.65"/>
-    <path d="M38.21 167.16C39.98 166.54 41.67 166.5 43.1 166.91C44.53 167.31 45.66 168.14 46.46 169.14C47.26 170.14 47.74 171.3 47.9 172.46C48.06 173.62 47.9 174.79 47.42 175.78C46.94 176.78 46.14 177.58 45.05 178.09M39.79 170.84C40.82 170.26 41.69 170.06 42.48 170.09C43.28 170.11 44.03 170.38 44.69 170.88C45.35 171.37 45.9 172.08 46.23 172.88C46.56 173.69 46.69 174.59 46.52 175.47C46.34 176.34 45.86 177.22 44.95 177.91" fill="none" stroke="#260f27" stroke-width="1.2"/>
-    <path d="M42.39 167.24C43.57 167.43 44.59 167.92 45.39 168.58C46.19 169.25 46.79 170.08 47.19 170.97C47.58 171.86 47.77 172.81 47.74 173.73C47.71 174.65 47.46 175.54 46.99 176.3L47.51 174.49C47.6 173.89 47.58 173.27 47.47 172.65C47.36 172.04 47.15 171.43 46.86 170.86C46.56 170.29 46.17 169.75 45.69 169.29C45.22 168.82 44.66 168.42 44.01 168.12Z" fill="#ffbf75" stroke="none" fill-opacity="0.28"/>
-    <path d="M56.04 189.97C51.6 191.45 47.58 191.73 44.13 191.08C40.67 190.44 37.82 188.86 35.73 186.81C33.64 184.76 32.3 182.24 31.73 179.68C31.17 177.11 31.38 174.46 32.48 172.17C33.58 169.89 35.62 168.02 38.32 167.12L39.68 170.88C37.98 171.58 37.06 172.67 36.56 173.99C36.06 175.3 36.03 176.89 36.51 178.48C36.98 180.08 37.96 181.64 39.39 182.87C40.82 184.1 42.69 185 45.07 185.32C47.46 185.63 50.4 185.35 53.96 184.03Z" fill="url(#ws-loop)" stroke="#982331" stroke-width="0.65"/>
-    <path d="M56.04 189.97C51.6 191.45 47.58 191.73 44.13 191.08C40.67 190.44 37.82 188.86 35.73 186.81C33.64 184.76 32.3 182.24 31.73 179.68C31.17 177.11 31.38 174.46 32.48 172.17C33.58 169.89 35.62 168.02 38.32 167.12M53.96 184.03C50.4 185.35 47.46 185.63 45.07 185.32C42.69 185 40.82 184.1 39.39 182.87C37.96 181.64 36.98 180.08 36.51 178.48C36.03 176.89 36.06 175.3 36.56 173.99C37.06 172.67 37.98 171.58 39.68 170.88" fill="none" stroke="#260f27" stroke-width="2.35"/>
-    <path d="M45.79 190.45C42.88 190.18 40.37 189.25 38.33 187.9C36.3 186.56 34.75 184.8 33.71 182.88C32.66 180.97 32.13 178.89 32.12 176.86C32.12 174.84 32.65 172.85 33.78 171.2L32.8 175.23C32.61 176.52 32.67 177.86 32.96 179.19C33.25 180.52 33.77 181.83 34.52 183.06C35.27 184.29 36.25 185.44 37.45 186.43C38.64 187.42 40.06 188.25 41.68 188.84Z" fill="#ffbf75" stroke="none" fill-opacity="0.28"/>
-    <path d="M80.29 193.73C75.1 195.06 70.05 194.99 65.53 193.94C61.02 192.9 57.01 190.9 53.73 188.38C50.45 185.85 47.87 182.81 46.24 179.48C44.61 176.16 43.9 172.45 44.87 168.9C45.83 165.36 48.58 162.31 52.41 160.6L55.59 167.4C53.42 168.49 52.81 169.6 52.59 170.82C52.37 172.04 52.65 173.71 53.72 175.62C54.8 177.53 56.63 179.57 59.02 181.24C61.4 182.91 64.31 184.21 67.49 184.81C70.67 185.41 74.1 185.34 77.71 184.27Z" fill="url(#ws-loop)" stroke="#982331" stroke-width="0.65"/>
-    <path d="M80.29 193.73C75.1 195.06 70.05 194.99 65.53 193.94C61.02 192.9 57.01 190.9 53.73 188.38C50.45 185.85 47.87 182.81 46.24 179.48C44.61 176.16 43.9 172.45 44.87 168.9C45.83 165.36 48.58 162.31 52.41 160.6M77.71 184.27C74.1 185.34 70.67 185.41 67.49 184.81C64.31 184.21 61.4 182.91 59.02 181.24C56.63 179.57 54.8 177.53 53.72 175.62C52.65 173.71 52.37 172.04 52.59 170.82C52.81 169.6 53.42 168.49 55.59 167.4" fill="none" stroke="#260f27" stroke-width="2.35"/>
-    <path d="M67.79 193C64.06 192.41 60.63 191.14 57.65 189.43C54.67 187.72 52.12 185.57 50.14 183.19C48.15 180.8 46.71 178.18 46.03 175.45C45.35 172.73 45.46 169.85 46.68 167.3L46.62 173.03C46.76 174.78 47.29 176.54 48.12 178.24C48.94 179.94 50.07 181.58 51.45 183.12C52.83 184.65 54.46 186.08 56.31 187.32C58.15 188.57 60.21 189.64 62.43 190.46Z" fill="#ffbf75" stroke="none" fill-opacity="0.28"/>
-    <path d="M113.77 199.96C107.11 200.6 100.92 199.34 95.64 196.96C90.37 194.58 85.99 191.11 82.57 187.22C79.15 183.34 76.66 179.04 75.27 174.69C73.87 170.33 73.44 165.8 75.16 161.54C76.88 157.27 81.39 154.02 86.36 153.54L87.64 164.46C85.81 164.78 86.16 164.97 86.01 165.65C85.86 166.32 85.84 168.24 86.8 170.71C87.75 173.17 89.56 176.05 92.01 178.58C94.46 181.11 97.53 183.29 100.95 184.66C104.36 186.02 108.09 186.6 112.23 186.04Z" fill="url(#ws-loop)" stroke="#982331" stroke-width="0.65"/>
-    <path d="M113.77 199.96C107.11 200.6 100.92 199.34 95.64 196.96C90.37 194.58 85.99 191.11 82.57 187.22C79.15 183.34 76.66 179.04 75.27 174.69C73.87 170.33 73.44 165.8 75.16 161.54C76.88 157.27 81.39 154.02 86.36 153.54M112.23 186.04C108.09 186.6 104.36 186.02 100.95 184.66C97.53 183.29 94.46 181.11 92.01 178.58C89.56 176.05 87.75 173.17 86.8 170.71C85.84 168.24 85.86 166.32 86.01 165.65C86.16 164.97 85.81 164.78 87.64 164.46" fill="none" stroke="#260f27" stroke-width="2.35"/>
-    <path d="M98.72 196.11C94.33 194.52 90.49 192.11 87.27 189.29C84.06 186.47 81.46 183.23 79.54 179.88C77.61 176.53 76.35 173.08 75.93 169.68C75.51 166.29 75.94 162.83 77.87 159.98L77.22 166.84C77.15 168.94 77.52 171.13 78.23 173.34C78.93 175.56 79.98 177.79 81.34 179.97C82.69 182.15 84.35 184.27 86.3 186.24C88.24 188.2 90.47 190.01 92.95 191.54Z" fill="#ffbf75" stroke="none" fill-opacity="0.28"/>
-    <!-- Shoulders and arms -->
-    <path d="M98 101Q81 99 66 109C59 108 52 112 47 117C37 120 32 128 29 134L21 144L18 151Q18 156 23 155L26 153L28 149L31 149L34 142Q41 141 49 136C59 138 65 133 70 132L86 133L96 135Z" fill="url(#ws-armsun)" stroke="#26162b" stroke-width="2.55"/>
-    <path d="M22 152Q26 141 33 137C41 133 44 127 52 128C47 137 38 138 33 140L29 147L29 142L24 151Z" fill="url(#ws-sleeve)" stroke="#7b2633" stroke-width="1.1"/>
-    <path d="M30 136C36 124 42 123 50 118L44 126Q37 129 30 136Z" fill="#ffc47e" stroke="none" fill-opacity="0.8"/>
-    <path d="M24 146Q31 137 34 137C30 140 31 145 29 148L29 143L25 151L20 154Z" fill="url(#ws-armsun)" stroke="#5b182c" stroke-width="1.2"/>
-    <path d="M45 130C44 121 52 109 65 109Q74 107 83 112L80 132C69 130 66 143 48 137C55 134 59 128 59 126C56 130 48 133 45 130Z" fill="url(#ws-barrel)" stroke="#691f2e" stroke-width="1.25"/>
-    <path d="M47 129C47 119 56 112 67 113Q57 115 54 122Q51 128 47 129Z" fill="#ffb879" stroke="none" fill-opacity="0.92"/>
-    <path d="M44 136C54 132 58 131 61 124C60 134 52 137 44 136Z" fill="#9b2b31" stroke="none"/>
-    <path d="M61 111C75 108 82 102 87 98L100 102L100 130L74 123C73 118 70 113 61 111Z" fill="url(#ws-backplane)" stroke="none"/>
-    <g transform="translate(200 0) scale(-1 1)">
-      <path d="M98 101Q81 99 66 109C59 108 52 112 47 117C37 120 32 128 29 134L21 144L18 151Q18 156 23 155L26 153L28 149L31 149L34 142Q41 141 49 136C59 138 65 133 70 132L86 133L96 135Z" fill="url(#ws-armsun)" stroke="#26162b" stroke-width="2.55"/>
-      <path d="M22 152Q26 141 33 137C41 133 44 127 52 128C47 137 38 138 33 140L29 147L29 142L24 151Z" fill="url(#ws-sleeve)" stroke="#7b2633" stroke-width="1.1"/>
-      <path d="M30 136C36 124 42 123 50 118L44 126Q37 129 30 136Z" fill="#ffc47e" stroke="none" fill-opacity="0.8"/>
-      <path d="M24 146Q31 137 34 137C30 140 31 145 29 148L29 143L25 151L20 154Z" fill="url(#ws-armsun)" stroke="#5b182c" stroke-width="1.2"/>
-      <path d="M45 130C44 121 52 109 65 109Q74 107 83 112L80 132C69 130 66 143 48 137C55 134 59 128 59 126C56 130 48 133 45 130Z" fill="url(#ws-barrel)" stroke="#691f2e" stroke-width="1.25"/>
-      <path d="M47 129C47 119 56 112 67 113Q57 115 54 122Q51 128 47 129Z" fill="#ffb879" stroke="none" fill-opacity="0.92"/>
-      <path d="M44 136C54 132 58 131 61 124C60 134 52 137 44 136Z" fill="#9b2b31" stroke="none"/>
-      <path d="M61 111C75 108 82 102 87 98L100 102L100 130L74 123C73 118 70 113 61 111Z" fill="url(#ws-backplane)" stroke="none"/>
+    <g mask="url(#sun-mask-tail)">
+      <use href="#sun-cut-outer-coil" fill="url(#ws-belly)" stroke="#982331" stroke-width="0.65" fill-opacity="0.79"/>
+      <path d="M108.62 135.65C116.13 137.21 122.62 140.47 127.74 144.73C132.87 148.99 136.67 154.23 138.98 159.85C141.29 165.47 142.13 171.5 141.16 177.32C140.18 183.13 137.25 188.73 132.46 192.81C127.68 196.89 121.23 199.36 113.65 199.97M105.38 152.35C110.27 153.19 114.26 155.05 117.46 157.5C120.65 159.94 123.01 162.98 124.46 166.1C125.91 169.22 126.43 172.37 126.12 175.05C125.82 177.73 124.83 179.94 122.82 181.85C120.8 183.75 117.57 185.44 112.35 186.03" fill="none" stroke="#260f27" stroke-width="2.35"/>
+      <path d="M123.99 144.85C128.36 147.94 131.87 151.77 134.42 155.95C136.97 160.13 138.58 164.66 139.12 169.24C139.66 173.81 139.14 178.45 137.34 182.66C135.54 186.88 132.45 190.63 128.24 193.31L133.99 185.18C135.58 182.7 136.6 179.95 137.11 177.09C137.61 174.23 137.6 171.27 137.11 168.33C136.63 165.39 135.67 162.47 134.29 159.66C132.9 156.86 131.08 154.18 128.84 151.74Z" fill="#ffbf75" stroke="none" fill-opacity="0.57"/>
+      <g mask="url(#sun-mask-middle-coil)">
+        <use href="#sun-cut-middle-coil" fill="url(#ws-behind)" stroke="#982331" stroke-width="0.65" fill-opacity="0.88"/>
+        <path d="M86.36 153.54C90.84 153.05 95.11 154.06 98.15 156.64C101.19 159.22 102.62 162.98 102.82 166.62C103.02 170.26 102.14 173.95 100.43 177.47C98.73 180.98 96.17 184.34 92.8 187.19C89.43 190.03 85.24 192.35 80.35 193.71M87.64 164.46C89.96 164.15 90.81 164.58 91.27 164.91C91.74 165.25 92.19 165.87 92.33 167.31C92.46 168.76 92.13 170.87 91.14 173.08C90.14 175.29 88.5 177.59 86.25 179.58C84.01 181.57 81.16 183.25 77.65 184.29" fill="none" stroke="#260f27" stroke-width="2.35"/>
+      </g>
+      <g mask="url(#sun-mask-inner-coil)">
+        <use href="#sun-cut-inner-coil" fill="url(#ws-behind)" stroke="#982331" stroke-width="0.65" fill-opacity="0.87"/>
+        <path d="M52.4 160.61C56.39 158.78 60.14 158.28 63.37 159.26C66.6 160.23 68.98 162.72 70.12 165.56C71.26 168.4 71.36 171.58 70.63 174.73C69.91 177.87 68.33 181 65.89 183.7C63.44 186.4 60.12 188.66 56 189.99M55.6 167.39C58.41 166.02 60.26 165.96 61.35 166.23C62.44 166.5 63.1 167.07 63.64 168.26C64.18 169.46 64.4 171.28 64.01 173.29C63.61 175.3 62.63 177.46 60.99 179.37C59.36 181.28 57.08 182.94 54 184.01" fill="none" stroke="#260f27" stroke-width="2.35"/>
+      </g>
+      <g mask="url(#sun-mask-tail-tip)">
+        <use href="#sun-cut-tail-tip" fill="url(#ws-tip)" stroke="#982331" stroke-width="0.65" fill-opacity="0.87"/>
+        <path d="M38.21 167.16C39.98 166.54 41.67 166.5 43.1 166.91C44.53 167.31 45.66 168.14 46.46 169.14C47.26 170.14 47.74 171.3 47.9 172.46C48.06 173.62 47.9 174.79 47.42 175.78C46.94 176.78 46.14 177.58 45.05 178.09M39.79 170.84C40.82 170.26 41.69 170.06 42.48 170.09C43.28 170.11 44.03 170.38 44.69 170.88C45.35 171.37 45.9 172.08 46.23 172.88C46.56 173.69 46.69 174.59 46.52 175.47C46.34 176.34 45.86 177.22 44.95 177.91" fill="none" stroke="#260f27" stroke-width="1.2"/>
+        <path d="M42.39 167.24C43.57 167.43 44.59 167.92 45.39 168.58C46.19 169.25 46.79 170.08 47.19 170.97C47.58 171.86 47.77 172.81 47.74 173.73C47.71 174.65 47.46 175.54 46.99 176.3L47.51 174.49C47.6 173.89 47.58 173.27 47.47 172.65C47.36 172.04 47.15 171.43 46.86 170.86C46.56 170.29 46.17 169.75 45.69 169.29C45.22 168.82 44.66 168.42 44.01 168.12Z" fill="#ffbf75" stroke="none" fill-opacity="0.28"/>
+      </g>
+      <g mask="url(#sun-mask-inner-coil)">
+        <use href="#sun-cut-inner-turn" fill="url(#ws-loop)" stroke="#982331" stroke-width="0.65" fill-opacity="0.77"/>
+        <path d="M56.04 189.97C51.6 191.45 47.58 191.73 44.13 191.08C40.67 190.44 37.82 188.86 35.73 186.81C33.64 184.76 32.3 182.24 31.73 179.68C31.17 177.11 31.38 174.46 32.48 172.17C33.58 169.89 35.62 168.02 38.32 167.12M53.96 184.03C50.4 185.35 47.46 185.63 45.07 185.32C42.69 185 40.82 184.1 39.39 182.87C37.96 181.64 36.98 180.08 36.51 178.48C36.03 176.89 36.06 175.3 36.56 173.99C37.06 172.67 37.98 171.58 39.68 170.88" fill="none" stroke="#260f27" stroke-width="2.35"/>
+        <path d="M45.79 190.45C42.88 190.18 40.37 189.25 38.33 187.9C36.3 186.56 34.75 184.8 33.71 182.88C32.66 180.97 32.13 178.89 32.12 176.86C32.12 174.84 32.65 172.85 33.78 171.2L32.8 175.23C32.61 176.52 32.67 177.86 32.96 179.19C33.25 180.52 33.77 181.83 34.52 183.06C35.27 184.29 36.25 185.44 37.45 186.43C38.64 187.42 40.06 188.25 41.68 188.84Z" fill="#ffbf75" stroke="none" fill-opacity="0.28"/>
+      </g>
+      <g mask="url(#sun-mask-middle-coil)">
+        <use href="#sun-cut-middle-turn" fill="url(#ws-loop)" stroke="#982331" stroke-width="0.65" fill-opacity="0.75"/>
+        <path d="M80.29 193.73C75.1 195.06 70.05 194.99 65.53 193.94C61.02 192.9 57.01 190.9 53.73 188.38C50.45 185.85 47.87 182.81 46.24 179.48C44.61 176.16 43.9 172.45 44.87 168.9C45.83 165.36 48.58 162.31 52.41 160.6M77.71 184.27C74.1 185.34 70.67 185.41 67.49 184.81C64.31 184.21 61.4 182.91 59.02 181.24C56.63 179.57 54.8 177.53 53.72 175.62C52.65 173.71 52.37 172.04 52.59 170.82C52.81 169.6 53.42 168.49 55.59 167.4" fill="none" stroke="#260f27" stroke-width="2.35"/>
+        <path d="M67.79 193C64.06 192.41 60.63 191.14 57.65 189.43C54.67 187.72 52.12 185.57 50.14 183.19C48.15 180.8 46.71 178.18 46.03 175.45C45.35 172.73 45.46 169.85 46.68 167.3L46.62 173.03C46.76 174.78 47.29 176.54 48.12 178.24C48.94 179.94 50.07 181.58 51.45 183.12C52.83 184.65 54.46 186.08 56.31 187.32C58.15 188.57 60.21 189.64 62.43 190.46Z" fill="#ffbf75" stroke="none" fill-opacity="0.28"/>
+      </g>
+      <use href="#sun-cut-outer-turn" fill="url(#ws-loop)" stroke="#982331" stroke-width="0.65" fill-opacity="0.75"/>
+      <path d="M113.77 199.96C107.11 200.6 100.92 199.34 95.64 196.96C90.37 194.58 85.99 191.11 82.57 187.22C79.15 183.34 76.66 179.04 75.27 174.69C73.87 170.33 73.44 165.8 75.16 161.54C76.88 157.27 81.39 154.02 86.36 153.54M112.23 186.04C108.09 186.6 104.36 186.02 100.95 184.66C97.53 183.29 94.46 181.11 92.01 178.58C89.56 176.05 87.75 173.17 86.8 170.71C85.84 168.24 85.86 166.32 86.01 165.65C86.16 164.97 85.81 164.78 87.64 164.46" fill="none" stroke="#260f27" stroke-width="2.35"/>
+      <path d="M98.72 196.11C94.33 194.52 90.49 192.11 87.27 189.29C84.06 186.47 81.46 183.23 79.54 179.88C77.61 176.53 76.35 173.08 75.93 169.68C75.51 166.29 75.94 162.83 77.87 159.98L77.22 166.84C77.15 168.94 77.52 171.13 78.23 173.34C78.93 175.56 79.98 177.79 81.34 179.97C82.69 182.15 84.35 184.27 86.3 186.24C88.24 188.2 90.47 190.01 92.95 191.54Z" fill="#ffbf75" stroke="none" fill-opacity="0.28"/>
     </g>
-    <path d="M100 100C95 96 92 92 87 95C80 100 80 105 70 109C77 106 82 109 86 116L100 124Z" fill="url(#ws-beast)" stroke="#53303a" stroke-width="1.6"/>
-    <path d="M70 110C76 106 83 101 94 106C84 104 78 108 70 110Z" fill="#ffba79" stroke="none"/>
-    <path d="M93 99L100 107V119L97 111Z" fill="#341c2d" stroke="none"/>
-    <g transform="translate(200 0) scale(-1 1)">
-      <path d="M100 100C95 96 92 92 87 95C80 100 80 105 70 109C77 106 82 109 86 116L100 124Z" fill="url(#ws-beast)" stroke="#53303a" stroke-width="1.6"/>
-      <path d="M70 110C76 106 83 101 94 106C84 104 78 108 70 110Z" fill="#ffba79" stroke="none"/>
-      <path d="M93 99L100 107V119L97 111Z" fill="#341c2d" stroke="none"/>
+    <!-- Shoulders, bowed head and horns -->
+    <g mask="url(#sun-mask-horns)">
+      <g mask="url(#sun-mask-brow)">
+        <g mask="url(#sun-mask-arm)">
+          <use href="#sun-cut-arm" fill="url(#ws-armsun)" stroke="#26162b" stroke-width="2.55" fill-opacity="0.75"/>
+        </g>
+        <g mask="url(#sun-mask-forearm)">
+          <use href="#sun-cut-forearm" fill="url(#ws-sleeve)" stroke="#7b2633" stroke-width="1.1" fill-opacity="0.76"/>
+        </g>
+        <path d="M30 136C36 124 42 123 50 118L44 126Q37 129 30 136Z" fill="#ffc47e" stroke="none" fill-opacity="0.69"/>
+        <use href="#sun-cut-claw" fill="url(#ws-armsun)" stroke="#5b182c" stroke-width="1.2" fill-opacity="0.79"/>
+        <g mask="url(#sun-mask-shoulder)">
+          <use href="#sun-cut-shoulder" fill="url(#ws-barrel)" stroke="#691f2e" stroke-width="1.25" fill-opacity="0.76"/>
+        </g>
+        <path d="M47 129C47 119 56 112 67 113Q57 115 54 122Q51 128 47 129Z" fill="#ffb879" stroke="none" fill-opacity="0.75"/>
+        <path d="M44 136C54 132 58 131 61 124C60 134 52 137 44 136Z" fill="#9b2b31" stroke="none" fill-opacity="0.69"/>
+        <g mask="url(#sun-mask-back)">
+          <use href="#sun-cut-back" fill="url(#ws-backplane)" stroke="none" fill-opacity="0.81"/>
+        </g>
+        <use href="#sun-cut-neck" fill="url(#ws-beast)" stroke="#53303a" stroke-width="1.6" fill-opacity="0.78"/>
+        <path d="M70 110C76 106 83 101 94 106C84 104 78 108 70 110Z" fill="#ffba79" stroke="none" fill-opacity="0.7"/>
+        <path d="M93 99L100 107V119L97 111Z" fill="#341c2d" stroke="none" fill-opacity="0.92"/>
+        <g transform="translate(200 0) scale(-1 1)">
+          <g mask="url(#sun-mask-arm)">
+            <use href="#sun-cut-arm" fill="url(#ws-armsun)" stroke="#26162b" stroke-width="2.55" fill-opacity="0.75"/>
+          </g>
+          <g mask="url(#sun-mask-forearm)">
+            <use href="#sun-cut-forearm" fill="url(#ws-sleeve)" stroke="#7b2633" stroke-width="1.1" fill-opacity="0.76"/>
+          </g>
+          <path d="M30 136C36 124 42 123 50 118L44 126Q37 129 30 136Z" fill="#ffc47e" stroke="none" fill-opacity="0.69"/>
+          <use href="#sun-cut-claw" fill="url(#ws-armsun)" stroke="#5b182c" stroke-width="1.2" fill-opacity="0.79"/>
+          <g mask="url(#sun-mask-shoulder)">
+            <use href="#sun-cut-shoulder" fill="url(#ws-barrel)" stroke="#691f2e" stroke-width="1.25" fill-opacity="0.76"/>
+          </g>
+          <path d="M47 129C47 119 56 112 67 113Q57 115 54 122Q51 128 47 129Z" fill="#ffb879" stroke="none" fill-opacity="0.75"/>
+          <path d="M44 136C54 132 58 131 61 124C60 134 52 137 44 136Z" fill="#9b2b31" stroke="none" fill-opacity="0.69"/>
+          <g mask="url(#sun-mask-back)">
+            <use href="#sun-cut-back" fill="url(#ws-backplane)" stroke="none" fill-opacity="0.81"/>
+          </g>
+          <use href="#sun-cut-neck" fill="url(#ws-beast)" stroke="#53303a" stroke-width="1.6" fill-opacity="0.78"/>
+          <path d="M70 110C76 106 83 101 94 106C84 104 78 108 70 110Z" fill="#ffba79" stroke="none" fill-opacity="0.7"/>
+          <path d="M93 99L100 107V119L97 111Z" fill="#341c2d" stroke="none" fill-opacity="0.92"/>
+        </g>
+      </g>
+      <g mask="url(#sun-mask-head)">
+        <use href="#sun-cut-head" fill="url(#ws-rose)" stroke="none" fill-opacity="0.99"/>
+      </g>
+      <g mask="url(#sun-mask-forehead)">
+        <use href="#sun-cut-forehead" fill="url(#ws-dusk)" stroke="none" fill-opacity="0.96"/>
+      </g>
+      <g mask="url(#sun-mask-jaw)">
+        <use href="#sun-cut-jaw" fill="url(#ws-sable)" stroke="none" fill-opacity="0.96"/>
+      </g>
+      <use href="#sun-cut-chin" fill="url(#ws-rose)" stroke="none" fill-opacity="0.98"/>
+      <path d="M82 124Q87 110 100 114Q113 110 118 124Q112 113 100 116Q88 113 82 124Z" fill="#40202a" stroke="none"/>
+      <path d="M93 120Q101 122 108 119L100 125Z" fill="#edd5a7" stroke="none" fill-opacity="0.26"/>
+      <use href="#sun-cut-temple" fill="url(#ws-sable)" stroke="none" fill-opacity="0.98"/>
+      <g transform="translate(200 0) scale(-1 1)">
+        <use href="#sun-cut-temple" fill="url(#ws-sable)" stroke="none" fill-opacity="0.98"/>
+      </g>
     </g>
-    <!-- Bowed head and horns -->
-    <path d="M82 112Q93 114 100 105Q107 114 118 112L121 127L110 149L100 160L90 149L79 127Z" fill="url(#ws-rose)" stroke="none"/>
-    <path d="M80 123L88 114Q94 112 100 115Q108 112 112 114L120 123L112 137L100 145L88 137Z" fill="url(#ws-dusk)" stroke="none"/>
-    <path d="M80 126Q85 133 92 134Q98 135 100 138Q102 135 108 134Q115 133 120 126L110 150L100 159L90 150Z" fill="url(#ws-sable)" stroke="none"/>
-    <path d="M82 129C87 138 97 132 100 145C103 132 113 138 118 129L115 148L100 157L85 148Z" fill="url(#ws-rose)" stroke="none"/>
-    <path d="M82 124Q87 110 100 114Q113 110 118 124Q112 113 100 116Q88 113 82 124Z" fill="#40202a" stroke="none"/>
-    <path d="M93 120Q101 122 108 119L100 125Z" fill="#edd5a7" stroke="none" fill-opacity="0.26"/>
-    <path d="M74 120C82 126 78 136 93 136L88 144L73 140Z" fill="url(#ws-sable)" stroke="none"/>
-    <path d="M61 132C60.8 143 66 151 75 154C83 156.8 91 155.1 95 150C99.5 144 97.5 134.4 91 136.4C87 137.5 85 138 82 138C78 138 76 136 76 131Z" fill="url(#ws-sideHorn)" stroke="none"/>
-    <path d="M61 132C60.8 143 66 151 75 154Q76 144 82 138C78 138 76 136 76 131Z" fill="url(#ws-lightHorn)" stroke="none"/>
+    <g mask="url(#sun-mask-horn)">
+      <use href="#sun-cut-horn" fill="url(#ws-sideHorn)" stroke="none" fill-opacity="0.9"/>
+    </g>
+    <use href="#sun-cut-horn-ridge" fill="url(#ws-lightHorn)" stroke="none" fill-opacity="0.8"/>
     <path d="M75 154Q76 144 82 138M65 146Q70 140 77 135.5M85 155Q84 145 88 137" fill="none" stroke="#61262e" stroke-width="1.8"/>
-    <path d="M61 132C60.8 143 66 151 75 154C83 156.8 91 155.1 95 150C99.5 144 97.5 134.4 91 136.4C87 137.5 85 138 82 138C78 138 76 136 76 131Z" fill="none" stroke="#39152a" stroke-width="2.45"/>
-    <path d="M61 132Q61 116 74 111Q88 106 92 128Q74 111 76 131Z" fill="url(#ws-bronz)" stroke="#311325" stroke-width="2.25"/>
-    <path d="M74 111Q88 106 92 128Q83 119 78 122Z" fill="url(#ws-sideHorn)" stroke="#4b1a2b" stroke-width="1.85"/>
+    <use href="#sun-cut-horn" fill="none" stroke="#39152a" stroke-width="2.45"/>
+    <g mask="url(#sun-mask-horn-curve)">
+      <use href="#sun-cut-horn-curve" fill="url(#ws-bronz)" stroke="#311325" stroke-width="2.25" fill-opacity="0.81"/>
+    </g>
+    <use href="#sun-cut-horn-tip" fill="url(#ws-sideHorn)" stroke="#4b1a2b" stroke-width="1.85" fill-opacity="0.83"/>
     <path d="M64 119L76 126" fill="none" stroke="#56252d" stroke-width="1.85"/>
-    <path d="M78 112Q86 111 90 124Q84 113 78 112Z" fill="#ffe399" stroke="none"/>
+    <path d="M78 112Q86 111 90 124Q84 113 78 112Z" fill="#ffe399" stroke="none" fill-opacity="0.72"/>
     <g transform="translate(200 0) scale(-1 1)">
-      <path d="M74 121C80 126 80 134 91 136.4L87 143L73 140Z" fill="url(#ws-sable)" stroke="none"/>
-      <path d="M61 132C60.8 143 66 151 75 154C83 156.8 91 155.1 95 150C99.5 144 97.5 134.4 91 136.4C87 137.5 85 138 82 138C78 138 76 136 76 131Z" fill="url(#ws-sideHorn)" stroke="none"/>
-      <path d="M61 132C60.8 143 66 151 75 154Q76 144 82 138C78 138 76 136 76 131Z" fill="url(#ws-lightHorn)" stroke="none"/>
+      <g mask="url(#sun-mask-horn)">
+        <use href="#sun-cut-horn" fill="url(#ws-sideHorn)" stroke="none" fill-opacity="0.9"/>
+      </g>
+      <use href="#sun-cut-horn-ridge" fill="url(#ws-lightHorn)" stroke="none" fill-opacity="0.8"/>
       <path d="M75 154Q76 144 82 138M65 146Q70 140 77 135.5M85 155Q84 145 88 137" fill="none" stroke="#61262e" stroke-width="1.8"/>
-      <path d="M61 132C60.8 143 66 151 75 154C83 156.8 91 155.1 95 150C99.5 144 97.5 134.4 91 136.4C87 137.5 85 138 82 138C78 138 76 136 76 131Z" fill="none" stroke="#39152a" stroke-width="2.45"/>
-      <path d="M61 132Q61 116 74 111Q88 106 92 128Q74 111 76 131Z" fill="url(#ws-bronz)" stroke="#311325" stroke-width="2.25"/>
-      <path d="M74 111Q88 106 92 128Q83 119 78 122Z" fill="url(#ws-sideHorn)" stroke="#4b1a2b" stroke-width="1.85"/>
+      <use href="#sun-cut-horn" fill="none" stroke="#39152a" stroke-width="2.45"/>
+      <g mask="url(#sun-mask-horn-curve)">
+        <use href="#sun-cut-horn-curve" fill="url(#ws-bronz)" stroke="#311325" stroke-width="2.25" fill-opacity="0.81"/>
+      </g>
+      <use href="#sun-cut-horn-tip" fill="url(#ws-sideHorn)" stroke="#4b1a2b" stroke-width="1.85" fill-opacity="0.83"/>
       <path d="M64 119L76 126" fill="none" stroke="#56252d" stroke-width="1.85"/>
-      <path d="M78 112Q86 111 90 124Q84 113 78 112Z" fill="#ffe399" stroke="none"/>
+      <path d="M78 112Q86 111 90 124Q84 113 78 112Z" fill="#ffe399" stroke="none" fill-opacity="0.72"/>
     </g>
     <!-- Woman clothed with the sun -->
-    <path d="M100 255C74 231 90 194 55 196Q13 198 10 245C7 303 43 328 88 347L108 338Z" fill="url(#ws-amberWing)" stroke="#29162d" stroke-width="2.9"/>
-    <path d="M96 260Q95 230 117 216C140 203 142 191 161 200C179 207 189 222 191 239C196 286 158 318 116 350L95 330Z" fill="url(#ws-amberWing)" stroke="#29162d" stroke-width="2.85"/>
-    <path d="M56 196C21 214 14 263 36 296Q14 277 11 246C9 217 32 196 56 196Z" fill="url(#ws-wingTip)" stroke="#662437" stroke-width="2.1"/>
-    <path d="M82 219Q48 220 34 247Q29 265 39 283Q44 296 51 305L70 331L94 255Z" fill="url(#ws-honeyGlass)" stroke="#642032" stroke-width="2.05"/>
-    <path d="M39 283Q35 252 59 233L85 235Q53 256 51 305Q44 296 39 283Z" fill="url(#ws-innerWing)" stroke="#72242d" stroke-width="2.05"/>
-    <path d="M51 305Q53 256 85 235L94 255L70 331Z" fill="url(#ws-brass)" stroke="#672334" stroke-width="2.05"/>
-    <path d="M151 197.8C167 206 176 229 173 248C169 284 146 303 120 341L162 311Q194 275 191 232C188 212 169 197 151 197.8Z" fill="url(#ws-wingTip)" stroke="#6d2630" stroke-width="2.15"/>
-    <path d="M113 250Q140 222 164 210Q176 230 166 257Q157 285 144 302L121 335Z" fill="url(#ws-innerWing)" stroke="#692336" stroke-width="2.15"/>
-    <path d="M103 257Q120 229 164 210Q143 227 141 256L112 291Z" fill="url(#ws-wingTip)" stroke="#832f23" stroke-width="1.92"/>
-    <path d="M152 249Q151 274 111 305L121 335L144 302Q157 285 166 257L166 244Z" fill="url(#ws-brass)" stroke="#732930" stroke-width="1.85"/>
-    <path d="M115 271L141 248L158 241Q145 283 117 301Z" fill="url(#ws-innerWing)" stroke="#70302d" stroke-width="2.2"/>
-    <path d="M75 207C67 196 55 195 44 204Q60 197 75 207Z" fill="#fff9b2" stroke="none"/>
-    <path d="M127 216Q145 190 167 212C151 204 147 202 127 216Z" fill="#fff3a8" stroke="none"/>
-    <circle cx="95" cy="222" r="42" fill="url(#ws-lightpool)" stroke-width="0" stroke="#29162d"/>
-    <path d="M82 237Q77 223 71 217L85 220L80 203L96 217L101 199L106 210L121 201L115 213L129 209L123 218Q120 231 104 242Z" fill="url(#ws-hair)" stroke="none"/>
-    <path d="M91 221L54 206L74 211Z" fill="#fffadd" stroke="none"/>
-    <path d="M104 224L146 203L131 216Z" fill="#fffeda" stroke="none"/>
-    <path d="M106 217L126 192L121 208Z" fill="#fffbd1" stroke="none"/>
-    <path d="M89 219L75 193L87 205Z" fill="#fffbc1" stroke="none"/>
-    <path d="M95 216L99 186L104 207L101 215Z" fill="#fffde3" stroke="none"/>
-    <path d="M103 236Q111 219 136 216Q124 226 103 236Z" fill="url(#ws-silk)" stroke="none"/>
-    <path d="M104 234Q121 226 136 216Q119 229 104 234Z" fill="#bf6925" stroke="none"/>
-    <path d="M110 225Q121 220 136 216Q123 220 110 225Z" fill="#fffaca" stroke="none"/>
-    <path d="M86 225Q71 225 54 206L88 221Z" fill="url(#ws-silk)" stroke="none"/>
-    <path d="M54 206Q72 219 85 221Q71 220 54 206Z" fill="#c87430" stroke="none"/>
-    <path d="M86 245C78 242 67 239 58 233L37 213L34 201L36 188L39 185L39 198L42 190L44 190L43 201L46 197L46 202L43 211Q55 217 66 226L81 232Z" fill="url(#ws-hand)" stroke="#5a242e" stroke-width="2.35"/>
-    <path d="M42 216L64 232L69 237L59 232Z" fill="#d17329" stroke="none" fill-opacity="0.67"/>
-    <path d="M36.7 197Q37 204 41.2 209L38.6 208Z" fill="#bc5627" stroke="none"/>
-    <path d="M107 241L131 244Q150 241 163 239L172 224L175 225L172 232L177 228L175 236L166 248L148 256L119 262L110 259Z" fill="url(#ws-hand)" stroke="#572635" stroke-width="2.5"/>
-    <path d="M123 254L148 252Q169 246 173 236L165 247L147 255L120 260Z" fill="#ce6d25" stroke="none"/>
-    <path d="M165 243L173 230L166 244L164 245Z" fill="#ca6f25" stroke="none"/>
-    <path d="M95 216C105 207.5 116 213 115 221Q114 228 103 233L95 232Z" fill="url(#ws-flax)" stroke="none"/>
-    <path d="M82 235Q89 235 88 229C84 228 81 227 82 224L85 222L86 220L89 220L91 214L95 216C100 213 106 215 109 219C112 225 105 230 103 232Q100 237 106 243L102 253L90 253Z" fill="url(#ws-lum)" stroke="#70331f" stroke-width="2.08"/>
-    <path d="M89 229Q100 232 106 224Q103 229 102 231Q100 235 102 240L98 237L99 232Q94 232 89 229Z" fill="#e89e4b" stroke="none"/>
-    <path d="M97 218Q101.5 215.2 105 220Q102 217.6 97 218Z" fill="#913e24" stroke="none"/>
-    <path d="M98 220Q100 222 104 222Q99 223.4 98 220Z" fill="#341426" stroke="none"/>
-    <path d="M85 222Q86 222.5 88.5 222L85 223Z" fill="#a14821" stroke="none"/>
-    <path d="M90 231Q92 233 96 233Q93 243 98 251Q91 247 89.5 237Z" fill="#fffdf1" stroke="none"/>
-    <path d="M64 225L80 233L85 237Q91 257 99 253L106 242L123 243L135 243L131 260L111 264Q108 278 115 290C130 311 139 334 115 346Q99 356 64 353Q38 351 28 358Q23 347 37 340L55 336L62 315Q68 292 79 277Q80 260 74 248L67 240Z" fill="url(#ws-drape)" stroke="#5d2925" stroke-width="2.45"/>
-    <path d="M64 225L80 233L85 237Q91 257 99 253L106 242L123 243Q120 253 113 263Q109 269 111 278Q92 271 73 290Q85 266 71 244Z" fill="url(#ws-lum)" stroke="#a04d22" stroke-width="1.85"/>
-    <path d="M123 243H135L131 260L111 264Q121 254 123 243Z" fill="url(#ws-flax)" stroke="#9b4724" stroke-width="1.65"/>
-    <path d="M129 244L129 256L122 261L126 252Z" fill="#e39d3a" stroke="none"/>
-    <path d="M67 229Q77 237 79 250Q74 247 71 241Z" fill="url(#ws-flax)" stroke="#a14726" stroke-width="1.35"/>
-    <path d="M78 242Q88 253 85 268L77 282Q85 264 78 242Z" fill="#e4a438" stroke="none"/>
-    <path d="M99 253Q108 259 108 276L101 273Q101 261 99 253Z" fill="url(#ws-silk)" stroke="#ba652a" stroke-width="1.35"/>
-    <path d="M94 258L95 274L79 285Q94 271 94 258Z" fill="#e8a839" stroke="none"/>
-    <path d="M116 292Q130 313 117 331Q99 346 70 348L43 353L31 350L48 343Q60 343 66 315C71 295 79 280 97 278Q112 277 116 292Z" fill="url(#ws-lum)" stroke="#a65024" stroke-width="1.97"/>
-    <path d="M95 278Q68 286 68 310L62 332L44 341Q66 336 74 306Q78 287 95 278Z" fill="url(#ws-goldFold)" stroke="#a05022" stroke-width="1.75"/>
-    <path d="M104 282Q93 286 90 312Q83 337 42 346L61 344Q88 337 96 318Z" fill="url(#ws-flax)" stroke="#c07b25" stroke-width="1.55"/>
-    <path d="M115 288Q118 310 103 324Q89 339 47 350L69 348Q98 345 114 332Q128 323 115 288Z" fill="url(#ws-flax)" stroke="#ad5624" stroke-width="1.82"/>
-    <path d="M124 307Q149 341 97 350Q128 333 124 307Z" fill="url(#ws-goldFold)" stroke="#904322" stroke-width="1.86"/>
-    <path d="M53 339Q21 337 26 356Q30 348 41 351L59 348Q40 347 53 339Z" fill="url(#ws-flax)" stroke="#71342a" stroke-width="2"/>
-    <path d="M76 311L65 333Q74 329 83 301L86 294Z" fill="#fffdeb" stroke="none"/>
-    <path d="M93 331Q118 316 114 294L110 306L104 318Z" fill="#fffde1" stroke="none"/>
-    <!-- Crescent and star -->
-    <path d="M51 305C59 325 77 341 95 341C120 341 140 319 144 302C144 336 120 353 94 354C70 352 51 334 51 305Z" fill="url(#ws-light)" stroke="#6d352e" stroke-width="2.2"/>
-    <path d="M96 353Q131 342 142 315Q133 351 96 353Z" fill="url(#v-honey)" stroke="none"/>
+    <g mask="url(#sun-mask-moon)">
+      <g mask="url(#sun-mask-gown)">
+        <g mask="url(#sun-mask-profile)">
+          <g mask="url(#sun-mask-hands)">
+            <g mask="url(#sun-mask-light)">
+              <g mask="url(#sun-mask-left-wing)">
+                <use href="#sun-cut-left-wing" fill="url(#ws-amberWing)" stroke="#29162d" stroke-width="2.9" fill-opacity="0.56"/>
+              </g>
+              <g mask="url(#sun-mask-right-wing)">
+                <use href="#sun-cut-right-wing" fill="url(#ws-amberWing)" stroke="#29162d" stroke-width="2.85" fill-opacity="0.55"/>
+              </g>
+              <use href="#sun-cut-left-edge" fill="url(#ws-wingTip)" stroke="#662437" stroke-width="2.1" fill-opacity="0.69"/>
+              <g mask="url(#sun-mask-left-feather)">
+                <use href="#sun-cut-left-feather" fill="url(#ws-honeyGlass)" stroke="#642032" stroke-width="2.05" fill-opacity="0.67"/>
+              </g>
+              <g mask="url(#sun-mask-left-flank)">
+                <use href="#sun-cut-left-flank" fill="url(#ws-innerWing)" stroke="#72242d" stroke-width="2.05" fill-opacity="0.6"/>
+              </g>
+              <use href="#sun-cut-left-fold" fill="url(#ws-brass)" stroke="#672334" stroke-width="2.05" fill-opacity="0.75"/>
+              <g mask="url(#sun-mask-right-edge)">
+                <use href="#sun-cut-right-edge" fill="url(#ws-wingTip)" stroke="#6d2630" stroke-width="2.15" fill-opacity="0.65"/>
+              </g>
+              <g mask="url(#sun-mask-right-feather)">
+                <use href="#sun-cut-right-feather" fill="url(#ws-innerWing)" stroke="#692336" stroke-width="2.15" fill-opacity="0.62"/>
+              </g>
+              <g mask="url(#sun-mask-right-flank)">
+                <use href="#sun-cut-right-flank" fill="url(#ws-wingTip)" stroke="#832f23" stroke-width="1.92" fill-opacity="0.73"/>
+              </g>
+              <g mask="url(#sun-mask-right-fold)">
+                <use href="#sun-cut-right-fold" fill="url(#ws-brass)" stroke="#732930" stroke-width="1.85" fill-opacity="0.69"/>
+              </g>
+              <use href="#sun-cut-right-inset" fill="url(#ws-innerWing)" stroke="#70302d" stroke-width="2.2" fill-opacity="0.61"/>
+              <path d="M75 207C67 196 55 195 44 204Q60 197 75 207Z" fill="#fff9b2" stroke="none" fill-opacity="0.79"/>
+              <path d="M127 216Q145 190 167 212C151 204 147 202 127 216Z" fill="#fff3a8" stroke="none" fill-opacity="0.75"/>
+            </g>
+            <circle cx="95" cy="222" r="42" fill="url(#ws-lightpool)" stroke-width="0" stroke="#29162d" fill-opacity="0.86"/>
+            <use href="#sun-cut-halo" fill="url(#ws-hair)" stroke="none" fill-opacity="0.91"/>
+            <use href="#sun-cut-left-beam" fill="#fffadd" stroke="none"/>
+            <use href="#sun-cut-right-beam" fill="#fffeda" stroke="none"/>
+            <use href="#sun-cut-upper-right-beam" fill="#fffbd1" stroke="none"/>
+            <use href="#sun-cut-upper-left-beam" fill="#fffbc1" stroke="none"/>
+            <use href="#sun-cut-crown" fill="#fffde3" stroke="none"/>
+            <use href="#sun-cut-right-lock" fill="url(#ws-silk)" stroke="none"/>
+            <path d="M104 234Q121 226 136 216Q119 229 104 234Z" fill="#bf6925" stroke="none"/>
+            <path d="M110 225Q121 220 136 216Q123 220 110 225Z" fill="#fffaca" stroke="none"/>
+            <use href="#sun-cut-left-lock" fill="url(#ws-silk)" stroke="none"/>
+            <path d="M54 206Q72 219 85 221Q71 220 54 206Z" fill="#c87430" stroke="none"/>
+          </g>
+          <use href="#sun-cut-left-arm" fill="url(#ws-hand)" stroke="#5a242e" stroke-width="2.35" fill-opacity="0.9"/>
+          <path d="M42 216L64 232L69 237L59 232Z" fill="#d17329" stroke="none" fill-opacity="0.67"/>
+          <path d="M36.7 197Q37 204 41.2 209L38.6 208Z" fill="#bc5627" stroke="none" fill-opacity="0.85"/>
+          <use href="#sun-cut-right-arm" fill="url(#ws-hand)" stroke="#572635" stroke-width="2.5" fill-opacity="0.86"/>
+          <path d="M123 254L148 252Q169 246 173 236L165 247L147 255L120 260Z" fill="#ce6d25" stroke="none" fill-opacity="0.73"/>
+          <path d="M165 243L173 230L166 244L164 245Z" fill="#ca6f25" stroke="none" fill-opacity="0.77"/>
+        </g>
+        <g mask="url(#sun-mask-hair)">
+          <use href="#sun-cut-hair" fill="url(#ws-flax)" stroke="none" fill-opacity="0.86"/>
+        </g>
+        <use href="#sun-cut-face" fill="url(#ws-lum)" stroke="#70331f" stroke-width="2.08" fill-opacity="0.96"/>
+        <path d="M89 229Q100 232 106 224Q103 229 102 231Q100 235 102 240L98 237L99 232Q94 232 89 229Z" fill="#e89e4b" stroke="none"/>
+        <path d="M97 218Q101.5 215.2 105 220Q102 217.6 97 218Z" fill="#913e24" stroke="none"/>
+        <path d="M98 220Q100 222 104 222Q99 223.4 98 220Z" fill="#341426" stroke="none"/>
+        <path d="M85 222Q86 222.5 88.5 222L85 223Z" fill="#a14821" stroke="none"/>
+        <path d="M90 231Q92 233 96 233Q93 243 98 251Q91 247 89.5 237Z" fill="#fffdf1" stroke="none"/>
+      </g>
+      <g mask="url(#sun-mask-dress)">
+        <use href="#sun-cut-dress" fill="url(#ws-drape)" stroke="#5d2925" stroke-width="2.45" fill-opacity="0.79"/>
+      </g>
+      <g mask="url(#sun-mask-bodice)">
+        <use href="#sun-cut-bodice" fill="url(#ws-lum)" stroke="#a04d22" stroke-width="1.85" fill-opacity="0.86"/>
+      </g>
+      <use href="#sun-cut-sleeve" fill="url(#ws-flax)" stroke="#9b4724" stroke-width="1.65" fill-opacity="0.79"/>
+      <path d="M129 244L129 256L122 261L126 252Z" fill="#e39d3a" stroke="none"/>
+      <use href="#sun-cut-bodice-edge" fill="url(#ws-flax)" stroke="#a14726" stroke-width="1.35" fill-opacity="0.77"/>
+      <path d="M78 242Q88 253 85 268L77 282Q85 264 78 242Z" fill="#e4a438" stroke="none"/>
+      <use href="#sun-cut-bodice-fold" fill="url(#ws-silk)" stroke="#ba652a" stroke-width="1.35" fill-opacity="0.72"/>
+      <path d="M94 258L95 274L79 285Q94 271 94 258Z" fill="#e8a839" stroke="none"/>
+      <g mask="url(#sun-mask-skirt)">
+        <use href="#sun-cut-skirt" fill="url(#ws-lum)" stroke="#a65024" stroke-width="1.97" fill-opacity="0.93"/>
+      </g>
+      <g mask="url(#sun-mask-pleat)">
+        <use href="#sun-cut-pleat" fill="url(#ws-goldFold)" stroke="#a05022" stroke-width="1.75" fill-opacity="0.82"/>
+      </g>
+      <g mask="url(#sun-mask-pleat-center)">
+        <use href="#sun-cut-pleat-center" fill="url(#ws-flax)" stroke="#c07b25" stroke-width="1.55" fill-opacity="0.75"/>
+      </g>
+      <g mask="url(#sun-mask-pleat-right)">
+        <use href="#sun-cut-pleat-right" fill="url(#ws-flax)" stroke="#ad5624" stroke-width="1.82" fill-opacity="0.76"/>
+      </g>
+      <g mask="url(#sun-mask-hem)">
+        <use href="#sun-cut-hem" fill="url(#ws-goldFold)" stroke="#904322" stroke-width="1.86" fill-opacity="0.78"/>
+      </g>
+      <use href="#sun-cut-train" fill="url(#ws-flax)" stroke="#71342a" stroke-width="2" fill-opacity="0.78"/>
+      <path d="M76 311L65 333Q74 329 83 301L86 294Z" fill="#fffdeb" stroke="none" fill-opacity="0.68"/>
+      <path d="M93 331Q118 316 114 294L110 306L104 318Z" fill="#fffde1" stroke="none" fill-opacity="0.68"/>
+    </g>
+    <use href="#sun-cut-crescent" fill="url(#ws-light)" stroke="#6d352e" stroke-width="2.2" fill-opacity="0.94"/>
+    <path d="M96 353Q131 342 142 315Q133 351 96 353Z" fill="url(#v-honey)" stroke="none" fill-opacity="0.83"/>
     <use href="#v-star" transform="translate(100 59) scale(0.68)"/>
   </g>
 <g opacity=".93">
