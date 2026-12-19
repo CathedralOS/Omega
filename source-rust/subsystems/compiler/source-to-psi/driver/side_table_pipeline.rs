@@ -720,12 +720,32 @@ impl SideTableLoweredCompilation {
         forms: Vec<terminal_check_tables::compilation::GenericForms>,
         root_purpose: RootPurpose,
     ) -> Self {
+        Self::with_mathematics_forms_arrivals_and_purpose(
+            elaboration,
+            mathematics,
+            forms,
+            Vec::new(),
+            root_purpose,
+        )
+    }
+
+    pub(crate) fn with_mathematics_forms_arrivals_and_purpose(
+        elaboration: Elaboration,
+        mathematics: MathematicalSignature,
+        forms: Vec<terminal_check_tables::compilation::GenericForms>,
+        arrivals: Vec<
+            terminal_check_tables::Checked<
+                terminal_check_tables::compilation::CallableArrivalWitness,
+            >,
+        >,
+        root_purpose: RootPurpose,
+    ) -> Self {
         let prepared = PreparedCompilation {
             root_purpose,
             synchronization_providers: Vec::new(),
             closure: Ok(elaboration),
             further: Vec::new(),
-            arrivals: Vec::new(),
+            arrivals,
             forms,
             witnesses: Vec::new(),
             specializations: arena::IdTable::default(),

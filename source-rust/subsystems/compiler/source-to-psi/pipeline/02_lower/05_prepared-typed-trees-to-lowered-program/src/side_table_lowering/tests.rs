@@ -366,6 +366,7 @@ fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
     elaboration.module.entry = Some(terminal_psi::TargetMachineCallable::Machine(machine));
     let mut entry = super::SideTableEntryContractInput {
         target_name: "linux_x86_64",
+        entry_machine: None,
         boundary_schema: "Startup",
         semantic_arrival_requirement: "Startup::arrive",
         physical_arrival_requirement: Some("Startup::enter"),
@@ -599,6 +600,7 @@ fn entry_signatures_keep_complete_structural_backing() {
         &mut elaboration,
         &[super::SideTableEntryContractInput {
             target_name: "linux_x86_64",
+            entry_machine: None,
             boundary_schema: "Startup",
             semantic_arrival_requirement: "Startup::arrive",
             physical_arrival_requirement: Some("Startup::enter"),
@@ -683,6 +685,7 @@ fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
         &[
             super::SideTableEntryContractInput {
                 target_name: "linux_x86_64",
+                entry_machine: None,
                 boundary_schema: "LinuxX86_64ProgramEntry",
                 semantic_arrival_requirement: "ProgramStorageEntry::enter",
                 physical_arrival_requirement: Some("LinuxX86_64Arrival::arrive"),
@@ -694,6 +697,7 @@ fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
             },
             super::SideTableEntryContractInput {
                 target_name: "windows_x86_64",
+                entry_machine: None,
                 boundary_schema: "WindowsX86_64ProgramEntry",
                 semantic_arrival_requirement: "ProgramStorageEntry::enter",
                 physical_arrival_requirement: Some("WindowsX86_64Arrival::arrive"),

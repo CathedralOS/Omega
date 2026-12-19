@@ -87,6 +87,7 @@ pub struct SideTableLoweringInput<'a> {
 /// policy without reopening `TypedTrees`.
 pub struct SideTableEntryContractInput<'a> {
     pub target_name: &'a str, // Deduplicated target profile name (e.g. `linux_x86_64`).
+    pub entry_machine: Option<MachineId>, // Bound entry machine for this target, defaulting to module.entry.
     pub boundary_schema: &'a str, // Non-empty schema trait identity; empty string is rejected.
     pub semantic_arrival_requirement: &'a str, // Qualified requirement name for the semantic program entry.
     pub physical_arrival_requirement: Option<&'a str>, // Optional distinct physical entry requirement when hosted ABI differs.
@@ -879,7 +880,7 @@ pub fn attach_side_table_program_entry_contracts(
         elaboration.module.interfaces.program_entry_contracts.push(
             terminal_psi::TerminalProgramEntryContract {
                 target: entry.target_name.to_owned(),
-                entry: entry_machine,
+                entry: entry.entry_machine.unwrap_or(entry_machine),
                 schema_declaration: declaration_id,
                 schema_application: application_id,
                 physical_source_digest: entry.physical_source_digest,
@@ -894,6 +895,246 @@ pub fn attach_side_table_program_entry_contracts(
         .sort_unstable_by_key(|row| row.id);
     elaboration.module.identities = identities.build();
     Ok(())
+}
+
+/// Builds Stage 06 [`terminal_check_tables::compilation::CallableArrivalWitness`]
+/// checks for every bound program entry whose lowered machine carries entry
+/// `requires` clauses. Each witness constructs a minimal arrival caller that
+/// invokes the bound entry with no extra premises so Stage 06 discharges its
+/// `CallRequirement` obligations through the ordinary kernel.
+pub fn build_side_table_entry_arrival_witnesses(
+    elaboration: &Elaboration,
+    entries: &[(String, MachineId, source_admission::RetainedDeclaration)],
+) -> Vec<Checked<terminal_check_tables::compilation::CallableArrivalWitness>> {
+    use semantic_vocabulary::{BlockId, EdgeId, InvocationSite, OperationId};
+    use terminal_check_tables::compilation::CallableArrivalWitness;
+    use terminal_check_tables::edges::{Actual, Callee, Destination, EdgeRow, InvocationRow};
+    use terminal_check_tables::names::MachineNames;
+    use terminal_check_tables::obligations::{ObligationKind, ObligationRow};
+    use terminal_check_tables::program::{MachineSources, SourceOrigin, Unpositioned};
+    use terminal_check_tables::values::{ValueOrigin, ValueRow};
+    use terminal_check_tables::{MachineTables, ProgramPoint};
+
+    let mut witnesses = Vec::new();
+    let mut seen_callees: Vec<MachineId> = Vec::new();
+    for (slot, callee_id, retained) in entries {
+        if seen_callees.contains(callee_id) {
+            continue;
+        }
+        let Some(callee_machine) = elaboration
+            .module
+            .machines
+            .iter()
+            .find(|machine| machine.id == *callee_id)
+        else {
+            continue;
+        };
+        let clause_count = callee_machine.contract.requires.len();
+        if clause_count == 0 {
+            continue;
+        }
+        if !callee_machine.contract.structural_parameters.is_empty()
+            || !callee_machine.contract.erased_scalar_formals.is_empty()
+            || !callee_machine.contract.erased_proof_formals.is_empty()
+            || matches!(
+                callee_machine.contract.result,
+                terminal_psi::TerminalMachineResult::Structural(_)
+            )
+        {
+            continue;
+        }
+        seen_callees.push(*callee_id);
+
+        let mut witness_elab = elaboration.clone();
+        let old_count = witness_elab.module.machines.len();
+        let Some(caller_id) = MachineId::new((old_count + 1) as u64) else {
+            continue;
+        };
+        for idx in 1..=old_count {
+            if let Some(id) = MachineId::new(idx as u64)
+                && !witness_elab.requirements.contains(&id)
+            {
+                witness_elab.requirements.push(id);
+            }
+        }
+
+        let block_id = BlockId::new(1).expect("nonzero block id");
+        let op_id = OperationId::new(1).expect("nonzero operation id");
+        let edge_id = EdgeId::new(1).expect("nonzero edge id");
+        let mut caller_tables = MachineTables::default();
+        let mut formal_decls = Vec::with_capacity(callee_machine.contract.parameters.len());
+        let mut arg_values = Vec::with_capacity(callee_machine.contract.parameters.len());
+        let mut actuals = Vec::with_capacity(callee_machine.contract.parameters.len());
+        for (position, param_decl) in callee_machine.contract.parameters.iter().enumerate() {
+            let val = caller_tables.values.push(ValueRow {
+                scalar_type: param_decl.scalar_type,
+                origin: ValueOrigin::MachineParameter {
+                    position: position as u32,
+                },
+                rigid: None,
+            });
+            formal_decls.push(terminal_psi::ValueDeclaration {
+                id: val,
+                scalar_type: param_decl.scalar_type,
+                qualifications: param_decl.qualifications,
+            });
+            arg_values.push(val);
+            actuals.push(Actual::Value(val));
+        }
+
+        let invocation_id = caller_tables.invocations.push(InvocationRow {
+            required_contract: None,
+            site: InvocationSite::Operation(op_id),
+            callee: Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(
+                *callee_id,
+            )),
+            actuals,
+            requirements: Vec::new(),
+        });
+        let mut req_obligations = Vec::with_capacity(clause_count);
+        for clause in 0..clause_count {
+            let ob = caller_tables.obligations.push(ObligationRow {
+                kind: ObligationKind::CallRequirement {
+                    invocation: invocation_id,
+                    clause: clause as u32,
+                },
+                created_at: ProgramPoint::BlockEntry(block_id),
+            });
+            req_obligations.push(ob);
+        }
+        if let Some(row) = caller_tables.invocations.get_mut(invocation_id) {
+            row.requirements = req_obligations.clone();
+        }
+        let _ = caller_tables.edges.push(EdgeRow {
+            source: block_id,
+            destination: Destination::Return,
+            dispositions: Vec::new(),
+        });
+
+        let (op_result, op_kind) = match callee_machine.contract.result {
+            terminal_psi::TerminalMachineResult::Scalar(ret_decl) => {
+                let ret_val = caller_tables.values.push(ValueRow {
+                    scalar_type: ret_decl.scalar_type,
+                    origin: ValueOrigin::Operation(op_id),
+                    rigid: None,
+                });
+                (
+                    terminal_psi::OperationResult::Scalar(terminal_psi::ValueDeclaration {
+                        id: ret_val,
+                        scalar_type: ret_decl.scalar_type,
+                        qualifications: ret_decl.qualifications,
+                    }),
+                    terminal_psi::OperationKind::Call {
+                        callee: *callee_id,
+                        arguments: arg_values,
+                        erased_arguments: Vec::new(),
+                        erased_proof_arguments: Vec::new(),
+                        requirement_obligations: req_obligations,
+                        crash_continuations: Vec::new(),
+                    },
+                )
+            }
+            terminal_psi::TerminalMachineResult::Unit
+            | terminal_psi::TerminalMachineResult::Structural(_) => (
+                terminal_psi::OperationResult::Unit,
+                terminal_psi::OperationKind::CallUnit {
+                    callee: *callee_id,
+                    arguments: arg_values,
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    claim_transfers: Vec::new(),
+                    requirement_obligations: req_obligations,
+                    crash_continuations: Vec::new(),
+                },
+            ),
+        };
+
+        let mut block = terminal_psi::Block::plain(
+            block_id,
+            formal_decls,
+            terminal_psi::Terminator::ReturnUnit {
+                edge: edge_id,
+                cleanup_actions: Vec::new(),
+            },
+        );
+        block.operations.push(terminal_psi::Operation {
+            static_reach_binding: None,
+            required_contract: None,
+            suspension_crossing: None,
+            id: op_id,
+            result: op_result,
+            kind: op_kind,
+        });
+
+        let mut caller_contract = callee_machine.contract.clone();
+        caller_contract.result = terminal_psi::TerminalMachineResult::Unit;
+        caller_contract.requires.clear();
+        caller_contract.ensures.clear();
+
+        let caller_machine = terminal_psi::TerminalMachine {
+            call_formations: vec![terminal_psi::CallFormation {
+                site: terminal_psi::CallSite::Operation(op_id),
+                acknowledgement: terminal_psi::CallAcknowledgement::default(),
+                tail_callee: None,
+            }],
+            assembly_target_requirement: terminal_psi::RegisterTargetApplicability::default(),
+            id: caller_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Vec::new(),
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: block_id,
+            blocks: vec![block],
+            contract: caller_contract,
+        };
+
+        let declared = elaboration
+            .names
+            .get(*callee_id)
+            .and_then(|names| names.declared);
+        let origin = declared
+            .map(SourceOrigin::Authored)
+            .unwrap_or(SourceOrigin::Unpositioned(Unpositioned::SpanAbsent));
+        let mut caller_sources = MachineSources::default();
+        caller_sources.blocks.push(origin);
+        caller_sources.operations.push(origin);
+        caller_sources.edges.push(origin);
+        for _ in 0..clause_count {
+            caller_sources.obligations.push(origin);
+        }
+        let caller_names = MachineNames {
+            machine: slot.clone(),
+            declared,
+            ..MachineNames::default()
+        };
+
+        witness_elab.module.machines.push(caller_machine);
+        witness_elab.tables.machines.push(caller_tables);
+        witness_elab.sources.push(caller_sources);
+        witness_elab.names.push(caller_names);
+        witness_elab.module.entry = Some(semantic_vocabulary::TargetMachineCallable::Machine(
+            caller_id,
+        ));
+
+        witnesses.push(Ok(CallableArrivalWitness {
+            slot: slot.clone(),
+            semantic_schema: retained.clone(),
+            requirement: retained.clone(),
+            implementation: retained.clone(),
+            callee_requirement: None,
+            elaboration: witness_elab,
+            required_inputs: Vec::new(),
+            supplied_inputs: Vec::new(),
+            nominal_premises: Vec::new(),
+            members: arena::Arena::default(),
+            address_model: None,
+        }));
+    }
+    witnesses
 }
 
 /// Lowered member machine of a conformance item emitted on the side-table path.

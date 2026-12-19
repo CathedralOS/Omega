@@ -710,6 +710,56 @@ impl<'input> SideTableTyper<'input> {
                 None => self.lookup_data_symbol_by_name_in(text, span.source_id),
             };
             if let Some(data_sym) = data_symbol {
+                if let Some(&expected_lt_count) = self.owner_lifetime_counts.get(data_sym)
+                    && expected_lt_count > 0
+                    && argument
+                        .application
+                        .as_ref()
+                        .is_none_or(|app| app.lifetime_arguments.is_empty())
+                {
+                    let lt_params: Vec<String> = self
+                        .ast
+                        .roots
+                        .items
+                        .iter()
+                        .find_map(|&item_handle| {
+                            if self
+                                .resolved
+                                .item_symbol(self.dense_index, item_handle)
+                                .map(SymbolId::raw)
+                                != Some(data_sym)
+                            {
+                                return None;
+                            }
+                            if let Item::Data(data) = self.ast.items.item(item_handle) {
+                                Some(
+                                    data.lifetime_parameters
+                                        .iter()
+                                        .map(|lt| format!("'{}", lt.as_str(self.ast)))
+                                        .collect(),
+                                )
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or_else(|| vec!["'a".to_owned()]);
+                    let noun = if expected_lt_count == 1 {
+                        "argument"
+                    } else {
+                        "arguments"
+                    };
+                    let example_params = lt_params.join(", ");
+                    self.record_diagnostic(
+                        TypeRefusalKind::InvalidLifetimeArgument,
+                        ident.source_span(),
+                        None,
+                        None,
+                        format!(
+                            "type argument `{text}` supplies no lifetime arguments, but `{text}` takes {expected_lt_count} lifetime {noun}; write `{text}<{example_params}>` with a lifetime binder declared by the enclosing machine"
+                        ),
+                    );
+                    return None;
+                }
                 if let Some(app) = &argument.application
                     && !app.arguments.is_empty()
                 {
@@ -2554,6 +2604,49 @@ impl<'input> SideTableTyper<'input> {
             | BinaryOperator::ShiftRight => {
                 let left_type = self.type_expression(left_handle, None)?;
                 let right_type = self.type_expression(right_handle, None)?;
+                let left_domain = self.known_supplied_domain(left_handle).flatten();
+                let right_domain = self.known_supplied_domain(right_handle).flatten();
+                if let (Some(left_dom), Some(right_dom)) = (left_domain, right_domain)
+                    && left_dom != right_dom
+                    && !matches!(
+                        operator,
+                        BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
+                    )
+                    && self
+                        .lookup_operator_machine_return(operator, left_type, right_type)
+                        .is_none()
+                {
+                    let op_text = match operator {
+                        BinaryOperator::Add => "+",
+                        BinaryOperator::Subtract => "-",
+                        BinaryOperator::Multiply => "*",
+                        BinaryOperator::Divide => "/",
+                        BinaryOperator::Modulo => "%",
+                        BinaryOperator::BitwiseAnd => "&",
+                        BinaryOperator::BitwiseOr => "|",
+                        BinaryOperator::BitwiseXor => "^",
+                        BinaryOperator::ShiftLeft => "<<",
+                        BinaryOperator::ShiftRight => ">>",
+                        BinaryOperator::And
+                        | BinaryOperator::Or
+                        | BinaryOperator::Equal
+                        | BinaryOperator::NotEqual
+                        | BinaryOperator::Less
+                        | BinaryOperator::LessOrEqual
+                        | BinaryOperator::Greater
+                        | BinaryOperator::GreaterOrEqual => unreachable!(),
+                    };
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        span,
+                        Some(left_type),
+                        Some(right_type),
+                        format!(
+                            "cannot apply operator `{op_text}` to domain-qualified operands with no declared `{op_text}` overload"
+                        ),
+                    );
+                    return None;
+                }
                 let is_bitwise = matches!(
                     operator,
                     BinaryOperator::BitwiseAnd

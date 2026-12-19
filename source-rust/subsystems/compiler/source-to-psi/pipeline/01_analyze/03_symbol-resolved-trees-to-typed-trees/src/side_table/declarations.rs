@@ -251,6 +251,31 @@ impl<'input> SideTableTyper<'input> {
         if let Some(expanded_type) =
             self.resolve_alias_type(alias_symbol.raw(), alias.name.source_span())
         {
+            if let Some(asserted) = alias.asserted_multiplicity
+                && let Some(actual) = self.type_multiplicity(expanded_type, 0)
+                && actual != asserted
+            {
+                let alias_name = alias.name.as_str(self.ast);
+                let asserted_label = match asserted {
+                    language_core::Multiplicity::Unrestricted => "`copy`",
+                    language_core::Multiplicity::Affine => "affine",
+                    language_core::Multiplicity::Linear => "`linear`",
+                };
+                let actual_label = match actual {
+                    language_core::Multiplicity::Unrestricted => "`copy`",
+                    language_core::Multiplicity::Affine => "affine",
+                    language_core::Multiplicity::Linear => "`linear`",
+                };
+                self.record_diagnostic(
+                    TypeRefusalKind::ContractMismatch,
+                    alias.name.source_span(),
+                    None,
+                    Some(expanded_type),
+                    format!(
+                        "type alias `{alias_name}` asserts that its expansion is {asserted_label}, but the expansion is {actual_label}"
+                    ),
+                );
+            }
             self.bind_symbol_type(alias_symbol, expanded_type);
             if let Some(slot) = item_slot {
                 let _ = self.typed.bind_item_type(slot, expanded_type);
@@ -258,6 +283,65 @@ impl<'input> SideTableTyper<'input> {
         }
         self.active_generic_params.truncate(saved_generics);
         self.active_lifetimes.truncate(saved_lifetimes);
+    }
+
+    pub(super) fn type_multiplicity(
+        &self,
+        type_id: TypeId,
+        depth: usize,
+    ) -> Option<language_core::Multiplicity> {
+        use language_core::Multiplicity;
+        if depth >= 16 {
+            return None;
+        }
+        let row = self.typed.type_pool.row(type_id)?;
+        match row.kind {
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Int
+            | TypeKind::Float
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::ConstInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::Machine
+            | TypeKind::Slice => Some(Multiplicity::Unrestricted),
+            TypeKind::Reference => {
+                if row.data_second == REFERENCE_ACCESS_MUTABLE {
+                    Some(Multiplicity::Affine)
+                } else {
+                    Some(Multiplicity::Unrestricted)
+                }
+            }
+            TypeKind::Array => {
+                let elem = TypeId::new(row.data_first)?;
+                self.type_multiplicity(elem, depth + 1)
+            }
+            TypeKind::Data | TypeKind::GenericInstance => {
+                let symbol_raw = row.data_first;
+                let data_def = self.ast.roots.items.iter().find_map(|&item_handle| {
+                    if self
+                        .resolved
+                        .item_symbol(self.dense_index, item_handle)
+                        .map(SymbolId::raw)
+                        != Some(symbol_raw)
+                    {
+                        return None;
+                    }
+                    if let Item::Data(data) = self.ast.items.item(item_handle) {
+                        Some(data)
+                    } else {
+                        None
+                    }
+                })?;
+                Some(data_def.properties.multiplicity)
+            }
+            TypeKind::GenericParam | TypeKind::Tuple => None,
+        }
     }
 
     pub(super) fn resolve_alias_type(

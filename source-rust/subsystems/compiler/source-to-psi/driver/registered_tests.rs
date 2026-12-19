@@ -913,6 +913,7 @@ pub fn compile_adapted_cohort(
                 .and_then(|symbol| extra_root_machines.machine_for_symbol(symbol));
             prepared_typed_trees_to_lowered_program::SideTableEntryContractInput {
                 target_name: entry.target_name,
+                entry_machine: None,
                 boundary_schema: entry.boundary_schema,
                 semantic_arrival_requirement: "ProgramStorageEntry::enter",
                 physical_arrival_requirement: entry.physical_arrival_requirement.as_deref(),

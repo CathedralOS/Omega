@@ -1272,6 +1272,76 @@ impl<'input> SideTableTyper<'input> {
                 {
                     let _ = self.lower_type_reference(arg, span);
                 }
+                if is_domain_entry_cast
+                    && self
+                        .resolved
+                        .expression_symbol(self.dense_index, handle)
+                        .is_none()
+                {
+                    let domain_idents = self
+                        .ast
+                        .expressions
+                        .identifier_path_members(cast.semantic_domain);
+                    if domain_idents.len() == 1 {
+                        let dom_name = domain_idents[0].as_str(self.ast);
+                        let carrier_owner = value_type
+                            .and_then(|ty| self.typed.type_pool.row(ty))
+                            .and_then(|row| match row.kind {
+                                TypeKind::Data | TypeKind::GenericInstance => Some(row.data_first),
+                                TypeKind::Unit
+                                | TypeKind::Bool
+                                | TypeKind::Never
+                                | TypeKind::Str
+                                | TypeKind::Int
+                                | TypeKind::Float
+                                | TypeKind::UntypedInt
+                                | TypeKind::UntypedFloat
+                                | TypeKind::GenericParam
+                                | TypeKind::Reference
+                                | TypeKind::Slice
+                                | TypeKind::Array
+                                | TypeKind::Tuple
+                                | TypeKind::Machine
+                                | TypeKind::MathematicalSort
+                                | TypeKind::MathematicalInteger
+                                | TypeKind::PolicyInteger
+                                | TypeKind::ConstInteger => None,
+                            });
+                        let has_carrier_domain = carrier_owner.is_some_and(|owner_sym| {
+                            self.ast.roots.items.iter().any(|&item_handle| {
+                                if let Item::Domain(dom) = self.ast.items.item(item_handle)
+                                    && dom.name.as_str(self.ast).rsplit("::").next()
+                                        == Some(dom_name)
+                                {
+                                    if dom.target_type.is_valid() {
+                                        self.resolved
+                                            .type_symbol(self.dense_index, dom.target_type)
+                                            .map(SymbolId::raw)
+                                            == Some(owner_sym)
+                                    } else {
+                                        self.data_names.get(owner_sym).copied().is_some_and(
+                                            |owner_name| {
+                                                dom.name.as_str(self.ast).split("::").next()
+                                                    == Some(owner_name)
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    false
+                                }
+                            })
+                        });
+                        if !has_carrier_domain {
+                            self.record_diagnostic(
+                                TypeRefusalKind::InvalidCast,
+                                domain_idents[0].source_span(),
+                                value_type,
+                                None,
+                                format!("undeclared domain `{dom_name}` in cast"),
+                            );
+                        }
+                    }
+                }
                 let target_type = if is_domain_entry_cast {
                     value_type
                 } else if cast.target_type.is_valid() {
@@ -1642,6 +1712,9 @@ impl<'input> SideTableTyper<'input> {
                     })
                     .unwrap_or((None, Vec::new()));
 
+                if let Some(owner) = owner_symbol {
+                    self.validate_operation_record_literal(owner, struct_literal, span);
+                }
                 for field in self.ast.expressions.struct_fields(struct_literal.fields) {
                     let field_name = field.name.as_str(self.ast);
                     let raw_expected_field_type = owner_symbol.and_then(|owner| {
@@ -2049,5 +2122,210 @@ impl<'input> SideTableTyper<'input> {
                 .unwrap_or_else(|| self.typed.type_pool.intern_data(opened_symbol.raw()));
             bindings.push((param_symbol.raw(), opened_type));
         }
+    }
+
+    fn validate_operation_record_literal(
+        &mut self,
+        owner_symbol: u32,
+        struct_literal: &syntax_trees::expression::TableStructLiteral,
+        span: SourceSpan,
+    ) {
+        let Some(trait_def) = self.ast.roots.items.iter().find_map(|&item_handle| {
+            if self
+                .resolved
+                .item_symbol(self.dense_index, item_handle)
+                .map(SymbolId::raw)
+                != Some(owner_symbol)
+            {
+                return None;
+            }
+            if let Item::Trait(t) = self.ast.items.item(item_handle) {
+                Some(t)
+            } else {
+                None
+            }
+        }) else {
+            return;
+        };
+        let base_trait = trait_def
+            .refines
+            .and_then(|ref_h| self.resolved.type_symbol(self.dense_index, ref_h))
+            .and_then(|base_sym| {
+                self.ast.roots.items.iter().find_map(|&item_handle| {
+                    if self.resolved.item_symbol(self.dense_index, item_handle) != Some(base_sym) {
+                        return None;
+                    }
+                    if let Item::Trait(t) = self.ast.items.item(item_handle) {
+                        Some(t)
+                    } else {
+                        None
+                    }
+                })
+            });
+        let effective_trait = base_trait.unwrap_or(trait_def);
+        let wildcard_reach_closed = trait_def.refinement_clauses.iter().any(|clause| {
+            clause.requirement.is_none()
+                && !clause
+                    .signature
+                    .service_reach_keyword_source_spans
+                    .is_empty()
+        });
+        let wildcard_allowed_reaches: Vec<SymbolId> = trait_def
+            .refinement_clauses
+            .iter()
+            .filter(|clause| clause.requirement.is_none())
+            .flat_map(|clause| {
+                self.ast
+                    .type_references
+                    .type_reference_handles(clause.signature.service_reaches)
+                    .iter()
+                    .filter_map(|&r| self.resolved.type_symbol(self.dense_index, r))
+            })
+            .collect();
+
+        for &sig_handle in self.ast.items.state_signatures(effective_trait.machines) {
+            let sig = self.ast.items.state_signature(sig_handle);
+            let method_name = sig.name.as_str(self.ast);
+            if !sig.type_parameters.is_empty() {
+                self.record_diagnostic(
+                    TypeRefusalKind::ContractMismatch,
+                    span,
+                    None,
+                    None,
+                    format!(
+                        "runtime operation record cannot materialize open generic member `{method_name}`"
+                    ),
+                );
+                return;
+            }
+            let matching_clause = trait_def.refinement_clauses.iter().find(|clause| {
+                clause
+                    .requirement
+                    .as_ref()
+                    .is_some_and(|req| req.as_str(self.ast) == method_name)
+            });
+            let reach_closed = !sig.service_reach_keyword_source_spans.is_empty()
+                || wildcard_reach_closed
+                || matching_clause.is_some_and(|clause| {
+                    !clause
+                        .signature
+                        .service_reach_keyword_source_spans
+                        .is_empty()
+                });
+            if !reach_closed {
+                self.record_diagnostic(
+                    TypeRefusalKind::ContractMismatch,
+                    span,
+                    None,
+                    None,
+                    "runtime callable has an open service ceiling; write `reaches none` for empty reach or name the permitted services".to_owned(),
+                );
+                return;
+            }
+            let mut allowed_reaches: Vec<SymbolId> = self
+                .ast
+                .type_references
+                .type_reference_handles(sig.service_reaches)
+                .iter()
+                .filter_map(|&r| self.resolved.type_symbol(self.dense_index, r))
+                .collect();
+            if wildcard_reach_closed {
+                allowed_reaches = wildcard_allowed_reaches.clone();
+            }
+            if let Some(clause) = matching_clause
+                && !clause
+                    .signature
+                    .service_reach_keyword_source_spans
+                    .is_empty()
+            {
+                allowed_reaches = self
+                    .ast
+                    .type_references
+                    .type_reference_handles(clause.signature.service_reaches)
+                    .iter()
+                    .filter_map(|&r| self.resolved.type_symbol(self.dense_index, r))
+                    .collect();
+            }
+            for field in self.ast.expressions.struct_fields(struct_literal.fields) {
+                if field.name.as_str(self.ast) != method_name {
+                    continue;
+                }
+                let Some(val_sym) = self
+                    .resolved
+                    .expression_symbol(self.dense_index, field.value)
+                else {
+                    continue;
+                };
+                let selected_reaches = self.machine_service_reaches_for_symbol(val_sym);
+                if selected_reaches
+                    .iter()
+                    .any(|service| !allowed_reaches.contains(service))
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        field.name.source_span(),
+                        None,
+                        None,
+                        "selected machine exceeds the callable service ceiling".to_owned(),
+                    );
+                }
+            }
+        }
+    }
+
+    fn machine_service_reaches_for_symbol(&self, symbol: SymbolId) -> Vec<SymbolId> {
+        for &item_handle in &self.ast.roots.items {
+            match self.ast.items.item(item_handle) {
+                Item::Machine(machine)
+                    if self.resolved.item_symbol(self.dense_index, item_handle) == Some(symbol) =>
+                {
+                    return self
+                        .ast
+                        .type_references
+                        .type_reference_handles(machine.service_reaches)
+                        .iter()
+                        .filter_map(|&r| self.resolved.type_symbol(self.dense_index, r))
+                        .collect();
+                }
+                Item::Conformance(conf) => {
+                    if let Some(owner) = self.resolved.item_symbol(self.dense_index, item_handle) {
+                        for (ordinal, member) in self
+                            .ast
+                            .items
+                            .conformance_members(conf.members)
+                            .iter()
+                            .enumerate()
+                        {
+                            if let syntax_trees::item::ConformanceMember::Machine(machine) = member
+                                && self
+                                    .resolved
+                                    .conformance_member_symbol(owner.raw(), ordinal)
+                                    == Some(symbol)
+                            {
+                                return self
+                                    .ast
+                                    .type_references
+                                    .type_reference_handles(machine.service_reaches)
+                                    .iter()
+                                    .filter_map(|&r| self.resolved.type_symbol(self.dense_index, r))
+                                    .collect();
+                            }
+                        }
+                    }
+                }
+                Item::Capability(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_) => {}
+            }
+        }
+        Vec::new()
     }
 }
