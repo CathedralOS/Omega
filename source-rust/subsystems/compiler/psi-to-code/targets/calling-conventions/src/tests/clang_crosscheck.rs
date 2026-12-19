@@ -219,7 +219,25 @@ fn register_name(register: MachineRegister) -> String {
         MachineRegister::X86Xmm(index) => format!("xmm{index}"),
         MachineRegister::Aarch64X(index) => format!("x{index}"),
         MachineRegister::Aarch64V(index) => format!("v{index}"),
-        other => format!("{other:?}")
+        other @ MachineRegister::X86Rax
+        | other @ MachineRegister::X86Rcx
+        | other @ MachineRegister::X86Rdx
+        | other @ MachineRegister::X86Rbx
+        | other @ MachineRegister::X86Rsp
+        | other @ MachineRegister::X86Rbp
+        | other @ MachineRegister::X86Rsi
+        | other @ MachineRegister::X86Rdi
+        | other @ MachineRegister::X86R8
+        | other @ MachineRegister::X86R9
+        | other @ MachineRegister::X86R10
+        | other @ MachineRegister::X86R11
+        | other @ MachineRegister::X86R12
+        | other @ MachineRegister::X86R13
+        | other @ MachineRegister::X86R14
+        | other @ MachineRegister::X86R15
+        | other @ MachineRegister::Alpha(_)
+        | other @ MachineRegister::RiscvX(_)
+        | other @ MachineRegister::RiscvF(_) => format!("{other:?}")
             .trim_start_matches("X86")
             .to_lowercase(),
     }

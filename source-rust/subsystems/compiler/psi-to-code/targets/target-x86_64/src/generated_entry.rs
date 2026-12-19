@@ -220,7 +220,33 @@ fn common(bytes: &[u8], offset: usize) -> Option<(usize, Effects, Control)> {
             effects.write(4, false);
             control = Control::Return;
         }
-        _ => return None,
+        DecodedInstruction::SignedDivide { .. }
+        | DecodedInstruction::SignExtendDividend
+        | DecodedInstruction::UnsignedDivide { .. }
+        | DecodedInstruction::UnsignedMultiply { .. }
+        | DecodedInstruction::Complement { .. }
+        | DecodedInstruction::MoveOnBorrow { .. }
+        | DecodedInstruction::MoveOnGreater { .. }
+        | DecodedInstruction::MoveOnLess { .. }
+        | DecodedInstruction::MoveOnAbove { .. }
+        | DecodedInstruction::MoveOnOverflow { .. }
+        | DecodedInstruction::ArithmeticShiftRight63 { .. }
+        | DecodedInstruction::ComplementBit63 { .. }
+        | DecodedInstruction::SubtractWithBorrow { .. }
+        | DecodedInstruction::SetBoolean { .. }
+        | DecodedInstruction::Multiply { .. }
+        | DecodedInstruction::ShiftLeftByCl { .. }
+        | DecodedInstruction::ShiftRightLogicalByCl { .. }
+        | DecodedInstruction::ShiftRightArithmeticByCl { .. }
+        | DecodedInstruction::Negate { .. }
+        | DecodedInstruction::MemoryFence
+        | DecodedInstruction::AtomicExchange { .. }
+        | DecodedInstruction::AtomicLockedAdd { .. }
+        | DecodedInstruction::AtomicBitwise { .. }
+        | DecodedInstruction::AtomicLockedCompareExchange { .. }
+        | DecodedInstruction::AtomicLockedCompareExchangeWide { .. }
+        | DecodedInstruction::JumpIndirectRip { .. }
+        | DecodedInstruction::UnresolvedRipRelativeAddress { .. } => return None,
     }
     if control != Control::FallThrough {
         effects.state(State::InstructionPointer, true);

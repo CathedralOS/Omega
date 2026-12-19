@@ -58,7 +58,12 @@ pub fn declaration(
         AtomicOperation::Load | AtomicOperation::Store => 4,
         AtomicOperation::CompareExchangeOnce => compare_exchange_once_byte_count(form.width),
         AtomicOperation::CompareExchange => compare_exchange_byte_count(form.width),
-        _ => RETRY_UPDATE_BYTES,
+        AtomicOperation::FetchAdd
+        | AtomicOperation::FetchSub
+        | AtomicOperation::FetchAnd
+        | AtomicOperation::FetchOr
+        | AtomicOperation::FetchXor
+        | AtomicOperation::Swap => RETRY_UPDATE_BYTES,
     };
     MachineEffectDeclaration::single(
         MachineSemanticKind::AtomicAccess(form),

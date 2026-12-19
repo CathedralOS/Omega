@@ -239,6 +239,7 @@ fn declaration(
     keys: &SelectedConstraintKeys,
 ) -> Result<MachineEffectDeclaration, X86_64MachineEffectCatalogValidationError> {
     let always = |width| alternative(semantic, 0, MachineAlternativeApplicability::Always, width);
+    #[allow(clippy::wildcard_enum_match_arm)] // Subset dispatch over 600+ variant ISA catalog enum.
     let alternatives = match semantic {
         Semantic::ExactDivideU64
         | Semantic::ExactRemainderU64
@@ -1052,6 +1053,7 @@ fn encoded_effects(
 }
 
 fn saturating_form(semantic: Semantic, carrier: SaturatingCarrier) -> SaturatingForm {
+    #[allow(clippy::wildcard_enum_match_arm)] // Subset dispatch over 600+ variant ISA catalog enum.
     let operation = match semantic {
         Semantic::SaturatingAdd(_) => SaturatingOperation::Add,
         Semantic::SaturatingSubtract(_) => SaturatingOperation::Subtract,

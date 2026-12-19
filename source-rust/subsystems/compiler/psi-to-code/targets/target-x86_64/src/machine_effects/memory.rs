@@ -239,6 +239,7 @@ pub(super) fn declaration(
         .constraint(constraint)
         .expect("canonical memory instruction constraint");
     let stack_pointer = super::cached_units().rsp_view;
+    #[allow(clippy::wildcard_enum_match_arm)] // Subset dispatch over 600+ variant ISA catalog enum.
     let (memory, trap, reads, writes, encoded_memory, size) = match semantic {
         Semantic::AccessorScalarAccess(form) => (
             if form.write {
@@ -454,6 +455,8 @@ pub(super) fn declaration(
                 c_pointer_operand: 2,
                 destination_pointer_operand: 3,
             },
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Subset dispatch over 600+ variant ISA catalog enum.
             match semantic {
                 Semantic::PackedTableLookup2U8x16 => crate::encoder_resolved(96, Some(140)),
                 Semantic::PackedUdotAddU8x16ToU32x4 => crate::encoder_resolved(64, Some(100)),
@@ -540,6 +543,8 @@ pub(super) fn declaration(
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
             },
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Subset dispatch over 600+ variant ISA catalog enum.
             match semantic {
                 Semantic::PackedSqrtF32x4
                 | Semantic::PackedSqrtF64x2
@@ -903,6 +908,8 @@ pub(super) fn declaration(
                 destination_pointer_operand: 1,
                 count_operand: 2,
             },
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Subset dispatch over 600+ variant ISA catalog enum.
             match semantic {
                 Semantic::StreamingCopy => crate::encoder_resolved(138, Some(150)),
                 Semantic::VectorCopyBytes => Size::ExactBytes(94),
@@ -974,6 +981,8 @@ pub(super) fn declaration(
         | Semantic::LoadPacked5
         | Semantic::LoadPacked6
         | Semantic::LoadPacked7 => {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Subset dispatch over 600+ variant ISA catalog enum.
             let byte_count = match semantic {
                 Semantic::LoadPacked3 => 3,
                 Semantic::LoadPacked5 => 5,
@@ -1057,6 +1066,8 @@ pub(super) fn declaration(
         | Semantic::LoadIndexed16
         | Semantic::LoadIndexed32
         | Semantic::LoadIndexed64 => {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Subset dispatch over 600+ variant ISA catalog enum.
             let byte_count = match semantic {
                 Semantic::LoadIndexed8 => 1,
                 Semantic::LoadIndexed16 => 2,

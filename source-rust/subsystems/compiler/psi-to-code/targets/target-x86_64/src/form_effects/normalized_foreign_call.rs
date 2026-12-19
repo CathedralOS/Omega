@@ -20,6 +20,13 @@ pub fn x86_64_machine_register_encoding(
         calling_conventions::MachineRegister::X86R13 => 13,
         calling_conventions::MachineRegister::X86R14 => 14,
         calling_conventions::MachineRegister::X86R15 => 15,
-        _ => return None,
+        calling_conventions::MachineRegister::X86Rsp
+        | calling_conventions::MachineRegister::X86Rbp
+        | calling_conventions::MachineRegister::X86Xmm(_)
+        | calling_conventions::MachineRegister::Aarch64X(_)
+        | calling_conventions::MachineRegister::Aarch64V(_)
+        | calling_conventions::MachineRegister::Alpha(_)
+        | calling_conventions::MachineRegister::RiscvX(_)
+        | calling_conventions::MachineRegister::RiscvF(_) => return None,
     })
 }

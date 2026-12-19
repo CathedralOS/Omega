@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 // Target description and verification facts for x86-64 code generation.
 //
 // We expose the physical register model, System V AMD64 and Microsoft x64 ABI

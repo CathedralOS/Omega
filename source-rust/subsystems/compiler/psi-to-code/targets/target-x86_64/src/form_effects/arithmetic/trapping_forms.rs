@@ -131,23 +131,33 @@ pub enum TrappingShape {
 }
 
 impl TrappingShape {
+    const fn arithmetic_shape(arithmetic: TrappingArithmetic, carrier: SaturatingCarrier) -> Self {
+        match carrier {
+            SaturatingCarrier::I64 => Self::OverflowFlag(arithmetic),
+            SaturatingCarrier::U64 => Self::CarryFlag(arithmetic),
+            SaturatingCarrier::I8
+            | SaturatingCarrier::I16
+            | SaturatingCarrier::I32
+            | SaturatingCarrier::U8
+            | SaturatingCarrier::U16
+            | SaturatingCarrier::U32 => {
+                Self::NarrowRange(arithmetic, RangeCheck::of_narrow_carrier(carrier))
+            }
+        }
+    }
+
     pub const fn of(form: TrappingForm) -> Self {
         let carrier = form.carrier;
-        let arithmetic = match form.operation {
-            TrappingOperation::Add => TrappingArithmetic::Add,
-            TrappingOperation::Subtract => TrappingArithmetic::Subtract,
-            _ => TrappingArithmetic::Multiply,
-        };
         match form.operation {
             TrappingOperation::Multiply if matches!(carrier, SaturatingCarrier::U64) => {
                 Self::MultiplyHighHalf
             }
-            TrappingOperation::Add | TrappingOperation::Subtract | TrappingOperation::Multiply => {
-                match carrier {
-                    SaturatingCarrier::I64 => Self::OverflowFlag(arithmetic),
-                    SaturatingCarrier::U64 => Self::CarryFlag(arithmetic),
-                    _ => Self::NarrowRange(arithmetic, RangeCheck::of_narrow_carrier(carrier)),
-                }
+            TrappingOperation::Add => Self::arithmetic_shape(TrappingArithmetic::Add, carrier),
+            TrappingOperation::Subtract => {
+                Self::arithmetic_shape(TrappingArithmetic::Subtract, carrier)
+            }
+            TrappingOperation::Multiply => {
+                Self::arithmetic_shape(TrappingArithmetic::Multiply, carrier)
             }
             TrappingOperation::Divide | TrappingOperation::Remainder => Self::Division {
                 guard: DividendGuard::of(carrier),

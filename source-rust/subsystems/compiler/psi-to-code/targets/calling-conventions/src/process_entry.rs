@@ -320,7 +320,18 @@ fn linux_stack_arrival(
             MachineRegister::RiscvX(17),
             MachineRegime::Riscv64,
         ),
-        _ => unreachable!("only Linux stack entry rows invoke this plan"),
+        CallingPolicy::MicrosoftX64
+        | CallingPolicy::SystemVAMD64
+        | CallingPolicy::LinuxSyscallX86_64
+        | CallingPolicy::LinuxSyscallAarch64
+        | CallingPolicy::DarwinAapcs64
+        | CallingPolicy::Wasm32Core
+        | CallingPolicy::Wasm64Core
+        | CallingPolicy::WasmCanonicalAbi
+        | CallingPolicy::Alpha
+        | CallingPolicy::LinuxSyscallRiscv64 => {
+            unreachable!("only Linux stack entry rows invoke this plan")
+        }
     };
     let plan = BoundaryEntryPlan {
         call: CallPlan {

@@ -106,7 +106,28 @@ pub fn aarch64_fixed_register_view(
     let id = match register {
         MachineRegister::Aarch64X(index @ 0..=30) => view_x(index),
         MachineRegister::Aarch64V(index @ 0..=31) => view_d(index),
-        _ => return None,
+        MachineRegister::X86Rax
+        | MachineRegister::X86Rcx
+        | MachineRegister::X86Rdx
+        | MachineRegister::X86Rbx
+        | MachineRegister::X86Rsp
+        | MachineRegister::X86Rbp
+        | MachineRegister::X86Rsi
+        | MachineRegister::X86Rdi
+        | MachineRegister::X86R8
+        | MachineRegister::X86R9
+        | MachineRegister::X86R10
+        | MachineRegister::X86R11
+        | MachineRegister::X86R12
+        | MachineRegister::X86R13
+        | MachineRegister::X86R14
+        | MachineRegister::X86R15
+        | MachineRegister::X86Xmm(_)
+        | MachineRegister::Aarch64X(_)
+        | MachineRegister::Aarch64V(_)
+        | MachineRegister::Alpha(_)
+        | MachineRegister::RiscvX(_)
+        | MachineRegister::RiscvF(_) => return None,
     };
     debug_assert_eq!(model.model().views[usize::from(id.0)].id, id);
     Some(id)
@@ -121,7 +142,28 @@ pub fn aarch64_fixed_vector128_register_view(
     }
     let id = match register {
         MachineRegister::Aarch64V(index @ 0..=31) => view_q(index),
-        _ => return None,
+        MachineRegister::X86Rax
+        | MachineRegister::X86Rcx
+        | MachineRegister::X86Rdx
+        | MachineRegister::X86Rbx
+        | MachineRegister::X86Rsp
+        | MachineRegister::X86Rbp
+        | MachineRegister::X86Rsi
+        | MachineRegister::X86Rdi
+        | MachineRegister::X86R8
+        | MachineRegister::X86R9
+        | MachineRegister::X86R10
+        | MachineRegister::X86R11
+        | MachineRegister::X86R12
+        | MachineRegister::X86R13
+        | MachineRegister::X86R14
+        | MachineRegister::X86R15
+        | MachineRegister::X86Xmm(_)
+        | MachineRegister::Aarch64X(_)
+        | MachineRegister::Aarch64V(_)
+        | MachineRegister::Alpha(_)
+        | MachineRegister::RiscvX(_)
+        | MachineRegister::RiscvF(_) => return None,
     };
     debug_assert_eq!(model.model().views[usize::from(id.0)].id, id);
     Some(id)

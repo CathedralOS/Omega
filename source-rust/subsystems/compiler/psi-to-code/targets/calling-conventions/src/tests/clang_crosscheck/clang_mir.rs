@@ -917,7 +917,9 @@ pub(super) fn clang_placements(
                         .expect("contains_key verified pointer entry")
                 )
             }
-            other => format!("?{other:?}"),
+            other @ Source::Global(..)
+            | other @ Source::StackMemory(..)
+            | other @ Source::Pointer(_) => format!("?{other:?}"),
         };
         result.insert(offset, at);
     }

@@ -447,25 +447,18 @@ fn integer_normalization_catalog_binds_identity_size_and_effects() {
         let constraints = constraints();
         let catalog = x86_64_machine_effect_catalog(target, &constraints).unwrap();
         validate_x86_64_machine_effect_catalog(target, &constraints, catalog.clone()).unwrap();
-        for semantic in [
-            Semantic::ZeroExtendU16,
-            Semantic::SignExtendI8,
-            Semantic::SignExtendI16,
-            Semantic::SignExtendI32,
+        for (semantic, expected_size) in [
+            (Semantic::ZeroExtendU16, crate::encoder_resolved(3, Some(4))),
+            (Semantic::SignExtendI8, Size::ExactBytes(4)),
+            (Semantic::SignExtendI16, Size::ExactBytes(4)),
+            (Semantic::SignExtendI32, Size::ExactBytes(3)),
         ] {
             let declaration = catalog.declaration_by_semantic(semantic).unwrap();
             assert_eq!(declaration.constraint, X86_64_COPY_I64);
             assert_eq!(declaration.alternatives.len(), 1);
             let alternative = &declaration.alternatives[0];
             assert_eq!(alternative.key.family, semantic.into());
-            assert_eq!(
-                alternative.size,
-                match semantic {
-                    Semantic::ZeroExtendU16 => crate::encoder_resolved(3, Some(4)),
-                    Semantic::SignExtendI32 => Size::ExactBytes(3),
-                    _ => Size::ExactBytes(4),
-                }
-            );
+            assert_eq!(alternative.size, expected_size);
             eq!(alternative.encoded => MachineEncodedEffects::fallthrough_v1(vec![0], vec![1]));
             for corruption in 0..3 {
                 let mut changed = catalog.clone();
@@ -556,6 +549,8 @@ fn catalog_declares_alias_safe_subtraction_and_control_barriers() {
                 right: 1,
             }
         );
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Subset dispatch over 600+ variant ISA catalog enum.
         let expected_barrier = |semantic: Semantic| match semantic {
             Semantic::ConditionalBranchNonZero
             | Semantic::ConditionalBranchU64LessThan
