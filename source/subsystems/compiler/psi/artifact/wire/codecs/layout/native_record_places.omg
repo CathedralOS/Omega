@@ -323,7 +323,23 @@ public data Member [copy] {
     nested: bool;
 }
 
+// Flattening a record preserves each nested declaration's own domain.
+// The field range is absolute in the layout. Prefix counts the enclosing
+// path segments omitted by that declaration's receiver.
+public data Domain [copy] {
+    first: u64;
+    count: u64;
+    prefix: u64;
+    clauses: |inputs|::RequirementSpan;
+}
+
+public data Domains [copy] {
+    rows: [Domain; 64];
+    count: u64;
+}
+
 public data Locals {
+    domains: Domains;
     arrivals: [BlockRoot; 512];
     arrival_count: u64;
     // Mutable loans have both permissions. Shared and write-only loans have one.
@@ -1270,6 +1286,7 @@ machine reserve_array_field(
 // Suspend the enclosing declaration while reading a nested member.
 // The path limit bounds cycles even in a malformed type graph.
 data FieldCursor [copy] {
+    clauses: |inputs|::RequirementSpan;
     cases: u64;
     payload: bool;
     offset: u64;
@@ -1297,6 +1314,25 @@ machine record_key(
                 true -> true,
                 false -> record_key(key, members, parents, depth - 1, parent, parents[depth - 1].parent)
             }
+        }
+    }
+}
+
+machine retain_domain(
+    domains: @mutable Domains,
+    clauses: |inputs|::RequirementSpan,
+    first: u64,
+    count: u64,
+    prefix: u64
+) -> bool {
+    let at: u64 = domains.count;
+    transition {
+        clauses.end == 0 -> true,
+        at >= domains.rows.length -> false,
+        _ -> {
+            domains.rows[at] = Domain { first: first, count: count, prefix: prefix, clauses: clauses };
+            domains.count = at + 1;
+            true
         }
     }
 }
@@ -1374,7 +1410,10 @@ machine read_fields(
                         let start: u64 = locals.members[parent].first;
                         locals.members[parent].width = first -| start;
                         locals.members[parent].next = slot;
-                        walk(bytes, records, locals, reader, allow_records, allow_arrays, parents, depth - 1, saved, budget - 1)
+                        transition retain_domain(@mutable locals.domains, current.clauses, start, first -| start, depth) {
+                            false -> false,
+                            true -> walk(bytes, records, locals, reader, allow_records, allow_arrays, parents, depth - 1, saved, budget - 1)
+                        }
                     }
                 }
             },
@@ -1391,9 +1430,9 @@ machine read_fields(
                     false -> records.length
                 };
                 let sum: bool = target < records.length && plain_sum(@records[target]);
-                let nested: bool = allow_records && target < records.length && (sum || (records[target].header.shape.shape_tag == |types|::TAG_RECORD_PACKED
-                    && plain_local(@records[target])));
+                let nested: bool = allow_records && target < records.length && (sum || packed_record(@records[target]));
                 let next: FieldCursor = FieldCursor {
+                    clauses: current.clauses,
                     cases: current.cases,
                     payload: current.payload,
                     offset: field.end,
@@ -1429,13 +1468,20 @@ machine read_fields(
                             false -> row.field_count
                         };
                         transition {
+                            row.clause_count != 0 && (row.payload_end >= row.end || row.end > bytes.length) -> false,
                             row.payload_end > bytes.length || child.offset > row.payload_end || size == 0 -> false,
                             sum && (row.header.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || size > locals.cases.length || !reserve_discriminant(locals, false)) ->
                                 false,
                             _ -> {
                                 let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable child, @bytes[..row.payload_end]);
                                 parents[depth] = next;
-                                mutable cursor: FieldCursor = FieldCursor { offset: child.offset, end: row.payload_end, parent: slot, .. };
+                                mutable cursor: FieldCursor = FieldCursor {
+                                    clauses: requirements(@row),
+                                    offset: child.offset,
+                                    end: row.payload_end,
+                                    parent: slot,
+                                    ..
+                                };
                                 match sum {
                                     true -> {
                                         // A copy includes the tag and every alternative.

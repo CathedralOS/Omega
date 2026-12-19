@@ -373,6 +373,7 @@ public const CRASH_MASK_ABORT: u8 = 2u8;
 // Field types in declaration order retain the exact storage codec through
 // scalar admission. Places and operation results use separate namespaces.
 public data FieldLayout [copy] {
+    domains: |local_records|::Domains;
     parameters: |inputs|::Formals;
     first: [u8; |sets|::CAPACITY];
     // Only arrays crossing the structural return boundary need scalar
@@ -399,6 +400,7 @@ machine field_layout(
 {
     transition {
         index >= locals.count && index >= locals.total -> {
+            out.domains = locals.domains;
             out.field_count = locals.total;
             true
         },
@@ -1495,7 +1497,7 @@ machine admit_operation(
                 },
                 false -> {}
             };
-            body.has_data_obligations = body.has_data_obligations || op.data_domain.clauses.end != 0;
+            body.has_data_obligations = body.has_data_obligations || |obligations|::pending(@op.data_domain);
             body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0 || op.runtime_index.obligation != 0;
             body.has_installed_call = body.has_installed_call || boundary;
             body.has_trapping_integer = body.has_trapping_integer || op.kind == |structural|::OP_TRAPPING_INTEGER;

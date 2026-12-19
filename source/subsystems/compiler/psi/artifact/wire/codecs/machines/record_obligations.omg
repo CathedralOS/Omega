@@ -14,10 +14,37 @@ use codecs/machines/scalar_intervals.omg as ranges;
 use codecs/structural/structural_operation_encode.omg as structural;
 
 public data Obligation [copy] {
+    nested: bool;
     preceding_ops: u64;
     clauses: |inputs|::RequirementSpan;
     first: u64;
     count: u64;
+}
+
+public machine pending(
+    check: @Obligation
+) -> bool {
+    check.clauses.end != 0 || check.nested
+}
+
+machine overlaps(
+    domains: @|homes|::Domains,
+    first: u64,
+    count: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 || remaining > domains.rows.length -> false,
+        _ -> {
+            let child: |homes|::Domain = domains.rows[remaining - 1];
+            transition child.first >= first && child.first < first +| count {
+                true -> true,
+                false -> overlaps(domains, first, count, remaining - 1)
+            }
+        }
+    }
 }
 
 public machine retain(
@@ -40,13 +67,27 @@ public machine retain(
                 false -> home.count
             };
             let first: u64 = home.first +| offset;
+            // A record constructor takes a complete, typed child operand.
+            // Zero initialization and leaf writes lack that evidence.
+            let nested: bool = (store || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) && overlaps(
+                @locals.domains,
+                first,
+                count,
+                locals.domains.count
+            );
             transition {
-                home.requirements.end == 0 -> true,
+                home.requirements.end == 0 && !nested -> true,
                 store && (op.constant >= home.count || home.case_count != 0) -> false,
                 (home.case_count != 0) != tagged || (tagged && op.right == 0) -> false,
                 offset > home.count || count > home.count - offset -> false,
                 _ -> {
-                    op.data_domain = Obligation { clauses: home.requirements, first: first, count: count, .. };
+                    op.data_domain = Obligation {
+                        nested: nested,
+                        clauses: home.requirements,
+                        first: first,
+                        count: count,
+                        ..
+                    };
                     true
                 }
             }
@@ -66,7 +107,7 @@ public machine join_stores(
     op: @mutable |scalar|::ScalarOperation
 ) {
     transition {
-        start >= index || index > rows.length || op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || op.data_domain.clauses.end == 0 -> {},
+        start >= index || index > rows.length || op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || !pending(@op.data_domain) -> {},
         _ -> {
             let at: u64 = previous(locals, @rows[start..index], op.left, index - start);
             let slot: u64 = start +| at;
@@ -93,7 +134,7 @@ public machine join_stores(
             _ -> {
                 let prior: |scalar|::ScalarOperation = rows[left - 1];
                 transition {
-                    prior.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && prior.left == owner && prior.data_domain.clauses.end != 0 -> left - 1,
+                    prior.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && prior.left == owner && pending(@prior.data_domain) -> left - 1,
                     prior.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && prior.left != owner && |sets|::contains (locals.writable_parameters, owner) && |homes|::is_shared(locals, prior.left) ->
                         previous(locals, rows, owner, left - 1),
                     _ -> rows.length
@@ -120,23 +161,14 @@ public machine proves(
     };
     mutable fields: [|predicates|::Field; 64];
     transition {
-        span.end == 0 -> true,
-        span.start >= span.end || span.end > bytes.length || check.count > fields.length -> false,
-        op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> {
-            let clauses: @[u8] = @bytes[span.start..span.end];
-            check.preceding_ops <= prior.length && standing(clauses, body, @mutable fields[..check.count], check.first, 0) && writes(
-                body,
-                table,
-                arguments,
-                params,
-                prior,
-                op,
-                @mutable fields[..check.count],
-                check.preceding_ops
-            ) && |rules|::proves(clauses, 0, @fields[..check.count])
-        },
+        !pending(@check) -> true,
+        check.count > fields.length || span.end > bytes.length -> false,
+        op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE ->
+            check.preceding_ops <= prior.length && writes(body, table, arguments, params, prior, op, @mutable fields[..check.count], check.preceding_ops)
+                && preserved(bytes, body, check, @fields[..check.count]),
         !bind(body, table, arguments, params, prior, op, @mutable fields[..check.count], 0) -> false,
-        _ -> |rules|::proves(@bytes[span.start..span.end], selected, @fields[..check.count])
+        op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> preserved(bytes, body, check, @fields[..check.count]),
+        _ -> span.start < span.end && |rules|::proves(@bytes[span.start..span.end], selected, @fields[..check.count])
     }
 
     machine writes(
@@ -202,7 +234,10 @@ public machine proves(
                     },
                     value: |scalar|::term_range(origin, ty, table, body, arguments, params, prior)
                 };
-                bind(body, table, arguments, params, prior, op, fields, index + 1)
+                transition op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && fields[index].value.ty.tag == 0 {
+                    true -> false,
+                    false -> bind(body, table, arguments, params, prior, op, fields, index + 1)
+                }
             }
         }
     }
@@ -217,17 +252,11 @@ public machine restores(
     changed: u64,
     value: |ranges|::ScalarInterval
 ) -> bool {
-    let span: |inputs|::RequirementSpan = check.clauses;
     mutable fields: [|predicates|::Field; 64];
     transition {
-        span.end == 0 -> true,
-        span.start >= span.end || span.end > bytes.length || check.count > fields.length || changed >= check.count -> false,
-        !value.valid || value.lo > value.hi -> false,
-        _ -> {
-            let clauses: @[u8] = @bytes[span.start..span.end];
-            standing(clauses, body, @mutable fields[..check.count], check.first, 0) && replace(@mutable fields[..check.count], changed, 0, value)
-                && |rules|::proves(clauses, 0, @fields[..check.count])
-        }
+        check.clauses.end == 0 && !overlaps(@body.layout.domains, check.first, check.count, body.layout.domains.count) -> true,
+        check.count > fields.length || changed >= check.count -> false,
+        _ -> replace(@mutable fields[..check.count], changed, 0, value) && preserved(bytes, body, check, @fields[..check.count])
     }
 }
 
@@ -238,8 +267,7 @@ machine replace(
     value: |ranges|::ScalarInterval
 ) -> bool {
     transition {
-        changed >= fields.length || !value.valid || value.lo > value.hi -> false,
-        !|scalar|::same_type(fields[changed].value.ty, value.ty) -> false,
+        changed >= fields.length || value.ty.tag == 0 || !value.valid || value.lo > value.hi -> false,
         _ -> {
             fields[changed].source = source;
             fields[changed].value = value;
@@ -248,28 +276,136 @@ machine replace(
     }
 }
 
+// The same writes can affect multiple declarations. Keep them in owner
+// order, then bind the affected slice under each declaration's receiver.
+machine preserved(
+    bytes: @[u8],
+    body: @|scalar|::ScalarBodyResult,
+    check: Obligation,
+    writes: @[|predicates|::Field]
+) -> bool {
+    mutable fields: [|predicates|::Field; 64];
+    let root: |homes|::Domain = |homes|::Domain {
+        first: check.first,
+        count: check.count,
+        clauses: check.clauses,
+        ..
+    };
+    verify(bytes, body, root, check.first, writes, @mutable fields[..], body.layout.domains.count)
+
+    machine verify(
+        bytes: @[u8],
+        body: @|scalar|::ScalarBodyResult,
+        domain: |homes|::Domain,
+        first: u64,
+        writes: @[|predicates|::Field],
+        fields: @mutable [|predicates|::Field],
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        let start: u64 = domain.first -| first;
+        let span: |inputs|::RequirementSpan = domain.clauses;
+        transition {
+            remaining > body.layout.domains.rows.length -> false,
+            domain.first >= first && start < writes.length && span.end != 0 && !holds(bytes, body, domain, @writes[start..], fields) -> false,
+            remaining == 0 -> true,
+            _ -> verify(bytes, body, body.layout.domains.rows[remaining - 1], first, writes, fields, remaining - 1)
+        }
+    }
+
+    machine holds(
+        bytes: @[u8],
+        body: @|scalar|::ScalarBodyResult,
+        domain: |homes|::Domain,
+        writes: @[|predicates|::Field],
+        fields: @mutable [|predicates|::Field]
+    ) -> bool {
+        let span: |inputs|::RequirementSpan = domain.clauses;
+        let n: u64 = domain.count;
+        transition {
+            n > fields.length || n > writes.length || span.start >= span.end || span.end > bytes.length -> false,
+            !changed(@writes[..n], 0) -> true,
+            _ ->
+                standing(@bytes[span.start..span.end], body, domain, @writes[..n], @mutable fields[..n], 0) && |rules|::proves(
+                    @bytes[span.start..span.end],
+                    0,
+                    @fields[..n]
+                )
+        }
+    }
+
+    // An empty slot denotes an untouched field. Explicit writes and
+    // zero initializers must provide a typed interval.
+    machine changed(
+        writes: @[|predicates|::Field],
+        index: u64
+    ) -> bool
+        requires index <= writes.length
+        terminates by writes.length - index
+    {
+        transition {
+            index == writes.length -> false,
+            writes[index].value.ty.tag != 0 -> true,
+            _ -> changed(writes, index + 1)
+        }
+    }
+}
+
 machine standing(
     clauses: @[u8],
     body: @|scalar|::ScalarBodyResult,
+    domain: |homes|::Domain,
+    writes: @[|predicates|::Field],
     fields: @mutable [|predicates|::Field],
-    first: u64,
     index: u64
 ) -> bool
     requires index <= fields.length
     terminates by fields.length - index
 {
-    let slot: u64 = first +| index;
+    let slot: u64 = domain.first +| index;
     transition {
         index == fields.length -> true,
-        slot >= body.layout.field_keys.length || slot >= body.layout.fields.length || body.layout.field_keys[slot].depth == 0 -> false,
+        index >= writes.length || slot >= body.layout.field_keys.length || slot >= body.layout.fields.length -> false,
         _ -> {
             let ty: |scalar|::ScalarType = body.layout.fields[slot];
-            let key: |homes|::FieldKey = body.layout.field_keys[slot];
-            let current: |ranges|::ScalarInterval = |rules|::field_range(clauses, |predicates|::Subject { root: 1,.. }, false, key, ty);
-            fields[index] = |predicates|::Field { key: key, value: current, .. };
-            transition |scalar|::same_type(current.ty, ty) {
-                true -> standing(clauses, body, fields, first, index + 1),
-                false -> false
+            mutable key: |homes|::FieldKey = body.layout.field_keys[slot];
+            transition {
+                domain.prefix >= key.depth || key.depth > key.ids.length -> false,
+                !relative(@mutable key, domain.prefix, 0) -> false,
+                _ -> {
+                    let current: |ranges|::ScalarInterval = match writes[index].value.ty.tag != 0 {
+                        true -> writes[index].value,
+                        false -> |rules|::field_range(clauses, |predicates|::Subject { root: 1,.. }, false, key, ty)
+                    };
+                    fields[index] = |predicates|::Field { key: key, value: current, source: writes[index].source };
+                    transition |scalar|::same_type(current.ty, ty) {
+                        false -> false,
+                        true -> standing(clauses, body, domain, writes, fields, index + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine relative(
+        key: @mutable |homes|::FieldKey,
+        prefix: u64,
+        index: u64
+    ) -> bool
+        requires index <= key.ids.length
+        terminates by key.ids.length - index
+    {
+        let source: u64 = prefix +| index;
+        transition {
+            source == key.depth -> {
+                key.depth = index;
+                true
+            },
+            source >= key.ids.length || index >= key.ids.length -> false,
+            _ -> {
+                key.ids[index] = key.ids[source];
+                relative(key, prefix, index + 1)
             }
         }
     }
