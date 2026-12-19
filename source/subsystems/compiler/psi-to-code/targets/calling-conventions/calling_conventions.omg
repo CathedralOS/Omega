@@ -1,8 +1,9 @@
-// Package facade wiring all 14 canonical `backend_calling_conventions` modules:
-// `host_operations`, `layout/{aggregate_layout, borrowed_storage, frame_unwind,
-// structural_shapes, terminal_layout}`, `plans/{boundary_application,
-// boundary_values, call_plan_evaluation, callback_materializations,
-// plan_identity}`, `plans`, `process_entry`, and `vocabulary`.
+// Calling conventions entry point (`backend_calling_conventions`).
+//
+// Directory map:
+// - Root: `calling_conventions.omg` (entry facade), `vocabulary.omg`, `plans.omg`, `host_operations.omg`, `process_entry.omg`
+// - `layout/`: `aggregate_layout.omg`, `borrowed_storage.omg`, `frame_unwind.omg`, `structural_shapes.omg`, `terminal_layout.omg`
+// - `plans/`: `boundary_application.omg`, `boundary_values.omg`, `call_plan_evaluation.omg`, `callback_materializations.omg`, `plan_identity.omg`
 
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use {compiler_psi}/layouts/geometry/geometry.omg as geom;

@@ -1,8 +1,9 @@
-// Package facade wiring all 15 canonical `backend_target` modules:
-// `alpha_abi`, `explicit_target_set`, `features/{aarch64_features,
-// cpu_feature_policies, float_realization, simd_features, x86_features}`,
-// `image/{component_locator, elf_loader, entry_contract, foreign_locator,
-// image_request, linux_filesystem}`, `target_profile`, and `target_semantics`.
+// Target profile and feature model entry point (`backend_target`).
+//
+// Directory map:
+// - Root: `target.omg` (entry facade), `target_profile.omg`, `target_semantics.omg`, `explicit_target_set.omg`, `alpha_abi.omg`
+// - `features/`: `aarch64_features.omg`, `cpu_feature_policies.omg`, `float_realization.omg`, `simd_features.omg`, `x86_features.omg`
+// - `image/`: `component_locator.omg`, `elf_loader.omg`, `entry_contract.omg`, `foreign_locator.omg`, `image_request.omg`, `linux_filesystem.omg`
 
 use {wire}/hashes/digest_encoder.omg as dde;
 use alpha_abi.omg as alpha;
