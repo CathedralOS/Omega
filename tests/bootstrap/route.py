@@ -380,8 +380,12 @@ def main():
                         help="evaluate Epsilon source directly or compile it and interpret the resulting Delta")
     parser.add_argument("--delta-interpreter", choices=("direct", "gamma"), default="direct",
                         help="interpret checked Delta directly or translate it to Gamma and interpret that source")
-    parser.add_argument("--live-pairs", action="store_true",
-                        help="use bounded live pair storage for each Linux native Gamma target")
+    storage_group = parser.add_mutually_exclusive_group()
+    storage_group.add_argument("--live-pairs", action="store_true", default=None,
+                               help="use bounded live pair storage for each Linux native Gamma target "
+                                    "(default for --case omega-constructor)")
+    storage_group.add_argument("--cumulative-pairs", dest="live_pairs", action="store_false",
+                               help="use cumulative evaluator-budget pair storage for each Linux native Gamma target")
     parser.add_argument("--gamma-build", type=Path, help="reuse the selected Alpha or native cold build")
     parser.add_argument("--reuse-stages", action="store_true",
                         help="share intermediate outputs of identical invocations within this matrix")
@@ -398,6 +402,8 @@ def main():
     if args.profile is None:
         checks_omega_program = args.case == "omega-constructor" or args.expect_omega_exit is not None
         args.profile = "construction" if checks_omega_program else "conformance"
+    if args.live_pairs is None:
+        args.live_pairs = args.case == "omega-constructor"
     if not args.output and not args.plan:
         parser.error("an output directory is required for execution")
     if args.stdin and not args.source:

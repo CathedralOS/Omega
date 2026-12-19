@@ -350,24 +350,24 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
         }
     }
     machine mt_try_right_first(row: OmegaBinaryExpressionSyntax, value: i32) {
-        transition (self.predicate_implies_in_scope(goal, row.right, value, scope, scope_truth, depth, use_active, stable_only) == 1) &&
-            (self.active_scope_proves(row.left, 1 - value, stable_only) == 1) {
+        transition (self.active_scope_proves(row.left, 1 - value, stable_only) == 1) &&
+            (self.predicate_implies_in_scope(goal, row.right, value, scope, scope_truth, depth, use_active, stable_only) == 1) {
             true -> 1
             _ -> mt_try_left_outer(row, value)
         }
     }
     machine mt_try_right_outer(row: OmegaBinaryExpressionSyntax, value: i32) {
         transition (depth > 0) && (scope >= 0) && (scope != row.right) &&
-            (self.predicate_implies_in_scope(goal, row.right, value, scope, scope_truth, depth, use_active, stable_only) == 1) &&
-            (self.active_scope_proves(row.left, 1 - value, stable_only) == 1) {
+            (self.active_scope_proves(row.left, 1 - value, stable_only) == 1) &&
+            (self.predicate_implies_in_scope(goal, row.right, value, scope, scope_truth, depth, use_active, stable_only) == 1) {
             true -> 1
             _ -> 0
         }
     }
     machine mt_try_left_outer(row: OmegaBinaryExpressionSyntax, value: i32) {
         transition (depth > 0) && (scope >= 0) && (scope != row.left) &&
-            (self.predicate_implies_in_scope(goal, row.left, value, scope, scope_truth, depth, use_active, stable_only) == 1) &&
-            (self.active_scope_proves(row.right, 1 - value, stable_only) == 1) {
+            (self.active_scope_proves(row.right, 1 - value, stable_only) == 1) &&
+            (self.predicate_implies_in_scope(goal, row.left, value, scope, scope_truth, depth, use_active, stable_only) == 1) {
             true -> 1
             _ -> 0
         }

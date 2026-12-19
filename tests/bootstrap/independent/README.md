@@ -18,7 +18,10 @@ python3 -m unittest discover -s tests/bootstrap/independent -p test_construct.py
 ## Probe compiler package closures
 
 Build the native Epsilon constructor once on Linux x86-64 with a release
-`xtask` available. Reuse its executable for each [probe](closure_probe.py).
+`xtask` available. `--case omega-constructor` selects bounded live-pair
+storage (`--live-pairs`, overridable with `--cumulative-pairs`) so large
+multi-hundred-unit closures do not exhaust the evaluator's cumulative
+allocation budget. Reuse its executable for each [probe](closure_probe.py).
 
 ```sh
 python3 tests/bootstrap/route.py build/closure-route --gamma native --delta native --epsilon native --case omega-constructor --seconds 300
