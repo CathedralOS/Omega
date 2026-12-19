@@ -1092,6 +1092,7 @@ impl<'input> SideTableTyper<'input> {
                             )
                             .unwrap_or(TypeId::UNIT);
                         payload_fields.push(VariantPayloadField {
+                            field_type_ref: payload_field.type_reference,
                             field_index: payload_index as u32,
                             field_name: payload_field.name.as_str(self.ast),
                             field_type,

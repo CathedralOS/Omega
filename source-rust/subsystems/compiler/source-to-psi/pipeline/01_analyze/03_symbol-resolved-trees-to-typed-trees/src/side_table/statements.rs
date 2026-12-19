@@ -754,6 +754,26 @@ impl<'input> SideTableTyper<'input> {
         value: ExpressionHandle,
         destination: Destination,
     ) {
+        // Structural field initializers must already carry the declared
+        // qualification, including a payload in a specialized sum case.
+        if matches!(destination, Destination::Field { .. })
+            && matches!(
+                self.typed.type_pool.kind(carrier),
+                Some(TypeKind::Data | TypeKind::GenericInstance)
+            )
+            && let Some(expected) = self.binding_domain(expected_ref)
+            && self.known_supplied_domain(value) == Some(None)
+            && let Some(message) = self.binding_domain_message(Some(expected), None, destination)
+        {
+            self.record_diagnostic(
+                TypeRefusalKind::DomainConstraint,
+                self.ast.expressions.source_span(value),
+                Some(carrier),
+                Some(carrier),
+                message,
+            );
+            return;
+        }
         if let Some(row) = self.typed.type_pool.row(carrier)
             && row.kind == TypeKind::GenericInstance
         {

@@ -260,34 +260,33 @@ fn line_input_stops_at_capacity_and_preserves_the_next_delimiter() {
 
 #[test]
 fn the_last_local_byte_fits_the_loader_stack_before_alignment_steps_up() {
-    // 8 MiB minus 64 KiB host headroom and 248 bytes for frames and entry.
     let source = include_str!("fixtures/effects_and_resources/accept/entry/main.omg");
     let plan = streams("macos_arm64");
-    let build = |program| {
-        let scratch = project::stage(
-            "entry-stack",
-            &[("main.omg", program), ("build.omg", &plan)],
+    // Inlining shortens the call path. Check both sides of the alignment
+    // step for each path with the same 8 MiB stack and 64 KiB headroom.
+    for (no_opt, last_byte) in [(true, 8_322_824), (false, 8_322_968)] {
+        let build = |length: usize| {
+            let program = source
+                .replace("8322824", &length.to_string())
+                .replace("8322823", &(length - 1).to_string());
+            let scratch = project::stage(
+                "entry-stack",
+                &[("main.omg", &program), ("build.omg", &plan)],
+            );
+            let mut arguments = vec!["build", "--target", "macos_arm64", "--every-validator"];
+            if no_opt {
+                arguments.push("--no-opt");
+            }
+            arguments.push("build.omg");
+            project::omega(scratch.path(), &arguments)
+        };
+        let exact = build(last_byte);
+        assert!(exact.status.success(), "{exact:?}");
+        refused(
+            &build(last_byte + 1),
+            "need 8323088 bytes, but the macos_arm64 loader stack supplies 8388608 bytes and keeps 65536",
         );
-        project::omega(
-            scratch.path(),
-            &[
-                "build",
-                "--target",
-                "macos_arm64",
-                "--every-validator",
-                "build.omg",
-            ],
-        )
-    };
-    let exact = build(source);
-    assert!(exact.status.success(), "{exact:?}");
-    let larger = source
-        .replace("8322824", "8322825")
-        .replace("8322823", "8322824");
-    refused(
-        &build(&larger),
-        "need 8323088 bytes, but the macos_arm64 loader stack supplies 8388608 bytes and keeps 65536",
-    );
+    }
 }
 
 #[test]

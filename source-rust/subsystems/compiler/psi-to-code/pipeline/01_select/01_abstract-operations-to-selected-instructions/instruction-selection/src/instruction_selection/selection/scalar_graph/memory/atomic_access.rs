@@ -174,13 +174,20 @@ pub(crate) fn emit(
     );
     registers.push(address);
     for value in &values {
-        let (_, register, _, actual_type) = builder
+        let (_, register, site, actual_type) = builder
             .resolve(*value)
             .ok_or(SelectedInstructionError::custody())?;
         if actual_type != scalar_type {
             return Err(SelectedInstructionError::custody());
         }
-        registers.push(register);
+        // Common subexpression elimination may give the expected and
+        // replacement operands one value. Their fixed input views can differ.
+        let input = if registers.contains(&register) {
+            builder.copy(register, *value, site, actual_type)?
+        } else {
+            register
+        };
+        registers.push(input);
     }
     let closed_type = scalar_type;
     let raw = if let Some(result) = row.result {

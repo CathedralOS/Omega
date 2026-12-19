@@ -568,6 +568,7 @@ fn gcd_u128(mut first: u128, mut second: u128) -> u128 {
 
 #[derive(Debug, Clone)]
 struct VariantPayloadField<'input> {
+    field_type_ref: TypeReferenceHandle,
     field_index: u32,
     field_name: &'input str,
     field_type: TypeId,

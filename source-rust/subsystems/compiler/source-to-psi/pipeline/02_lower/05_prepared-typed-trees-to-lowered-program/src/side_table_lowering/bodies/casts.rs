@@ -45,8 +45,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         // nominal membership and the predicate attached to the cast.
         let domain_symbol = self
             .context
-            .resolved
-            .expression_symbol(self.context.dense_index, handle)
+            .effective_expression_symbol(self.active_spec, handle)
             .or_else(|| {
                 let [name] = self
                     .context

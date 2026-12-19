@@ -93,7 +93,43 @@ pub(super) fn apply_closure(
             }
         }
     }
+    refresh_suspension_frontiers(&mut closure.module)?;
     Ok(closure)
+}
+
+/// Rewriting uses changes the values live across an existing suspension.
+/// Keep each crossing and its operation identity for the independent recheck.
+fn refresh_suspension_frontiers(
+    module: &mut terminal_psi::TerminalModule,
+) -> Result<(), Vec<Diagnostic>> {
+    use terminal_semantics::suspension_frontier::{MachineFrontiers, call_site};
+
+    if module.execution.suspension_call_plans.is_empty() {
+        return Ok(());
+    }
+    let mut plans = Vec::with_capacity(module.execution.suspension_call_plans.len());
+    for machine in &module.machines {
+        let mut frontiers = None;
+        for operation in machine.operations() {
+            if let Some(crossing) = operation.suspension_crossing {
+                let plan = frontiers
+                    .get_or_insert_with(|| MachineFrontiers::new(module, machine))
+                    .call_plan(operation.id, crossing)
+                    .map_err(super::optimization_publication_failure)?;
+                plans.push(plan);
+            }
+        }
+    }
+    if plans.len() != module.execution.suspension_call_plans.len() {
+        return Err(super::optimization_publication_failure(
+            "rewrite changed suspension crossing count",
+        ));
+    }
+    plans.sort_by_key(|plan| (plan.operation, plan.crossing));
+    module.execution.suspension_call_sites =
+        plans.iter().map(|plan| call_site(module, plan)).collect();
+    module.execution.suspension_call_plans = plans;
+    Ok(())
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

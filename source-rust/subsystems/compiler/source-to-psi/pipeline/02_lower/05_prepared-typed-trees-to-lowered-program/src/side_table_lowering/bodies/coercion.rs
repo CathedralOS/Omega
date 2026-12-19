@@ -607,7 +607,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let Some(application) = self.cast_application(cast, scalar_type) {
             return Ok(Some(application.clauses.clone()));
         }
-        let Some(domain_def) = self.context.domain_definition_by_name(&domain_name) else {
+        let Some(domain_def) = self.context.domain_for_subject(&domain_name, cast.value) else {
             return Ok(None);
         };
         let mut const_bindings = Vec::new();
