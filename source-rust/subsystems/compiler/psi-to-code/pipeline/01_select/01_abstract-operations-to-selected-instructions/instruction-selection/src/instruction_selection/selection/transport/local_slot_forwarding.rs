@@ -873,11 +873,7 @@ pub(super) fn forward_local_slot_loads(
             }
             for &idx in indices {
                 match ctx.function.memory_accesses[idx as usize].role {
-                    SelectedMemoryAccessRole::WriteByteSequence { .. }
-                    | SelectedMemoryAccessRole::WriteElementView { .. }
-                    | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
-                    | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
-                    | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                    SelectedMemoryAccessRole::WriteOutgoing { .. }
                     | SelectedMemoryAccessRole::ReadPlace
                     | SelectedMemoryAccessRole::ReadByteSequence { .. }
                     | SelectedMemoryAccessRole::ReadByteSpan { .. }
@@ -888,7 +884,15 @@ pub(super) fn forward_local_slot_loads(
                     SelectedMemoryAccessRole::WriteLocal { slot } => {
                         stored.retain(|entry| entry.slot != slot);
                     }
-                    SelectedMemoryAccessRole::ReadReturnedView { .. }
+                    // An indexed write may hit local backing storage even when
+                    // it leaves the view descriptor unchanged. Only the proven
+                    // local offsets and caller-owned pointers above can narrow
+                    // which cached bytes survive the write.
+                    SelectedMemoryAccessRole::WriteByteSequence { .. }
+                    | SelectedMemoryAccessRole::WriteElementView { .. }
+                    | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+                    | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+                    | SelectedMemoryAccessRole::ReadReturnedView { .. }
                     | SelectedMemoryAccessRole::WriteByteSpan { .. }
                     | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
                     | SelectedMemoryAccessRole::WritePlace
@@ -2416,6 +2420,139 @@ mod tests {
             },
             definition_site: None,
             entry_fixed_view: None,
+        }
+    }
+
+    #[test]
+    fn indexed_writes_can_overwrite_a_previously_loaded_local() {
+        let place = PlaceId::new(1).unwrap();
+        let slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(1).unwrap(),
+            place,
+        };
+        let index = ValueId::new(2).unwrap();
+        let value = ValueId::new(3).unwrap();
+        let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+        let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([3; 32]);
+        let length = ValueId::new(4).unwrap();
+        let load = |id, dst| {
+            inst(
+                id,
+                SelectedInstructionKind::Load8 { byte_offset: 2 },
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, dst, RegisterOperandAccess::Def),
+                ],
+            )
+        };
+        let instructions = vec![
+            inst(
+                0,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                vec![op(0, 0, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                1,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(2),
+                },
+                vec![op(0, 1, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                2,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(37),
+                },
+                vec![op(0, 2, RegisterOperandAccess::Def)],
+            ),
+            load(3, 3),
+            inst(
+                4,
+                SelectedInstructionKind::WrappingAddI64,
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Use),
+                    op(2, 4, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                5,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 1,
+                },
+                vec![
+                    op(0, 4, RegisterOperandAccess::Use),
+                    op(1, 2, RegisterOperandAccess::Use),
+                ],
+            ),
+            load(6, 5),
+            inst(
+                7,
+                SelectedInstructionKind::WrappingAddI64,
+                vec![
+                    op(0, 3, RegisterOperandAccess::Use),
+                    op(1, 5, RegisterOperandAccess::Use),
+                    op(2, 6, RegisterOperandAccess::Def),
+                ],
+            ),
+        ];
+        let registers = vec![
+            vreg(0, 0, u64_ty()),
+            vreg(1, 1, u64_ty()),
+            vreg(2, 2, u64_ty()),
+            vreg(3, 3, u64_ty()),
+            vreg(4, 4, u64_ty()),
+            vreg(5, 6, u64_ty()),
+            vreg(6, 7, u64_ty()),
+        ];
+        for role in [
+            SelectedMemoryAccessRole::WriteIndexedPrimitive {
+                index,
+                value,
+                stride: 1,
+                extent: Some(4),
+                obligation,
+                accepted_fact,
+            },
+            SelectedMemoryAccessRole::WriteIndexedStructural {
+                index,
+                stride: 1,
+                extent: Some(4),
+                obligation,
+                accepted_fact,
+            },
+            SelectedMemoryAccessRole::WriteElementView {
+                index,
+                length,
+                obligation,
+                accepted_fact,
+            },
+            SelectedMemoryAccessRole::WriteByteSequence {
+                index,
+                value,
+                length,
+                obligation,
+                accepted_fact,
+            },
+        ] {
+            let access = SelectedMemoryAccess {
+                instruction: SelectedInstructionId(5),
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(5).unwrap()),
+                place,
+                byte_offset: 0,
+                byte_count: 1,
+                role,
+            };
+            let mut function =
+                make_view_function(instructions.clone(), registers.clone(), vec![access], 6);
+            assert!(
+                !super::forward_local_slot_loads(&mut function, &mut None),
+                "{role:?} can write byte 2"
+            );
         }
     }
 
