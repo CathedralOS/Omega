@@ -411,6 +411,34 @@ machine main() {}
 }
 
 #[test]
+fn reset_requires_the_entire_issued_prefix_even_when_the_other_extent_is_returned() {
+    // Keep both linear extents accounted for. Only the premature reset is invalid.
+    let source = r#"use {allocation}/bump/bump.omg as bump;
+use {allocation}/main.omg as backing;
+
+machine incomplete_reset(whole: |backing|::VacantStorage) -> |bump|::Released
+requires whole.length == 24
+{
+    mutable state: |bump|::Bump = |bump|::open(whole);
+    let first: |backing|::VacantStorage = |bump|::allocate(@mutable state, 8, 24);
+    let second: |backing|::VacantStorage = |bump|::allocate(@mutable state, 8, 16);
+    |bump|::release(|bump|::reset(state, first), second)
+}
+
+machine main() {}"#;
+    let suffix_only = source.replace("state, first), second", "state, second), first");
+    for program in [source, suffix_only.as_str()] {
+        let (ok, _, diagnostic) = inspect("bump-partial-reset", "incomplete_reset", program);
+        assert!(!ok);
+        assert!(
+            diagnostic
+                .contains("cannot prove requires contract for call reset from incomplete_reset"),
+            "{diagnostic}"
+        );
+    }
+}
+
+#[test]
 fn incompatible_reclamation_is_rejected_on_growth_and_release() {
     let source = r#"use {allocation}/container.omg as container;
 use {omega}/language/core/memory/allocator.omg as alloc;

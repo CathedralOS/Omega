@@ -15,6 +15,5 @@ the same [filesystem service](filesystem.omg).
 | Listing local processes | [Process IDs, UTF-8 names and visible window owners](process_list.omg) | [Windows provider](families/windows/process_list.omg), [Tool Help](families/windows/tool_help.omg) and [User32](families/windows/window_management.omg) |
 | Interacting with a process | [Console](console.omg), [standard error](stderr.omg), [launch](program_launch.omg) and [exit](process_exit.omg) | [Platform bindings](bindings/README.md) |
 | Scheduling work | [Worker pool](worker_pool.omg), [strip pool](strip_pool.omg) and [thread](thread.omg) | [Wait and wake](wait_wake.omg) and [CPU topology](cpu_topology.omg) |
-| Computing on vectors | [SIMD operations](simd/README.md) | [Architecture-specific operations](arch) |
 
 [Source libraries](../README.md)

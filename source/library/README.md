@@ -57,7 +57,7 @@ common definitions, then follow the operation or target you need.
 | --- | --- | --- |
 | Arithmetic | [Arithmetic guide](core/math/README.md) | [Naturals](core/math/nat.omg), [integers](core/math/int.omg), [rationals](core/math/rat.omg) or [reals](core/math/real.omg) |
 | Host service | [System services](system/README.md) | [Bindings by platform](system/bindings/README.md), [OS families](system/families) or [target providers](system/targets) |
-| Vector operation | [Lane and row types](system/simd/simd.omg) | Select a [lane type and width](system/simd/README.md), then follow [masks](system/simd/mask.omg) or [transposition](system/simd/transpose.omg) |
+| Vector operation | [Lane and row types](hardware/simd/simd.omg) | Select a [lane type and width](hardware/simd/README.md), then follow [masks](hardware/simd/mask.omg) or [transposition](hardware/simd/transpose.omg) |
 | Windows filesystem | [Filesystem API](system/filesystem.omg) and [host interface](system/filesystem_host.omg) | [Windows adapter](system/families/windows/filesystem/adapter) and [raw calls](system/families/windows/filesystem/raw/README.md) |
 
 ## Core organization
@@ -145,11 +145,13 @@ executes on each host.
 
 ## Fixed-width SIMD
 
-The `system` package provides fixed-width lane values under
-`{system}/simd/simd.omg` and a four-by-four transpose under
-`{system}/simd/transpose.omg`.
-Its loads and stores take borrows of fixed arrays. The element type and count
-determine exactly how much memory each operation accesses.
+The [hardware package](hardware/README.md) exposes [x86-64](hardware/x86_64/README.md) and
+[AArch64](hardware/aarch64/README.md) instruction wrappers without a dependency
+on `system`. For portable vector arithmetic, it provides fixed-width lanes under
+`{hardware}/simd/simd.omg` and a four-by-four transpose under
+`{hardware}/simd/transpose.omg`.
+Loads and stores borrow arrays or slices. For a slice, prove that the full
+lane range fits at the requested offset.
 [Fixed-width SIMD values](../../wiki/spec/language/simd.md)
 
 ## Interning byte keys and indexing dense rows
@@ -239,11 +241,8 @@ padding. Zero-byte elements have a logical limit of 2⁶⁴ − 1. Given a borro
 `Vec<Element>`, `length` reads its live element count and `capacity` counts whole cells
 across its live and spare backing.
 
-For the bump strategy alone, select the bundled package `allocation_bump` and
-import `{allocation_bump}/bump/bump.omg` to call `|bump|::open(backing)`.
-The full `allocation` package keeps its public `{allocation}/bump/bump.omg`
-records and operations. Each package owns its `Bump` type. Both accept the same
-core extent type as backing.
+Select the bundled `allocation` package for both strategies. Import
+`{allocation}/bump/bump.omg` to call `|bump|::open(backing)`.
 Import `{allocation}/vec/vec.omg` to call `|vec|::open(backing, capacity)`
 for the concrete `u32` vector. Both require an extent carrying the core
 `Granted` and `Vacant` domains. The vector takes four bytes per cell and

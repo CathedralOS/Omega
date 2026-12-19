@@ -6,7 +6,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "arch_aarch64_simd_dispatch" };
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "arch" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     builder.cpu_features.linux_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {
         feature: |arm|::Feature::DotProd,
         policy: CpuFeaturePolicy::Runtime

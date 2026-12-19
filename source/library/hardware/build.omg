@@ -1,0 +1,6 @@
+// Portable lanes, instruction wrappers and cache hints require no OS bindings.
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "hardware" };
+}

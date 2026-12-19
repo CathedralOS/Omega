@@ -117,6 +117,7 @@ public machine from_slice(
     offset: u64
 ) -> |simd|::Lanes<u8, 32>
     requires source.length >= 32u64 && offset <= source.length - 32u64
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
     let lo: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, offset);
     let hi: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, offset + 16u64);

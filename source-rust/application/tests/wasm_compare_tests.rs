@@ -1070,6 +1070,7 @@ use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "wasm32_simd_atomics" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let reach: [BoundaryServiceReference; 1] = [
         Build::service::<|core_wait|::WaitWake>(builder)
@@ -1080,8 +1081,8 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
     let main = r#"use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
-use {system}/simd/i16x8.omg;
-use {system}/simd/simd.omg;
+use {hardware}/simd/i16x8.omg;
+use {hardware}/simd/simd.omg;
 
 trait Checks {
     machine suite() reaches |core_wait|::WaitWake blocks? crashes? Trap crashes? Abort terminates?;

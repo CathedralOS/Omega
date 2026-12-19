@@ -1,5 +1,5 @@
-use {arch}/x86_64/avx2.omg;
-use {arch}/x86_64/x86_64.omg as reg;
+use {hardware}/x86_64/avx2.omg;
+use {hardware}/x86_64/x86_64.omg as reg;
 
 // Negative twin: calls `|avx2|::mm256_add_epi32` under Runtime policy without
 // proving `|x86_64|::cpu_supports(|x86_64|::Feature::Avx2)`.

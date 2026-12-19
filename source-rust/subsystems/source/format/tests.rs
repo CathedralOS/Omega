@@ -174,10 +174,10 @@ machine make() -> Pair { Pair { a: 1u64, b: 2u64, } }
 #[test]
 fn strips_redundant_default_import_aliases_and_keeps_explicit_ones() {
     let input = "\
-use {system}/simd/i16x16.omg as i16x16;
+use {hardware}/simd/i16x16.omg as i16x16;
 use bar.omg as bar;
 use a/b/c.omg as c; // trailing comment
-use {system}/simd/i16x16.omg as simd16;
+use {hardware}/simd/i16x16.omg as simd16;
 use foo-baz.omg as baz;
 use 01_mod.omg as mod_01;
 use keep_inline.omg /* note */ as /* alias */ keep_inline;
@@ -190,10 +190,10 @@ machine main() -> u64 {
 }
 ";
     let expected = "\
-use {system}/simd/i16x16.omg;
+use {hardware}/simd/i16x16.omg;
 use bar.omg;
 use a/b/c.omg; // trailing comment
-use {system}/simd/i16x16.omg as simd16;
+use {hardware}/simd/i16x16.omg as simd16;
 use foo-baz.omg as baz;
 use 01_mod.omg as mod_01;
 use keep_inline.omg /* note */ /* alias */ ;

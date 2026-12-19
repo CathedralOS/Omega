@@ -5,8 +5,8 @@ machine build(
 ) {
     mutable members: WorkspaceMembers = WorkspaceMembers {};
     members = |workspace|::with_member(plan, members, "source/library/system");
+    members = |workspace|::with_member(plan, members, "source/library/hardware");
     members = |workspace|::with_member(plan, members, "source/library/allocation");
-    members = |workspace|::with_member(plan, members, "source/library/allocation_bump");
     members = |workspace|::with_member(plan, members, "source/foundation/wire");
     plan.product = BuildProduct::Workspace { members: members };
 }

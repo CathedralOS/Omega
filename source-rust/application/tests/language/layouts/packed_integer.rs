@@ -67,7 +67,7 @@ fn selected_project_source(source: &str, selected: &[&str]) -> TemporaryDirector
     fs::write(scratch.path().join("main.omg"), source).unwrap();
     let build = fs::read_to_string(fixture.join("build.omg")).unwrap();
     let library = root
-        .join("source/library/system")
+        .join("source/library/hardware")
         .to_string_lossy()
         .replace('\\', "/");
     let enabled: String = selected
@@ -79,7 +79,7 @@ fn selected_project_source(source: &str, selected: &[&str]) -> TemporaryDirector
         })
         .collect();
     let build = build
-        .replace("../../../../../../../source/library/system", &library)
+        .replace("../../../../../../../source/library/hardware", &library)
         .replacen("    Build::bind(", &format!("{enabled}    Build::bind("), 1);
     fs::write(scratch.path().join("build.omg"), build).unwrap();
     scratch
@@ -257,15 +257,30 @@ fn dependent_additions_wrap_each_lane() {
 #[test]
 fn byte_xor_and_carryless_fold_match_all_sixteen_bytes() {
     let source = r#"
-use {system}/arch/x86_64.omg as x86;
+use {hardware}/x86_64/pclmulqdq.omg as x86_pclmulqdq;
+use {hardware}/x86_64/sse2.omg as x86_sse2;
+use {hardware}/x86_64/x86_64.omg as x86;
+
+use {omega}/language/core/hardware/x86_64.omg as cpu;
 
 public machine main() crashes? Trap {
+    transition |cpu|::cpu_supports(|cpu|::Feature::Pclmulqdq) {
+        true -> exercise(),
+        false -> unavailable()
+    }
+    machine unavailable() {}
+}
+
+machine exercise()
+    requires |cpu|::cpu_supports(|cpu|::Feature::Pclmulqdq)
+    crashes? Trap
+{
     let left: [u8; 16] = [129u8, 162u8, 54u8, 196u8, 2u8, 215u8, 165u8, 193u8, 243u8, 194u8, 153u8, 100u8, 192u8, 203u8, 105u8, 128u8];
     let right: [u8; 16] = [113u8, 8u8, 52u8, 18u8, 73u8, 61u8, 176u8, 227u8, 69u8, 193u8, 35u8, 171u8, 119u8, 176u8, 21u8, 252u8];
     let a: |x86|::M128i = |x86|::mm_load_si128(@left);
     let b: |x86|::M128i = |x86|::mm_load_si128(@right);
-    let xor: |x86|::M128i = |x86|::mm_xor_si128(@a, @b);
-    let fold: |x86|::M128i = |x86|::mm_clmul_fold_si128(@a, @b);
+    let xor: |x86|::M128i = |x86_sse2|::mm_xor_si128(@a, @b);
+    let fold: |x86|::M128i = |x86_pclmulqdq|::mm_clmul_fold_si128(@a, @b);
     mutable x: [u8; 16];
     mutable product: [u8; 16];
     |x86|::mm_store_si128(@mutable x, @xor);
@@ -291,8 +306,8 @@ public machine main() crashes? Trap {
 #[test]
 fn u8x16_wrapping_addition_matches_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
 
 public machine main() crashes? Trap {
     let left: [u8; 16] = [255u8, 200u8, 0u8, 127u8, 128u8, 10u8, 250u8, 1u8, 99u8, 254u8, 42u8, 16u8, 240u8, 3u8, 120u8, 200u8];
@@ -322,8 +337,8 @@ public machine main() crashes? Trap {
 #[test]
 fn u8x16_wrapping_addition_in_a_helper_reaches_its_caller() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
 
 machine sum() -> u64 {
     let x: [u8; 16] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8];
@@ -353,8 +368,8 @@ public machine main() crashes? Trap {
 #[test]
 fn u8x16_loads_windows_of_a_view() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
 
 machine sum(row: @[u8]) -> u64 requires row.length >= 33 {
     let a: @[u8; 16] = @row[1..17] as @[u8; 16];
@@ -380,8 +395,8 @@ public machine main() crashes? Trap {
 #[test]
 fn u8x16_stores_into_a_window_of_a_mutable_view() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
 
 machine up(out: @mutable [u8], raw: @[u8], prior: @[u8]) requires out.length >= 20 && raw.length >= 20 && prior.length >= 20 {
     let x: @[u8; 16] = @raw[2..18] as @[u8; 16];
@@ -412,8 +427,8 @@ public machine main() crashes? Trap {
 #[test]
 fn i16x8_abs_min_cmpgt_and_bitops_match_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/i16x8.omg as i16x8;
 
 public machine main() crashes? Trap {
     let a_arr: [i16; 8] = [-32768i16, -5i16, 0i16, 7i16, -1i16, 32767i16, -256i16, 255i16];
@@ -616,9 +631,9 @@ fn every_lane_of_the_simd_library_matches_a_scalar_reference_on_psi_and_native()
         let verdicts: Vec<&str> = group.iter().map(|(name, _)| name.as_str()).collect();
         let source = format!(
             r#"
-use {{system}}/simd/simd.omg as simd;
-use {{system}}/simd/i16x8.omg as i16x8;
-use {{system}}/simd/transpose.omg as transpose;
+use {{hardware}}/simd/simd.omg as simd;
+use {{hardware}}/simd/i16x8.omg as i16x8;
+use {{hardware}}/simd/transpose.omg as transpose;
 
 public machine main() crashes? Trap {{
     let a_arr: [i16; 8] = {a};
@@ -718,8 +733,8 @@ public machine main() {}
 #[test]
 fn f32x4_arithmetic_and_fma_match_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/f32x4.omg as f32x4;
 
 public machine main() crashes? Trap {
     let va_arr: [f32; 4] = [1.5f32, -2.25f32, 3.0f32, 16777217.0f32];
@@ -784,8 +799,8 @@ public machine main() crashes? Trap {
 #[test]
 fn f32x4_builds_for_x86_64_and_aarch64_with_vector_promotion() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/f32x4.omg as f32x4;
 
 public machine main() crashes? Trap {
     let a: [f32; 4] = [1.0f32, 2.0f32, 3.0f32, 4.0f32];
@@ -823,7 +838,8 @@ public machine main() crashes? Trap {
 #[test]
 fn u8x16_eq_gt_signed_bit_and_movemask_match_psi_and_native() {
     let source = r#"
-use {system}/arch/x86_64.omg as x86;
+use {hardware}/x86_64/sse2.omg as x86_sse2;
+use {hardware}/x86_64/x86_64.omg as x86;
 
 public machine main() crashes? Trap {
     // 1. mm_cmpeq_epi8 + mm_movemask_epi8: match ASCII space (0x20) across a 16-byte chunk.
@@ -838,10 +854,10 @@ public machine main() crashes? Trap {
     ];
     let vc: |x86|::M128i = |x86|::mm_load_si128(@chunk);
     let vs: |x86|::M128i = |x86|::mm_load_si128(@spaces);
-    let eq_spaces: |x86|::M128i = |x86|::mm_cmpeq_epi8(@vc, @vs);
+    let eq_spaces: |x86|::M128i = |x86_sse2|::mm_cmpeq_epi8(@vc, @vs);
     mutable eq_out: [u8; 16];
     |x86|::mm_store_si128(@mutable eq_out, @eq_spaces);
-    let space_mask: u32 = |x86|::mm_movemask_epi8(@eq_spaces);
+    let space_mask: u32 = |x86_sse2|::mm_movemask_epi8(@eq_spaces);
 
     // 2. mm_cmpgt_epi8: test signed 8-bit boundary (0x7F=127 > 0x80=-128 -> 0xFF;
     //    0x80=-128 > 0x7F=127 -> 0x00; 0xFF=-1 > 0x80=-128 -> 0xFF; 0x00=0 > 0xFF=-1 -> 0xFF;
@@ -874,10 +890,10 @@ public machine main() crashes? Trap {
     // Expected movemask = 0x554D = 21837u32.
     let vl: |x86|::M128i = |x86|::mm_load_si128(@left_s);
     let vr: |x86|::M128i = |x86|::mm_load_si128(@right_s);
-    let gt_res: |x86|::M128i = |x86|::mm_cmpgt_epi8(@vl, @vr);
+    let gt_res: |x86|::M128i = |x86_sse2|::mm_cmpgt_epi8(@vl, @vr);
     mutable gt_out: [u8; 16];
     |x86|::mm_store_si128(@mutable gt_out, @gt_res);
-    let gt_mask: u32 = |x86|::mm_movemask_epi8(@gt_res);
+    let gt_mask: u32 = |x86_sse2|::mm_movemask_epi8(@gt_res);
 
     // 3. mm_and_si128 + mm_cmpgt_epi8: classify lowercase ASCII ('a'..'z' = 97..=122)
     //    via (chunk > 96) & (123 > chunk).
@@ -892,10 +908,10 @@ public machine main() crashes? Trap {
     ];
     let vlo: |x86|::M128i = |x86|::mm_load_si128(@lo_bound);
     let vhi: |x86|::M128i = |x86|::mm_load_si128(@hi_bound);
-    let gt_lo: |x86|::M128i = |x86|::mm_cmpgt_epi8(@vc, @vlo);
-    let lt_hi: |x86|::M128i = |x86|::mm_cmpgt_epi8(@vhi, @vc);
-    let is_lower: |x86|::M128i = |x86|::mm_and_si128(@gt_lo, @lt_hi);
-    let lower_mask: u32 = |x86|::mm_movemask_epi8(@is_lower);
+    let gt_lo: |x86|::M128i = |x86_sse2|::mm_cmpgt_epi8(@vc, @vlo);
+    let lt_hi: |x86|::M128i = |x86_sse2|::mm_cmpgt_epi8(@vhi, @vc);
+    let is_lower: |x86|::M128i = |x86_sse2|::mm_and_si128(@gt_lo, @lt_hi);
+    let lower_mask: u32 = |x86_sse2|::mm_movemask_epi8(@is_lower);
 
     // 4. movemask edge cases: all-0, all-FF, lane 0 only, lane 15 only.
     let zeros: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
@@ -906,10 +922,10 @@ public machine main() crashes? Trap {
     let vo: |x86|::M128i = |x86|::mm_load_si128(@ones);
     let v0: |x86|::M128i = |x86|::mm_load_si128(@lane0);
     let v15: |x86|::M128i = |x86|::mm_load_si128(@lane15);
-    let mz: u32 = |x86|::mm_movemask_epi8(@vz);
-    let mo: u32 = |x86|::mm_movemask_epi8(@vo);
-    let m0: u32 = |x86|::mm_movemask_epi8(@v0);
-    let m15: u32 = |x86|::mm_movemask_epi8(@v15);
+    let mz: u32 = |x86_sse2|::mm_movemask_epi8(@vz);
+    let mo: u32 = |x86_sse2|::mm_movemask_epi8(@vo);
+    let m0: u32 = |x86_sse2|::mm_movemask_epi8(@v0);
+    let m15: u32 = |x86_sse2|::mm_movemask_epi8(@v15);
 
     transition eq_out[0] == 255u8 && eq_out[1] == 0u8 && eq_out[5] == 255u8 && eq_out[15] == 255u8 &&
                space_mask == 34849u32 &&
@@ -987,8 +1003,8 @@ fn u32x4_shift_and_bitwise_ops_match_psi_and_native() {
 
     let source = format!(
         r#"
-use {{system}}/simd/simd.omg as simd;
-use {{system}}/simd/u32x4.omg as u32x4;
+use {{hardware}}/simd/simd.omg as simd;
+use {{hardware}}/simd/u32x4.omg as u32x4;
 
 public machine rotr<const R: u64, const L: u64>(x: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4>
 requires R < 32u64
@@ -1123,8 +1139,8 @@ fn signed_dword_shifts_preserve_sign_and_round_down() {
     let checks = checks.join(" && ");
     assert_silent_return_under_each_selection(&format!(
         r#"
-use {{system}}/simd/i32x4.omg as words;
-use {{system}}/simd/simd.omg as simd;
+use {{hardware}}/simd/i32x4.omg as words;
+use {{hardware}}/simd/simd.omg as simd;
 public machine main() crashes? Trap {{
     let input: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{input}] }};
     {operations}
@@ -1150,8 +1166,8 @@ fn signed_dword_products_wrap_independently() {
         .join(" && ");
     let source = format!(
         r#"
-use {{system}}/simd/i32x4.omg as words;
-use {{system}}/simd/simd.omg as simd;
+use {{hardware}}/simd/i32x4.omg as words;
+use {{hardware}}/simd/simd.omg as simd;
 public machine main() crashes? Trap {{
     let a: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
     let b: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
@@ -1181,8 +1197,8 @@ fn signed_dword_subtractions_wrap_independently() {
         .join(" && ");
     let source = format!(
         r#"
-use {{system}}/simd/i32x4.omg as words;
-use {{system}}/simd/simd.omg as simd;
+use {{hardware}}/simd/i32x4.omg as words;
+use {{hardware}}/simd/simd.omg as simd;
 public machine main() crashes? Trap {{
     let a: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
     let b: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
@@ -1202,8 +1218,25 @@ public machine main() crashes? Trap {{
 fn unsigned_dot_product_groups_four_full_range_byte_products() {
     assert_silent_return_under_each_selection(
         r#"
-use {system}/arch/aarch64.omg as neon;
+use {hardware}/aarch64/aarch64.omg as neon;
+use {hardware}/aarch64/dotprod.omg as neon_dotprod;
 
+
+use {omega}/language/core/hardware/aarch64.omg as cpu;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/u32x4.omg;
+
+machine dot_product(acc: @|neon|::Uint32x4, left: @|neon|::Uint8x16, right: @|neon|::Uint8x16) -> |neon|::Uint32x4 {
+    transition |cpu|::cpu_supports(|cpu|::Feature::DotProd) {
+        true -> |neon_dotprod|::vdotq_u32(acc, left, right),
+        false -> portable(acc, left, right)
+    }
+    machine portable(acc: @|neon|::Uint32x4, left: @|neon|::Uint8x16, right: @|neon|::Uint8x16) -> |neon|::Uint32x4 {
+        let initial: |simd|::Lanes<u32, 4> = |simd|::Lanes { values: acc.lanes };
+        let result: |simd|::Lanes<u32, 4> = |u32x4|::dot_add_u8x16(@initial, @left.lanes, @right.lanes);
+        |neon|::Uint32x4 { lanes: result.values }
+    }
+}
 
 public machine main() crashes? Trap {
     let a: [u8; 16] = [255u8, 255u8, 255u8, 255u8, 255u8, 0u8, 128u8, 1u8, 1u8, 2u8, 3u8, 4u8, 7u8, 11u8, 13u8, 17u8];
@@ -1212,7 +1245,7 @@ public machine main() crashes? Trap {
     let left: |neon|::Uint8x16 = |neon|::vld1q_u8_array(@a);
     let right: |neon|::Uint8x16 = |neon|::vld1q_u8_array(@b);
     let zero: |neon|::Uint32x4 = |neon|::vld1q_u32_array(@z);
-    let dots: |neon|::Uint32x4 = |neon|::vdotq_u32(@zero, @left, @right);
+    let dots: |neon|::Uint32x4 = dot_product(@zero, @left, @right);
     mutable lanes: [u32; 4];
     |neon|::vst1q_u32_array(@mutable lanes, @dots);
     transition lanes[0u64] == 260100u32 && lanes[1u64] == 49150u32 && lanes[2u64] == 620u32 && lanes[3u64] == 48u32 {
@@ -1230,8 +1263,8 @@ public machine main() crashes? Trap {
 fn byte_table_lookup_clears_every_out_of_range_class() {
     assert_silent_return_under_each_selection(
         r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
 
 public machine main() crashes? Trap {
     let table: [u8; 16] = [3u8, 20u8, 37u8, 54u8, 71u8, 88u8, 105u8, 122u8, 139u8, 156u8, 173u8, 190u8, 207u8, 224u8, 241u8, 2u8];
@@ -1259,9 +1292,9 @@ public machine main() crashes? Trap {
 fn signed_width_changes_match_scalar_lanes() {
     let mut source = String::from(
         r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/i16x8.omg as words;
-use {system}/simd/i32x4.omg as dwords;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/i16x8.omg as words;
+use {hardware}/simd/i32x4.omg as dwords;
 
 public machine main() crashes? Trap {
     let short: [i16; 4] = [-32768i16, -1i16, 0i16, 32767i16];
@@ -1363,8 +1396,8 @@ fn u32x4_load_le_and_unpack_transpose_match_psi_and_native() {
 
     let source = format!(
         r#"
-use {{system}}/simd/simd.omg as simd;
-use {{system}}/simd/u32x4.omg as u32x4;
+use {{hardware}}/simd/simd.omg as simd;
+use {{hardware}}/simd/u32x4.omg as u32x4;
 
 machine bswap_u32x4(x: @|simd|::Lanes<u32, 4>, mask: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {{
     let hi16: |simd|::Lanes<u32, 4> = |u32x4|::shift_right::<16u64>(x);
@@ -1458,8 +1491,8 @@ public machine main() crashes? Trap {{
 fn byte_or_matches_scalar_lanes() {
     assert_silent_return_under_each_selection(
         r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
 
 public machine main() crashes? Trap {
     let left: [u8; 16] = [3u8, 20u8, 37u8, 54u8, 71u8, 88u8, 105u8, 122u8, 139u8, 156u8, 173u8, 190u8, 207u8, 224u8, 241u8, 2u8];
@@ -1492,8 +1525,8 @@ fn signed_word_absolute_difference_keeps_all_sixteen_bits() {
         std::array::from_fn(|i| i32::from(left[i]).abs_diff(i32::from(right[i])) as u16 as i16);
     let source = format!(
         r#"
-use {{system}}/simd/i16x8.omg as words;
-use {{system}}/simd/simd.omg as simd;
+use {{hardware}}/simd/i16x8.omg as words;
+use {{hardware}}/simd/simd.omg as simd;
 
 public machine main() crashes? Trap {{
     let a: [i16; 8] = {left};
@@ -1525,8 +1558,8 @@ fn signed_word_products_keep_the_low_half() {
     let expected: [i16; 8] = std::array::from_fn(|i| left[i].wrapping_mul(right[i]));
     let source = format!(
         r#"
-use {{system}}/simd/i16x8.omg as words;
-use {{system}}/simd/simd.omg as simd;
+use {{hardware}}/simd/i16x8.omg as words;
+use {{hardware}}/simd/simd.omg as simd;
 
 public machine main() crashes? Trap {{
     let a: [i16; 8] = {left};
@@ -1994,9 +2027,9 @@ machine dual_fma_loop(
 #[test]
 fn mask_u8x16_operations_match_psi_and_native() {
     let source = r#"
-use {system}/simd/mask.omg as mask;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/mask.omg as mask;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
 
 public machine main() crashes? Trap {
     let all_t: |mask|::Mask<u8, 16> = |mask|::splat_u8x16(true);
@@ -2059,9 +2092,9 @@ public machine main() crashes? Trap {
 #[test]
 fn u8x16_portable_ops_comparisons_shifts_and_reductions_match_psi_and_native() {
     let source = r#"
-use {system}/simd/mask.omg as mask;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/mask.omg as mask;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
 
 public machine main() crashes? Trap {
     let buf: [u8; 20] = [
@@ -2181,8 +2214,8 @@ public machine main() crashes? Trap {
 #[test]
 fn u8x16_from_slice_refuses_out_of_bounds_offset() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
 
 public machine main() {
     let buf: [u8; 16] = [
@@ -2207,10 +2240,10 @@ public machine main() {
 #[test]
 fn i8x16_and_u16x8_portable_ops_match_psi_and_native() {
     let source = r#"
-use {system}/simd/i8x16.omg as i8x16;
-use {system}/simd/mask.omg as mask;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u16x8.omg as u16x8;
+use {hardware}/simd/i8x16.omg as i8x16;
+use {hardware}/simd/mask.omg as mask;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u16x8.omg as u16x8;
 
 public machine main() crashes? Trap {
     let a8_arr: [i8; 16] = [
@@ -2276,14 +2309,14 @@ public machine main() crashes? Trap {
 #[test]
 fn i32x4_u32x4_u64x2_i64x2_and_float_portable_ops_match_psi_and_native() {
     let source = r#"
-use {system}/simd/f32x4.omg as f32x4;
-use {system}/simd/f64x2.omg as f64x2;
-use {system}/simd/i32x4.omg as i32x4;
-use {system}/simd/i64x2.omg as i64x2;
-use {system}/simd/mask.omg as mask;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u32x4.omg as u32x4;
-use {system}/simd/u64x2.omg as u64x2;
+use {hardware}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/f64x2.omg as f64x2;
+use {hardware}/simd/i32x4.omg as i32x4;
+use {hardware}/simd/i64x2.omg as i64x2;
+use {hardware}/simd/mask.omg as mask;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u32x4.omg as u32x4;
+use {hardware}/simd/u64x2.omg as u64x2;
 
 public machine main() crashes? Trap {
     // u32x4 & i32x4: swap_bytes, comparisons, shifts, select
@@ -2488,9 +2521,36 @@ public machine main() crashes? Trap {
 #[test]
 fn arch_x86_64_safe_intrinsics_match_psi_and_native() {
     let source = r#"
-use {system}/arch/x86_64.omg as x86;
+use {omega}/language/core/float/float.omg as flt;
+use {hardware}/x86_64/avx.omg as x86_avx;
+use {hardware}/x86_64/fma.omg as x86_fma;
+use {hardware}/x86_64/sse2.omg as x86_sse2;
+use {hardware}/x86_64/sse4_1.omg as x86_sse4_1;
+use {hardware}/x86_64/ssse3.omg as x86_ssse3;
+use {hardware}/x86_64/x86_64.omg as x86;
+
+use {omega}/language/core/hardware/x86_64.omg as cpu;
 
 public machine main() crashes? Trap {
+    transition |cpu|::cpu_supports(|cpu|::Feature::Avx) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Avx2) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Fma) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Ssse3) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) {
+        true -> exercise(),
+        false -> unavailable()
+    }
+    machine unavailable() {}
+}
+
+machine exercise()
+    requires |cpu|::cpu_supports(|cpu|::Feature::Avx) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Avx2) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Fma) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Ssse3) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Sse4_1)
+    crashes? Trap
+{
     let raw: [u8; 20] = [
         0u8, 0u8,
         10u8, 20u8, 30u8, 40u8, 50u8, 60u8, 70u8, 80u8,
@@ -2499,15 +2559,15 @@ public machine main() crashes? Trap {
     ];
     let v: |x86|::M128i = |x86|::mm_loadu_si128(@raw[..], 2u64);
     let ones: |x86|::M128i = |x86|::mm_set1_epi8(1i8);
-    let sum8: |x86|::M128i = |x86|::mm_add_epi8(@v, @ones);
+    let sum8: |x86|::M128i = |x86_sse2|::mm_add_epi8(@v, @ones);
     let zero: |x86|::M128i = |x86|::mm_setzero_si128();
-    let tz_true: bool = |x86|::mm_testz_si128(@v, @zero);
-    let tz_false: bool = |x86|::mm_testz_si128(@v, @v);
+    let tz_true: bool = |x86_sse2|::mm_testz_si128(@v, @zero);
+    let tz_false: bool = |x86_sse2|::mm_testz_si128(@v, @v);
 
     // mm_cmplt_epi8(v, ones): signed bytes < 1 => lanes 12..15 (130..160 as i8 are negative)
     // bits 12..15 => 4096 + 8192 + 16384 + 32768 = 61440
-    let lt8: |x86|::M128i = |x86|::mm_cmplt_epi8(@v, @ones);
-    let lt8_mask: u32 = |x86|::mm_movemask_epi8(@lt8);
+    let lt8: |x86|::M128i = |x86_sse2|::mm_cmplt_epi8(@v, @ones);
+    let lt8_mask: u32 = |x86_sse2|::mm_movemask_epi8(@lt8);
 
     // Reverse first 4 bytes via mm_shuffle_epi8 (0x80 zeros lanes 4..15)
     let shuf_idx: |x86|::M128i = |x86|::M128i {
@@ -2516,27 +2576,27 @@ public machine main() crashes? Trap {
             128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8
         ]
     };
-    let shuf: |x86|::M128i = |x86|::mm_shuffle_epi8(@v, @shuf_idx);
+    let shuf: |x86|::M128i = |x86_ssse3|::mm_shuffle_epi8(@v, @shuf_idx);
 
     let i32a: |x86|::M128i = |x86|::mm_setr_epi32(2i32, -4i32, 6i32, 8i32);
     let i32b: |x86|::M128i = |x86|::mm_set1_epi32(3i32);
-    let prod32: |x86|::M128i = |x86|::mm_mullo_epi32(@i32a, @i32b);
-    let shifted32: |x86|::M128i = |x86|::mm_srai_epi32::<1>(@prod32);
+    let prod32: |x86|::M128i = |x86_sse4_1|::mm_mullo_epi32(@i32a, @i32b);
+    let shifted32: |x86|::M128i = |x86_sse2|::mm_srai_epi32::<1>(@prod32);
 
     // Float 128-bit FMA + cast round-trip
     let fa: |x86|::M128 = |x86|::mm_setr_ps(1.5f32, 2.0f32, 3.0f32, 4.0f32);
     let fb: |x86|::M128 = |x86|::mm_set1_ps(2.0f32);
     let fc: |x86|::M128 = |x86|::mm_set_ps(1.0f32, 0.5f32, 0.25f32, 0.125f32);
-    let fma4: |x86|::M128 = |x86|::mm_fmadd_ps(@fa, @fb, @fc);
+    let fma4: |x86|::M128 = |x86_fma|::mm_fmadd_ps(@fa, @fb, @fc);
     let f_bits: |x86|::M128i = |x86|::mm_castps_si128(@fma4);
     let f_rt: |x86|::M128 = |x86|::mm_castsi128_ps(@f_bits);
 
     // AVX 256-bit splat + FMA + hsum: (2.0 * 3.0 + 1.0) * 8 = 56.0
-    let y_a: |x86|::M256 = |x86|::mm256_set1_ps(2.0f32);
-    let y_b: |x86|::M256 = |x86|::mm256_set1_ps(3.0f32);
-    let y_c: |x86|::M256 = |x86|::mm256_set1_ps(1.0f32);
-    let y_fma: |x86|::M256 = |x86|::mm256_fmadd_ps(@y_a, @y_b, @y_c);
-    let y_sum: f32 = |x86|::mm256_hsum_ps(@y_fma);
+    let y_a: |x86|::M256 = |x86_avx|::mm256_set1_ps(2.0f32);
+    let y_b: |x86|::M256 = |x86_avx|::mm256_set1_ps(3.0f32);
+    let y_c: |x86|::M256 = |x86_avx|::mm256_set1_ps(1.0f32);
+    let y_fma: |x86|::M256 = |x86_fma|::mm256_fmadd_ps(@y_a, @y_b, @y_c);
+    let y_sum: f32 = |x86_avx|::mm256_hsum_ps(@y_fma);
 
     let ok: bool =
         sum8.bytes[0] == 11u8 && sum8.bytes[15] == 161u8
@@ -2544,8 +2604,11 @@ public machine main() crashes? Trap {
         && lt8_mask == 61440u32
         && shuf.bytes[0] == 40u8 && shuf.bytes[3] == 10u8 && shuf.bytes[4] == 0u8
         && shifted32.bytes[0] == 3u8
-        && f_rt.lanes[0] == 3.125f32 && f_rt.lanes[1] == 4.25f32 && f_rt.lanes[2] == 6.5f32 && f_rt.lanes[3] == 9.0f32
-        && y_sum == 56.0f32;
+        && |flt|::to_bits(f_rt.lanes[0]) == |flt|::to_bits(3.125f32)
+        && |flt|::to_bits(f_rt.lanes[1]) == |flt|::to_bits(4.25f32)
+        && |flt|::to_bits(f_rt.lanes[2]) == |flt|::to_bits(6.5f32)
+        && |flt|::to_bits(f_rt.lanes[3]) == |flt|::to_bits(9.0f32)
+        && |flt|::to_bits(y_sum) == |flt|::to_bits(56.0f32);
 
     transition ok {
         true -> done(),
@@ -2581,7 +2644,7 @@ public machine main() crashes? Trap {
 #[test]
 fn arch_x86_64_loadu_si128_rejects_out_of_bounds_slice_at_compile_time() {
     let source = r#"
-use {system}/arch/x86_64.omg as x86;
+use {hardware}/x86_64/x86_64.omg as x86;
 
 public machine main() {
     let raw: [u8; 16] = [
@@ -2602,7 +2665,25 @@ public machine main() {
 #[test]
 fn arch_aarch64_safe_intrinsics_match_psi_and_native() {
     let source = r#"
-use {system}/arch/aarch64.omg as arm;
+use {hardware}/aarch64/aarch64.omg as arm;
+use {hardware}/aarch64/dotprod.omg as arm_dotprod;
+use {hardware}/aarch64/neon.omg as arm_neon;
+
+use {omega}/language/core/hardware/aarch64.omg as cpu;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/u32x4.omg;
+
+machine dot_product(acc: @|arm|::Uint32x4, left: @|arm|::Uint8x16, right: @|arm|::Uint8x16) -> |arm|::Uint32x4 {
+    transition |cpu|::cpu_supports(|cpu|::Feature::DotProd) {
+        true -> |arm_dotprod|::vdotq_u32(acc, left, right),
+        false -> portable(acc, left, right)
+    }
+    machine portable(acc: @|arm|::Uint32x4, left: @|arm|::Uint8x16, right: @|arm|::Uint8x16) -> |arm|::Uint32x4 {
+        let initial: |simd|::Lanes<u32, 4> = |simd|::Lanes { values: acc.lanes };
+        let result: |simd|::Lanes<u32, 4> = |u32x4|::dot_add_u8x16(@initial, @left.lanes, @right.lanes);
+        |arm|::Uint32x4 { lanes: result.values }
+    }
+}
 
 public machine main() crashes? Trap {
     let lo: |arm|::Uint8x8 = |arm|::Uint8x8 { lanes: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8] };
@@ -2612,7 +2693,7 @@ public machine main() crashes? Trap {
     let ones: |arm|::Uint8x16 = |arm|::vdupq_n_u8(1u8);
     let acc0: |arm|::Uint32x4 = |arm|::vdupq_n_u32(10u32);
     // vdotq_u32: acc + [1+2+3+4, 5+6+7+8, 9+10+11+12, 13+14+15+16] = [20, 36, 52, 68]
-    let dot: |arm|::Uint32x4 = |arm|::vdotq_u32(@acc0, @full, @ones);
+    let dot: |arm|::Uint32x4 = dot_product(@acc0, @full, @ones);
 
     // RGB24 planar vld3q_u8 / vst3q_u8 round-trip (16 pixels * 3 channels = 48 bytes)
     let rgb_in: [u8; 48] = [
@@ -2621,17 +2702,17 @@ public machine main() crashes? Trap {
         25u8, 26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 32u8, 33u8, 34u8, 35u8, 36u8,
         37u8, 38u8, 39u8, 40u8, 41u8, 42u8, 43u8, 44u8, 45u8, 46u8, 47u8, 48u8
     ];
-    let planes: |arm|::Uint8x16x3 = |arm|::vld3q_u8(@rgb_in);
+    let planes: |arm|::Uint8x16x3 = |arm|::vld3q_u8(@rgb_in[..], 0u64);
     mutable rgb_out: [u8; 48];
-    |arm|::vst3q_u8(@mutable rgb_out, @planes);
+    |arm|::vst3q_u8(@mutable rgb_out[..], 0u64, @planes);
 
     // Direct multi-vector rgb24 -> rgba8 -> rgb24 round-trip via vst4q_u8_lanes / vld4q_u8 / vst3q_u8_lanes
     let alpha: |arm|::Uint8x16 = |arm|::vdupq_n_u8(255u8);
     mutable rgba_out: [u8; 64];
-    |arm|::vst4q_u8_lanes(@mutable rgba_out, @planes.v0, @planes.v1, @planes.v2, @alpha);
-    let rgba_planes: |arm|::Uint8x16x4 = |arm|::vld4q_u8(@rgba_out);
+    |arm|::vst4q_u8_lanes(@mutable rgba_out, @planes.plane0, @planes.plane1, @planes.plane2, @alpha);
+    let rgba_planes: |arm|::Uint8x16x4 = |arm|::vld4q_u8(@rgba_out[..], 0u64);
     mutable rgb_back: [u8; 48];
-    |arm|::vst3q_u8_lanes(@mutable rgb_back, @rgba_planes.v0, @rgba_planes.v1, @rgba_planes.v2);
+    |arm|::vst3q_u8_lanes(@mutable rgb_back, @rgba_planes.plane0, @rgba_planes.plane1, @rgba_planes.plane2);
 
     // 8-pixel 4-channel interleave via vst4_u8_lanes
     let a8: |arm|::Uint8x8 = |arm|::Uint8x8 { lanes: [255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8] };
@@ -2640,11 +2721,11 @@ public machine main() crashes? Trap {
 
     // Rounding shift & float FMA (ACLE order: acc + a * b)
     let s32v: |arm|::Int32x4 = |arm|::Int32x4 { lanes: [3i32, 5i32, -3i32, 8i32] };
-    let rshr: |arm|::Int32x4 = |arm|::vrshrq_n_s32::<1>(@s32v);
+    let rshr: |arm|::Int32x4 = |arm_neon|::vrshrq_n_s32::<1>(@s32v);
     let facc: |arm|::Float32x4 = |arm|::vdupq_n_f32(1.0f32);
     let fa: |arm|::Float32x4 = |arm|::Float32x4 { lanes: [2.0f32, 3.0f32, 4.0f32, 5.0f32] };
     let fb: |arm|::Float32x4 = |arm|::vdupq_n_f32(2.0f32);
-    let ffma: |arm|::Float32x4 = |arm|::vfmaq_f32(@facc, @fa, @fb);
+    let ffma: |arm|::Float32x4 = |arm_neon|::vfmaq_f32(@facc, @fa, @fb);
 
     // 2-register NEON table lookup (`tbl.16b Vd, {Vn, Vn+1}, Vm`):
     // indices 0..15 -> t0[k], 16..31 -> t1[k-16], 32..255 -> 0
@@ -2657,13 +2738,13 @@ public machine main() crashes? Trap {
     let tbl_idx: |arm|::Uint8x16 = |arm|::Uint8x16 {
         lanes: [0u8, 1u8, 15u8, 16u8, 17u8, 31u8, 32u8, 127u8, 128u8, 255u8, 5u8, 20u8, 33u8, 10u8, 25u8, 200u8]
     };
-    let tbl_out: |arm|::Uint8x16 = |arm|::vtbl2q_u8(@t0, @t1, @tbl_idx);
+    let tbl_out: |arm|::Uint8x16 = |arm_neon|::vqtbl2q_u8(@t0, @t1, @tbl_idx);
 
     let ok: bool =
         hi_back.lanes[0] == 9u8 && hi_back.lanes[7] == 16u8
         && dot.lanes[0] == 20u32 && dot.lanes[1] == 36u32 && dot.lanes[2] == 52u32 && dot.lanes[3] == 68u32
-        && planes.v0.lanes[0] == 1u8 && planes.v0.lanes[1] == 4u8
-        && planes.v1.lanes[0] == 2u8 && planes.v2.lanes[0] == 3u8
+        && planes.plane0.lanes[0] == 1u8 && planes.plane0.lanes[1] == 4u8
+        && planes.plane1.lanes[0] == 2u8 && planes.plane2.lanes[0] == 3u8
         && rgb_out[0] == 1u8 && rgb_out[1] == 2u8 && rgb_out[2] == 3u8 && rgb_out[47] == 48u8
         && rgba_out[0] == 1u8 && rgba_out[1] == 2u8 && rgba_out[2] == 3u8 && rgba_out[3] == 255u8
         && rgba_out[60] == 46u8 && rgba_out[61] == 47u8 && rgba_out[62] == 48u8 && rgba_out[63] == 255u8
@@ -2712,18 +2793,18 @@ public machine main() crashes? Trap {
 #[test]
 fn portable_simd_256_and_512_bit_widths_match_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/mask.omg as mask;
-use {system}/simd/u8x32.omg as u8x32;
-use {system}/simd/u8x64.omg as u8x64;
-use {system}/simd/u32x8.omg as u32x8;
-use {system}/simd/u32x16.omg as u32x16;
-use {system}/simd/u64x4.omg as u64x4;
-use {system}/simd/u64x8.omg as u64x8;
-use {system}/simd/f32x8.omg as f32x8;
-use {system}/simd/f32x16.omg as f32x16;
-use {system}/simd/f64x4.omg as f64x4;
-use {system}/simd/f64x8.omg as f64x8;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/mask.omg as mask;
+use {hardware}/simd/u8x32.omg as u8x32;
+use {hardware}/simd/u8x64.omg as u8x64;
+use {hardware}/simd/u32x8.omg as u32x8;
+use {hardware}/simd/u32x16.omg as u32x16;
+use {hardware}/simd/u64x4.omg as u64x4;
+use {hardware}/simd/u64x8.omg as u64x8;
+use {hardware}/simd/f32x8.omg as f32x8;
+use {hardware}/simd/f32x16.omg as f32x16;
+use {hardware}/simd/f64x4.omg as f64x4;
+use {hardware}/simd/f64x8.omg as f64x8;
 
 public machine main() crashes? Trap {
     // 256-bit u8x32: add, compare, bitmask, shift_elements_left, reduce_max
@@ -2822,12 +2903,12 @@ public machine main() crashes? Trap {
 #[test]
 fn squalr_style_memory_and_pointer_scanner_matches_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/mask.omg as mask;
-use {system}/simd/u8x32.omg as u8x32;
-use {system}/simd/u32x16.omg as u32x16;
-use {system}/simd/u64x8.omg as u64x8;
-use {system}/simd/f32x8.omg as f32x8;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/mask.omg as mask;
+use {hardware}/simd/u8x32.omg as u8x32;
+use {hardware}/simd/u32x16.omg as u32x16;
+use {hardware}/simd/u64x8.omg as u64x8;
+use {hardware}/simd/f32x8.omg as f32x8;
 
 public machine main() crashes? Trap {
     // Pattern 1: 32-byte aligned byte-value scan + overlapping unaligned 2-byte sequence scan
@@ -2897,8 +2978,8 @@ public machine main() crashes? Trap {
 #[test]
 fn portable_simd_u8x64_from_slice_rejects_out_of_bounds_at_compile_time() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x64.omg as u8x64;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x64.omg as u8x64;
 
 public machine main() {
     let raw: [u8; 64] = [
@@ -2921,13 +3002,15 @@ public machine main() {
 #[test]
 fn hardware_sub_min_max_u8x16_and_cmp_32x4_match_psi_and_native() {
     let source = r#"
-use {system}/arch/aarch64.omg as arm;
-use {system}/arch/x86_64.omg as x86;
-use {system}/simd/i32x4.omg as i32x4;
-use {system}/simd/mask.omg as mask;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u32x4.omg as u32x4;
-use {system}/simd/u8x16.omg as u8x16;
+use {hardware}/aarch64/aarch64.omg as arm;
+use {hardware}/aarch64/neon.omg as arm_neon;
+use {hardware}/x86_64/sse2.omg as x86_sse2;
+use {hardware}/x86_64/x86_64.omg as x86;
+use {hardware}/simd/i32x4.omg as i32x4;
+use {hardware}/simd/mask.omg as mask;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u32x4.omg as u32x4;
+use {hardware}/simd/u8x16.omg as u8x16;
 
 public machine main() crashes? Trap {
     // 1. Direct chained u8x16 vpsubb + vpminub + vpmaxub (promotes to VEX/NEON reg forms)
@@ -2985,34 +3068,34 @@ public machine main() crashes? Trap {
     // 3. Per-architecture x86_64 & aarch64 wrappers backed by the same 5 hardware ops
     let xa: |x86|::M128i = |x86|::mm_loadu_si128(@a_bytes[..], 0u64);
     let xb: |x86|::M128i = |x86|::mm_loadu_si128(@b_bytes[..], 0u64);
-    let xsub: |x86|::M128i = |x86|::mm_sub_epi8(@xa, @xb);
-    let xmin: |x86|::M128i = |x86|::mm_min_epu8(@xa, @xb);
-    let xmax: |x86|::M128i = |x86|::mm_max_epu8(@xa, @xb);
+    let xsub: |x86|::M128i = |x86_sse2|::mm_sub_epi8(@xa, @xb);
+    let xmin: |x86|::M128i = |x86_sse2|::mm_min_epu8(@xa, @xb);
+    let xmax: |x86|::M128i = |x86_sse2|::mm_max_epu8(@xa, @xb);
     let xi0: |x86|::M128i = |x86|::mm_setr_epi32(-1i32, 0i32, -2147483648i32, 42i32);
     let xi1: |x86|::M128i = |x86|::mm_setr_epi32(-2i32, 0i32, 2147483647i32, -5i32);
-    let xeq32: |x86|::M128i = |x86|::mm_cmpeq_epi32(@xi0, @xi1);
-    let xgt32: |x86|::M128i = |x86|::mm_cmpgt_epi32(@xi0, @xi1);
-    let xlt32: |x86|::M128i = |x86|::mm_cmplt_epi32(@xi0, @xi1);
+    let xeq32: |x86|::M128i = |x86_sse2|::mm_cmpeq_epi32(@xi0, @xi1);
+    let xgt32: |x86|::M128i = |x86_sse2|::mm_cmpgt_epi32(@xi0, @xi1);
+    let xlt32: |x86|::M128i = |x86_sse2|::mm_cmplt_epi32(@xi0, @xi1);
 
     let aa: |arm|::Uint8x16 = |arm|::vld1q_u8(@a_bytes[..], 0u64);
     let ab: |arm|::Uint8x16 = |arm|::vld1q_u8(@b_bytes[..], 0u64);
-    let asub: |arm|::Uint8x16 = |arm|::vsubq_u8(@aa, @ab);
-    let amin: |arm|::Uint8x16 = |arm|::vminq_u8(@aa, @ab);
-    let amax: |arm|::Uint8x16 = |arm|::vmaxq_u8(@aa, @ab);
+    let asub: |arm|::Uint8x16 = |arm_neon|::vsubq_u8(@aa, @ab);
+    let amin: |arm|::Uint8x16 = |arm_neon|::vminq_u8(@aa, @ab);
+    let amax: |arm|::Uint8x16 = |arm_neon|::vmaxq_u8(@aa, @ab);
     let au0: |arm|::Uint32x4 = |arm|::Uint32x4 { lanes: [0u32, 7u32, 4294967295u32, 100u32] };
     let au1: |arm|::Uint32x4 = |arm|::Uint32x4 { lanes: [0u32, 8u32, 4294967295u32, 99u32] };
-    let aeq32: |arm|::Uint32x4 = |arm|::vceqq_u32(@au0, @au1);
+    let aeq32: |arm|::Uint32x4 = |arm_neon|::vceqq_u32(@au0, @au1);
     let as0: |arm|::Int32x4 = |arm|::Int32x4 { lanes: [-1i32, 0i32, -2147483648i32, 42i32] };
     let as1: |arm|::Int32x4 = |arm|::Int32x4 { lanes: [-2i32, 0i32, 2147483647i32, -5i32] };
-    let agt32: |arm|::Uint32x4 = |arm|::vcgtq_s32(@as0, @as1);
+    let agt32: |arm|::Uint32x4 = |arm_neon|::vcgtq_s32(@as0, @as1);
 
     let ok_arch: bool =
         xsub.bytes[0] == 255u8
         && xmin.bytes[2] == 127u8
         && xmax.bytes[2] == 128u8
-        && |x86|::mm_movemask_epi8(@xeq32) == 240u32
-        && |x86|::mm_movemask_epi8(@xgt32) == 61455u32
-        && |x86|::mm_movemask_epi8(@xlt32) == 3840u32
+        && |x86_sse2|::mm_movemask_epi8(@xeq32) == 240u32
+        && |x86_sse2|::mm_movemask_epi8(@xgt32) == 61455u32
+        && |x86_sse2|::mm_movemask_epi8(@xlt32) == 3840u32
         && asub.lanes[0] == 255u8
         && amin.lanes[2] == 127u8
         && amax.lanes[2] == 128u8
@@ -3064,11 +3147,13 @@ public machine main() crashes? Trap {
 #[test]
 fn hardware_float_128_vdivps_and_f64x2_ops_match_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/f32x4.omg as f32x4;
-use {system}/simd/f64x2.omg as f64x2;
-use {system}/arch/x86_64.omg as x86;
-use {system}/arch/aarch64.omg as arm;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/f64x2.omg as f64x2;
+use {hardware}/x86_64/sse2.omg as x86_sse2;
+use {hardware}/x86_64/x86_64.omg as x86;
+use {hardware}/aarch64/aarch64.omg as arm;
+use {hardware}/aarch64/neon.omg as arm_neon;
 
 public machine main() crashes? Trap {
     // 1. Hardware vdivps via portable f32x4::div and chained register promotion
@@ -3106,23 +3191,23 @@ public machine main() crashes? Trap {
     // 3. Per-architecture x86_64 & aarch64 float wrappers backed by the 5 new ops
     let xm0: |x86|::M128 = |x86|::mm_setr_ps(8.0f32, 12.0f32, 20.0f32, 32.0f32);
     let xm1: |x86|::M128 = |x86|::mm_setr_ps(2.0f32, 3.0f32, 4.0f32, 8.0f32);
-    let xdiv32: |x86|::M128 = |x86|::mm_div_ps(@xm0, @xm1);
+    let xdiv32: |x86|::M128 = |x86_sse2|::mm_div_ps(@xm0, @xm1);
     let xd0: |x86|::M128d = |x86|::mm_setr_pd(10.0f64, -18.0f64);
     let xd1: |x86|::M128d = |x86|::mm_set_pd(6.0f64, 2.5f64);
-    let xadd64: |x86|::M128d = |x86|::mm_add_pd(@xd0, @xd1);
-    let xsub64: |x86|::M128d = |x86|::mm_sub_pd(@xadd64, @xd1);
-    let xmul64: |x86|::M128d = |x86|::mm_mul_pd(@xd0, @xd1);
-    let xdiv64: |x86|::M128d = |x86|::mm_div_pd(@xmul64, @xd1);
+    let xadd64: |x86|::M128d = |x86_sse2|::mm_add_pd(@xd0, @xd1);
+    let xsub64: |x86|::M128d = |x86_sse2|::mm_sub_pd(@xadd64, @xd1);
+    let xmul64: |x86|::M128d = |x86_sse2|::mm_mul_pd(@xd0, @xd1);
+    let xdiv64: |x86|::M128d = |x86_sse2|::mm_div_pd(@xmul64, @xd1);
 
     let am0: |arm|::Float32x4 = |arm|::Float32x4 { lanes: [8.0f32, 12.0f32, 20.0f32, 32.0f32] };
     let am1: |arm|::Float32x4 = |arm|::Float32x4 { lanes: [2.0f32, 3.0f32, 4.0f32, 8.0f32] };
-    let adiv32: |arm|::Float32x4 = |arm|::vdivq_f32(@am0, @am1);
+    let adiv32: |arm|::Float32x4 = |arm_neon|::vdivq_f32(@am0, @am1);
     let ad0: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [10.0f64, -18.0f64] };
     let ad1: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [2.5f64, 6.0f64] };
-    let aadd64: |arm|::Float64x2 = |arm|::vaddq_f64(@ad0, @ad1);
-    let asub64: |arm|::Float64x2 = |arm|::vsubq_f64(@aadd64, @ad1);
-    let amul64: |arm|::Float64x2 = |arm|::vmulq_f64(@ad0, @ad1);
-    let adiv64: |arm|::Float64x2 = |arm|::vdivq_f64(@amul64, @ad1);
+    let aadd64: |arm|::Float64x2 = |arm_neon|::vaddq_f64(@ad0, @ad1);
+    let asub64: |arm|::Float64x2 = |arm_neon|::vsubq_f64(@aadd64, @ad1);
+    let amul64: |arm|::Float64x2 = |arm_neon|::vmulq_f64(@ad0, @ad1);
+    let adiv64: |arm|::Float64x2 = |arm_neon|::vdivq_f64(@amul64, @ad1);
 
     let ok_arch: bool =
         xdiv32.lanes[0] == 4.0f32
@@ -3177,10 +3262,15 @@ public machine main() crashes? Trap {
 #[test]
 fn hardware_i16x8_vpmulhw_and_vpmulhrsw_ops_match_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/i16x8.omg as i16x8;
-use {system}/arch/x86_64.omg as x86;
-use {system}/arch/aarch64.omg as arm;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/x86_64/sse2.omg as x86_sse2;
+use {hardware}/x86_64/ssse3.omg as x86_ssse3;
+use {hardware}/x86_64/x86_64.omg as x86;
+use {hardware}/aarch64/aarch64.omg as arm;
+use {hardware}/aarch64/neon.omg as arm_neon;
+
+use {omega}/language/core/hardware/x86_64.omg as cpu;
 
 public machine main() crashes? Trap {
     // 1. Portable i16x8::mul_high (vpmulhw) & i16x8::mul_high_round_scale (vpmulhrsw / sqrdmulh)
@@ -3231,26 +3321,47 @@ public machine main() crashes? Trap {
     let ab: |arm|::Int16x8 = |arm|::Int16x8 {
         lanes: [16384i16, -32768i16, 22970i16, 11277i16, 32767i16, -1000i16, 1i16, 12345i16]
     };
-    let ahi: |arm|::Int16x8 = |arm|::vmulhq_s16(@aa, @ab);
-    let ahrs: |arm|::Int16x8 = |arm|::vqrdmulhq_s16(@aa, @ab);
-
-    let xa: |x86|::M128i = |x86|::mm_set1_epi16(16384i16);
-    let xb: |x86|::M128i = |x86|::mm_set1_epi16(16384i16);
-    let xhi: |x86|::M128i = |x86|::mm_mulhi_epi16(@xa, @xb);
-    let xhrs: |x86|::M128i = |x86|::mm_mulhrs_epi16(@xa, @xb);
+    let ahi: |arm|::Int16x8 = |arm_neon|::vmulhq_s16(@aa, @ab);
+    let ahrs: |arm|::Int16x8 = |arm_neon|::vqrdmulhq_s16(@aa, @ab);
 
     let ok_arch: bool =
         ahi.lanes[0] == 4096i16
         && ahi.lanes[1] == 16384i16
         && ahrs.lanes[0] == 8192i16
         && ahrs.lanes[1] == 32767i16
-        && ahrs.lanes[2] == 14020i16
-        && xhi.bytes[0] == 0u8
+        && ahrs.lanes[2] == 14020i16;
+
+    let ok: bool = ok_hi && ok_hrs && ok_chain && ok_arch;
+    check_x86();
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+
+machine check_x86() crashes? Trap {
+    transition |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
+        true -> exercise(),
+        false -> unavailable()
+    }
+    machine unavailable() {}
+}
+
+machine exercise()
+    requires |cpu|::cpu_supports(|cpu|::Feature::Ssse3)
+    crashes? Trap
+{
+    let xa: |x86|::M128i = |x86|::mm_set1_epi16(16384i16);
+    let xb: |x86|::M128i = |x86|::mm_set1_epi16(16384i16);
+    let xhi: |x86|::M128i = |x86_sse2|::mm_mulhi_epi16(@xa, @xb);
+    let xhrs: |x86|::M128i = |x86_ssse3|::mm_mulhrs_epi16(@xa, @xb);
+    let ok: bool =
+        xhi.bytes[0] == 0u8
         && xhi.bytes[1] == 16u8
         && xhrs.bytes[0] == 0u8
         && xhrs.bytes[1] == 32u8;
-
-    let ok: bool = ok_hi && ok_hrs && ok_chain && ok_arch;
     transition ok {
         true -> done(),
         false -> wrong()
@@ -3285,9 +3396,9 @@ public machine main() crashes? Trap {
 #[test]
 fn portable_i16x8_std_simd_parity_agrees_across_psi_and_native() {
     let source = r#"
-use {system}/simd/i16x8.omg as v;
-use {system}/simd/mask.omg as mask;
-use {system}/simd/simd.omg as simd;
+use {hardware}/simd/i16x8.omg as v;
+use {hardware}/simd/mask.omg as mask;
+use {hardware}/simd/simd.omg as simd;
 
 public machine main() crashes? Trap {
     let raw: [u8; 16] = [
@@ -3391,14 +3502,16 @@ public machine main() crashes? Trap {
 #[test]
 fn hardware_baseline_128bit_u64x2_i16x8_u32x4_ops_match_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/mask.omg as mask;
-use {system}/simd/u64x2.omg as u64x2;
-use {system}/simd/i64x2.omg as i64x2;
-use {system}/simd/i16x8.omg as i16x8;
-use {system}/simd/u32x4.omg as u32x4;
-use {system}/arch/x86_64.omg as x86;
-use {system}/arch/aarch64.omg as arm;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/mask.omg as mask;
+use {hardware}/simd/u64x2.omg as u64x2;
+use {hardware}/simd/i64x2.omg as i64x2;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/u32x4.omg as u32x4;
+use {hardware}/x86_64/sse2.omg as x86_sse2;
+use {hardware}/x86_64/x86_64.omg as x86;
+use {hardware}/aarch64/aarch64.omg as arm;
+use {hardware}/aarch64/neon.omg as arm_neon;
 
 public machine main() crashes? Trap {
     // 1. Hardware vpaddq / vpsubq via portable u64x2 and i64x2 (including wraparound & chained reg forms)
@@ -3471,32 +3584,32 @@ public machine main() crashes? Trap {
     // 4. Per-architecture x86_64 and aarch64 wrappers
     let x64_a: |x86|::M128i = |x86|::mm_setr_epi64x(10i64, -20i64);
     let x64_b: |x86|::M128i = |x86|::mm_set1_epi64x(5i64);
-    let x64_add: |x86|::M128i = |x86|::mm_add_epi64(@x64_a, @x64_b);
-    let x64_sub: |x86|::M128i = |x86|::mm_sub_epi64(@x64_add, @x64_b);
+    let x64_add: |x86|::M128i = |x86_sse2|::mm_add_epi64(@x64_a, @x64_b);
+    let x64_sub: |x86|::M128i = |x86_sse2|::mm_sub_epi64(@x64_add, @x64_b);
 
     let x16_a: |x86|::M128i = |x86|::mm_set1_epi16(12i16);
     let x16_b: |x86|::M128i = |x86|::mm_set1_epi16(-3i16);
-    let x16_max: |x86|::M128i = |x86|::mm_max_epi16(@x16_a, @x16_b);
-    let x16_eq: |x86|::M128i = |x86|::mm_cmpeq_epi16(@x16_a, @x16_a);
+    let x16_max: |x86|::M128i = |x86_sse2|::mm_max_epi16(@x16_a, @x16_b);
+    let x16_eq: |x86|::M128i = |x86_sse2|::mm_cmpeq_epi16(@x16_a, @x16_a);
 
     let a64_a: |arm|::Uint64x2 = |arm|::Uint64x2 { lanes: [10u64, 50u64] };
     let a64_b: |arm|::Uint64x2 = |arm|::vdupq_n_u64(7u64);
-    let a64_add: |arm|::Uint64x2 = |arm|::vaddq_u64(@a64_a, @a64_b);
-    let a64_sub: |arm|::Uint64x2 = |arm|::vsubq_u64(@a64_add, @a64_b);
+    let a64_add: |arm|::Uint64x2 = |arm_neon|::vaddq_u64(@a64_a, @a64_b);
+    let a64_sub: |arm|::Uint64x2 = |arm_neon|::vsubq_u64(@a64_add, @a64_b);
 
     let as64_a: |arm|::Int64x2 = |arm|::Int64x2 { lanes: [-10i64, 20i64] };
     let as64_b: |arm|::Int64x2 = |arm|::vdupq_n_s64(3i64);
-    let as64_add: |arm|::Int64x2 = |arm|::vaddq_s64(@as64_a, @as64_b);
-    let as64_sub: |arm|::Int64x2 = |arm|::vsubq_s64(@as64_add, @as64_b);
+    let as64_add: |arm|::Int64x2 = |arm_neon|::vaddq_s64(@as64_a, @as64_b);
+    let as64_sub: |arm|::Int64x2 = |arm_neon|::vsubq_s64(@as64_add, @as64_b);
 
     let a16_a: |arm|::Int16x8 = |arm|::vdupq_n_s16(-4i16);
     let a16_b: |arm|::Int16x8 = |arm|::vdupq_n_s16(9i16);
-    let a16_max: |arm|::Int16x8 = |arm|::vmaxq_s16(@a16_a, @a16_b);
-    let a16_eq: |arm|::Int16x8 = |arm|::vceqq_s16(@a16_b, @a16_b);
+    let a16_max: |arm|::Int16x8 = |arm_neon|::vmaxq_s16(@a16_a, @a16_b);
+    let a16_eq: |arm|::Uint16x8 = |arm_neon|::vceqq_s16(@a16_b, @a16_b);
 
     let a32_a: |arm|::Uint32x4 = |arm|::Uint32x4 { lanes: [0u32, 100u32, 200u32, 300u32] };
     let a32_b: |arm|::Uint32x4 = |arm|::vdupq_n_u32(1u32);
-    let a32_sub: |arm|::Uint32x4 = |arm|::vsubq_u32(@a32_a, @a32_b);
+    let a32_sub: |arm|::Uint32x4 = |arm_neon|::vsubq_u32(@a32_a, @a32_b);
 
     let ok_arch: bool =
         x64_add.bytes[0] == 15u8
@@ -3511,7 +3624,7 @@ public machine main() crashes? Trap {
         && as64_add.lanes[0] == -7i64
         && as64_sub.lanes[0] == -10i64
         && a16_max.lanes[0] == 9i16
-        && a16_eq.lanes[0] == -1i16
+        && a16_eq.lanes[0] == 65535u16
         && a32_sub.lanes[0] == 4294967295u32
         && a32_sub.lanes[1] == 99u32;
 
@@ -3643,15 +3756,17 @@ public machine main() crashes? Trap {
 #[test]
 fn hardware_saturating_128bit_integer_ops_match_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/mask.omg as mask;
-use {system}/simd/u8x8.omg as u8x8;
-use {system}/simd/u8x16.omg as u8x16;
-use {system}/simd/i8x16.omg as i8x16;
-use {system}/simd/i16x8.omg as i16x8;
-use {system}/simd/u16x8.omg as u16x8;
-use {system}/arch/x86_64.omg as x86;
-use {system}/arch/aarch64.omg as arm;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/mask.omg as mask;
+use {hardware}/simd/u8x8.omg as u8x8;
+use {hardware}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/i8x16.omg as i8x16;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/u16x8.omg as u16x8;
+use {hardware}/x86_64/sse2.omg as x86_sse2;
+use {hardware}/x86_64/x86_64.omg as x86;
+use {hardware}/aarch64/aarch64.omg as arm;
+use {hardware}/aarch64/neon.omg as arm_neon;
 
 public machine main() crashes? Trap {
     // 1. u8x16 saturating add/sub (vpaddusb / vpsubusb) + chained reg promotion
@@ -3727,37 +3842,37 @@ public machine main() crashes? Trap {
     // 5. Per-architecture x86_64 and aarch64 saturating wrappers
     let xb_a: |x86|::M128i = |x86|::mm_set1_epi8(-100i8);
     let xb_b: |x86|::M128i = |x86|::mm_set1_epi8(-50i8);
-    let x_adds_u8: |x86|::M128i = |x86|::mm_adds_epu8(@xb_a, @xb_b);
-    let x_subs_u8: |x86|::M128i = |x86|::mm_subs_epu8(@xb_a, @xb_b);
-    let x_adds_i8: |x86|::M128i = |x86|::mm_adds_epi8(@xb_a, @xb_b);
-    let x_subs_i8: |x86|::M128i = |x86|::mm_subs_epi8(@xb_a, @xb_b);
+    let x_adds_u8: |x86|::M128i = |x86_sse2|::mm_adds_epu8(@xb_a, @xb_b);
+    let x_subs_u8: |x86|::M128i = |x86_sse2|::mm_subs_epu8(@xb_a, @xb_b);
+    let x_adds_i8: |x86|::M128i = |x86_sse2|::mm_adds_epi8(@xb_a, @xb_b);
+    let x_subs_i8: |x86|::M128i = |x86_sse2|::mm_subs_epi8(@xb_a, @xb_b);
 
     let xw_a: |x86|::M128i = |x86|::mm_set1_epi16(30000i16);
     let xw_b: |x86|::M128i = |x86|::mm_set1_epi16(10000i16);
-    let x_adds_i16: |x86|::M128i = |x86|::mm_adds_epi16(@xw_a, @xw_b);
-    let x_subs_i16: |x86|::M128i = |x86|::mm_subs_epi16(@xw_b, @xw_a);
-    let x_adds_u16: |x86|::M128i = |x86|::mm_adds_epu16(@xw_a, @xw_b);
-    let x_subs_u16: |x86|::M128i = |x86|::mm_subs_epu16(@xw_b, @xw_a);
+    let x_adds_i16: |x86|::M128i = |x86_sse2|::mm_adds_epi16(@xw_a, @xw_b);
+    let x_subs_i16: |x86|::M128i = |x86_sse2|::mm_subs_epi16(@xw_b, @xw_a);
+    let x_adds_u16: |x86|::M128i = |x86_sse2|::mm_adds_epu16(@xw_a, @xw_b);
+    let x_subs_u16: |x86|::M128i = |x86_sse2|::mm_subs_epu16(@xw_b, @xw_a);
 
     let au8a: |arm|::Uint8x16 = |arm|::vdupq_n_u8(200u8);
     let au8b: |arm|::Uint8x16 = |arm|::vdupq_n_u8(100u8);
-    let a_qadd_u8: |arm|::Uint8x16 = |arm|::vqaddq_u8(@au8a, @au8b);
-    let a_qsub_u8: |arm|::Uint8x16 = |arm|::vqsubq_u8(@au8b, @au8a);
+    let a_qadd_u8: |arm|::Uint8x16 = |arm_neon|::vqaddq_u8(@au8a, @au8b);
+    let a_qsub_u8: |arm|::Uint8x16 = |arm_neon|::vqsubq_u8(@au8b, @au8a);
 
     let as8a: |arm|::Int8x16 = |arm|::vdupq_n_s8(-100i8);
     let as8b: |arm|::Int8x16 = |arm|::vdupq_n_s8(-50i8);
-    let a_qadd_s8: |arm|::Int8x16 = |arm|::vqaddq_s8(@as8a, @as8b);
-    let a_qsub_s8: |arm|::Int8x16 = |arm|::vqsubq_s8(@as8a, @as8b);
+    let a_qadd_s8: |arm|::Int8x16 = |arm_neon|::vqaddq_s8(@as8a, @as8b);
+    let a_qsub_s8: |arm|::Int8x16 = |arm_neon|::vqsubq_s8(@as8a, @as8b);
 
     let as16a: |arm|::Int16x8 = |arm|::vdupq_n_s16(30000i16);
     let as16b: |arm|::Int16x8 = |arm|::vdupq_n_s16(10000i16);
-    let a_qadd_s16: |arm|::Int16x8 = |arm|::vqaddq_s16(@as16a, @as16b);
-    let a_qsub_s16: |arm|::Int16x8 = |arm|::vqsubq_s16(@as16b, @as16a);
+    let a_qadd_s16: |arm|::Int16x8 = |arm_neon|::vqaddq_s16(@as16a, @as16b);
+    let a_qsub_s16: |arm|::Int16x8 = |arm_neon|::vqsubq_s16(@as16b, @as16a);
 
     let au16a: |arm|::Uint16x8 = |arm|::vdupq_n_u16(50000u16);
     let au16b: |arm|::Uint16x8 = |arm|::vdupq_n_u16(30000u16);
-    let a_qadd_u16: |arm|::Uint16x8 = |arm|::vqaddq_u16(@au16a, @au16b);
-    let a_qsub_u16: |arm|::Uint16x8 = |arm|::vqsubq_u16(@au16b, @au16a);
+    let a_qadd_u16: |arm|::Uint16x8 = |arm_neon|::vqaddq_u16(@au16a, @au16b);
+    let a_qsub_u16: |arm|::Uint16x8 = |arm_neon|::vqsubq_u16(@au16b, @au16a);
 
     let ok_arch: bool =
         x_adds_u8.bytes[0] == 255u8 && x_subs_u8.bytes[0] == 0u8
@@ -3806,13 +3921,17 @@ public machine main() crashes? Trap {
 #[test]
 fn hardware_minmax_128bit_integer_ops_match_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/i8x16.omg as i8x16;
-use {system}/simd/u16x8.omg as u16x8;
-use {system}/simd/i32x4.omg as i32x4;
-use {system}/simd/u32x4.omg as u32x4;
-use {system}/arch/x86_64.omg as x86;
-use {system}/arch/aarch64.omg as arm;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/i8x16.omg as i8x16;
+use {hardware}/simd/u16x8.omg as u16x8;
+use {hardware}/simd/i32x4.omg as i32x4;
+use {hardware}/simd/u32x4.omg as u32x4;
+use {hardware}/x86_64/sse4_1.omg as x86_sse4_1;
+use {hardware}/x86_64/x86_64.omg as x86;
+use {hardware}/aarch64/aarch64.omg as arm;
+use {hardware}/aarch64/neon.omg as arm_neon;
+
+use {omega}/language/core/hardware/x86_64.omg as cpu;
 
 public machine main() crashes? Trap {
     // 1. i8x16 signed min/max (vpminsb / vpmaxsb) + chained reg promotion
@@ -3876,55 +3995,76 @@ public machine main() crashes? Trap {
         && u32_hi.values[2] == 2147483648u32 && u32_hi.values[3] == 3000000000u32;
 
     // 5. Per-architecture x86_64 SSE4.1 and aarch64 NEON min/max wrappers
-    let xb_a: |x86|::M128i = |x86|::mm_set1_epi8(-10i8);
-    let xb_b: |x86|::M128i = |x86|::mm_set1_epi8(5i8);
-    let x_min_i8: |x86|::M128i = |x86|::mm_min_epi8(@xb_a, @xb_b);
-    let x_max_i8: |x86|::M128i = |x86|::mm_max_epi8(@xb_a, @xb_b);
-
-    let xw_a: |x86|::M128i = |x86|::mm_set1_epi16(-1i16); // 65535u16
-    let xw_b: |x86|::M128i = |x86|::mm_set1_epi16(100i16);
-    let x_min_u16: |x86|::M128i = |x86|::mm_min_epu16(@xw_a, @xw_b);
-    let x_max_u16: |x86|::M128i = |x86|::mm_max_epu16(@xw_a, @xw_b);
-
-    let xd_a: |x86|::M128i = |x86|::mm_set1_epi32(-1i32); // 0xFFFF_FFFFu32
-    let xd_b: |x86|::M128i = |x86|::mm_set1_epi32(7i32);
-    let x_min_i32: |x86|::M128i = |x86|::mm_min_epi32(@xd_a, @xd_b);
-    let x_max_i32: |x86|::M128i = |x86|::mm_max_epi32(@xd_a, @xd_b);
-    let x_min_u32: |x86|::M128i = |x86|::mm_min_epu32(@xd_a, @xd_b);
-    let x_max_u32: |x86|::M128i = |x86|::mm_max_epu32(@xd_a, @xd_b);
-
     let as8a: |arm|::Int8x16 = |arm|::vdupq_n_s8(-10i8);
     let as8b: |arm|::Int8x16 = |arm|::vdupq_n_s8(5i8);
-    let a_min_s8: |arm|::Int8x16 = |arm|::vminq_s8(@as8a, @as8b);
-    let a_max_s8: |arm|::Int8x16 = |arm|::vmaxq_s8(@as8a, @as8b);
+    let a_min_s8: |arm|::Int8x16 = |arm_neon|::vminq_s8(@as8a, @as8b);
+    let a_max_s8: |arm|::Int8x16 = |arm_neon|::vmaxq_s8(@as8a, @as8b);
 
     let au16a: |arm|::Uint16x8 = |arm|::vdupq_n_u16(65535u16);
     let au16b: |arm|::Uint16x8 = |arm|::vdupq_n_u16(100u16);
-    let a_min_u16: |arm|::Uint16x8 = |arm|::vminq_u16(@au16a, @au16b);
-    let a_max_u16: |arm|::Uint16x8 = |arm|::vmaxq_u16(@au16a, @au16b);
+    let a_min_u16: |arm|::Uint16x8 = |arm_neon|::vminq_u16(@au16a, @au16b);
+    let a_max_u16: |arm|::Uint16x8 = |arm_neon|::vmaxq_u16(@au16a, @au16b);
 
     let as32a: |arm|::Int32x4 = |arm|::vdupq_n_s32(-1i32);
     let as32b: |arm|::Int32x4 = |arm|::vdupq_n_s32(7i32);
-    let a_min_s32: |arm|::Int32x4 = |arm|::vminq_s32(@as32a, @as32b);
-    let a_max_s32: |arm|::Int32x4 = |arm|::vmaxq_s32(@as32a, @as32b);
+    let a_min_s32: |arm|::Int32x4 = |arm_neon|::vminq_s32(@as32a, @as32b);
+    let a_max_s32: |arm|::Int32x4 = |arm_neon|::vmaxq_s32(@as32a, @as32b);
 
     let au32a: |arm|::Uint32x4 = |arm|::vdupq_n_u32(4294967295u32);
     let au32b: |arm|::Uint32x4 = |arm|::vdupq_n_u32(7u32);
-    let a_min_u32: |arm|::Uint32x4 = |arm|::vminq_u32(@au32a, @au32b);
-    let a_max_u32: |arm|::Uint32x4 = |arm|::vmaxq_u32(@au32a, @au32b);
+    let a_min_u32: |arm|::Uint32x4 = |arm_neon|::vminq_u32(@au32a, @au32b);
+    let a_max_u32: |arm|::Uint32x4 = |arm_neon|::vmaxq_u32(@au32a, @au32b);
 
     let ok_arch: bool =
-        x_min_i8.bytes[0] == 246u8 && x_max_i8.bytes[0] == 5u8
-        && x_min_u16.bytes[0] == 100u8 && x_min_u16.bytes[1] == 0u8
-        && x_max_u16.bytes[0] == 255u8 && x_max_u16.bytes[1] == 255u8
-        && x_min_i32.bytes[0] == 255u8 && x_max_i32.bytes[0] == 7u8
-        && x_min_u32.bytes[0] == 7u8 && x_max_u32.bytes[0] == 255u8
-        && a_min_s8.lanes[0] == -10i8 && a_max_s8.lanes[0] == 5i8
+        a_min_s8.lanes[0] == -10i8 && a_max_s8.lanes[0] == 5i8
         && a_min_u16.lanes[0] == 100u16 && a_max_u16.lanes[0] == 65535u16
         && a_min_s32.lanes[0] == -1i32 && a_max_s32.lanes[0] == 7i32
         && a_min_u32.lanes[0] == 7u32 && a_max_u32.lanes[0] == 4294967295u32;
 
     let ok: bool = ok_i8 && ok_u16 && ok_i32 && ok_u32 && ok_arch;
+    check_x86();
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+
+machine check_x86() crashes? Trap {
+    transition |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) {
+        true -> exercise(),
+        false -> unavailable()
+    }
+    machine unavailable() {}
+}
+
+machine exercise()
+    requires |cpu|::cpu_supports(|cpu|::Feature::Sse4_1)
+    crashes? Trap
+{
+    let xb_a: |x86|::M128i = |x86|::mm_set1_epi8(-10i8);
+    let xb_b: |x86|::M128i = |x86|::mm_set1_epi8(5i8);
+    let x_min_i8: |x86|::M128i = |x86_sse4_1|::mm_min_epi8(@xb_a, @xb_b);
+    let x_max_i8: |x86|::M128i = |x86_sse4_1|::mm_max_epi8(@xb_a, @xb_b);
+
+    let xw_a: |x86|::M128i = |x86|::mm_set1_epi16(-1i16); // 65535u16
+    let xw_b: |x86|::M128i = |x86|::mm_set1_epi16(100i16);
+    let x_min_u16: |x86|::M128i = |x86_sse4_1|::mm_min_epu16(@xw_a, @xw_b);
+    let x_max_u16: |x86|::M128i = |x86_sse4_1|::mm_max_epu16(@xw_a, @xw_b);
+
+    let xd_a: |x86|::M128i = |x86|::mm_set1_epi32(-1i32); // 0xFFFF_FFFFu32
+    let xd_b: |x86|::M128i = |x86|::mm_set1_epi32(7i32);
+    let x_min_i32: |x86|::M128i = |x86_sse4_1|::mm_min_epi32(@xd_a, @xd_b);
+    let x_max_i32: |x86|::M128i = |x86_sse4_1|::mm_max_epi32(@xd_a, @xd_b);
+    let x_min_u32: |x86|::M128i = |x86_sse4_1|::mm_min_epu32(@xd_a, @xd_b);
+    let x_max_u32: |x86|::M128i = |x86_sse4_1|::mm_max_epu32(@xd_a, @xd_b);
+    let ok: bool =
+        x_min_i8.bytes[0] == 246u8 && x_max_i8.bytes[0] == 5u8
+        && x_min_u16.bytes[0] == 100u8 && x_min_u16.bytes[1] == 0u8
+        && x_max_u16.bytes[0] == 255u8 && x_max_u16.bytes[1] == 255u8
+        && x_min_i32.bytes[0] == 255u8 && x_max_i32.bytes[0] == 7u8
+        && x_min_u32.bytes[0] == 7u8 && x_max_u32.bytes[0] == 255u8;
     transition ok {
         true -> done(),
         false -> wrong()
@@ -3959,16 +4099,22 @@ public machine main() crashes? Trap {
 #[test]
 fn hardware_avg_mulhuw_maddwd_cmp64_ops_match_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/mask.omg as mask;
-use {system}/simd/u8x8.omg as u8x8;
-use {system}/simd/u8x16.omg as u8x16;
-use {system}/simd/u16x8.omg as u16x8;
-use {system}/simd/i16x8.omg as i16x8;
-use {system}/simd/u64x2.omg as u64x2;
-use {system}/simd/i64x2.omg as i64x2;
-use {system}/arch/x86_64.omg as x86;
-use {system}/arch/aarch64.omg as arm;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/mask.omg as mask;
+use {hardware}/simd/u8x8.omg as u8x8;
+use {hardware}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/u16x8.omg as u16x8;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/u64x2.omg as u64x2;
+use {hardware}/simd/i64x2.omg as i64x2;
+use {hardware}/x86_64/sse2.omg as x86_sse2;
+use {hardware}/x86_64/sse4_1.omg as x86_sse4_1;
+use {hardware}/x86_64/sse4_2.omg as x86_sse4_2;
+use {hardware}/x86_64/x86_64.omg as x86;
+use {hardware}/aarch64/aarch64.omg as arm;
+use {hardware}/aarch64/neon.omg as arm_neon;
+
+use {omega}/language/core/hardware/x86_64.omg as cpu;
 
 public machine main() crashes? Trap {
     // 1. u8x16::avg (vpavgb / urhadd.16b) including 255+255=255 and odd sums rounding up
@@ -4054,52 +4200,75 @@ public machine main() crashes? Trap {
         && |mask|::to_bitmask_u64x2(@i64_eq) == 3u64;
 
     // 5. Per-architecture x86_64 and aarch64 wrappers
-    let xb1: |x86|::M128i = |x86|::mm_set1_epi8(10i8);
-    let xb2: |x86|::M128i = |x86|::mm_set1_epi8(11i8);
-    let x_avg8: |x86|::M128i = |x86|::mm_avg_epu8(@xb1, @xb2);
-
-    let xw1: |x86|::M128i = |x86|::mm_set1_epi16(1000i16);
-    let xw2: |x86|::M128i = |x86|::mm_set1_epi16(2001i16);
-    let x_avg16: |x86|::M128i = |x86|::mm_avg_epu16(@xw1, @xw2);
-    let x_mulhu: |x86|::M128i = |x86|::mm_mulhi_epu16(@xw1, @xw2);
-    let x_madd: |x86|::M128i = |x86|::mm_madd_epi16(@xw1, @xw2);
-
-    let xq1: |x86|::M128i = |x86|::mm_set1_epi64x(-1i64);
-    let xq2: |x86|::M128i = |x86|::mm_set1_epi64x(0i64);
-    let x_eq64: |x86|::M128i = |x86|::mm_cmpeq_epi64(@xq1, @xq1);
-    let x_gt64: |x86|::M128i = |x86|::mm_cmpgt_epi64(@xq2, @xq1);
-
     let au8a: |arm|::Uint8x16 = |arm|::vdupq_n_u8(10u8);
     let au8b: |arm|::Uint8x16 = |arm|::vdupq_n_u8(11u8);
-    let a_avg8: |arm|::Uint8x16 = |arm|::vrhaddq_u8(@au8a, @au8b);
+    let a_avg8: |arm|::Uint8x16 = |arm_neon|::vrhaddq_u8(@au8a, @au8b);
 
     let au16a: |arm|::Uint16x8 = |arm|::vdupq_n_u16(40000u16);
     let au16b: |arm|::Uint16x8 = |arm|::vdupq_n_u16(50000u16);
-    let a_avg16: |arm|::Uint16x8 = |arm|::vrhaddq_u16(@au16a, @au16b);
-    let a_mulhu: |arm|::Uint16x8 = |arm|::vmulhq_u16(@au16a, @au16b);
+    let a_avg16: |arm|::Uint16x8 = |arm_neon|::vrhaddq_u16(@au16a, @au16b);
+    let a_mulhu: |arm|::Uint16x8 = |arm_neon|::vmulhq_u16(@au16a, @au16b);
 
     let as16a: |arm|::Int16x8 = |arm|::vdupq_n_s16(100i16);
     let as16b: |arm|::Int16x8 = |arm|::vdupq_n_s16(3i16);
-    let a_madd: |arm|::Int32x4 = |arm|::vmadd_s16_s32(@as16a, @as16b);
+    let a_madd: |arm|::Int32x4 = |arm_neon|::vmadd_s16_s32(@as16a, @as16b);
 
     let as64a: |arm|::Int64x2 = |arm|::vdupq_n_s64(5i64);
     let as64b: |arm|::Int64x2 = |arm|::vdupq_n_s64(-5i64);
-    let a_eq64: |arm|::Uint64x2 = |arm|::vceqq_s64(@as64a, @as64a);
-    let a_gt64: |arm|::Uint64x2 = |arm|::vcgtq_s64(@as64a, @as64b);
+    let a_eq64: |arm|::Uint64x2 = |arm_neon|::vceqq_s64(@as64a, @as64a);
+    let a_gt64: |arm|::Uint64x2 = |arm_neon|::vcgtq_s64(@as64a, @as64b);
 
     // 1000*2001 = 2001000 >> 16 = 30; madd = 4002000 = 0x003D_10D0 (le bytes 0xD0=208, 0x10=16)
     let ok_arch: bool =
-        x_avg8.bytes[0] == 11u8
-        && x_avg16.bytes[0] == 221u8 && x_avg16.bytes[1] == 5u8 // 1501 = 0x05DD
-        && x_mulhu.bytes[0] == 30u8 && x_mulhu.bytes[1] == 0u8
-        && x_madd.bytes[0] == 208u8 && x_madd.bytes[1] == 16u8
-        && x_eq64.bytes[0] == 255u8 && x_gt64.bytes[0] == 255u8
-        && a_avg8.lanes[0] == 11u8 && a_avg16.lanes[0] == 45000u16
+        a_avg8.lanes[0] == 11u8 && a_avg16.lanes[0] == 45000u16
         && a_mulhu.lanes[0] == 30517u16 && a_madd.lanes[0] == 600i32
         && a_eq64.lanes[0] == 18446744073709551615u64
         && a_gt64.lanes[0] == 18446744073709551615u64;
 
     let ok: bool = ok_u8 && ok_u16 && ok_madd && ok_64 && ok_arch;
+    check_x86();
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+
+machine check_x86() crashes? Trap {
+    transition |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Sse4_2) {
+        true -> exercise(),
+        false -> unavailable()
+    }
+    machine unavailable() {}
+}
+
+machine exercise()
+    requires |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Sse4_2)
+    crashes? Trap
+{
+    let xb1: |x86|::M128i = |x86|::mm_set1_epi8(10i8);
+    let xb2: |x86|::M128i = |x86|::mm_set1_epi8(11i8);
+    let x_avg8: |x86|::M128i = |x86_sse2|::mm_avg_epu8(@xb1, @xb2);
+
+    let xw1: |x86|::M128i = |x86|::mm_set1_epi16(1000i16);
+    let xw2: |x86|::M128i = |x86|::mm_set1_epi16(2001i16);
+    let x_avg16: |x86|::M128i = |x86_sse2|::mm_avg_epu16(@xw1, @xw2);
+    let x_mulhu: |x86|::M128i = |x86_sse2|::mm_mulhi_epu16(@xw1, @xw2);
+    let x_madd: |x86|::M128i = |x86_sse2|::mm_madd_epi16(@xw1, @xw2);
+
+    let xq1: |x86|::M128i = |x86|::mm_set1_epi64x(-1i64);
+    let xq2: |x86|::M128i = |x86|::mm_set1_epi64x(0i64);
+    let x_eq64: |x86|::M128i = |x86_sse4_1|::mm_cmpeq_epi64(@xq1, @xq1);
+    let x_gt64: |x86|::M128i = |x86_sse4_2|::mm_cmpgt_epi64(@xq2, @xq1);
+    let ok: bool =
+        x_avg8.bytes[0] == 11u8
+        && x_avg16.bytes[0] == 221u8 && x_avg16.bytes[1] == 5u8 // 1501 = 0x05DD
+        && x_mulhu.bytes[0] == 30u8 && x_mulhu.bytes[1] == 0u8
+        && x_madd.bytes[0] == 208u8 && x_madd.bytes[1] == 16u8
+        && x_eq64.bytes[0] == 255u8 && x_gt64.bytes[0] == 255u8;
     transition ok {
         true -> done(),
         false -> wrong()
@@ -4135,11 +4304,13 @@ public machine main() crashes? Trap {
 fn hardware_vsqrtps_vsqrtpd_ops_match_psi_and_native() {
     let source = r#"
 use {omega}/language/core/float/float.omg as flt;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/f32x4.omg as f32x4;
-use {system}/simd/f64x2.omg as f64x2;
-use {system}/arch/x86_64.omg as x86;
-use {system}/arch/aarch64.omg as arm;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/f64x2.omg as f64x2;
+use {hardware}/x86_64/sse2.omg as x86_sse2;
+use {hardware}/x86_64/x86_64.omg as x86;
+use {hardware}/aarch64/aarch64.omg as arm;
+use {hardware}/aarch64/neon.omg as arm_neon;
 
 public machine main() crashes? Trap {
     // 1. Portable f32x4::sqrt (exact squares, IEEE-754 rounding of sqrt(2), signed -0.0)
@@ -4177,14 +4348,14 @@ public machine main() crashes? Trap {
 
     // 3. Per-architecture wrappers: x86_64 mm_sqrt_ps / mm_sqrt_pd and aarch64 vsqrtq_f32 / vsqrtq_f64
     let x32_in: |x86|::M128 = |x86|::M128 { lanes: [1.0f32, 9.0f32, 25.0f32, 0.25f32] };
-    let x32: |x86|::M128 = |x86|::mm_sqrt_ps(@x32_in);
+    let x32: |x86|::M128 = |x86_sse2|::mm_sqrt_ps(@x32_in);
     let x64_in: |x86|::M128d = |x86|::M128d { lanes: [2.25f64, 49.0f64] };
-    let x64: |x86|::M128d = |x86|::mm_sqrt_pd(@x64_in);
+    let x64: |x86|::M128d = |x86_sse2|::mm_sqrt_pd(@x64_in);
 
     let r32_in: |arm|::Float32x4 = |arm|::Float32x4 { lanes: [1.0f32, 9.0f32, 25.0f32, 0.25f32] };
-    let r32: |arm|::Float32x4 = |arm|::vsqrtq_f32(@r32_in);
+    let r32: |arm|::Float32x4 = |arm_neon|::vsqrtq_f32(@r32_in);
     let r64_in: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [2.25f64, 49.0f64] };
-    let r64: |arm|::Float64x2 = |arm|::vsqrtq_f64(@r64_in);
+    let r64: |arm|::Float64x2 = |arm_neon|::vsqrtq_f64(@r64_in);
 
     let ok_arch: bool =
         x32.lanes[0] == 1.0f32
@@ -4275,13 +4446,15 @@ fn hardware_16bit_64bit_shift_ops_match_psi_and_native() {
 
     let source = format!(
         r#"
-use {{system}}/simd/simd.omg as simd;
-use {{system}}/simd/i16x8.omg as i16x8;
-use {{system}}/simd/u16x8.omg as u16x8;
-use {{system}}/simd/u64x2.omg as u64x2;
-use {{system}}/simd/i64x2.omg as i64x2;
-use {{system}}/arch/x86_64.omg as x86;
-use {{system}}/arch/aarch64.omg as arm;
+use {{hardware}}/simd/simd.omg as simd;
+use {{hardware}}/simd/i16x8.omg as i16x8;
+use {{hardware}}/simd/u16x8.omg as u16x8;
+use {{hardware}}/simd/u64x2.omg as u64x2;
+use {{hardware}}/simd/i64x2.omg as i64x2;
+use {{hardware}}/x86_64/sse2.omg as x86_sse2;
+use {{hardware}}/x86_64/x86_64.omg as x86;
+use {{hardware}}/aarch64/aarch64.omg as arm;
+use {{hardware}}/aarch64/neon.omg as arm_neon;
 
 public machine main() crashes? Trap {{
     // 1. Portable i16x8 shift_left / shift_right_logical (counts 0, 4, 15)
@@ -4320,8 +4493,8 @@ public machine main() crashes? Trap {{
     // 4. Per-architecture wrappers: x86_64 & aarch64
     let xw_bytes: |simd|::Lanes<u8, 16> = |i16x8|::to_le_bytes(@vw);
     let xw_in: |x86|::M128i = |x86|::mm_load_si128(@xw_bytes.values);
-    let xw_l4_m: |x86|::M128i = |x86|::mm_slli_epi16::<4u64>(@xw_in);
-    let xw_r4_m: |x86|::M128i = |x86|::mm_srli_epi16::<4u64>(@xw_in);
+    let xw_l4_m: |x86|::M128i = |x86_sse2|::mm_slli_epi16::<4u64>(@xw_in);
+    let xw_r4_m: |x86|::M128i = |x86_sse2|::mm_srli_epi16::<4u64>(@xw_in);
     let xw_l4_v: |simd|::Lanes<i16, 8> = |i16x8|::from_le_bytes(@xw_l4_m.bytes[..], 0u64);
     let xw_r4_v: |simd|::Lanes<i16, 8> = |i16x8|::from_le_bytes(@xw_r4_m.bytes[..], 0u64);
     let xw_l4: [i16; 8] = xw_l4_v.values;
@@ -4329,23 +4502,23 @@ public machine main() crashes? Trap {{
 
     let xq_bytes: |simd|::Lanes<u8, 16> = |u64x2|::to_le_bytes(@vq);
     let xq_in: |x86|::M128i = |x86|::mm_load_si128(@xq_bytes.values);
-    let xq_l13_m: |x86|::M128i = |x86|::mm_slli_epi64::<13u64>(@xq_in);
-    let xq_r13_m: |x86|::M128i = |x86|::mm_srli_epi64::<13u64>(@xq_in);
+    let xq_l13_m: |x86|::M128i = |x86_sse2|::mm_slli_epi64::<13u64>(@xq_in);
+    let xq_r13_m: |x86|::M128i = |x86_sse2|::mm_srli_epi64::<13u64>(@xq_in);
     let xq_l13_v: |simd|::Lanes<u64, 2> = |u64x2|::from_le_bytes(@xq_l13_m.bytes[..], 0u64);
     let xq_r13_v: |simd|::Lanes<u64, 2> = |u64x2|::from_le_bytes(@xq_r13_m.bytes[..], 0u64);
     let xq_l13: [u64; 2] = xq_l13_v.values;
     let xq_r13: [u64; 2] = xq_r13_v.values;
 
     let aw_in: |arm|::Int16x8 = |arm|::Int16x8 {{ lanes: w_arr }};
-    let aw_l4: |arm|::Int16x8 = |arm|::vshlq_n_s16::<4u64>(@aw_in);
+    let aw_l4: |arm|::Int16x8 = |arm_neon|::vshlq_n_s16::<4u64>(@aw_in);
     let auw_in: |arm|::Uint16x8 = |arm|::Uint16x8 {{ lanes: uw_arr }};
-    let auw_mid: |arm|::Uint16x8 = |arm|::vshlq_n_u16::<3u64>(@auw_in);
-    let auw_ch: |arm|::Uint16x8 = |arm|::vshrq_n_u16::<2u64>(@auw_mid);
+    let auw_mid: |arm|::Uint16x8 = |arm_neon|::vshlq_n_u16::<3u64>(@auw_in);
+    let auw_ch: |arm|::Uint16x8 = |arm_neon|::vshrq_n_u16::<2u64>(@auw_mid);
     let aq_in: |arm|::Uint64x2 = |arm|::Uint64x2 {{ lanes: q_arr }};
-    let aq_l13: |arm|::Uint64x2 = |arm|::vshlq_n_u64::<13u64>(@aq_in);
-    let aq_r13: |arm|::Uint64x2 = |arm|::vshrq_n_u64::<13u64>(@aq_in);
+    let aq_l13: |arm|::Uint64x2 = |arm_neon|::vshlq_n_u64::<13u64>(@aq_in);
+    let aq_r13: |arm|::Uint64x2 = |arm_neon|::vshrq_n_u64::<13u64>(@aq_in);
     let aiq_in: |arm|::Int64x2 = |arm|::Int64x2 {{ lanes: iq_arr }};
-    let aiq_l1: |arm|::Int64x2 = |arm|::vshlq_n_s64::<1u64>(@aiq_in);
+    let aiq_l1: |arm|::Int64x2 = |arm_neon|::vshlq_n_s64::<1u64>(@aiq_in);
 
     let ok_w: bool = ({eq_w_l0}) && ({eq_w_r0}) && ({eq_w_l4}) && ({eq_w_r4})
         && ({eq_w_l15}) && ({eq_w_r15}) && ({eq_uw_ch});
@@ -4419,12 +4592,14 @@ public machine main() crashes? Trap {{
 fn hardware_float_cmp_ops_match_psi_and_native() {
     let source = r#"
 use {omega}/language/core/float/float.omg as flt;
-use {system}/arch/aarch64.omg as arm;
-use {system}/arch/x86_64.omg as x86;
-use {system}/simd/f32x4.omg as f32x4;
-use {system}/simd/f64x2.omg as f64x2;
-use {system}/simd/mask.omg as mask;
-use {system}/simd/simd.omg as simd;
+use {hardware}/aarch64/aarch64.omg as arm;
+use {hardware}/aarch64/neon.omg as arm_neon;
+use {hardware}/x86_64/sse2.omg as x86_sse2;
+use {hardware}/x86_64/x86_64.omg as x86;
+use {hardware}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/f64x2.omg as f64x2;
+use {hardware}/simd/mask.omg as mask;
+use {hardware}/simd/simd.omg as simd;
 
 public machine main() crashes? Trap {
     let all32: u32 = 4294967295u32;
@@ -4506,37 +4681,37 @@ public machine main() crashes? Trap {
     // 3. Per-architecture wrappers: x86_64 & aarch64
     let xa32: |x86|::M128 = |x86|::M128 { lanes: a32_arr };
     let xb32: |x86|::M128 = |x86|::M128 { lanes: b32_arr };
-    let x32_eq: |x86|::M128 = |x86|::mm_cmpeq_ps(@xa32, @xb32);
-    let x32_lt: |x86|::M128 = |x86|::mm_cmplt_ps(@xa32, @xb32);
-    let x32_le: |x86|::M128 = |x86|::mm_cmple_ps(@xa32, @xb32);
-    let x32_gt: |x86|::M128 = |x86|::mm_cmpgt_ps(@xa32, @xb32);
-    let x32_ge: |x86|::M128 = |x86|::mm_cmpge_ps(@xa32, @xb32);
-    let x32_ne: |x86|::M128 = |x86|::mm_cmpneq_ps(@xa32, @xb32);
+    let x32_eq: |x86|::M128 = |x86_sse2|::mm_cmpeq_ps(@xa32, @xb32);
+    let x32_lt: |x86|::M128 = |x86_sse2|::mm_cmplt_ps(@xa32, @xb32);
+    let x32_le: |x86|::M128 = |x86_sse2|::mm_cmple_ps(@xa32, @xb32);
+    let x32_gt: |x86|::M128 = |x86_sse2|::mm_cmpgt_ps(@xa32, @xb32);
+    let x32_ge: |x86|::M128 = |x86_sse2|::mm_cmpge_ps(@xa32, @xb32);
+    let x32_ne: |x86|::M128 = |x86_sse2|::mm_cmpneq_ps(@xa32, @xb32);
 
     let xa64: |x86|::M128d = |x86|::M128d { lanes: a64_arr };
     let xb64: |x86|::M128d = |x86|::M128d { lanes: b64_arr };
-    let x64_eq: |x86|::M128d = |x86|::mm_cmpeq_pd(@xa64, @xb64);
-    let x64_lt: |x86|::M128d = |x86|::mm_cmplt_pd(@xa64, @xb64);
-    let x64_le: |x86|::M128d = |x86|::mm_cmple_pd(@xa64, @xb64);
-    let x64_gt: |x86|::M128d = |x86|::mm_cmpgt_pd(@xa64, @xb64);
-    let x64_ge: |x86|::M128d = |x86|::mm_cmpge_pd(@xa64, @xb64);
-    let x64_ne: |x86|::M128d = |x86|::mm_cmpneq_pd(@xa64, @xb64);
+    let x64_eq: |x86|::M128d = |x86_sse2|::mm_cmpeq_pd(@xa64, @xb64);
+    let x64_lt: |x86|::M128d = |x86_sse2|::mm_cmplt_pd(@xa64, @xb64);
+    let x64_le: |x86|::M128d = |x86_sse2|::mm_cmple_pd(@xa64, @xb64);
+    let x64_gt: |x86|::M128d = |x86_sse2|::mm_cmpgt_pd(@xa64, @xb64);
+    let x64_ge: |x86|::M128d = |x86_sse2|::mm_cmpge_pd(@xa64, @xb64);
+    let x64_ne: |x86|::M128d = |x86_sse2|::mm_cmpneq_pd(@xa64, @xb64);
 
     let aa32: |arm|::Float32x4 = |arm|::Float32x4 { lanes: a32_arr };
     let ab32: |arm|::Float32x4 = |arm|::Float32x4 { lanes: b32_arr };
-    let arm32_eq: |arm|::Uint32x4 = |arm|::vceqq_f32(@aa32, @ab32);
-    let arm32_lt: |arm|::Uint32x4 = |arm|::vcltq_f32(@aa32, @ab32);
-    let arm32_le: |arm|::Uint32x4 = |arm|::vcleq_f32(@aa32, @ab32);
-    let arm32_gt: |arm|::Uint32x4 = |arm|::vcgtq_f32(@aa32, @ab32);
-    let arm32_ge: |arm|::Uint32x4 = |arm|::vcgeq_f32(@aa32, @ab32);
+    let arm32_eq: |arm|::Uint32x4 = |arm_neon|::vceqq_f32(@aa32, @ab32);
+    let arm32_lt: |arm|::Uint32x4 = |arm_neon|::vcltq_f32(@aa32, @ab32);
+    let arm32_le: |arm|::Uint32x4 = |arm_neon|::vcleq_f32(@aa32, @ab32);
+    let arm32_gt: |arm|::Uint32x4 = |arm_neon|::vcgtq_f32(@aa32, @ab32);
+    let arm32_ge: |arm|::Uint32x4 = |arm_neon|::vcgeq_f32(@aa32, @ab32);
 
     let aa64: |arm|::Float64x2 = |arm|::Float64x2 { lanes: a64_arr };
     let ab64: |arm|::Float64x2 = |arm|::Float64x2 { lanes: b64_arr };
-    let arm64_eq: |arm|::Uint64x2 = |arm|::vceqq_f64(@aa64, @ab64);
-    let arm64_lt: |arm|::Uint64x2 = |arm|::vcltq_f64(@aa64, @ab64);
-    let arm64_le: |arm|::Uint64x2 = |arm|::vcleq_f64(@aa64, @ab64);
-    let arm64_gt: |arm|::Uint64x2 = |arm|::vcgtq_f64(@aa64, @ab64);
-    let arm64_ge: |arm|::Uint64x2 = |arm|::vcgeq_f64(@aa64, @ab64);
+    let arm64_eq: |arm|::Uint64x2 = |arm_neon|::vceqq_f64(@aa64, @ab64);
+    let arm64_lt: |arm|::Uint64x2 = |arm_neon|::vcltq_f64(@aa64, @ab64);
+    let arm64_le: |arm|::Uint64x2 = |arm_neon|::vcleq_f64(@aa64, @ab64);
+    let arm64_gt: |arm|::Uint64x2 = |arm_neon|::vcgtq_f64(@aa64, @ab64);
+    let arm64_ge: |arm|::Uint64x2 = |arm_neon|::vcgeq_f64(@aa64, @ab64);
 
     let ok_f32: bool =
         |mask|::to_bitmask_u32x4(@m32_eq) == 3u64
@@ -4636,14 +4811,19 @@ public machine main() crashes? Trap {
 fn hardware_vfmaddpd_vpabsb_vpabsd_ops_match_psi_and_native() {
     let source = r#"
 use {omega}/language/core/float/float.omg as flt;
-use {system}/arch/aarch64.omg as arm;
-use {system}/arch/x86_64.omg as x86;
-use {system}/simd/f64x2.omg as f64x2;
-use {system}/simd/f64x4.omg as f64x4;
-use {system}/simd/f64x8.omg as f64x8;
-use {system}/simd/i32x4.omg as i32x4;
-use {system}/simd/i8x16.omg as i8x16;
-use {system}/simd/simd.omg as simd;
+use {hardware}/aarch64/aarch64.omg as arm;
+use {hardware}/aarch64/neon.omg as arm_neon;
+use {hardware}/x86_64/fma.omg as x86_fma;
+use {hardware}/x86_64/ssse3.omg as x86_ssse3;
+use {hardware}/x86_64/x86_64.omg as x86;
+use {hardware}/simd/f64x2.omg as f64x2;
+use {hardware}/simd/f64x4.omg as f64x4;
+use {hardware}/simd/f64x8.omg as f64x8;
+use {hardware}/simd/i32x4.omg as i32x4;
+use {hardware}/simd/i8x16.omg as i8x16;
+use {hardware}/simd/simd.omg as simd;
+
+use {omega}/language/core/hardware/x86_64.omg as cpu;
 
 public machine main() crashes? Trap {
     // 1. Single-rounding f64 FMA proof:
@@ -4717,40 +4897,19 @@ public machine main() crashes? Trap {
         && ad_add.values[3] == 43i32;
 
     // 4. Per-architecture x86_64 & aarch64 wrappers
-    let xd_a: |x86|::M128d = |x86|::mm_setr_pd(one_plus_eps, 2.5f64);
-    let xd_b: |x86|::M128d = |x86|::mm_setr_pd(one_minus_eps, 4.0f64);
-    let xd_c: |x86|::M128d = |x86|::mm_setr_pd(-1.0f64, 3.0f64);
-    let xd_fma: |x86|::M128d = |x86|::mm_fmadd_pd(@xd_a, @xd_b, @xd_c);
-    let xb_in: |x86|::M128i = |x86|::M128i {
-        bytes: [128u8, 129u8, 255u8, 0u8, 1u8, 127u8, 214u8, 42u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 249u8]
-    };
-    let xb_abs: |x86|::M128i = |x86|::mm_abs_epi8(@xb_in);
-    let xi32_in: |x86|::M128i = |x86|::mm_setr_epi32(-2147483648i32, -99i32, 0i32, 17i32);
-    let xi32_abs: |x86|::M128i = |x86|::mm_abs_epi32(@xi32_in);
-
     let af_a: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [one_plus_eps, 2.5f64] };
     let af_b: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [one_minus_eps, 4.0f64] };
     let af_acc: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [-1.0f64, 3.0f64] };
-    let af_fma: |arm|::Float64x2 = |arm|::vfmaq_f64(@af_acc, @af_a, @af_b);
+    let af_fma: |arm|::Float64x2 = |arm_neon|::vfmaq_f64(@af_acc, @af_a, @af_b);
     let ai8_in: |arm|::Int8x16 = |arm|::Int8x16 {
         lanes: [-128i8, -127i8, -1i8, 0i8, 1i8, 127i8, -42i8, 42i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, -7i8]
     };
-    let ai8_abs: |arm|::Int8x16 = |arm|::vabsq_s8(@ai8_in);
+    let ai8_abs: |arm|::Int8x16 = |arm_neon|::vabsq_s8(@ai8_in);
     let ai32_in: |arm|::Int32x4 = |arm|::Int32x4 { lanes: [-2147483648i32, -99i32, 0i32, 17i32] };
-    let ai32_abs: |arm|::Int32x4 = |arm|::vabsq_s32(@ai32_in);
+    let ai32_abs: |arm|::Int32x4 = |arm_neon|::vabsq_s32(@ai32_in);
 
     let ok_arch: bool =
-        |flt|::to_bits(xd_fma.lanes[0]) == neg_2_m104_bits
-        && xd_fma.lanes[1] == 13.0f64
-        && xb_abs.bytes[0] == 128u8
-        && xb_abs.bytes[1] == 127u8
-        && xb_abs.bytes[2] == 1u8
-        && xb_abs.bytes[6] == 42u8
-        && xb_abs.bytes[15] == 7u8
-        && xi32_abs.bytes[3] == 128u8
-        && xi32_abs.bytes[4] == 99u8
-        && xi32_abs.bytes[12] == 17u8
-        && |flt|::to_bits(af_fma.lanes[0]) == neg_2_m104_bits
+        |flt|::to_bits(af_fma.lanes[0]) == neg_2_m104_bits
         && af_fma.lanes[1] == 13.0f64
         && ai8_abs.lanes[0] == -128i8
         && ai8_abs.lanes[1] == 127i8
@@ -4760,7 +4919,51 @@ public machine main() crashes? Trap {
         && ai32_abs.lanes[1] == 99i32
         && ai32_abs.lanes[3] == 17i32;
 
+    check_x86(one_plus_eps, one_minus_eps, neg_2_m104_bits);
     transition ok_fma && ok_absb && ok_absd && ok_arch {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+
+machine check_x86(one_plus_eps: f64, one_minus_eps: f64, neg_2_m104_bits: u64) crashes? Trap {
+    transition |cpu|::cpu_supports(|cpu|::Feature::Fma) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
+        true -> exercise(one_plus_eps, one_minus_eps, neg_2_m104_bits),
+        false -> unavailable()
+    }
+    machine unavailable() {}
+}
+
+machine exercise(one_plus_eps: f64, one_minus_eps: f64, neg_2_m104_bits: u64)
+    requires |cpu|::cpu_supports(|cpu|::Feature::Fma) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Ssse3)
+    crashes? Trap
+{
+    let xd_a: |x86|::M128d = |x86|::mm_setr_pd(one_plus_eps, 2.5f64);
+    let xd_b: |x86|::M128d = |x86|::mm_setr_pd(one_minus_eps, 4.0f64);
+    let xd_c: |x86|::M128d = |x86|::mm_setr_pd(-1.0f64, 3.0f64);
+    let xd_fma: |x86|::M128d = |x86_fma|::mm_fmadd_pd(@xd_a, @xd_b, @xd_c);
+    let xb_in: |x86|::M128i = |x86|::M128i {
+        bytes: [128u8, 129u8, 255u8, 0u8, 1u8, 127u8, 214u8, 42u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 249u8]
+    };
+    let xb_abs: |x86|::M128i = |x86_ssse3|::mm_abs_epi8(@xb_in);
+    let xi32_in: |x86|::M128i = |x86|::mm_setr_epi32(-2147483648i32, -99i32, 0i32, 17i32);
+    let xi32_abs: |x86|::M128i = |x86_ssse3|::mm_abs_epi32(@xi32_in);
+    let ok: bool =
+        |flt|::to_bits(xd_fma.lanes[0]) == neg_2_m104_bits
+        && xd_fma.lanes[1] == 13.0f64
+        && xb_abs.bytes[0] == 128u8
+        && xb_abs.bytes[1] == 127u8
+        && xb_abs.bytes[2] == 1u8
+        && xb_abs.bytes[6] == 42u8
+        && xb_abs.bytes[15] == 7u8
+        && xi32_abs.bytes[3] == 128u8
+        && xi32_abs.bytes[4] == 99u8
+        && xi32_abs.bytes[12] == 17u8;
+    transition ok {
         true -> done(),
         false -> wrong()
     }
@@ -4917,28 +5120,28 @@ public machine main() crashes? Trap {
 #[test]
 fn portable_simd_hardware_cmp_bitwise_sqrt_and_clamp_parity_match_psi_and_native() {
     let source = r#"
-use {system}/simd/f32x16.omg as f32x16;
-use {system}/simd/f32x4.omg as f32x4;
-use {system}/simd/f32x8.omg as f32x8;
-use {system}/simd/f64x2.omg as f64x2;
-use {system}/simd/f64x4.omg as f64x4;
-use {system}/simd/f64x8.omg as f64x8;
-use {system}/simd/i16x8.omg as i16x8;
-use {system}/simd/i32x4.omg as i32x4;
-use {system}/simd/i64x2.omg as i64x2;
-use {system}/simd/i8x16.omg as i8x16;
-use {system}/simd/mask.omg as mask;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u16x8.omg as u16x8;
-use {system}/simd/u32x16.omg as u32x16;
-use {system}/simd/u32x4.omg as u32x4;
-use {system}/simd/u32x8.omg as u32x8;
-use {system}/simd/u64x2.omg as u64x2;
-use {system}/simd/u64x4.omg as u64x4;
-use {system}/simd/u64x8.omg as u64x8;
-use {system}/simd/u8x16.omg as u8x16;
-use {system}/simd/u8x32.omg as u8x32;
-use {system}/simd/u8x64.omg as u8x64;
+use {hardware}/simd/f32x16.omg as f32x16;
+use {hardware}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/f32x8.omg as f32x8;
+use {hardware}/simd/f64x2.omg as f64x2;
+use {hardware}/simd/f64x4.omg as f64x4;
+use {hardware}/simd/f64x8.omg as f64x8;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/i32x4.omg as i32x4;
+use {hardware}/simd/i64x2.omg as i64x2;
+use {hardware}/simd/i8x16.omg as i8x16;
+use {hardware}/simd/mask.omg as mask;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u16x8.omg as u16x8;
+use {hardware}/simd/u32x16.omg as u32x16;
+use {hardware}/simd/u32x4.omg as u32x4;
+use {hardware}/simd/u32x8.omg as u32x8;
+use {hardware}/simd/u64x2.omg as u64x2;
+use {hardware}/simd/u64x4.omg as u64x4;
+use {hardware}/simd/u64x8.omg as u64x8;
+use {hardware}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/u8x32.omg as u8x32;
+use {hardware}/simd/u8x64.omg as u8x64;
 
 public machine main() crashes? Trap {
     // 1. u8x16 / i8x16 hardware cmp_ge / cmp_le / clamp
@@ -5203,10 +5406,11 @@ public machine main() {}
 #[test]
 fn hardware_vpslldq_vpsrldq_byte_shift_ops_match_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
-use {system}/simd/i8x16.omg as i8x16;
-use {system}/arch/x86_64.omg as x86;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/i8x16.omg as i8x16;
+use {hardware}/x86_64/sse2.omg as x86_sse2;
+use {hardware}/x86_64/x86_64.omg as x86;
 
 public machine main() crashes? Trap {
     let raw: [u8; 16] = [
@@ -5236,10 +5440,10 @@ public machine main() crashes? Trap {
 
     // x86_64 arch API wrappers
     let m: |x86|::M128i = |x86|::M128i { bytes: raw };
-    let xm_l: |x86|::M128i = |x86|::mm_bslli_si128::<4u64>(@m);
-    let xm_l2: |x86|::M128i = |x86|::mm_slli_si128::<4u64>(@m);
-    let xm_r: |x86|::M128i = |x86|::mm_bsrli_si128::<4u64>(@m);
-    let xm_r2: |x86|::M128i = |x86|::mm_srli_si128::<4u64>(@m);
+    let xm_l: |x86|::M128i = |x86_sse2|::mm_bslli_si128::<4u64>(@m);
+    let xm_l2: |x86|::M128i = |x86_sse2|::mm_bslli_si128::<4u64>(@m);
+    let xm_r: |x86|::M128i = |x86_sse2|::mm_bsrli_si128::<4u64>(@m);
+    let xm_r2: |x86|::M128i = |x86_sse2|::mm_bsrli_si128::<4u64>(@m);
 
     // i8x16 wrappers
     let iv: |simd|::Lanes<i8, 16> = |i8x16|::load(@[
@@ -5306,9 +5510,10 @@ fn hardware_vpslldq_vpsrldq_rejects_count_16() {
         (
             "mm_bslli_si128 count 16",
             r#"
-use {system}/arch/x86_64.omg as x86;
+use {hardware}/x86_64/sse2.omg as x86_sse2;
+use {hardware}/x86_64/x86_64.omg as x86;
 public machine bad(a: @|x86|::M128i) -> |x86|::M128i {
-    |x86|::mm_bslli_si128::<16u64>(a)
+    |x86_sse2|::mm_bslli_si128::<16u64>(a)
 }
 public machine main() {}
 "#,
@@ -5316,8 +5521,8 @@ public machine main() {}
         (
             "u8x16 shift_elements_left_const count 16",
             r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
 public machine bad(a: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
     |u8x16|::shift_elements_left_const::<16u64>(a)
 }
@@ -5342,23 +5547,23 @@ public machine main() {}
 #[test]
 fn portable_simd_unaligned_le_slice_loads_stores_and_swap_bytes_match_psi_and_native() {
     let source = r#"
-use {system}/simd/f32x16.omg as f32x16;
-use {system}/simd/f32x4.omg as f32x4;
-use {system}/simd/f32x8.omg as f32x8;
-use {system}/simd/f64x2.omg as f64x2;
-use {system}/simd/f64x4.omg as f64x4;
-use {system}/simd/f64x8.omg as f64x8;
-use {system}/simd/i16x8.omg as i16x8;
-use {system}/simd/i32x4.omg as i32x4;
-use {system}/simd/i64x2.omg as i64x2;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u16x8.omg as u16x8;
-use {system}/simd/u32x16.omg as u32x16;
-use {system}/simd/u32x4.omg as u32x4;
-use {system}/simd/u32x8.omg as u32x8;
-use {system}/simd/u64x2.omg as u64x2;
-use {system}/simd/u64x4.omg as u64x4;
-use {system}/simd/u64x8.omg as u64x8;
+use {hardware}/simd/f32x16.omg as f32x16;
+use {hardware}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/f32x8.omg as f32x8;
+use {hardware}/simd/f64x2.omg as f64x2;
+use {hardware}/simd/f64x4.omg as f64x4;
+use {hardware}/simd/f64x8.omg as f64x8;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/i32x4.omg as i32x4;
+use {hardware}/simd/i64x2.omg as i64x2;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u16x8.omg as u16x8;
+use {hardware}/simd/u32x16.omg as u32x16;
+use {hardware}/simd/u32x4.omg as u32x4;
+use {hardware}/simd/u32x8.omg as u32x8;
+use {hardware}/simd/u64x2.omg as u64x2;
+use {hardware}/simd/u64x4.omg as u64x4;
+use {hardware}/simd/u64x8.omg as u64x8;
 
 public machine main() crashes? Trap {
     mutable buf: [u8; 67] = [
@@ -5531,8 +5736,8 @@ public machine main() crashes? Trap {
 #[test]
 fn portable_simd_store_le_bytes_rejects_short_buffer() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u64x2.omg as u64x2;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u64x2.omg as u64x2;
 
 public machine bad(dst: @mutable [u8], v: @|simd|::Lanes<u64, 2>)
 requires dst.length >= 15u64 {
@@ -5555,13 +5760,15 @@ public machine main() {}
 #[test]
 fn packed_vcvtdq2ps_and_saturating_vcvttps2dq_match_psi_and_native() {
     let source = r#"
-use {system}/arch/aarch64.omg as aarch64;
-use {system}/arch/x86_64.omg as x86_64;
-use {system}/simd/f32x16.omg as f32x16;
-use {system}/simd/f32x4.omg as f32x4;
-use {system}/simd/f32x8.omg as f32x8;
-use {system}/simd/i32x4.omg as i32x4;
-use {system}/simd/simd.omg as simd;
+use {hardware}/aarch64/aarch64.omg as aarch64;
+use {hardware}/aarch64/neon.omg as aarch64_neon;
+use {hardware}/x86_64/sse2.omg as x86_64_sse2;
+use {hardware}/x86_64/x86_64.omg as x86_64;
+use {hardware}/simd/f32x16.omg as f32x16;
+use {hardware}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/f32x8.omg as f32x8;
+use {hardware}/simd/i32x4.omg as i32x4;
+use {hardware}/simd/simd.omg as simd;
 
 public machine main() crashes? Trap {
     // 1. i32x4 -> f32x4 (including exact, rounding, i32::MAX, i32::MIN).
@@ -5644,15 +5851,15 @@ public machine main() crashes? Trap {
 
     // 4. Per-arch x86_64 and aarch64 intrinsic wrappers.
     let x_i: |x86_64|::M128i = |x86_64|::mm_setr_epi32(-7i32, 0i32, 19i32, 2147483647i32);
-    let x_f: |x86_64|::M128 = |x86_64|::mm_cvtepi32_ps(@x_i);
-    let x_rt: |x86_64|::M128i = |x86_64|::mm_cvttps_epi32(@x_f);
-    let x_rt_f: |x86_64|::M128 = |x86_64|::mm_cvtepi32_ps(@x_rt);
+    let x_f: |x86_64|::M128 = |x86_64_sse2|::mm_cvtepi32_ps(@x_i);
+    let x_rt: |x86_64|::M128i = |x86_64_sse2|::mm_cvttps_epi32(@x_f);
+    let x_rt_f: |x86_64|::M128 = |x86_64_sse2|::mm_cvtepi32_ps(@x_rt);
 
     let a_i: |aarch64|::Int32x4 = |aarch64|::Int32x4 {
         lanes: [-7i32, 0i32, 19i32, 2147483647i32]
     };
-    let a_f: |aarch64|::Float32x4 = |aarch64|::vcvtq_f32_s32(@a_i);
-    let a_rt: |aarch64|::Int32x4 = |aarch64|::vcvtq_s32_f32(@a_f);
+    let a_f: |aarch64|::Float32x4 = |aarch64_neon|::vcvtq_f32_s32(@a_i);
+    let a_rt: |aarch64|::Int32x4 = |aarch64_neon|::vcvtq_s32_f32(@a_f);
 
     let ok_arch: bool =
         x_f.lanes[0] == -7.0f32
@@ -5722,11 +5929,15 @@ public machine main() {}
 #[test]
 fn packed_vpalignr_byte_align_and_rotate_match_psi_and_native() {
     let source = r#"
-use {system}/arch/aarch64.omg as aarch64;
-use {system}/arch/x86_64.omg as x86_64;
-use {system}/simd/i8x16.omg as i8x16;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
+use {hardware}/aarch64/aarch64.omg as aarch64;
+use {hardware}/aarch64/neon.omg as aarch64_neon;
+use {hardware}/x86_64/ssse3.omg as x86_64_ssse3;
+use {hardware}/x86_64/x86_64.omg as x86_64;
+use {hardware}/simd/i8x16.omg as i8x16;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
+
+use {omega}/language/core/hardware/x86_64.omg as cpu;
 
 public machine main() crashes? Trap {
     let lo_arr: [u8; 16] = [
@@ -5769,17 +5980,13 @@ public machine main() crashes? Trap {
     let s_rr: |simd|::Lanes<i8, 16> = |i8x16|::rotate_elements_right_const::<2u64>(@s_lo);
 
     // Per-arch wrappers: Intel mm_alignr_epi8(high, low) vs Arm vextq_u8(low, high).
-    let x_hi: |x86_64|::M128i = |x86_64|::M128i { bytes: hi_arr };
-    let x_lo: |x86_64|::M128i = |x86_64|::M128i { bytes: lo_arr };
-    let x_res: |x86_64|::M128i = |x86_64|::mm_alignr_epi8::<4u64>(@x_hi, @x_lo);
-
     let arm_lo: |aarch64|::Uint8x16 = |aarch64|::Uint8x16 { lanes: lo_arr };
     let arm_hi: |aarch64|::Uint8x16 = |aarch64|::Uint8x16 { lanes: hi_arr };
-    let arm_res: |aarch64|::Uint8x16 = |aarch64|::vextq_u8::<4u64>(@arm_lo, @arm_hi);
+    let arm_res: |aarch64|::Uint8x16 = |aarch64_neon|::vextq_u8::<4u64>(@arm_lo, @arm_hi);
 
     let arm_slo: |aarch64|::Int8x16 = |aarch64|::Int8x16 { lanes: s_lo.values };
     let arm_shi: |aarch64|::Int8x16 = |aarch64|::Int8x16 { lanes: s_hi.values };
-    let arm_sres: |aarch64|::Int8x16 = |aarch64|::vextq_s8::<5u64>(@arm_slo, @arm_shi);
+    let arm_sres: |aarch64|::Int8x16 = |aarch64_neon|::vextq_s8::<5u64>(@arm_slo, @arm_shi);
 
     let ok: bool =
         a0.values[0] == 0u8 && a0.values[15] == 15u8
@@ -5793,10 +6000,35 @@ public machine main() crashes? Trap {
         && s_al.values[0] == -3i8 && s_al.values[10] == 7i8 && s_al.values[11] == 10i8 && s_al.values[15] == 14i8
         && s_rl.values[0] == -6i8 && s_rl.values[14] == -8i8 && s_rl.values[15] == -7i8
         && s_rr.values[0] == 6i8 && s_rr.values[1] == 7i8 && s_rr.values[2] == -8i8
-        && x_res.bytes[0] == 4u8 && x_res.bytes[12] == 16u8 && x_res.bytes[15] == 19u8
         && arm_res.lanes[0] == 4u8 && arm_res.lanes[12] == 16u8 && arm_res.lanes[15] == 19u8
         && arm_sres.lanes[0] == -3i8 && arm_sres.lanes[11] == 10i8 && arm_sres.lanes[15] == 14i8;
 
+    check_x86(hi_arr, lo_arr);
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+
+machine check_x86(hi_arr: [u8; 16], lo_arr: [u8; 16]) crashes? Trap {
+    transition |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
+        true -> exercise(hi_arr, lo_arr),
+        false -> unavailable()
+    }
+    machine unavailable() {}
+}
+
+machine exercise(hi_arr: [u8; 16], lo_arr: [u8; 16])
+    requires |cpu|::cpu_supports(|cpu|::Feature::Ssse3)
+    crashes? Trap
+{
+    let x_hi: |x86_64|::M128i = |x86_64|::M128i { bytes: hi_arr };
+    let x_lo: |x86_64|::M128i = |x86_64|::M128i { bytes: lo_arr };
+    let x_res: |x86_64|::M128i = |x86_64_ssse3|::mm_alignr_epi8::<4u64>(@x_hi, @x_lo);
+    let ok: bool =
+        x_res.bytes[0] == 4u8 && x_res.bytes[12] == 16u8 && x_res.bytes[15] == 19u8;
     transition ok {
         true -> done(),
         false -> wrong()
@@ -5853,12 +6085,14 @@ public machine main() {}
 #[test]
 fn packed_vpshufd_lane_shuffle_and_arch_wrappers_match_psi_and_native() {
     let source = r#"
-use {system}/arch/aarch64.omg as aarch64;
-use {system}/arch/x86_64.omg as x86_64;
-use {system}/simd/f32x4.omg as f32x4;
-use {system}/simd/i32x4.omg as i32x4;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u32x4.omg as u32x4;
+use {hardware}/aarch64/aarch64.omg as aarch64;
+use {hardware}/aarch64/neon.omg as aarch64_neon;
+use {hardware}/x86_64/sse2.omg as x86_64_sse2;
+use {hardware}/x86_64/x86_64.omg as x86_64;
+use {hardware}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/i32x4.omg as i32x4;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u32x4.omg as u32x4;
 
 public machine main() crashes? Trap {
     let u_arr: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
@@ -5889,20 +6123,20 @@ public machine main() crashes? Trap {
 
     // Per-arch x86_64 wrappers.
     let xi: |x86_64|::M128i = |x86_64|::mm_setr_epi32(10i32, 20i32, 30i32, 40i32);
-    let xi_rev: |x86_64|::M128i = |x86_64|::mm_shuffle_epi32::<27u64>(@xi);
+    let xi_rev: |x86_64|::M128i = |x86_64_sse2|::mm_shuffle_epi32::<27u64>(@xi);
     let xf: |x86_64|::M128 = |x86_64|::M128 { lanes: f_arr };
-    let xf_perm: |x86_64|::M128 = |x86_64|::mm_permute_ps::<114u64>(@xf);
+    let xf_perm: |x86_64|::M128 = |x86_64_sse2|::mm_permute_ps::<114u64>(@xf);
 
     // Per-arch aarch64 wrappers.
     let au: |aarch64|::Uint32x4 = |aarch64|::Uint32x4 { lanes: u_arr };
     let as_: |aarch64|::Int32x4 = |aarch64|::Int32x4 { lanes: s_arr };
     let af: |aarch64|::Float32x4 = |aarch64|::Float32x4 { lanes: f_arr };
-    let au_rev64: |aarch64|::Uint32x4 = |aarch64|::vrev64q_u32(@au);
-    let as_rev64: |aarch64|::Int32x4 = |aarch64|::vrev64q_s32(@as_);
-    let af_rev64: |aarch64|::Float32x4 = |aarch64|::vrev64q_f32(@af);
-    let au_dup0: |aarch64|::Uint32x4 = |aarch64|::vdupq_laneq_u32::<0u64>(@au);
-    let as_dup2: |aarch64|::Int32x4 = |aarch64|::vdupq_laneq_s32::<2u64>(@as_);
-    let af_dup1: |aarch64|::Float32x4 = |aarch64|::vdupq_laneq_f32::<1u64>(@af);
+    let au_rev64: |aarch64|::Uint32x4 = |aarch64_neon|::vrev64q_u32(@au);
+    let as_rev64: |aarch64|::Int32x4 = |aarch64_neon|::vrev64q_s32(@as_);
+    let af_rev64: |aarch64|::Float32x4 = |aarch64_neon|::vrev64q_f32(@af);
+    let au_dup0: |aarch64|::Uint32x4 = |aarch64_neon|::vdupq_laneq_u32::<0u64>(@au);
+    let as_dup2: |aarch64|::Int32x4 = |aarch64_neon|::vdupq_laneq_s32::<2u64>(@as_);
+    let af_dup1: |aarch64|::Float32x4 = |aarch64_neon|::vdupq_laneq_f32::<1u64>(@af);
 
     let ok: bool =
         u_rev.values[0] == 40u32 && u_rev.values[1] == 30u32 && u_rev.values[2] == 20u32 && u_rev.values[3] == 10u32
@@ -5985,13 +6219,15 @@ public machine main() {}
 fn hardware_vminps_vmaxps_vminpd_vmaxpd_match_psi_and_native() {
     let source = r#"
 use {omega}/language/core/float/float.omg as flt;
-use {system}/arch/aarch64.omg as arm;
-use {system}/arch/x86_64.omg as x86;
-use {system}/simd/f32x4.omg as f32x4;
-use {system}/simd/f32x8.omg as f32x8;
-use {system}/simd/f64x2.omg as f64x2;
-use {system}/simd/f64x4.omg as f64x4;
-use {system}/simd/simd.omg as simd;
+use {hardware}/aarch64/aarch64.omg as arm;
+use {hardware}/aarch64/neon.omg as arm_neon;
+use {hardware}/x86_64/sse2.omg as x86_sse2;
+use {hardware}/x86_64/x86_64.omg as x86;
+use {hardware}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/f32x8.omg as f32x8;
+use {hardware}/simd/f64x2.omg as f64x2;
+use {hardware}/simd/f64x4.omg as f64x4;
+use {hardware}/simd/simd.omg as simd;
 
 public machine main() crashes? Trap {
     let pos0_32: f32 = 0.0f32;
@@ -6044,21 +6280,21 @@ public machine main() crashes? Trap {
 
     let arm32_a: |arm|::Float32x4 = |arm|::Float32x4 { lanes: a32.values };
     let arm32_b: |arm|::Float32x4 = |arm|::Float32x4 { lanes: b32.values };
-    let arm32_mn: |arm|::Float32x4 = |arm|::vminnmq_f32(@arm32_a, @arm32_b);
-    let arm32_mx: |arm|::Float32x4 = |arm|::vmaxnmq_f32(@arm32_a, @arm32_b);
+    let arm32_mn: |arm|::Float32x4 = |arm_neon|::vminnmq_f32(@arm32_a, @arm32_b);
+    let arm32_mx: |arm|::Float32x4 = |arm_neon|::vmaxnmq_f32(@arm32_a, @arm32_b);
     let arm64_a: |arm|::Float64x2 = |arm|::Float64x2 { lanes: a64.values };
     let arm64_b: |arm|::Float64x2 = |arm|::Float64x2 { lanes: b64.values };
-    let arm64_mn: |arm|::Float64x2 = |arm|::vminnmq_f64(@arm64_a, @arm64_b);
-    let arm64_mx: |arm|::Float64x2 = |arm|::vmaxnmq_f64(@arm64_a, @arm64_b);
+    let arm64_mn: |arm|::Float64x2 = |arm_neon|::vminnmq_f64(@arm64_a, @arm64_b);
+    let arm64_mx: |arm|::Float64x2 = |arm_neon|::vmaxnmq_f64(@arm64_a, @arm64_b);
 
     let x32_a: |x86|::M128 = |x86|::M128 { lanes: a32.values };
     let x32_b: |x86|::M128 = |x86|::M128 { lanes: b32.values };
-    let x32_mn: |x86|::M128 = |x86|::mm_min_ps(@x32_a, @x32_b);
-    let x32_mx: |x86|::M128 = |x86|::mm_max_ps(@x32_a, @x32_b);
+    let x32_mn: |x86|::M128 = |x86_sse2|::mm_min_ps(@x32_a, @x32_b);
+    let x32_mx: |x86|::M128 = |x86_sse2|::mm_max_ps(@x32_a, @x32_b);
     let x64_a: |x86|::M128d = |x86|::M128d { lanes: a64.values };
     let x64_b: |x86|::M128d = |x86|::M128d { lanes: b64.values };
-    let x64_mn: |x86|::M128d = |x86|::mm_min_pd(@x64_a, @x64_b);
-    let x64_mx: |x86|::M128d = |x86|::mm_max_pd(@x64_a, @x64_b);
+    let x64_mn: |x86|::M128d = |x86_sse2|::mm_min_pd(@x64_a, @x64_b);
+    let x64_mx: |x86|::M128d = |x86_sse2|::mm_max_pd(@x64_a, @x64_b);
 
     let ok32: bool =
         mn32.values[0] == -3.5f32
@@ -6204,11 +6440,13 @@ public machine main() crashes? Trap {
 fn hardware_vnegps_vbslps_and_indexed_loads_match_psi_and_native() {
     let source = r#"
 use {omega}/language/core/float/float.omg as flt;
-use {system}/arch/aarch64.omg as arm;
-use {system}/arch/x86_64.omg as x86;
-use {system}/simd/f32x4.omg as f32x4;
-use {system}/simd/mask.omg as mask;
-use {system}/simd/simd.omg as simd;
+use {hardware}/aarch64/aarch64.omg as arm;
+use {hardware}/aarch64/neon.omg as arm_neon;
+use {hardware}/x86_64/sse2.omg as x86_sse2;
+use {hardware}/x86_64/x86_64.omg as x86;
+use {hardware}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/mask.omg as mask;
+use {hardware}/simd/simd.omg as simd;
 
 machine slice_i32_sum(xs: @[i32], i0: u64, i1: u64) -> i32
 requires i0 < xs.length && i1 < xs.length {
@@ -6244,13 +6482,13 @@ public machine main() crashes? Trap {
     let arm_a: |arm|::Float32x4 = |arm|::Float32x4 { lanes: a.values };
     let arm_b: |arm|::Float32x4 = |arm|::Float32x4 { lanes: b.values };
     let arm_m: |arm|::Uint32x4 = |arm|::Uint32x4 { lanes: m.lanes };
-    let arm_neg: |arm|::Float32x4 = |arm|::vnegq_f32(@arm_a);
-    let arm_sel: |arm|::Float32x4 = |arm|::vbslq_f32(@arm_m, @arm_a, @arm_b);
+    let arm_neg: |arm|::Float32x4 = |arm_neon|::vnegq_f32(@arm_a);
+    let arm_sel: |arm|::Float32x4 = |arm_neon|::vbslq_f32(@arm_m, @arm_a, @arm_b);
 
     let x_a: |x86|::M128 = |x86|::M128 { lanes: a.values };
     let x_b: |x86|::M128 = |x86|::M128 { lanes: b.values };
-    let x_neg: |x86|::M128 = |x86|::mm_neg_ps(@x_a);
-    let x_sel: |x86|::M128 = |x86|::mm_bitselect_ps(@m.lanes, @x_a, @x_b);
+    let x_neg: |x86|::M128 = |x86_sse2|::mm_neg_ps(@x_a);
+    let x_sel: |x86|::M128 = |x86_sse2|::mm_bitselect_ps(@m.lanes, @x_a, @x_b);
 
     // 4. Slice-indexed i32 load and f32 load/store
     let i32_arr: [i32; 4] = [11i32, 22i32, 33i32, 44i32];
@@ -6321,14 +6559,14 @@ public machine main() crashes? Trap {
 fn dynamic_simd_splats_broadcast_in_register_and_match_psi_and_native() {
     let source = r#"
 use {omega}/language/core/float/float.omg as flt;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
-use {system}/simd/i8x16.omg as i8x16;
-use {system}/simd/i16x8.omg as i16x8;
-use {system}/simd/u16x8.omg as u16x8;
-use {system}/simd/i32x4.omg as i32x4;
-use {system}/simd/u32x4.omg as u32x4;
-use {system}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/i8x16.omg as i8x16;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/u16x8.omg as u16x8;
+use {hardware}/simd/i32x4.omg as i32x4;
+use {hardware}/simd/u32x4.omg as u32x4;
+use {hardware}/simd/f32x4.omg as f32x4;
 
 machine check_u8(x: u8) -> bool {
     let z: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
@@ -6465,8 +6703,8 @@ public machine main() crashes? Trap {
 #[test]
 fn packed_i32x4_unpack_transpose_matches_psi_and_native() {
     let source = r#"
-use {system}/simd/i32x4.omg as i32x4;
-use {system}/simd/simd.omg as simd;
+use {hardware}/simd/i32x4.omg as i32x4;
+use {hardware}/simd/simd.omg as simd;
 
 public machine main() crashes? Trap {
     let a0: [i32; 4] = [-2147483648i32, -1i32, 0i32, 2147483647i32];
@@ -6545,11 +6783,11 @@ public machine main() crashes? Trap {
 #[test]
 fn packed_4x32_external_stores_coalesce_and_f32x4_shuffle_const_no_spills() {
     let source = r#"
-use {system}/simd/u32x4.omg as u32x4;
-use {system}/simd/i32x4.omg as i32x4;
-use {system}/simd/i16x8.omg as i16x8;
-use {system}/simd/f32x4.omg as f32x4;
-use {system}/simd/simd.omg as simd;
+use {hardware}/simd/u32x4.omg as u32x4;
+use {hardware}/simd/i32x4.omg as i32x4;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/simd.omg as simd;
 
 public machine store_u32_le(
     dst: @mutable [u8],
@@ -6786,10 +7024,10 @@ public machine main() crashes? Trap {
 #[test]
 fn packed_i16x8_mul_add_sub_widen_add_and_u8x16_ext_match_psi_and_native() {
     let source = r#"
-use {system}/simd/i16x8.omg as i16x8;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
-use {system}/simd/u8x8.omg as u8x8;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/u8x8.omg as u8x8;
 
 public machine main() crashes? Trap {
     // 1. i16x8::mul_add and i16x8::mul_sub (including negative values and wrapping overflow)
@@ -6926,10 +7164,10 @@ public machine main() crashes? Trap {
 #[test]
 fn packed_vmovmskps_and_vmovmskpd_match_psi_and_native() {
     let source = r#"
-use {system}/simd/mask.omg as smask;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u32x4.omg as u32x4;
-use {system}/simd/u64x2.omg as u64x2;
+use {hardware}/simd/mask.omg as smask;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u32x4.omg as u32x4;
+use {hardware}/simd/u64x2.omg as u64x2;
 
 public machine main() crashes? Trap {
     let a32: |simd|::Lanes<u32, 4> = |u32x4|::load(@[10u32, 20u32, 30u32, 40u32]);
@@ -7008,8 +7246,8 @@ public machine main() crashes? Trap {
 #[test]
 fn packed_u8x16_ext_rejects_out_of_range_imm() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
 
 public machine main() {
     let a: |simd|::Lanes<u8, 16> = |u8x16|::splat(1u8);
@@ -7028,10 +7266,10 @@ public machine main() {
 #[test]
 fn packed_ubfx_umull_umlal_uqrshrn_and_mla_coalescing_match_psi_and_native() {
     let source = r#"
-use {system}/simd/i16x8.omg as i16x8;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u16x8.omg as u16x8;
-use {system}/simd/u8x8.omg as u8x8;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u16x8.omg as u16x8;
+use {hardware}/simd/u8x8.omg as u8x8;
 
 machine cabac_ubfx(rng: u64) -> u64 {
     let q: u64 = (rng >> 6u64) & 3u64;
@@ -7313,8 +7551,8 @@ fn packed_u16x8_shift_right_round_narrow_rejects_out_of_range_count() {
     for bad_count in ["0u64", "9u64"] {
         let source = format!(
             r#"
-use {{system}}/simd/simd.omg as simd;
-use {{system}}/simd/u16x8.omg as u16x8;
+use {{hardware}}/simd/simd.omg as simd;
+use {{hardware}}/simd/u16x8.omg as u16x8;
 
 public machine main() {{
     let a: |simd|::Lanes<u16, 8> = |u16x8|::splat(100u16);
@@ -7334,12 +7572,12 @@ public machine main() {{
 #[test]
 fn packed_avx2_int256_all_ops_agree_psi_native_and_cross_targets() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/i16x8.omg as i16x8;
-use {system}/simd/i16x16.omg as i16x16;
-use {system}/simd/i32x8.omg as i32x8;
-use {system}/simd/u8x16.omg as u8x16;
-use {system}/simd/u8x32.omg as u8x32;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/i16x16.omg as i16x16;
+use {hardware}/simd/i32x8.omg as i32x8;
+use {hardware}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/u8x32.omg as u8x32;
 
 public machine main() crashes? Trap terminates? {
     let a16: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
@@ -7668,8 +7906,8 @@ public machine main() crashes? Trap terminates? {
 #[test]
 fn packed_avx2_int256_rejects_out_of_range_shift() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/i16x16.omg as i16x16;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/i16x16.omg as i16x16;
 
 public machine main() {
     let a: |simd|::Lanes<i16, 16> = |i16x16|::splat(1i16);
@@ -7687,11 +7925,11 @@ public machine main() {
 #[test]
 fn packed_udot_sdot_and_aarch64_ldpq_stpq_zero_bytes_match_psi_and_native() {
     let source = r#"
-use {system}/simd/i32x4.omg as i32x4;
-use {system}/simd/i8x16.omg as i8x16;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u32x4.omg as u32x4;
-use {system}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/i32x4.omg as i32x4;
+use {hardware}/simd/i8x16.omg as i8x16;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u32x4.omg as u32x4;
+use {hardware}/simd/u8x16.omg as u8x16;
 
 machine udot_acc_loop(
     a: @[u8], b: @[u8], off: u64, rem: u64, acc: |simd|::Lanes<u32, 4>, lim: u64
@@ -8004,16 +8242,16 @@ public machine main() crashes? Trap {
 #[test]
 fn wave_z2_simd_seal_and_av1_u16x8_primitives_match_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/mask.omg as mask;
-use {system}/simd/u8x8.omg as u8x8;
-use {system}/simd/u8x16.omg as u8x16;
-use {system}/simd/i16x8.omg as i16x8;
-use {system}/simd/u16x8.omg as u16x8;
-use {system}/simd/i32x4.omg as i32x4;
-use {system}/simd/u32x4.omg as u32x4;
-use {system}/simd/f32x4.omg as f32x4;
-use {system}/simd/f64x2.omg as f64x2;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/mask.omg as mask;
+use {hardware}/simd/u8x8.omg as u8x8;
+use {hardware}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/u16x8.omg as u16x8;
+use {hardware}/simd/i32x4.omg as i32x4;
+use {hardware}/simd/u32x4.omg as u32x4;
+use {hardware}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/f64x2.omg as f64x2;
 
 // 1. u8x16::from_slice / store_slice -> ldr q / str q (zero scalar ldrb/strb)
 machine copy_u8x16_xor(
@@ -8825,9 +9063,9 @@ fn check_vnni_tensor_dot(deployment: &str, prefix: u8, available: bool) {
 fn packed_avx2_f32x8_min_max_and_converts_agree_psi_native_and_cross_targets() {
     let source = r#"
 use {omega}/language/core/float/float.omg as flt;
-use {system}/simd/simd.omg as simd;
-use {system}/simd/f32x8.omg as f32x8;
-use {system}/simd/i32x8.omg as i32x8;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/f32x8.omg as f32x8;
+use {hardware}/simd/i32x8.omg as i32x8;
 
 public machine main() crashes? Trap terminates? {
     let nan: f32 = 0.0f32 / 0.0f32;
@@ -8960,9 +9198,9 @@ fn columnar_lane_operations_agree_in_psi_and_native() {
 #[test]
 fn portable_i16x16_mul_high_and_vpmaddubsw_match_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/i16x8.omg as i16x8;
-use {system}/simd/i16x16.omg as i16x16;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/i16x16.omg as i16x16;
 
 public machine main() crashes? Trap {
     // 1. i16x16::mul_high (vpmulhw_i16x16)
@@ -9122,9 +9360,9 @@ fn tagged_atomic_u128_matches_psi_and_emits_cmpxchg16b() {
 #[test]
 fn portable_u8x32_align_right_and_i16x16_permute2x128_match_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x32.omg as u8x32;
-use {system}/simd/i16x16.omg as i16x16;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x32.omg as u8x32;
+use {hardware}/simd/i16x16.omg as i16x16;
 
 public machine main() crashes? Trap {
     // 1. u8x32::align_right_const (vpalignr_u8x32)
@@ -9406,11 +9644,11 @@ fn assert_resident_accumulators(disassembly: &str, mnemonic: &str, expected: usi
 fn packed_avx2_narrow_pair_low_high_inlined_and_promoted() {
     let source = r#"
 use {omega}/language/core/hardware/x86_64.omg as x86;
-use {system}/simd/simd.omg;
-use {system}/simd/i16x16.omg;
-use {system}/simd/i32x8.omg;
-use {system}/simd/u8x16.omg;
-use {system}/simd/u8x32.omg;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/i16x16.omg;
+use {hardware}/simd/i32x8.omg;
+use {hardware}/simd/u8x16.omg;
+use {hardware}/simd/u8x32.omg;
 
 machine round16_low(h: @|simd|::Lanes<i16, 16>) -> |simd|::Lanes<u8, 16>
     crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)

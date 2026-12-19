@@ -12,7 +12,7 @@ mod project;
 #[path = "../../support/mod.rs"]
 mod support;
 
-mod package_allocation_bump;
+mod freestanding;
 mod package_contract_definition;
 mod package_contract_facts;
 mod package_contract_length;

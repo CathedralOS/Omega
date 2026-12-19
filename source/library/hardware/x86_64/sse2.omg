@@ -1675,3 +1675,39 @@ asm machine vcvttps2dq(
     vcvttps2dq $destination, source.lanes;
     ret;
 }
+
+public machine mm_neg_ps(
+    a: @|reg|::M128
+) -> |reg|::M128 {
+    mutable output: [f32; 4];
+    vnegps(@write output, a);
+    |reg|::M128 { lanes: output }
+}
+
+public machine mm_bitselect_ps(
+    mask: @[u32; 4],
+    when_true: @|reg|::M128,
+    when_false: @|reg|::M128
+) -> |reg|::M128 {
+    mutable output: [f32; 4];
+    vbslps(@write output, mask, when_true, when_false);
+    |reg|::M128 { lanes: output }
+}
+
+asm machine vnegps(
+    destination: @write [f32; 4],
+    source: @|reg|::M128
+) {
+    vnegps $destination, source.lanes;
+    ret;
+}
+
+asm machine vbslps(
+    destination: @write [f32; 4],
+    left: @[u32; 4],
+    right: @|reg|::M128,
+    third: @|reg|::M128
+) {
+    vbslps $destination, left, right.lanes, third.lanes;
+    ret;
+}

@@ -1,20 +1,20 @@
 # SIMD architecture and enactment plan
 
-**Purpose:** Define a three-layer SIMD architecture for Omega—real target instructions in checked `asm`, thin per-architecture libraries, and a portable `omega::system::simd` library—plus a phased plan and win condition reaching API parity with Rust's portable and per-platform SIMD while surpassing Rust on safety and ergonomics.
+**Purpose:** Define a three-layer SIMD architecture for Omega—real target instructions in checked `asm`, thin per-architecture libraries, and a portable `omega::hardware::simd` library—plus a phased plan and win condition reaching API parity with Rust's portable and per-platform SIMD while surpassing Rust on safety and ergonomics.
 **Deletion condition:** Delete this plan once all three layers ship, the legacy pseudo-mnemonics and embedded DSP kernels are removed from `assembly_packed_integer.omg`, and [fixed-width SIMD values](../../spec/language/simd.md) documents the settled portable and per-architecture contracts.
 
-Omega's current SIMD stack hides invented pseudo-instructions and entire codec/DSP kernels behind `asm { ... }` blocks, exposes an uneven 128-bit-only library in `omega::system::simd`, and offers no per-architecture vector libraries. That shape leaks performance for ISA-specific algorithms, blocks multi-width workloads that dispatch across 16-, 32-, and 64-byte vectors, and conflicts with Omega's [checked assembly](../../spec/language/assembly.md) contract.
+Omega's current SIMD stack hides invented pseudo-instructions and entire codec/DSP kernels behind `asm { ... }` blocks, exposes an uneven 128-bit-only library in `omega::hardware::simd`, and offers no per-architecture vector libraries. That shape leaks performance for ISA-specific algorithms, blocks multi-width workloads that dispatch across 16-, 32-, and 64-byte vectors, and conflicts with Omega's [checked assembly](../../spec/language/assembly.md) contract.
 
 This plan replaces that ad-hoc stack with three clean layers:
 
 1. **Layer 0 — Compiler `asm` catalog:** Real target ISA vector instructions (x86-64 SSE/AVX2/AVX-512/FMA/PCLMULQDQ and AArch64 NEON/DOTPROD/PMULL/SVE) with compiler-checked operand types, target feature requirements, and Psi execution semantics. No pseudo-mnemonics and no hardcoded multi-step kernels.
-2. **Layer 1 — Per-architecture libraries (`omega::arch::x86_64`, `omega::arch::aarch64`, ...):** Intel-intrinsics / Arm-ACLE level modules over Layer 0 at API parity with Rust's `core::arch` SIMD modules—mostly 1-to-1 instruction wrappers plus small ISA-level ergonomics (zero-cost register casts, constructors, flag-to-`bool` wrappers, checked-slice load/store bridges) and zero `unsafe`. Authors squeezing peak performance or writing ISA-specific kernels call these directly and wire them at a higher domain boundary with [provider selection](../../spec/build/provider_selection.md).
-3. **Layer 2 — Portable SIMD (`omega::system::simd`):** A small, orthogonal library at API parity with Rust's `std::simd` (`Lanes<Element, LANE_COUNT>` / `Simd<Element, LANE_COUNT>` and `Mask<MaskElement, LANE_COUNT>` across 128-, 256-, and 512-bit widths, plus a target-native-width bulk helper) built *entirely* on Layer 1 through per-target providers, with zero blessed compiler intrinsics.
+2. **Layer 1 — Per-architecture libraries (`omega::hardware::x86_64`, `omega::hardware::aarch64`, ...):** Intel-intrinsics / Arm-ACLE level modules over Layer 0 at API parity with Rust's `core::arch` SIMD modules—mostly 1-to-1 instruction wrappers plus small ISA-level ergonomics (zero-cost register casts, constructors, flag-to-`bool` wrappers, checked-slice load/store bridges) and zero `unsafe`. Authors squeezing peak performance or writing ISA-specific kernels call these directly and wire them at a higher domain boundary with [provider selection](../../spec/build/provider_selection.md).
+3. **Layer 2 — Portable SIMD (`omega::hardware::simd`):** A small, orthogonal library at API parity with Rust's `std::simd` (`Lanes<Element, LANE_COUNT>` / `Simd<Element, LANE_COUNT>` and `Mask<MaskElement, LANE_COUNT>` across 128-, 256-, and 512-bit widths, plus a target-native-width bulk helper) built *entirely* on Layer 1 through per-target providers, with zero blessed compiler intrinsics.
 
 ```mermaid
 flowchart TD
     App["Application / Codec / Scanner"]
-    App -->|"Portable hot loops (80-90% peak)"| L2["Layer 2: omega::system::simd (std::simd parity + native-width loop helper)"]
+    App -->|"Portable hot loops (80-90% peak)"| L2["Layer 2: omega::hardware::simd (std::simd parity + native-width loop helper)"]
     App -->|"Domain-level Build::select_provider (peak / ISA-unique)"| L1["Layer 1: Per-arch libraries (x86_64, aarch64 — core::arch parity, safe)"]
     L2 -->|"Target provider bindings"| L1
     L1 -->|"Checked asm { ... } + ISA ergonomics"| L0["Layer 0: Compiler ISA asm catalog (real opcodes, CPU features, Psi semantics)"]
@@ -24,14 +24,14 @@ flowchart TD
 
 At revision `1fe28bbe35ddd`, Omega's SIMD surface is benchmark-shaped rather than general-purpose:
 
-- **`source/library/system/simd/` is lopsided and 128-bit only.**
-  - [`simd.omg`](../../../source/library/system/simd/simd.omg) defines `Lanes<Element, const LANE_COUNT: u64> { values: [Element; LANE_COUNT] }` without `[copy]`, forcing every operation to borrow `@Lanes`, and places a codec-specific `Rows4x4` struct beside the core type.
-  - [`f32x4.omg`](../../../source/library/system/simd/f32x4.omg) exposes only six operations (`load`, `store`, `add`, `sub`, `mul`, `fma`)—missing division, `sqrt`, `min`/`max`, `abs`, comparisons, shuffles, `f64`, and 256/512-bit widths.
-  - [`u32x4.omg`](../../../source/library/system/simd/u32x4.omg), [`u8x16.omg`](../../../source/library/system/simd/u8x16.omg), [`i16x8.omg`](../../../source/library/system/simd/i16x8.omg), and [`transpose.omg`](../../../source/library/system/simd/transpose.omg) mix general primitives with codec, crypto, and ARM-shaped helpers (`udot_u8x16`, `rounding_shift_right_arithmetic_i32x4`, `clmul_step`, `deinterleave3_u8x16`, `interleave4_u8x8`, `widen_dup_u8x4`, `transpose4x4_pair`).
+- **`source/library/hardware/simd/` is lopsided and 128-bit only.**
+  - [`simd.omg`](../../../source/library/hardware/simd/simd.omg) defines `Lanes<Element, const LANE_COUNT: u64> { values: [Element; LANE_COUNT] }` without `[copy]`, forcing every operation to borrow `@Lanes`, and places a codec-specific `Rows4x4` struct beside the core type.
+  - [`f32x4.omg`](../../../source/library/hardware/simd/f32x4.omg) exposes only six operations (`load`, `store`, `add`, `sub`, `mul`, `fma`)—missing division, `sqrt`, `min`/`max`, `abs`, comparisons, shuffles, `f64`, and 256/512-bit widths.
+  - [`u32x4.omg`](../../../source/library/hardware/simd/u32x4.omg), [`u8x16.omg`](../../../source/library/hardware/simd/u8x16.omg), [`i16x8.omg`](../../../source/library/hardware/simd/i16x8.omg), and [`transpose.omg`](../../../source/library/hardware/simd/transpose.omg) mix general primitives with codec, crypto, and ARM-shaped helpers (`udot_u8x16`, `rounding_shift_right_arithmetic_i32x4`, `clmul_step`, `deinterleave3_u8x16`, `interleave4_u8x8`, `widen_dup_u8x4`, `transpose4x4_pair`).
 - **[`assembly_packed_integer.omg`](../../../source/library/core/hardware/assembly_packed_integer.omg) disguises compiler intrinsics and full DSP kernels as `asm` instructions.**
   - It declares pseudo-x86 mnemonics that no x86-64 CPU implements (`vdeinterleave3_u8x16`, `vinterleave4_u8x8`, `vconcat_u8x8`, `vudot`, `vsrshrd`, `vpabsdiffw`, `vclmul_step`, `vwiden_dup_u8x4_i16x8`, `vpmovzxbw_low4`, `vpackuswb_u8x16`, `vload_le_u32x4`) alongside type-duplicated bitwise names (`vpand`, `vpand_u8x16`, `vpand_u32x4`).
   - Lines 334–392 bake entire application kernels into the sealed intrinsic catalog ([`sealed_intrinsics.rs`](../../../source-rust/subsystems/compiler/foundation/language-core/src/catalogs/sealed_intrinsics/sealed_intrinsics.rs)): `vdot1_f32x64` (clamped ring-buffer dot product), `vdot4_f32_1024_2048` (1024×2048 four-lag dot product), `vstepup_f32x64` (Levinson-Durbin LPC step-up), and `vsincdot2_f32x8` (an 8-tap windowed-sinc dual-row audio resampler over a 4096-sample ring buffer and 2056-entry sinc table).
-- **Existing callers are small, so migration cost is low.** Only [`tools/bench/runtime/simd/main.omg`](../../../tools/bench/runtime/simd/main.omg), two self-tests (`backend_x64_emit_test.omg`, `lang_float_simd_test.omg`), and two compiler fixtures call `system/simd/` today.
+- **Existing callers are small, so migration cost is low.** Only [`tools/bench/runtime/simd/main.omg`](../../../tools/bench/runtime/simd/main.omg), two self-tests (`backend_x64_emit_test.omg`, `lang_float_simd_test.omg`), and two compiler fixtures call `hardware/simd/` today.
 
 ## Evidence from a real production SIMD user (Squalr)
 
@@ -65,7 +65,7 @@ The compiler owns exact hardware instruction contracts, not algorithms.
 
 ### Layer 1: Per-architecture libraries (`core::arch` parity, safe)
 
-Provide Intel-intrinsics / Arm-ACLE level per-architecture modules (for example `omega::arch::x86_64` and `omega::arch::aarch64`) written in ordinary Omega over Layer 0 `asm { ... }` blocks:
+Provide Intel-intrinsics / Arm-ACLE level per-architecture modules (for example `omega::hardware::x86_64` and `omega::hardware::aarch64`) written in ordinary Omega over Layer 0 `asm { ... }` blocks:
 
 - **Coverage at parity with Rust `core::arch::{x86_64, aarch64}`:**
   - **x86-64:** SSE2, SSE3, SSSE3, SSE4.1, SSE4.2, AVX, AVX2, FMA, AVX-512F/BW/DQ/VL, and PCLMULQDQ/AES/SHA vector instructions over explicit 128-, 256-, and 512-bit vector types.
@@ -79,9 +79,9 @@ Provide Intel-intrinsics / Arm-ACLE level per-architecture modules (for example 
 - **100% safe surface.** Because Layer 0 checks bounds, operand widths, alignment, and target feature requirements, calling `x86_64::vpshufb` or `aarch64::ld3_u8x16` requires no `unsafe` block and carries no UB footgun.
 - **High-level provider binding for ISA-unique algorithms.** Algorithms whose best implementation differs structurally by ISA—such as `simdjson`-style `pclmulqdq` parsing, BLAKE3 compression, RGB24 planar deinterleaving (`ld3`/`st3`), CRC32, or codec DCT/resamplers—define a domain-level machine contract and bind x86-64, AArch64, and scalar/Psi implementations via `Build::select_provider` rather than pushing ISA-shaped intrinsics into portable `system::simd`.
 
-### Layer 2: Portable SIMD (`omega::system::simd`, `std::simd` parity)
+### Layer 2: Portable SIMD (`omega::hardware::simd`, `std::simd` parity)
 
-Rebuild `omega::system::simd` as a small, orthogonal, zero-magic library implemented *entirely* on Layer 1 through target providers:
+Rebuild `omega::hardware::simd` as a small, orthogonal, zero-magic library implemented *entirely* on Layer 1 through target providers:
 
 - **Core types:**
   - `Lanes<Element, const LANE_COUNT: u64>` (with standard aliases `u8x16`, `u8x32`, `u8x64`, `i16x8`, `i16x16`, `i32x4`, `i32x8`, `u32x4`, `u32x8`, `u32x16`, `u64x2`, `u64x4`, `u64x8`, `f32x4`, `f32x8`, `f32x16`, `f64x2`, `f64x4`, `f64x8`, plus 64-bit sub-vectors where needed).
@@ -94,7 +94,7 @@ Rebuild `omega::system::simd` as a small, orthogonal, zero-magic library impleme
   - **Lane movement & conversions:** `swizzle` (compile-time index shuffle), `swizzle_dyn` (runtime table lookup, lowering to `vpshufb`/`tbl`), `interleave` / `deinterleave` (2-way), `rotate_elements_left`/`right`, `shift_elements_left`/`right` (zero-filling), `concat` / `split`, widening/narrowing/saturating casts, float↔int casts, and same-width `bitcast`.
   - **Horizontal reductions:** `reduce_sum`, `reduce_product`, `reduce_min`, `reduce_max`, `reduce_and`, `reduce_or`, `reduce_xor`.
 - **Native-width bulk helper (Highway / `pulp` pattern):** Provide a small dispatch helper that picks the widest supported vector width (16, 32, or 64 bytes) for the active target/runtime CPU features and invokes a generic vector kernel over bulk chunks plus scalar tail—giving Squalr-style scanners portable AVX-512/AVX2/SSE/NEON scaling without manual per-width wiring.
-- **No domain leakage:** Move `Rows4x4`, `transpose4x4`, `clmul_step`, 3- and 4-channel pixel interleave, and all DSP/audio kernels (`vstepup`, `vsincdot2`, `vdot4`) out of `omega::system::simd` and out of the compiler catalog into their owning libraries/benchmarks.
+- **No domain leakage:** Move `Rows4x4`, `transpose4x4`, `clmul_step`, 3- and 4-channel pixel interleave, and all DSP/audio kernels (`vstepup`, `vsincdot2`, `vdot4`) out of `omega::hardware::simd` and out of the compiler catalog into their owning libraries/benchmarks.
 
 ## Where Omega can beat Rust
 
@@ -116,16 +116,16 @@ Reaching parity with Rust's `std::simd` + `core::arch` is the baseline. Omega's 
 
 ### Phase 2: Real ISA `asm` catalog and Layer 1 per-architecture libraries
 - Populate real x86-64 (SSE2 through AVX-512 + FMA + PCLMULQDQ) and AArch64 (NEON + DOTPROD + PMULL) vector instructions in the compiler `asm` catalog with matching Psi interpreter semantics and native encoders.
-- Implement `omega::arch::x86_64` and `omega::arch::aarch64` over Layer 0 (direct instruction wrappers plus standard ISA-level constructors, register views, flag-to-`bool` wrappers, and checked-slice load/store bridges), reaching API parity with Rust's `core::arch::{x86_64, aarch64}` vector modules.
+- Implement `omega::hardware::x86_64` and `omega::hardware::aarch64` over Layer 0 (direct instruction wrappers plus standard ISA-level constructors, register views, flag-to-`bool` wrappers, and checked-slice load/store bridges), reaching API parity with Rust's `core::arch::{x86_64, aarch64}` vector modules.
 - Add positive/negative tests verifying that missing target features are refused at compile time and that every catalog instruction achieves Psi/native agreement on x86-64 and AArch64 hosts.
 
-### Phase 3: Portable `omega::system::simd` at `std::simd` parity
-- Implement `Lanes<Element, LANE_COUNT>` (128-, 256-, and 512-bit integer and float types) and `Mask<MaskElement, LANE_COUNT>` in `source/library/system/simd/` strictly over Layer 1 target providers (plus Wasm `v128` provider hooks).
+### Phase 3: Portable `omega::hardware::simd` at `std::simd` parity
+- Implement `Lanes<Element, LANE_COUNT>` (128-, 256-, and 512-bit integer and float types) and `Mask<MaskElement, LANE_COUNT>` in `source/library/hardware/simd/` strictly over Layer 1 target providers (plus Wasm `v128` provider hooks).
 - Implement the full `std::simd`-parity operation matrix (loads/stores, comparisons, masks with `.all()`/`.any()`/`.to_bitmask()`, integer/float arithmetic, `swap_bytes`, `swizzle`/`swizzle_dyn`, `shift_elements_left`/`right`, `rotate_elements`, reductions, widening/narrowing casts, `bitcast`).
 - Add the native-width bulk dispatch helper so portable kernels automatically scale across 16-, 32-, and 64-byte hardware widths.
 
 ### Phase 4: Migrate callers and validate against a real workload
-- Move `Rows4x4`, `transpose4x4`, and codec/DSP kernels out of `omega::system::simd` and into their owning libraries or benchmark code, expressed via Layer 1/Layer 2.
+- Move `Rows4x4`, `transpose4x4`, and codec/DSP kernels out of `omega::hardware::simd` and into their owning libraries or benchmark code, expressed via Layer 1/Layer 2.
 - Port `tools/bench/runtime/simd/` to the new Layer 1 and Layer 2 APIs and verify native throughput matches or beats the pre-migration baseline on x86-64 and AArch64.
 - Implement a representative Squalr-style aligned + overlapping + pointer-scan benchmark/test across 16-, 32-, and 64-byte vectors in safe Omega to prove ergonomic and performance parity with the Rust implementation.
 
@@ -137,9 +137,9 @@ Reaching parity with Rust's `std::simd` + `core::arch` is the baseline. Omega's 
 
 This effort is complete when all six criteria pass:
 
-1. **Per-architecture parity without `unsafe`:** `omega::arch::x86_64` and `omega::arch::aarch64` cover the vector instruction surface of Rust's `core::arch::{x86_64, aarch64}` (SSE2–AVX-512/FMA/PCLMULQDQ and NEON/DOTPROD/PMULL), enforce CPU-feature requirements through the checker, and require zero `unsafe` blocks.
-2. **Portable parity with `std::simd`:** `omega::system::simd` covers the `std::simd` `Simd<Element, LANE_COUNT>` and `Mask<MaskElement, LANE_COUNT>` surface across 16-, 32-, and 64-byte widths for all integer (`u8`–`u64`, `i8`–`i64`) and float (`f32`, `f64`) lane types, implemented purely on Layer 1 providers with zero compiler-blessed portable intrinsics.
+1. **Per-architecture parity without `unsafe`:** `omega::hardware::x86_64` and `omega::hardware::aarch64` cover the vector instruction surface of Rust's `core::arch::{x86_64, aarch64}` (SSE2–AVX-512/FMA/PCLMULQDQ and NEON/DOTPROD/PMULL), enforce CPU-feature requirements through the checker, and require zero `unsafe` blocks.
+2. **Portable parity with `std::simd`:** `omega::hardware::simd` covers the `std::simd` `Simd<Element, LANE_COUNT>` and `Mask<MaskElement, LANE_COUNT>` surface across 16-, 32-, and 64-byte widths for all integer (`u8`–`u64`, `i8`–`i64`) and float (`f32`, `f64`) lane types, implemented purely on Layer 1 providers with zero compiler-blessed portable intrinsics.
 3. **Zero legacy shortcuts:** `assembly_packed_integer.omg` and `sealed_intrinsics.rs` contain zero invented pseudo-mnemonics and zero hardcoded codec/DSP kernels (`vstepup_f32x64`, `vsincdot2_f32x8`, `vdot4_f32_1024_2048`, `vdeinterleave3_u8x16`, and peers are deleted).
-4. **Real-world application proof:** Squalr's aligned, overlapping, big-endian, float-tolerance, and 64-byte pointer-scan kernels can be expressed cleanly in safe Omega using `omega::system::simd` (with zero `unsafe`, single-parameter width dispatch, and first-class zero-filling element shifts).
+4. **Real-world application proof:** Squalr's aligned, overlapping, big-endian, float-tolerance, and 64-byte pointer-scan kernels can be expressed cleanly in safe Omega using `omega::hardware::simd` (with zero `unsafe`, single-parameter width dispatch, and first-class zero-filling element shifts).
 5. **Psi/native agreement and negative checking:** Every Layer 0 instruction, Layer 1 wrapper, and Layer 2 operation agrees between Psi interpretation and native execution on hosted x86-64 and AArch64 targets, and negative twins confirm that out-of-bounds loads, invalid lane indexes, and missing CPU features are refused.
 6. **Zero throughput regression:** `tools/bench/runtime/simd/` achieves parity or better native throughput against the pre-migration baseline on both x86-64 and AArch64, proving that removing pseudo-mnemonics and stack-borrowed `Lanes` does not regress generated machine code.

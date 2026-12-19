@@ -1,5 +1,5 @@
-use {arch}/aarch64/aarch64.omg as reg;
-use {arch}/aarch64/dotprod.omg;
+use {hardware}/aarch64/aarch64.omg as reg;
+use {hardware}/aarch64/dotprod.omg;
 
 // Negative twin: calls `|dotprod|::vdotq_zero_u32` under Runtime policy without
 // proving `|aarch64|::cpu_supports(|aarch64|::Feature::DotProd)`.

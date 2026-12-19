@@ -1,8 +1,8 @@
 // Blend two 16-byte rows through borrowed slice descriptors. A zero mask
 // takes the loop edge that retains the descriptor slots. A nonzero mask
 // takes the other edge and combines the overlay bytes in the first lane.
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as byte_lanes;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as byte_lanes;
 
 machine blend_tile(left: @[u8; 16], right: @[u8; 16], out: @mutable [u8])
 requires out.length >= 16u64 terminates? {

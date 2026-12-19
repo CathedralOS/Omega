@@ -1,14 +1,14 @@
-use {arch}/x86_64/avx.omg;
-use {arch}/x86_64/avx2.omg;
-use {arch}/x86_64/avx512.omg;
-use {arch}/x86_64/f16c.omg;
-use {arch}/x86_64/fma.omg;
-use {arch}/x86_64/pclmulqdq.omg as pclmul;
-use {arch}/x86_64/sse2.omg;
-use {arch}/x86_64/sse4_1.omg;
-use {arch}/x86_64/sse4_2.omg;
-use {arch}/x86_64/ssse3.omg;
-use {arch}/x86_64/x86_64.omg as reg;
+use {hardware}/x86_64/avx.omg;
+use {hardware}/x86_64/avx2.omg;
+use {hardware}/x86_64/avx512.omg;
+use {hardware}/x86_64/f16c.omg;
+use {hardware}/x86_64/fma.omg;
+use {hardware}/x86_64/pclmulqdq.omg as pclmul;
+use {hardware}/x86_64/sse2.omg;
+use {hardware}/x86_64/sse4_1.omg;
+use {hardware}/x86_64/sse4_2.omg;
+use {hardware}/x86_64/ssse3.omg;
+use {hardware}/x86_64/x86_64.omg as reg;
 use {omega}/language/core/hardware/x86_64.omg as x86;
 
 machine assert_equal_i32(

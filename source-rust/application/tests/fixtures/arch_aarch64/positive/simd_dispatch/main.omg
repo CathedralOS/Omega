@@ -1,7 +1,7 @@
-use {arch}/aarch64/aarch64.omg as reg;
-use {arch}/aarch64/dotprod.omg;
-use {arch}/aarch64/neon.omg;
-use {arch}/aarch64/pmull.omg;
+use {hardware}/aarch64/aarch64.omg as reg;
+use {hardware}/aarch64/dotprod.omg;
+use {hardware}/aarch64/neon.omg;
+use {hardware}/aarch64/pmull.omg;
 use {omega}/language/core/hardware/aarch64.omg as arm;
 
 machine assert_equal_i32(

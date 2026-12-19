@@ -1,5 +1,5 @@
-use {system}/simd/crc32c.omg as crc;
-use {system}/simd/bit_manipulation.omg as bits;
+use {hardware}/simd/crc32c.omg as crc;
+use {hardware}/simd/bit_manipulation.omg as bits;
 
 public machine main() crashes? Trap {
     let first: u32 = |crc|::crc32c_u64(0xFFFFFFFFu32, 0x3837363534333231u64);

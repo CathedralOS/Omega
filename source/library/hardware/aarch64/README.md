@@ -1,12 +1,8 @@
-# `omega::arch::aarch64` — Layer 1 AArch64 SIMD library
+# `omega::hardware::aarch64` — Layer 1 AArch64 SIMD library
 
 Safe, 1-to-1 per-architecture SIMD wrappers over Omega's checked Layer 0 AArch64 `asm` instruction catalog, organized by ISA extension with zero `Unsafe`.
 
-Select the bundled `arch` package in `build.omg`:
-
-```omega
-let arch: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "arch" });
-```
+[Add the hardware package](../README.md) to `build.omg`.
 
 ## Module layout
 

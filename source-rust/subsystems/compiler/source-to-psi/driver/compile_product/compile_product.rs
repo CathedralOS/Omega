@@ -759,16 +759,31 @@ pub struct PackageDeclarations {
 }
 
 impl PackageDeclarations {
-    /// Match the resolved intrinsic used for mathematical terms in Stage 05.
-    pub fn is_integer_embed(&self, expression: syntax_trees::expression::ExpressionHandle) -> bool {
+    /// Use the same resolved declaration identities as contract lowering in Stage 05.
+    fn intrinsic(
+        &self,
+        expression: syntax_trees::expression::ExpressionHandle,
+    ) -> Option<symbol_resolved_trees::side_table::IntrinsicDeclaration> {
         let syntax = &self.syntax;
-        matches!(
-            syntax
-                .resolved
-                .expression_symbol(&syntax.dense_index, expression)
-                .and_then(|symbol| syntax.resolved.intrinsic(symbol.raw())),
-            Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Embed)
-        )
+        let symbol = syntax
+            .resolved
+            .expression_symbol(&syntax.dense_index, expression)?;
+        syntax.resolved.intrinsic(symbol.raw())
+    }
+
+    pub fn is_integer_embed(&self, expression: syntax_trees::expression::ExpressionHandle) -> bool {
+        self.intrinsic(expression)
+            == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Embed)
+    }
+
+    pub fn is_address_bound(&self, expression: syntax_trees::expression::ExpressionHandle) -> bool {
+        self.intrinsic(expression)
+            == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::AddressBound)
+    }
+
+    pub fn is_old(&self, expression: syntax_trees::expression::ExpressionHandle) -> bool {
+        self.intrinsic(expression)
+            == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Old)
     }
 
     /// Match a resolved built-in `size_of::<T>()` or `align_of::<T>()` call route.

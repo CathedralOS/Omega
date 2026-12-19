@@ -9,9 +9,9 @@ mod project;
 #[test]
 fn internal_vector128_args_and_returns_pass_in_vector_registers() {
     let source = r#"use {omega}/language/core/process/process_exit.omg;
-use {system}/simd/simd.omg;
-use {system}/simd/i16x8.omg;
-use {system}/simd/f32x4.omg;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/i16x8.omg;
+use {hardware}/simd/f32x4.omg;
 
 machine sum5_i16x8(
     n: u64,
@@ -116,6 +116,7 @@ use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "internal_vector128_abi" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let services: [BoundaryServiceReference; 3] = [
         Build::service::<|process_authority|::StandardInput>(builder),
@@ -220,8 +221,8 @@ machine build(builder: @mutable BuildPlan) {
 #[test]
 fn splat_store_to_struct_field_emits_broadcast_and_packed_store128() {
     let source = r#"use {omega}/language/core/process/process_exit.omg;
-use {system}/simd/simd.omg;
-use {system}/simd/i16x8.omg;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/i16x8.omg;
 
 data VecThresh {
     alpha_v: |simd|::Lanes<i16, 8>;
@@ -263,6 +264,7 @@ use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "splat_store_struct_field" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let services: [BoundaryServiceReference; 3] = [
         Build::service::<|process_authority|::StandardInput>(builder),
@@ -362,8 +364,8 @@ machine build(builder: @mutable BuildPlan) {
 #[test]
 fn vector128_match_and_tail_call_edge_copy_has_no_scalar_half_copies() {
     let source = r#"use {omega}/language/core/process/process_exit.omg;
-use {system}/simd/simd.omg;
-use {system}/simd/i16x8.omg;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/i16x8.omg;
 
 data OutVec {
     v: |simd|::Lanes<i16, 8>;
@@ -420,6 +422,7 @@ use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "vec16_match_tail_edge_copy" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let services: [BoundaryServiceReference; 3] = [
         Build::service::<|process_authority|::StandardInput>(builder),
@@ -535,8 +538,8 @@ machine build(builder: @mutable BuildPlan) {
 #[test]
 fn vector128_wrapped_in_integer_aggregate_returns_cleanly() {
     let source = r#"use {omega}/language/core/process/process_exit.omg;
-use {system}/simd/simd.omg;
-use {system}/simd/i16x8.omg;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/i16x8.omg;
 
 data WrappedLanes {
     lanes: |simd|::Lanes<i16, 8>;
@@ -591,6 +594,7 @@ use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "vector128_wrapped_aggregate" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let services: [BoundaryServiceReference; 3] = [
         Build::service::<|process_authority|::StandardInput>(builder),

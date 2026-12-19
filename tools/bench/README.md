@@ -238,7 +238,7 @@ checked checksum verified against Psi on small inputs:
 | `numerical` | `tools/bench/runtime/numerical/` | `25,000 × 256 = 6.4M` steps | Coupled IEEE-754 `f64` + wrapping `u64` math loop |
 | `aggregate_memory` | `tools/bench/runtime/aggregate_memory/` | `10,000 × 256 = 2.56M` records | Multi-field `Particle` record/slice traversal & mutation (SROA, load forwarding, bounds checks) |
 | `call_heavy` | `tools/bench/runtime/call_heavy/` | `40,000 × 128 = 5.12M` dispatches | 4-state dispatcher + 6-deep acyclic helper call chain (inlining, ABI frames) |
-| `simd` | `tools/bench/runtime/simd/` | `40,000 × 256 = 10.24M` lanes | Packed `i32x4` / `u32x4` SIMD vector loop via `{system}/simd/u32x4.omg` |
+| `simd` | `tools/bench/runtime/simd/` | `40,000 × 256 = 10.24M` lanes | Packed `i32x4` / `u32x4` SIMD vector loop via `{hardware}/simd/u32x4.omg` |
 | `prism_dsp` | `tools/bench/runtime/prism_dsp/` | `4,000 × 1,024 = 4.10M` ops | Absorbed `omega-prism` Mark II SIMD DSP suite (CLMUL CRC32, UDOT Adler32, PNG Paeth/Up, RGB/planar, DCT/transpose, `f32x4` FMA) |
 
 ## Module layout

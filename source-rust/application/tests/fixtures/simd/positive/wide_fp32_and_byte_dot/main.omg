@@ -1,7 +1,7 @@
 use {omega}/language/core/float/float.omg;
-use {system}/simd/f32x16.omg;
-use {system}/simd/i32x16.omg;
-use {system}/simd/simd.omg;
+use {hardware}/simd/f32x16.omg;
+use {hardware}/simd/i32x16.omg;
+use {hardware}/simd/simd.omg;
 
 public trait SimdChecks {
     machine compare()
