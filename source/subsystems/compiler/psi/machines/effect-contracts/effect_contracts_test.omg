@@ -4,7 +4,6 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use effect_contracts.omg as ec;
 use write_frames.omg as wf;
 use commitment.omg as cm;
-use effect_contracts_entrypoints.omg as entry;
 
 public data TestBufs {
     p1: [u32; 8];
@@ -1290,7 +1289,7 @@ public machine test_wired_all_effect_contracts_entrypoints(
     crashes? Trap
 {
     mutable base: [u8; 32];
-    let cr: |cm|::CommitmentResult = |entry|::effect_contracts_commit_published_write_frame(
+    let cr: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
         @mutable bufs.enc,
         base,
         false,
@@ -1302,8 +1301,8 @@ public machine test_wired_all_effect_contracts_entrypoints(
     require_true(cr.status == |cm|::COMMIT_OK);
 
     let seq: [u32; 3] = [1u32, 2u32, 5u32];
-    require_true(|entry|::effect_contracts_is_strictly_increasing_u32(@seq[..], 3u64));
+    require_true(|ec|::is_strictly_increasing_u32(@seq[..], 3u64));
 
-    let wp: |wf|::WritePath = |entry|::effect_contracts_empty_write_path(3u32);
+    let wp: |wf|::WritePath = |wf|::empty_path(3u32);
     require_true(wp.formal == 3u32 && wp.depth == 0u8);
 }

@@ -1,5 +1,11 @@
+// Effect contracts entry point (`psi_effect_contracts`).
 // Effect contract boolean and set dependency algebras and published telescope validation.
 // 1:1 port of `effect_contracts.rs` and `commitment.rs` validators.
+//
+// Directory map:
+// - `effect_contracts.omg`: core boolean/set dependency algebras and telescope validation
+// - `commitment.omg`: published write-frame commitment digesting and normalization
+// - `write_frames.omg`: write-frame path construction and comparison
 
 public const FLOW_USES: u8 = 0u8;
 public const FLOW_RETURNS: u8 = 1u8;
