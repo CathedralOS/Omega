@@ -204,7 +204,7 @@ def invokes_cases(packet):
 
     # Production Clock no longer declares plumbing `invokes` rows (#7622),
     # so the standalone Clock declaration compiles cleanly alongside main.
-    clock = (ROOT / "source/library/system/clock.omg").read_bytes()
+    clock = (ROOT / "source/library/system/time/clock.omg").read_bytes()
     wire, _ = packet([b"machine main()->u8{42}", clock], ["main.omg", "clock.omg"])
     yield "invokes-production-clock", wire, 42
 

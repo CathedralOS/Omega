@@ -35,7 +35,7 @@ EXTRA_PRODUCT_UNITS = [
     ("process_authority.omg", "source/library/core/authority/process_authority.omg"),
     ("process_exit_native.omg", "source/library/core/process/process_exit_native.omg"),
     ("process_exit.omg", "source/library/core/process/process_exit.omg"),
-    ("targets/alpha_bootstrap/console.omg", "source/library/system/targets/alpha_bootstrap/console.omg"),
+    ("console/platforms/alpha_bootstrap/console.omg", "source/library/system/console/platforms/alpha_bootstrap/console.omg"),
 ]
 
 

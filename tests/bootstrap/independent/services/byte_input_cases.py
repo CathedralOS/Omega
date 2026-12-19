@@ -5,7 +5,7 @@ from independent.construct import encode
 
 
 def byte_input_cases(root):
-    system = (root / 'source/library/system/console.omg').read_bytes()
+    system = (root / 'source/library/system/console/console.omg').read_bytes()
     start = system.index(b'public data ByteRead')
     declaration = system[start:system.index(b'\n}', start) + 2] + b'\n'
     decoder = b'''

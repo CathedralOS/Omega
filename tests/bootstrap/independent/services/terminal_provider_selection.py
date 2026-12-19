@@ -6,14 +6,14 @@ from construct import encode
 
 
 LIBRARY = Path(__file__).resolve().parents[4] / 'source/library'
-WASI = 'targets/wasm32_wasi/process_exit_impl.omg'
-WASI_P2 = 'targets/wasm32_wasi_p2/process_exit_impl.omg'
+WASI = 'process_exit/platforms/wasm/wasm32_wasi/process_exit_impl.omg'
+WASI_P2 = 'process_exit/platforms/wasm/wasm32_wasi_p2/process_exit_impl.omg'
 
 
 def deployments():
     packages = [('app', 0), ('system', 2), ('core', 1)]
-    paths = [(1, 'process_exit.omg'), (1, WASI), (1, WASI_P2), (1, 'calling.omg'),
-             (1, 'targets/wasm32_wasi/calling.omg'), (1, 'targets/wasm32_wasi_p2/calling.omg'),
+    paths = [(1, 'process_exit/process_exit.omg'), (1, WASI), (1, WASI_P2), (1, 'calling/calling.omg'),
+             (1, 'calling/platforms/wasm/wasm32_wasi/calling.omg'), (1, 'calling/platforms/wasm/wasm32_wasi_p2/calling.omg'),
              (2, 'process/process_exit.omg'), (2, 'types/never.omg'),
              (2, 'process/process_exit_native.omg'), (2, 'collections/byte_observation.omg')]
     source = [(owner, (LIBRARY / ('system' if owner == 1 else 'core') / path).read_bytes())
@@ -24,7 +24,7 @@ def deployments():
            b'let system: DependencyRegistration = Build::dependency(builder,'
            b'|dependency|::from_source(Source::Bundled{name:"system"}));'
            b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|program|::entry_start);}')
-    imports = (b'use {omega}/language/core/process/process_exit.omg as slot; use process_exit.omg as native;'
+    imports = (b'use {omega}/language/core/process/process_exit.omg as slot; use process_exit/process_exit.omg as native;'
                + f'use {WASI} as preview1; use {WASI_P2} as preview2;'.encode())
     native = b'|native|::NativeProcessExit'
     wasi = b'|preview1|::Wasm32WasiProcessExit'
@@ -45,11 +45,13 @@ def deployments():
         product = [(0, b'public machine entry_start()->u8{42}'), *source]
         wasm_unit = 2
         original = product[wasm_unit][1]
-        member = b'machine exit_process(return_code: i32)'
-        if mutation:
-            replacement = (b'machine exit_process(return_code: bool)' if mutation == b'wrong-signature'
-                           else b'machine other_exit(return_code: i32)')
-            assert original.count(member) == 1
+        member = b'machine exit_process('
+        assert original.count(member) == 1
+        if mutation == b'wrong-signature':
+            assert original.count(b'return_code: i32') == 1
+            product[wasm_unit] = (1, original.replace(b'return_code: i32', b'return_code: bool'))
+        elif mutation == b'wrong-slot':
+            replacement = b'machine other_exit('
             product[wasm_unit] = (1, original.replace(member, replacement))
             member = replacement
         files = [(0, 'build.omg', app), (1, 'build.omg', supplier),
@@ -67,12 +69,12 @@ def deployments():
     # The imported helper has its own receiver and import aliases. A dormant
     # local Build helper validates the imported body without issuing its call.
     helper_imports = (b'use {omega}/language/core/process/process_exit.omg as exit_slot;'
-                      b'use process_exit.omg as local_exit;')
+                      b'use process_exit/process_exit.omg as local_exit;')
     request = (b'Build::select_provider::<|exit_slot|::ProcessExit,|local_exit|::NativeProcessExit>'
                b'(plan,alpha_bootstrap);')
     invoke = b'|helpers|::configure(builder);'
     imported_files = [(owner, path, body) for (owner, path), (_, body) in zip(paths, source, strict=True)
-                      if path in ('process_exit.omg', 'process/process_exit.omg', 'types/never.omg',
+                      if path in ('process_exit/process_exit.omg', 'process/process_exit.omg', 'types/never.omg',
                                   'process/process_exit_native.omg')]
     # Each outcome identifies the consumer that can accept or refuse the Build.
     for name, active, dormant, helper_request, shadow, outcome in [
@@ -85,7 +87,7 @@ def deployments():
             ('imported-provider-missing-reached', invoke, b'', request.replace(b'::NativeProcessExit', b'::Missing'), b'', 'invalid-build'),
             ('imported-provider-malformed-inactive', b'', invoke, request.replace(b'|local_exit|::NativeProcessExit', b'42u8'), b'', 'invalid-build'),
             ('imported-provider-shadowed-plan', invoke, b'', request, b'data BuildPlan {}', 'invalid-build')]:
-        supplier = (b'use {omega}/language/core/process/process_exit.omg as slot; use process_exit.omg as native;'
+        supplier = (b'use {omega}/language/core/process/process_exit.omg as slot; use process_exit/process_exit.omg as native;'
                     b'use helpers.omg as helpers; machine build(builder:@mutable BuildPlan){'
                     b'builder.product=BuildProduct::Package{name:"system"};' + active + b'}'
                     + b'machine dormant(builder:@mutable BuildPlan){' + dormant + b'}')

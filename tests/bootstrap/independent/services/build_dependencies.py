@@ -572,7 +572,7 @@ def deployments():
     never_src = (ROOT / 'source/library/core/types/never.omg').read_bytes()
     exit_trait_src = (ROOT / 'source/library/core/process/process_exit.omg').read_bytes()
     exit_prim_src = (ROOT / 'source/library/core/process/process_exit_native.omg').read_bytes()
-    exit_provider_src = (ROOT / 'source/library/system/process_exit.omg').read_bytes()
+    exit_provider_src = (ROOT / 'source/library/system/process_exit/process_exit.omg').read_bytes()
     exit_pkgs = [('app', 0), ('system', 2), ('core', 1)]
     exit_edges = [(0, 1, 'system')]
     exit_roots = b'pkg/app\0pkg/system\0pkg/core\0'

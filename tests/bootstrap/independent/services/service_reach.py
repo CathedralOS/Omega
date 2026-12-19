@@ -121,7 +121,7 @@ def provider_cases():
     service = (core / 'process/process_exit.omg').read_bytes()
     bottom = (core / 'types/never.omg').read_bytes()
     primitive = (core / 'process/process_exit_native.omg').read_bytes()
-    provider = (ROOT / 'source/library/system/process_exit.omg').read_bytes()
+    provider = (ROOT / 'source/library/system/process_exit/process_exit.omg').read_bytes()
     packages = [('app', 0), ('omega_language_core', 1), ('system', 2)]
     paths = ['main.omg', 'process/process_exit.omg', 'types/never.omg', 'process/process_exit_native.omg', 'process_exit.omg']
     marker = b'use {omega}/language/core/process/process_exit.omg; machine main()->u8 reaches |process_exit|::ProcessExit {42}'
@@ -201,20 +201,20 @@ def provider_cases():
     selected = b'use {stdlib}/process_exit.omg; machine main()->u8 {|process_exit|::NativeProcessExit::exit_process(253);}'
     yield trial('implementation-does-not-install', selected, (2, 4, b'NativeProcessExit satisfies'))
     yield trial('member-is-owned', b'machine main()->u8 {exit_process(253);}', (1, 0, b'exit_process'))
-    yield trial('wrong-forwarded-value', outcome=(2, 4, b'exit_process(return_code'),
+    yield trial('wrong-forwarded-value', outcome=(2, 4, b'exit_process('),
                 wrapper=provider.replace(b'ProcessExitPrimitive(return_code)', b'ProcessExitPrimitive(7)'), subject='system')
-    yield trial('shadowed-forwarding-call', outcome=(2, 4, b'exit_process(return_code'),
+    yield trial('shadowed-forwarding-call', outcome=(2, 4, b'exit_process('),
                 wrapper=provider.replace(b'public NativeProcessExit satisfies', b'machine ProcessExitPrimitive(x:i32)->i32{x}\npublic NativeProcessExit satisfies')
                 .replace(b'|exit_primitive|::ProcessExitPrimitive(return_code)', b'ProcessExitPrimitive(return_code)'),
                 subject='system')
-    yield trial('wrong-forwarded-place', outcome=(2, 4, b'exit_process(return_code'),
+    yield trial('wrong-forwarded-place', outcome=(2, 4, b'exit_process('),
                 wrapper=provider.replace(b'ProcessExitPrimitive(return_code)', b'ProcessExitPrimitive(other)'), subject='system')
     yield trial('generic-primitive-needs-specialization', outcome=(2, 3, b'public boundary machine'),
                 boundary=primitive.replace(b'ProcessExitPrimitive(', b'ProcessExitPrimitive<Unused>('), subject='core')
     yield trial('wrong-primitive-requirement', outcome=(1, 3, b'ProcessExitPrimitive('),
                 boundary=primitive.replace(b'satisfies |process_exit|::ProcessExit::exit_process', b'satisfies |process_exit|::ProcessExit::other'),
                 subject='core')
-    yield trial('wrong-provider-result', outcome=(1, 4, b'exit_process(return_code'),
+    yield trial('wrong-provider-result', outcome=(1, 4, b'exit_process('),
                 wrapper=provider.replace(b') -> |never|::Never', b') -> u8'), subject='system')
     # The provider's head names ProcessExit, but its type application differs.
     yield trial('applied-provider-is-distinct', outcome=(2, 4, b'NativeProcessExit satisfies'),
@@ -256,7 +256,7 @@ def console_stream_cases():
     core = ROOT / 'source/library/core'
     syslib = ROOT / 'source/library/system'
     proc_auth = (core / 'authority/process_authority.omg').read_bytes()
-    fs_src = (syslib / 'filesystem.omg').read_bytes()
+    fs_src = (syslib / 'filesystem/filesystem.omg').read_bytes()
     fs_slice = fs_src[fs_src.index(b'public data ErrorKind'):fs_src.index(b'public data DirStats')]
     console_src = (
         b'use {omega}/language/core/authority/process_authority.omg as process;\n'
@@ -395,7 +395,7 @@ def build_scope_cases():
 def rooted_application_cases():
     core = ROOT / 'source/library/core'
     service = (core / 'process/process_exit.omg').read_bytes()
-    wrapper = (ROOT / 'source/library/system/process_exit.omg').read_bytes()
+    wrapper = (ROOT / 'source/library/system/process_exit/process_exit.omg').read_bytes()
     default = (core / 'defaults/build.omg').read_bytes()
     packages = [('app', 0), ('core', 1)]
     product_core = [(1, service), (1, (core / 'types/never.omg').read_bytes()),
