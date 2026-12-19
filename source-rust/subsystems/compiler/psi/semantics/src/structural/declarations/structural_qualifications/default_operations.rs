@@ -634,16 +634,29 @@ impl<'a> DefaultRequirements<'a> {
         // A provider-owned referent has displayed defaults but no enclosing
         // guest object. A mutable lender tied to an exclusive input is not
         // enough to establish this distinction.
-        if let Some(crossing) = path
+        let provider_descriptor = if let Some(crossing) = path
             .iter()
             .position(|step| *step == StructuralPathSegment::Referent)
-            && path[crossing + 1..]
+        {
+            path[crossing + 1..]
                 .iter()
                 .all(|step| matches!(step, StructuralPathSegment::Field(_)))
-            && let Some(descriptor) =
-                references
-                    .type_index()
-                    .descriptor_location(root, ty, &path[..crossing], None)
+                .then(|| {
+                    references
+                        .type_index()
+                        .descriptor_location(root, ty, &path[..crossing], None)
+                })
+                .flatten()
+        } else if borrowed_arrival
+            && path
+                .iter()
+                .all(|step| matches!(step, StructuralPathSegment::Field(_)))
+        {
+            Some(crate::descriptor_lifetimes::DescriptorLocation::whole(root))
+        } else {
+            None
+        };
+        if let Some(descriptor) = provider_descriptor
             && references
                 .symbolic_source_origins(self.machine.id, before, &descriptor)
                 .is_some_and(|origins| {

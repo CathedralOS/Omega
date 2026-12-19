@@ -217,6 +217,23 @@ impl SpinWait {
         }
     }
 
+    pub(super) fn all_subjects_shared(&self, is_shared: impl Fn(usize) -> bool) -> bool {
+        match &self.0 {
+            WaitRule::Cell(cell) => is_shared(cell.subject.parameter),
+            WaitRule::Periodic(cell) => is_shared(cell.subject.parameter),
+            WaitRule::Observations(predicate) => {
+                let mut any = false;
+                for subject in predicate.subject_refs() {
+                    any = true;
+                    if !is_shared(subject.parameter) {
+                        return false;
+                    }
+                }
+                any
+            }
+        }
+    }
+
     /// Restate every observed place in the consumer's coordinates. A partial
     /// translation cannot establish the original retry condition.
     pub(super) fn map_subjects(

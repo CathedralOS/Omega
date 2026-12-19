@@ -7832,6 +7832,161 @@ public machine main(
 }
 
 #[test]
+fn run_mut_slice_element_borrow_supports_atomic_records_and_refuses_unsound_twins() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest_dir
+        .ancestors()
+        .find(|dir| dir.join("source/library/core/memory/run.omg").exists())
+        .expect("workspace root with source/library");
+    let library_root = root.join("source/library");
+    let import_roots = super::SideTableImportRoots::with_library_root(&library_root);
+
+    let compile_with_library = |name: &str, entry: &str, source: &str| {
+        let dir = std::env::temp_dir().join(format!(
+            "omega_run_mut_slice_atomic_{}_{}",
+            std::process::id(),
+            name
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let entry_path = dir.join("main.omg");
+        std::fs::write(&entry_path, source).expect("write temp source");
+        let result = super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry_path,
+            &import_roots,
+            &mut crate::CompileTimings::default(),
+        )
+        .and_then(|mut request| {
+            request.entry_machine_name = Some(entry.to_owned());
+            publish_syntax_via_side_tables(request)
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    };
+
+    let valid_source = r#"
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/run.omg as run;
+
+data PoolState {
+    counter: AtomicU64;
+    value: u64;
+}
+
+machine bump(pool: @mutable PoolState) -> u64
+reaches none {
+    let previous: u64 = pool.counter.fetch_add(1u64, ReceivePublish);
+    pool.value = previous;
+    previous
+}
+
+machine bump_from_slice(pool_slice: @mutable [PoolState]) -> u64
+requires pool_slice.length >= 1u64
+reaches none {
+    bump(@mutable pool_slice[0u64])
+}
+
+public machine exercise_direct(
+    backing: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+reaches none {
+    mutable pool_run: |run|::Run<PoolState, PoolState> in |run|::Run::Live<PoolState, PoolState> =
+        |run|::Run::initialize_zeroed::<PoolState, PoolState>(move backing);
+    let pool_slice: @mutable [PoolState] = |run|::Run::as_mut_slice(@mutable pool_run);
+    let _direct: u64 = match pool_slice.length >= 1u64 {
+        true -> bump(@mutable pool_slice[0u64]),
+        false -> 0u64
+    };
+    let _via_helper: u64 = match pool_slice.length >= 1u64 {
+        true -> bump_from_slice(pool_slice),
+        false -> 0u64
+    };
+    |run|::Run::retire_plain(move pool_run)
+}
+"#;
+    let _ = compile_with_library("positive", "exercise_direct", valid_source).unwrap_or_else(
+        |errors| panic!("mutable element borrow of Run<PoolState> slice must publish: {errors:?}"),
+    );
+
+    // Negative twin 1: taking `@mutable` from a shared `Run::as_slice` must fail closed.
+    let shared_slice_source = r#"
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/run.omg as run;
+
+data PoolState {
+    counter: AtomicU64;
+    value: u64;
+}
+
+machine bump(pool: @mutable PoolState) -> u64
+reaches none {
+    let previous: u64 = pool.counter.fetch_add(1u64, ReceivePublish);
+    pool.value = previous;
+    previous
+}
+
+public machine exercise_shared_refused(
+    backing: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+reaches none {
+    let pool_run: |run|::Run<PoolState, PoolState> in |run|::Run::Live<PoolState, PoolState> =
+        |run|::Run::initialize_zeroed::<PoolState, PoolState>(move backing);
+    let pool_slice: @[PoolState] = |run|::Run::as_slice(@pool_run);
+    let _direct: u64 = match pool_slice.length >= 1u64 {
+        true -> bump(@mutable pool_slice[0u64]),
+        false -> 0u64
+    };
+    |run|::Run::retire_plain(move pool_run)
+}
+"#;
+    assert!(
+        compile_with_library(
+            "negative_shared",
+            "exercise_shared_refused",
+            shared_slice_source
+        )
+        .is_err(),
+        "mutably borrowing an element of a shared Run::as_slice must fail closed"
+    );
+
+    // Negative twin 2: aliasing two `@mutable` borrows of the same Run slice element must fail closed.
+    let aliased_source = r#"
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/run.omg as run;
+
+data PoolState {
+    counter: AtomicU64;
+    value: u64;
+}
+
+machine bump_two(first: @mutable PoolState, second: @mutable PoolState) -> u64
+reaches none {
+    let previous: u64 = first.counter.fetch_add(1u64, ReceivePublish);
+    second.value = previous;
+    previous
+}
+
+public machine exercise_alias_refused(
+    backing: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+reaches none {
+    mutable pool_run: |run|::Run<PoolState, PoolState> in |run|::Run::Live<PoolState, PoolState> =
+        |run|::Run::initialize_zeroed::<PoolState, PoolState>(move backing);
+    let pool_slice: @mutable [PoolState] = |run|::Run::as_mut_slice(@mutable pool_run);
+    let _aliased: u64 = match pool_slice.length >= 1u64 {
+        true -> bump_two(@mutable pool_slice[0u64], @mutable pool_slice[0u64]),
+        false -> 0u64
+    };
+    |run|::Run::retire_plain(move pool_run)
+}
+"#;
+    assert!(
+        compile_with_library("negative_alias", "exercise_alias_refused", aliased_source).is_err(),
+        "two simultaneous mutable borrows of the same Run slice element must fail closed"
+    );
+}
+
+#[test]
 fn build_obligations_preserve_source_identity() {
     for (valid, original, replacement, expected) in [
         (

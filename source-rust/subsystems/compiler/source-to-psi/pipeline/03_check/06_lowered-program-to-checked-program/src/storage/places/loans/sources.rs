@@ -396,18 +396,26 @@ impl<'a> super::super::Storage<'a> {
             });
         }
         let provider_access = || {
-            path.and_then(|path| {
-                terminal_semantics::structural_projection_authority(
-                    self.lowered,
-                    self.types,
-                    &terminal_psi::StructuralArgument {
-                        place: raw.root,
-                        path: path.to_vec(),
-                        access: StructuralAccess::SharedBorrow,
-                    },
-                )
-            })
-            .unwrap_or(StructuralAccess::SharedBorrow)
+            let effective_path = match path {
+                Some(path) => Some(path.to_vec()),
+                None => self.root_type(raw.root, concerns).ok().and_then(|root_ty| {
+                    let loc = raw.descriptor_location()?;
+                    self.type_index.descriptor_path(root_ty, &loc.path)
+                }),
+            };
+            effective_path
+                .and_then(|path| {
+                    terminal_semantics::structural_projection_authority(
+                        self.lowered,
+                        self.types,
+                        &terminal_psi::StructuralArgument {
+                            place: raw.root,
+                            path,
+                            access: StructuralAccess::SharedBorrow,
+                        },
+                    )
+                })
+                .unwrap_or(StructuralAccess::SharedBorrow)
         };
         if origins
             .iter()
@@ -681,8 +689,24 @@ impl<'a> super::super::Storage<'a> {
         use terminal_semantics::descriptor_results::{
             DescriptorCallOrigin, DescriptorSourceOrigin,
         };
-        let Ok(Some((access, referent, descriptor))) = self.reference_parent(raw, concerns) else {
-            return Ok(None);
+        let (access, referent, descriptor) = match self.reference_parent(raw, concerns) {
+            Ok(Some(parent)) => parent,
+            _ if !raw
+                .segments
+                .contains(&terminal_check_tables::bindings::Segment::Referent)
+                && self
+                    .is_borrowed_arrival(raw.root, concerns)
+                    .unwrap_or(false) =>
+            {
+                let Some(access) = self.incoming(raw.root) else {
+                    return Ok(None);
+                };
+                let referent = self.root_type(raw.root, concerns)?;
+                let descriptor =
+                    terminal_semantics::descriptor_lifetimes::DescriptorLocation::whole(raw.root);
+                (access, referent, descriptor)
+            }
+            _ => return Ok(None),
         };
         if access == StructuralAccess::Owned {
             return Ok(None);

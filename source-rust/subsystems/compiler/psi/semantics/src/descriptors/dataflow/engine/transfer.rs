@@ -548,6 +548,26 @@ impl<'a> DescriptorDataflow<'a> {
         if let Some(carrier) = self.reference_referent_carrier(machine, state, source, reads)? {
             return self.read_with_depth(machine, state, &carrier, reads);
         }
+        if matches!(
+            machine.place_definition(source.root),
+            Some(DescriptorDefinition::Arrival { access })
+                if *access != StructuralAccess::Owned
+        ) && let Some(origins) = self.read_with_depth(
+            machine,
+            state,
+            &DescriptorLocation::whole(source.root),
+            reads,
+        ) && !origins.is_empty()
+            && origins
+                .iter()
+                .all(|origin| matches!(origin, Origin::Provider(_)))
+        {
+            if source.path.is_empty() {
+                return Some(origins);
+            }
+            let suffix = machine.location_path_indexed(&self.type_index, source, None)?;
+            return self.project(machine, Some(origins), Some(&Projection::new(&suffix)));
+        }
         Some(self.captured_storage_origins(
             self.resolve_storage_with_depth(machine, state, source, reads)?,
         ))

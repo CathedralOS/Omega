@@ -98,32 +98,40 @@ impl Location {
         }
     }
 
-    pub(in super::super) fn is_async_shared(&self, shared_allocations: &[usize]) -> bool {
+    pub(in super::super) fn is_async_shared(
+        &self,
+        shared_allocations: &[(usize, Vec<Segment>)],
+    ) -> bool {
         if shared_allocations.is_empty() {
             return false;
         }
+        let covered = |id: usize, path: &[Segment]| {
+            shared_allocations
+                .iter()
+                .any(|(shared_id, shared_path)| *shared_id == id && path.starts_with(shared_path))
+        };
         match &self.root {
-            Root::Allocation(home) => home
-                .local_id()
-                .is_some_and(|id| shared_allocations.contains(&id)),
+            Root::Allocation(home) => home.local_id().is_some_and(|id| covered(id, &self.path)),
             Root::Choice(homes) => {
                 !homes.is_empty()
                     && homes.iter().all(|w| {
                         w.value
                             .allocation
                             .local_id()
-                            .is_some_and(|id| shared_allocations.contains(&id))
+                            .is_some_and(|id| covered(id, &w.value.path))
                     })
             }
         }
     }
 
-    // The sharing set is indexed by entire allocations. Handing off a
-    // field or one of several possible homes proves no such fact. Equal
-    // alternatives have already been collapsed by replace_candidates.
-    pub(super) fn whole_local_id(&self) -> Option<usize> {
+    // A single local allocation at a stable path (whole allocation or exact
+    // field/element projection) can be marked async-shared for its subtree
+    // without sharing sibling fields or other elements.
+    pub(super) fn async_shared_target(&self) -> Option<(usize, Vec<Segment>)> {
         match self.root {
-            Root::Allocation(home) if self.path.is_empty() => home.local_id(),
+            Root::Allocation(home) if self.stable() => {
+                home.local_id().map(|id| (id, self.path.clone()))
+            }
             _ => None,
         }
     }

@@ -208,7 +208,10 @@ fn check_private_wait(
     let mut bailed_out = false;
     let mut bailed_spin_site = None;
     let record_unmodeled_spin = |stack: &[Rc<Frame<'_>>],
-                                 async_shared: &[usize],
+                                 async_shared: &[(
+        usize,
+        Vec<terminal_psi::StructuralPathSegment>,
+    )],
                                  site: &mut Option<(
         semantic_vocabulary::MachineId,
         semantic_vocabulary::OperationId,
@@ -457,7 +460,7 @@ pub(super) fn definite_async_callback_params(
         memory,
         coverage: Default::default(),
     });
-    let mut common: Option<Vec<usize>> = None;
+    let mut common: Option<Vec<(usize, Vec<terminal_psi::StructuralPathSegment>)>> = None;
     let mut serial = true;
     let mut steps = 0;
     while let Some(mut path) = paths.next() {
@@ -465,6 +468,10 @@ pub(super) fn definite_async_callback_params(
         if steps > MAX_STEPS {
             return Vec::new();
         }
+        let prev_pos = path
+            .stack
+            .last()
+            .map(|frame| (frame.machine.id, frame.block.id, frame.position));
         match advance(
             module,
             boundary,
@@ -494,6 +501,38 @@ pub(super) fn definite_async_callback_params(
             }
             Some(Advance::Terminated | Advance::PendingProviderCutoff) => {}
             Some(Advance::Blocked(_)) => return Vec::new(),
+            Some(Advance::OpaqueReturn)
+                if path.stack.last().is_some_and(|frame| {
+                    Some((frame.machine.id, frame.block.id, frame.position)) != prev_pos
+                }) =>
+            {
+                // An opaque call (such as `pthread_attr_init` before `pthread_create`)
+                // returns unknown values but does not rebind formal parameter places.
+                // Forget mutable cell values and keep stepping so unconditional
+                // downstream async registrations on every normal return path are seen.
+                path.memory.forget_storage();
+                if let Some(frame) = path.stack.last_mut() {
+                    let frame = Rc::make_mut(frame);
+                    if let Some(op) = frame
+                        .position
+                        .checked_sub(1)
+                        .and_then(|idx| frame.block.operations.get(idx))
+                    {
+                        if let Some(result) = op.result.as_scalar() {
+                            frame.bindings.bind_fact(
+                                result.id,
+                                path.memory.observation(result.scalar_type, false),
+                            );
+                        } else if let Some(result) = op.result.structural() {
+                            let home = path.memory.allocate(storage::Stored::Unknown);
+                            frame.bindings.places.insert(result.place, home);
+                        }
+                    }
+                }
+                if paths.queue(path).is_err() {
+                    return Vec::new();
+                }
+            }
             Some(Advance::OpaqueReturn) | None => {
                 let shared = path.memory.async_shared_allocations.as_ref();
                 match &mut common {
@@ -754,6 +793,39 @@ fn advance<'m>(
                         return Some(Advance::Terminated);
                     }
                     let pending = selected.is_some();
+                    match row.declaration.as_ref().map(|contract| contract.execution) {
+                        Some(terminal_psi::CheckedBoundaryExecution::RunSlice(_)) => {
+                            frame.position += 1;
+                            if let Some(result) = op.result.structural() {
+                                let backing = call
+                                    .structural_arguments
+                                    .first()
+                                    .and_then(|arg| {
+                                        memory.locate(&frame.bindings, arg.place, &arg.path)
+                                    })
+                                    .unwrap_or_else(|| memory.allocate(storage::Stored::Unknown));
+                                let view = memory.allocate(storage::Stored::View(
+                                    storage::Views::new(backing, 0..u64::MAX),
+                                ));
+                                frame.bindings.places.insert(result.place, view);
+                            }
+                            return Some(Advance::Continue);
+                        }
+                        Some(
+                            terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
+                            | terminal_psi::CheckedBoundaryExecution::ByteRun(_),
+                        ) => {
+                            frame.position += 1;
+                            if let Some(result) = op.result.structural() {
+                                frame.bindings.places.insert(
+                                    result.place,
+                                    memory.allocate(storage::Stored::Unknown),
+                                );
+                            }
+                            return Some(Advance::Continue);
+                        }
+                        _ => {}
+                    }
                     let transfer = opaque_calls::normal_return(
                         module,
                         row,

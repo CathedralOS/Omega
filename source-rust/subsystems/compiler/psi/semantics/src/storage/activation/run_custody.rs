@@ -352,7 +352,9 @@ fn validate_zero_initializable_type_indexed(
         verified: &mut IdSet<StructuralTypeId>,
     ) -> Result<(), &'static str> {
         match field_type {
-            StructuralFieldType::Scalar(scalar) => visit_scalar(*scalar),
+            StructuralFieldType::Scalar(scalar) | StructuralFieldType::Atomic(scalar) => {
+                visit_scalar(*scalar)
+            }
             StructuralFieldType::IeeeFloat(_) => Ok(()),
             StructuralFieldType::Structural(child) => visit(type_index, *child, active, verified),
             _ => Err("zeroed-run element contains a non-zero-initializable field"),
@@ -387,6 +389,11 @@ fn validate_zero_initializable_type_indexed(
         }
         let outcome = match &declaration.shape {
             StructuralTypeShape::PrimitiveScalar(scalar) => visit_scalar(*scalar),
+            StructuralTypeShape::AtomicCell(cell)
+                if !matches!(cell, semantic_vocabulary::AtomicCellType::BoundedInteger(_)) =>
+            {
+                visit_scalar(cell.scalar_type())
+            }
             StructuralTypeShape::FixedArray { element, .. } => {
                 visit(type_index, *element, active, verified)
             }
