@@ -279,13 +279,9 @@ machine same_members(
         i == workspace.file_count -> true,
         i >= workspace.files.files.length || i >= workspace.imports.local_paths.length -> false,
         workspace.files.used > workspace.pool.length || workspace.imports.used > workspace.imports.paths.length -> false,
-        _ ->
-            |custody|::text_span_eq(
-                workspace.imports.local_paths[i],
-                @workspace.imports.paths[..workspace.imports.used],
-                workspace.files.files[i].path,
-                @workspace.pool[..workspace.files.used]
-            ) && same_members(workspace, i + 1)
+        !|custody|::text_span_eq(workspace.imports.local_paths[i], @workspace.imports.paths[..workspace.imports.used], workspace.files.files[i].path, @workspace.pool[..workspace.files.used]) ->
+            false,
+        _ -> same_members(workspace, i + 1)
     }
 }
 

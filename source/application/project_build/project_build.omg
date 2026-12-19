@@ -3611,9 +3611,10 @@ machine frozen_entries(
     requires index <= files.length
     terminates by files.length - index
 {
-    transition index == files.length {
-        true -> true,
-        false -> |build_sources|::frozen_product(inputs, files[index], pool) && frozen_entries(inputs, files, pool, index + 1)
+    transition {
+        index == files.length -> true,
+        !|build_sources|::frozen_product(inputs, files[index], pool) -> false,
+        _ -> frozen_entries(inputs, files, pool, index + 1)
     }
 }
 
