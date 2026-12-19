@@ -152,7 +152,7 @@ impl ResolveSink<'_> {
 /// Callers check [`ResolvedSyntaxProgram::is_ok`] and inspect
 /// `program.side_table.refusals()` for fail-closed Stage 02 resolution diagnostics.
 pub fn resolve_to_side_table(request: ResolutionRequest) -> ResolvedSyntaxProgram {
-    resolve(request, &[], None, &mut Vec::new(), false)
+    resolve(request, &[], None, &mut Vec::new(), false, &[])
 }
 
 /// Resolve a [`ResolutionRequest`] with pre-verified upstream Section 6 `.psi`
@@ -166,7 +166,32 @@ pub fn resolve_to_side_table_with_imported_interfaces(
     request: ResolutionRequest,
     imported_interfaces: &[ImportedInterfaceSummary],
 ) -> ResolvedSyntaxProgram {
-    resolve(request, imported_interfaces, None, &mut Vec::new(), false)
+    resolve(
+        request,
+        imported_interfaces,
+        None,
+        &mut Vec::new(),
+        false,
+        &[],
+    )
+}
+
+/// Resolve a [`ResolutionRequest`] with imported interfaces while deferring body resolution
+/// for the specified root machine handles (e.g. disabled registered test groups) unless
+/// referenced by resolved code.
+pub fn resolve_to_side_table_with_imported_interfaces_and_deferred_bodies(
+    request: ResolutionRequest,
+    imported_interfaces: &[ImportedInterfaceSummary],
+    deferred_body_items: &[ItemHandle],
+) -> ResolvedSyntaxProgram {
+    resolve(
+        request,
+        imported_interfaces,
+        None,
+        &mut Vec::new(),
+        false,
+        deferred_body_items,
+    )
 }
 
 /// A selected Product header and the types a declaration description observes.
@@ -182,7 +207,7 @@ pub fn resolve_member_types(
     member: &MemberTypes,
 ) -> ResolvedMemberTypes {
     let mut declarations = Vec::new();
-    let program = resolve(request, &[], Some(member), &mut declarations, false);
+    let program = resolve(request, &[], Some(member), &mut declarations, false, &[]);
     ResolvedMemberTypes {
         program,
         declarations,
@@ -190,7 +215,7 @@ pub fn resolve_member_types(
 }
 
 pub fn index_product_declarations(request: ResolutionRequest) -> ResolvedSyntaxProgram {
-    resolve(request, &[], None, &mut Vec::new(), true)
+    resolve(request, &[], None, &mut Vec::new(), true, &[])
 }
 
 fn index_imported_interfaces(
@@ -365,6 +390,7 @@ fn resolve(
     member: Option<&MemberTypes>,
     declarations: &mut Vec<ItemHandle>,
     index_only: bool,
+    deferred_body_items: &[ItemHandle],
 ) -> ResolvedSyntaxProgram {
     let ResolutionRequest {
         syntax,
@@ -424,7 +450,7 @@ fn resolve(
                 );
             }
         } else {
-            bodies::resolve_all_bodies(ast, &mut sink, &mut symbol_index);
+            bodies::resolve_all_bodies(ast, &mut sink, &mut symbol_index, deferred_body_items);
         }
         symbol_index.publish_intrinsics(sink.side_table);
     }

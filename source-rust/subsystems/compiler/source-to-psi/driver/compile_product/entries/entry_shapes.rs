@@ -124,12 +124,30 @@ pub fn bound_program_entry_shapes_from_side_tables(
                 && let Item::Machine(machine) = syntax.root_item(item)
                 && let Some(&entry) = syntax.items.state_handles(machine.states).first()
             {
-                let parameters = syntax.items.state(entry).parameters;
+                let entry_state = syntax.items.state(entry);
+                let parameters = entry_state.parameters;
                 if !parameters.is_empty() {
                     return Err(Diagnostic::error(format!(
                         "{arrival_description}, but `{}` declares {} visible parameters",
                         machine.name.as_str(syntax),
                         parameters.len()
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::EntryContractInvalid));
+                }
+                if !matches!(
+                    slot.schema,
+                    semantic_vocabulary::ProgramEntrySchema::UefiPhysicalImage
+                ) && entry_state.return_type.is_valid()
+                    && !matches!(
+                        syntax
+                            .type_references
+                            .type_reference(entry_state.return_type),
+                        syntax_trees::types::TypeReferenceNode::Unit
+                    )
+                {
+                    return Err(Diagnostic::error(format!(
+                        "entry machine `{}` returns a value, but hosted `ProgramEntry` requires `Unit`",
+                        machine.name.as_str(syntax),
                     ))
                     .with_refusal_kind(DriverRefusalKind::EntryContractInvalid));
                 }

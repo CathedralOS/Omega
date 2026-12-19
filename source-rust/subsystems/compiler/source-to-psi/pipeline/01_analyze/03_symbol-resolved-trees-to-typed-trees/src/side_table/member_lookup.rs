@@ -825,7 +825,7 @@ impl<'input> SideTableTyper<'input> {
         };
         let result = match method {
             Method::Group => {
-                if !argument_handles.is_empty() || !matches!(type_argument_count, 1 | 2) {
+                if !argument_handles.is_empty() {
                     return None;
                 }
                 let settings = self

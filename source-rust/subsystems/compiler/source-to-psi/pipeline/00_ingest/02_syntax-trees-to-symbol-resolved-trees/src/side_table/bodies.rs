@@ -31,6 +31,7 @@ pub(crate) fn resolve_all_bodies(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,
+    deferred_body_items: &[ItemHandle],
 ) {
     // First link type aliases to their nominal target symbols and conformances to their
     // trait symbols so `Alias::Variant` and inherited trait default methods (`Chosen::floor`)
@@ -156,12 +157,54 @@ pub(crate) fn resolve_all_bodies(
         }
     }
 
+    let mut remaining_deferred: Vec<(ItemHandle, SymbolId)> = Vec::new();
     for &item_handle in root_items {
+        if deferred_body_items.contains(&item_handle)
+            && let Some(symbol) = sink.item_symbol(item_handle)
+        {
+            remaining_deferred.push((item_handle, symbol));
+            continue;
+        }
         let source_id = item_source_id(ast, ast.root_item(item_handle));
         let module_scope = symbols.ensure_source_module(source_id);
         symbols.begin_body_scope();
         resolve_item_body(ast, sink, symbols, module_scope, item_handle);
         symbols.reset_body_scope();
+    }
+    while !remaining_deferred.is_empty() {
+        let mut woken = Vec::new();
+        for (index, &(item_handle, symbol)) in remaining_deferred.iter().enumerate() {
+            let referenced = sink.side_table.expr_syms.as_slice().contains(&symbol.raw())
+                || sink
+                    .side_table
+                    .selected_machines
+                    .iter()
+                    .any(|&(_, selected)| selected == symbol)
+                || sink.side_table.call_routes.iter().any(|entry| {
+                    matches!(entry.route.kind, CallRouteKind::ParameterMember(target) if target == symbol)
+                });
+            if referenced {
+                woken.push((index, item_handle));
+            }
+        }
+        if woken.is_empty() {
+            break;
+        }
+        for &(index, _) in woken.iter().rev() {
+            remaining_deferred.remove(index);
+        }
+        for &(_, item_handle) in &woken {
+            let source_id = item_source_id(ast, ast.root_item(item_handle));
+            let module_scope = symbols.ensure_source_module(source_id);
+            symbols.begin_body_scope();
+            resolve_item_body(ast, sink, symbols, module_scope, item_handle);
+            symbols.reset_body_scope();
+        }
+    }
+    for (_, symbol) in remaining_deferred {
+        if !sink.side_table.deferred_body_symbols.contains(&symbol) {
+            sink.side_table.deferred_body_symbols.push(symbol);
+        }
     }
 
     for &math_handle in ast.root_mathematical_definition_handles() {
@@ -3922,9 +3965,10 @@ fn resolve_call_expression(
         // Designated Build product operands (e.g. `builder.tests.group::<|tests|::Suite::run>()`,
         // `Build::select::<...>`, `Build::bind_native::<...>`) name Product declarations that are
         // resolved against the Product stage after Build runs, not Build-stage values.
-        if designated_build_operation
-            .is_some_and(|operation| operation.product_operand_role(position).is_some())
-        {
+        if designated_build_operation.is_some_and(|operation| {
+            operation == BuildOperation::TestGroupRegistration
+                || operation.product_operand_role(position).is_some()
+        }) {
             continue;
         }
         resolve_static_machine_argument(

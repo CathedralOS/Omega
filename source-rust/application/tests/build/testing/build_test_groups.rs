@@ -788,6 +788,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|kit|::Reading, |kit|::DefaultReading>(builder, linux_x86_64);
     Build::select_provider::<|kit|::Reading, |kit|::DefaultReading>(builder, linux_arm64);
     Build::select_provider::<|kit|::Reading, |kit|::DefaultReading>(builder, macos_arm64);
+    Build::select_provider::<|kit|::Reading, |kit|::DefaultReading>(builder, macos_x86_64);
     Build::select_provider::<|kit|::Reading, |kit|::DefaultReading>(builder, windows_x86_64);
     Build::select_provider::<|kit|::Reading, |kit|::DefaultReading>(builder, windows_arm64);
 }"#;

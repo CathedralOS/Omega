@@ -697,6 +697,7 @@ fn discover_registered_test_roots(
     let bindings = &request.resolution.top_level_bindings;
     let mut roots = Vec::new();
     let mut notes = Vec::new();
+    let mut unrunnable_diagnostics: Vec<(String, usize, usize, Diagnostic)> = Vec::new();
     let subject = stage_source.product.subject;
     let mut registered = std::collections::HashSet::new();
     for parsed in &parsed_groups {
@@ -745,6 +746,92 @@ fn discover_registered_test_roots(
             ]);
         }
 
+        if let Some(adapter) = &parsed.adapter {
+            let (adapter_qualifier, adapter_leaf) = if let Some(stripped) =
+                adapter.path.strip_prefix('|')
+                && let Some((alias, tail)) = stripped.split_once("|::")
+            {
+                (Some(alias), tail)
+            } else {
+                (None, adapter.path.as_str())
+            };
+            let adapter_target_source = adapter_qualifier.and_then(|alias| {
+                let owner_source = files
+                    .get(adapter.source_span.source_id)
+                    .and_then(|file| files.rejoined_source_id(file))
+                    .unwrap_or(adapter.source_span.source_id);
+                bindings
+                    .iter()
+                    .find_map(|binding| {
+                        if binding.reference_source() != owner_source {
+                            return None;
+                        }
+                        let (bound_alias, target) = binding.file_alias_target()?;
+                        (bound_alias == alias).then_some(target)
+                    })
+                    .or_else(|| {
+                        let mut targets = bindings.iter().filter_map(|binding| {
+                            let (bound_alias, target) = binding.file_alias_target()?;
+                            (bound_alias == alias).then_some(target)
+                        });
+                        let target = targets.next()?;
+                        targets.all(|other| other == target).then_some(target)
+                    })
+            });
+            let adapter_owner_pkg = files
+                .get(adapter.source_span.source_id)
+                .and_then(|file| file.package_identity)
+                .or(subject);
+            let adapter_matches = syntax
+                .root_item_handles()
+                .iter()
+                .filter(|&&handle| {
+                    let syntax_trees::item::Item::Machine(machine) = syntax.root_item(handle)
+                    else {
+                        return false;
+                    };
+                    if machine.bodyless
+                        || machine.attached_data.is_some()
+                        || machine.name.as_str(syntax) != adapter_leaf
+                    {
+                        return false;
+                    }
+                    let span = machine.name.source_span();
+                    let Some(file) = files.get(span.source_id) else {
+                        return false;
+                    };
+                    if !files.source_is_selected(span.source_id)
+                        || file.dependency_scope != source_provenance::DependencyScope::Product
+                    {
+                        return false;
+                    }
+                    if let Some(required_source) = adapter_target_source {
+                        return span.source_id == required_source;
+                    }
+                    if adapter_qualifier.is_some() {
+                        return false;
+                    }
+                    if let Some(owner) = adapter_owner_pkg
+                        && file.package_identity != Some(owner)
+                        && !machine.is_public
+                    {
+                        return false;
+                    }
+                    true
+                })
+                .count();
+            if adapter_matches != 1 {
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "test group operand `{}` must name one visible adapter machine with a body",
+                        adapter.path
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)
+                    .with_source_span(adapter.source_span),
+                ]);
+            }
+        }
+
         if parsed.config.disabled {
             notes.push(format!(
                 "test group `{}` (target `{}`): disabled",
@@ -757,14 +844,12 @@ fn discover_registered_test_roots(
             continue;
         }
         let mut group_roots = Vec::new();
+        let mut group_unrunnable: Vec<(String, usize, usize, Diagnostic)> = Vec::new();
         for &handle in syntax.root_item_handles() {
             let syntax_trees::item::Item::Machine(machine) = syntax.root_item(handle) else {
                 continue;
             };
-            if machine.bodyless
-                || machine.attached_data.is_some()
-                || machine.type_parameters.count() != 0
-            {
+            if machine.bodyless || machine.attached_data.is_some() {
                 continue;
             }
             let machine_span = machine.name.source_span();
@@ -825,6 +910,45 @@ fn discover_registered_test_roots(
                 continue;
             }
             let machine_name = machine.name.as_str(syntax).to_owned();
+            if machine.type_parameters.count() != 0 {
+                let mut diag = Diagnostic::error(format!(
+                    "test `{machine_name}` in group `{}` is not runnable: generic machine requires a concrete wrapper",
+                    parsed.group_name
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)
+                .with_source_span(machine_span);
+                diag.build_context =
+                    Some(diagnostics::BuildDiagnosticContext::RunningRegisteredTests);
+                group_unrunnable.push((
+                    machine_name,
+                    machine_span.source_id.0,
+                    machine_span.span.start,
+                    diag,
+                ));
+                continue;
+            }
+            if parsed.adapter.is_none()
+                && let Some(&entry_handle) = syntax.items.state_handles(machine.states).first()
+            {
+                let param_count = syntax.items.state(entry_handle).parameters.count();
+                if param_count != 0 {
+                    let mut diag = Diagnostic::error(format!(
+                        "test `{machine_name}` in group `{}` is not runnable: hosted `ProgramEntry` exposes no arrival parameters, but `{machine_name}` declares {param_count} visible parameters",
+                        parsed.group_name
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)
+                    .with_source_span(machine_span);
+                    diag.build_context =
+                        Some(diagnostics::BuildDiagnosticContext::RunningRegisteredTests);
+                    group_unrunnable.push((
+                        machine_name,
+                        machine_span.source_id.0,
+                        machine_span.span.start,
+                        diag,
+                    ));
+                    continue;
+                }
+            }
             group_roots.push(plan::PlannedTestRoot {
                 group: parsed.group_name.clone(),
                 tags: parsed.config.tags.clone(),
@@ -853,13 +977,23 @@ fn discover_registered_test_roots(
                     right.name.as_str(),
                 ))
         });
-        if group_roots.is_empty() {
+        group_unrunnable.sort_by(|left, right| {
+            (left.0.as_str(), left.1, left.2).cmp(&(right.0.as_str(), right.1, right.2))
+        });
+        unrunnable_diagnostics.extend(group_unrunnable);
+        if group_roots.is_empty() && unrunnable_diagnostics.is_empty() {
             notes.push(format!(
                 "test group `{}` matched 0 tests",
                 parsed.group_name
             ));
         }
         roots.extend(group_roots);
+    }
+    if !unrunnable_diagnostics.is_empty() {
+        return Err(unrunnable_diagnostics
+            .into_iter()
+            .map(|(_, _, _, diag)| diag)
+            .collect());
     }
     Ok(Some((roots, notes)))
 }

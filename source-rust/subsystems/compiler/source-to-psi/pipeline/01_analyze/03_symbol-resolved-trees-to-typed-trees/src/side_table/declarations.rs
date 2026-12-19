@@ -2152,7 +2152,9 @@ impl<'input> SideTableTyper<'input> {
         symbol: Option<SymbolId>,
         item_slot: Option<u32>,
     ) {
-        if self.is_unscoped_build_plan_machine(machine) {
+        if self.is_unscoped_build_plan_machine(machine)
+            || symbol.is_some_and(|sym| self.resolved.deferred_body_symbols.contains(&sym))
+        {
             return;
         }
         let attached_owner = symbol

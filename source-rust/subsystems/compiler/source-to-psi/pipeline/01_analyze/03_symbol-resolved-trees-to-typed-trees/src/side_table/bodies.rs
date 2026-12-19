@@ -474,7 +474,9 @@ impl<'input> SideTableTyper<'input> {
     }
 
     pub(super) fn type_machine_body(&mut self, machine: &'input Machine, symbol: Option<SymbolId>) {
-        if self.is_unscoped_build_plan_machine(machine) {
+        if self.is_unscoped_build_plan_machine(machine)
+            || symbol.is_some_and(|sym| self.resolved.deferred_body_symbols.contains(&sym))
+        {
             return;
         }
         let attached_owner = symbol

@@ -148,7 +148,7 @@ impl DeclarationUsageAdvisories {
                                     }))
                         }
                     };
-                    machine.is_public || is_entry || !in_scope
+                    machine.is_public || is_entry || !machine.satisfies.is_empty() || !in_scope
                 }
                 Item::Const(constant) => {
                     constant.is_public
