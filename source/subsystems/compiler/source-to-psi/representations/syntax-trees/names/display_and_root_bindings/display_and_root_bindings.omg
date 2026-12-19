@@ -1,5 +1,10 @@
-// Unified package entrypoints for `source-to-psi/representations/syntax-trees/names/display_and_root_bindings`.
-// Wires `operator_display.omg` and `root_binding_rules.omg` behind a single package facade.
+// Package entry point for `display_and_root_bindings`.
+//
+// Directory map:
+// - `display_and_root_bindings.omg`: package entry point wiring operator display and root binding rules.
+// - `operator_display.omg`: syntax operator formatting and length queries.
+// - `root_binding_rules.omg`: root-scope binding resolution rules.
+// - `display_and_root_bindings_test.omg`: Psi + native verification suite.
 
 use {syntax_trees_text}/expressions/values.omg as expressions;
 use {syntax_trees_text}/storage/relocation.omg as rel;

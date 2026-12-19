@@ -1,6 +1,6 @@
 use primitive_operators.omg as po;
 use declaration_visibility.omg as dv;
-use primitive_operators_and_visibility_entrypoints.omg as ep;
+use primitive_operators_and_visibility.omg as ep;
 
 public trait PrimitiveOperatorsAndVisibilityTests {
     machine run()

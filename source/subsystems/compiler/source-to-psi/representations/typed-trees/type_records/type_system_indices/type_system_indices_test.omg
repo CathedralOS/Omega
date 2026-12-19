@@ -2,7 +2,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use typed_syntax_side_table.omg as side;
 use slice_view_and_policy_indices.omg as type_indices;
-use type_system_indices_entrypoints.omg as ep;
+use type_system_indices.omg as ep;
 
 public trait TypeSystemIndicesTests {
     machine run()

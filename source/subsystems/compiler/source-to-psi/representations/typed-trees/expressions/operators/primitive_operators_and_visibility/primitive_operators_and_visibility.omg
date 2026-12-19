@@ -1,5 +1,10 @@
-// Unified package entrypoints for `source-to-psi/representations/typed-trees/expressions/operators/primitive_operators_and_visibility`.
-// Wires `declaration_visibility.omg` and `primitive_operators.omg` behind a single package facade.
+// Package entry point for `primitive_operators_and_visibility`.
+//
+// Directory map:
+// - `primitive_operators_and_visibility.omg`: package entry point wiring operator and visibility rules.
+// - `declaration_visibility.omg`: declaration visibility and owning-machine retention rules.
+// - `primitive_operators.omg`: primitive typed operator classification and helpers.
+// - `primitive_operators_and_visibility_test.omg`: Psi + native verification suite.
 
 use declaration_visibility.omg as dv;
 use primitive_operators.omg as po;

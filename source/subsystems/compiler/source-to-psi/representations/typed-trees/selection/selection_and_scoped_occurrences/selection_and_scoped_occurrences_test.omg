@@ -1,6 +1,6 @@
 use declaration_selection.omg as ds;
 use scoped_occurrences.omg as so;
-use selection_and_scoped_occurrences_entrypoints.omg as ep;
+use selection_and_scoped_occurrences.omg as ep;
 
 public trait SelectionAndScopedOccurrencesTests {
     machine run()

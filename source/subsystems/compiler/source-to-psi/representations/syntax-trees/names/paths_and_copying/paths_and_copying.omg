@@ -1,6 +1,12 @@
-// Unified entrypoints for all 4 `paths_and_copying` modules:
-// `body_copy_rules`, `item_copy_and_expressions`, `statement_paths`,
-// and `static_arg_remap`.
+// Package entry point for `paths_and_copying`.
+//
+// Directory map:
+// - `paths_and_copying.omg`: package entry point wiring syntax path and item-copying modules.
+// - `body_copy_rules.omg`: supplied type disposition and body-copying rules.
+// - `item_copy_and_expressions.omg`: binder shadowing and item/expression copying helpers.
+// - `statement_paths.omg`: statement path representation and navigation.
+// - `static_arg_remap.omg`: static argument remapping during instantiation copying.
+// - `paths_and_copying_test.omg`: Psi + native verification suite.
 
 use body_copy_rules.omg as bcr;
 use item_copy_and_expressions.omg as ice;

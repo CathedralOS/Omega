@@ -1,4 +1,12 @@
-// Unified package entrypoints for symbol-resolved tree lookup and source queries.
+// Package entry point for `lookup_and_source_queries`.
+//
+// Directory map:
+// - `lookup_and_source_queries.omg`: package entry point wiring symbol lookup and custody queries.
+// - `lexical_lookup.omg`: lexical symbol kind mask and lookup helpers.
+// - `source_custody_queries.omg`: source provenance and ambient toolchain symbol queries.
+// - `symbol_table_mutation.omg`: symbol-table declaration ownership mutation helpers.
+// - `lookup_and_source_queries_test.omg`: Psi + native verification suite.
+
 use lexical_lookup.omg;
 use source_custody_queries.omg;
 use symbol_table_mutation.omg;

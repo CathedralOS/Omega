@@ -1,5 +1,10 @@
-// Unified package entrypoints for `source-to-psi/representations/typed-trees/storage/region_scopes_and_projection`.
-// Wires `region_scopes_and_retention.omg` and `service_projection_correspondence.omg` behind a single package facade.
+// Package entry point for `region_scopes_and_projection`.
+//
+// Directory map:
+// - `region_scopes_and_projection.omg`: package entry point wiring region scope and service projection modules.
+// - `region_scopes_and_retention.omg`: scope frame requirements, substitution lookup, and retention.
+// - `service_projection_correspondence.omg`: service projection correspondence records and checks.
+// - `region_scopes_and_projection_test.omg`: Psi + native verification suite.
 
 use region_scopes_and_retention.omg as rs;
 use service_projection_correspondence.omg as sp;

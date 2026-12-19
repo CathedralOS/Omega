@@ -6,7 +6,7 @@ use body_copy_rules.omg as bcr;
 use item_copy_and_expressions.omg as ice;
 use statement_paths.omg as sp;
 use static_arg_remap.omg as sar;
-use paths_and_copying_entrypoints.omg as pace;
+use paths_and_copying.omg as pace;
 
 public trait PathsAndCopyingTests {
     machine run()
