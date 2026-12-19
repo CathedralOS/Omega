@@ -5913,7 +5913,26 @@ machine OmegaScalarCompiler::guard_rec_diff_lt(
     transition (guard >= 0) &&
         (self.guard_rec_diff_in_expr(lhs_root, rhs_root, hi_off, lo_off, guard, truth, 8) == 1) {
         true -> 1
-        _ -> enclosing()
+        _ -> active_facts()
+    }
+    machine active_facts() {
+        transition (guard == self.value_guard.condition) && (truth == self.value_guard.truth) {
+            true -> next_fact(self.operand_fact_count)
+            _ -> enclosing()
+        }
+    }
+    machine next_fact(count: i32) {
+        transition count > self.first_operand_fact {
+            true -> check_fact(count - 1, self.operand_facts[count - 1])
+            _ -> enclosing()
+        }
+    }
+    machine check_fact(index: i32, row: OmegaBranchFact) {
+        transition (row.condition >= 0) &&
+            (self.guard_rec_diff_in_expr(lhs_root, rhs_root, hi_off, lo_off, row.condition, row.truth, 8) == 1) {
+            true -> 1
+            _ -> next_fact(index)
+        }
     }
     machine enclosing() {
         let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];

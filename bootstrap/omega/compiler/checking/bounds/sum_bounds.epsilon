@@ -725,6 +725,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
                 self.unsigned_formal(source, state, 0, left, 1),
                 self.unsigned_formal(source, state, 0, right, 1), limit)
             OmegaExpressionKind::Integer -> slice_addends(strict, left, right, limit)
+            OmegaExpressionKind::Cast -> slice_addends(strict, left, right, limit)
             _ -> unsupported()
         }
     }
@@ -789,6 +790,13 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     machine slice_sum_right(strict: i32, lslot: i32, loff: i32, lfield: i32, right_expr: i32, limit: i32, scalar: i32, slice: i32) {
         transition (scalar >= 0) && (self.parameter_types[scalar] == 64) {
             true -> slice_sum_limit(strict, lslot, loff, lfield, scalar, 0, -1, limit, self.parser.expressions[limit])
+            _ -> slice_sum_right_widened(strict, lslot, loff, lfield, right_expr, limit, slice,
+                self.u64_index_parameter(source, state, 0, right_expr))
+        }
+    }
+    machine slice_sum_right_widened(strict: i32, lslot: i32, loff: i32, lfield: i32, right_expr: i32, limit: i32, slice: i32, widened: i32) {
+        transition (widened >= 0) && (omega_unsigned_width(self.parameter_types[widened]) > 0) {
+            true -> slice_sum_limit(strict, lslot, loff, lfield, widened, 0, -1, limit, self.parser.expressions[limit])
             _ -> slice_sum_right_slice(strict, lslot, loff, lfield, slice, right_expr, limit)
         }
     }

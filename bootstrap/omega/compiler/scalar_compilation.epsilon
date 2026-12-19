@@ -13177,6 +13177,24 @@ machine OmegaScalarCompiler::prove_place_bound(
             OmegaEntryBoundKind::OffsetOrder{shift} -> offset_ceiling(index, bound, shift)
             OmegaEntryBoundKind::SumCeiling -> sum_ceiling_upper(index, bound)
             OmegaEntryBoundKind::SliceExtent{term, relation, fact_width} -> slice_extent_floor(index, bound, term, relation)
+            OmegaEntryBoundKind::ConditionalOrder{flag_slot, flag_want, bound_strict} ->
+                cond_nonzero(index, bound, flag_slot, flag_want, bound_strict)
+            _ -> contract(index + 1)
+        }
+    }
+    machine cond_nonzero(index: i32, bound: OmegaEntryBound, flag_slot: i32, flag_want: i32, bound_strict: i32) {
+        let is_bool: i32 = bound.minimum < 0;
+        let is_ne: i32 = (1 - is_bool) * flag_want;
+        let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
+        let gfield: i32 = bound.maximum;
+        let goff: i32 = (gfield >= 0) * bound.ceiling_high;
+        transition (bound_strict == 3) && (minimum == 1) && (maximum < 0) &&
+            (omega_unsigned_width(kind) > 0) &&
+            (bound.root == root) && (bound.offset == offset) && (bound.field == field) &&
+            (self.preserve_entry_place(state_index, before, flag_slot, goff) == 1) &&
+            (self.place_cond_guard_discharged(state_index, before, flag_slot, goff, gfield,
+                self.cond_guard_place_type(flag_slot, gfield), is_ne, gval, guard, truth) == 1) {
+            true -> 1
             _ -> contract(index + 1)
         }
     }
