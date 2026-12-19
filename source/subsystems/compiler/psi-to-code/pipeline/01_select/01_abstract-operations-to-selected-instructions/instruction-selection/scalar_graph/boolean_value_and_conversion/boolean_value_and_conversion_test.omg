@@ -3,7 +3,7 @@ use boolean_ieee_and_conversion_lowering.omg as bl;
 use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as aps;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
-use boolean_value_and_conversion_entrypoints.omg as entry;
+use compare.omg as cmp;
 
 public trait BooleanValueAndConversionTests {
     machine run()
@@ -509,12 +509,12 @@ public machine test_wired_all_boolean_value_and_conversion_entrypoints()
     mutable ty_a: |aps|::ScalarTypeDesc;
     ty_a.tag = |bvc|::SCALAR_INT;
     ty_a.bits = 64u64;
-    assert_true(|entry|::boolean_value_and_conversion_scalar_desc_eq(ty_a, ty_a));
+    assert_true(|bl|::scalar_desc_eq(ty_a, ty_a));
 
-    let sg: |bvc|::SignednessResult = |entry|::boolean_value_and_conversion_comparison_signedness(|bvc|::SCALAR_BOOL, false, true, |bvc|::PRED_EQUAL);
+    let sg: |bvc|::SignednessResult = |bvc|::comparison_signedness(|bvc|::SCALAR_BOOL, false, true, |bvc|::PRED_EQUAL);
     assert_true(sg.ok && !sg.signed);
 
     mutable op: |ir|::AbstractOperationEntry;
     mutable prog: |selected|::SelectedInstructionProgram;
-    assert_true(|entry|::boolean_value_and_conversion_select_comparison(@op, 1u64, @mutable prog) == |selected|::SELECT_REFUSAL_INVALID_COMPARE);
+    assert_true(|cmp|::select_comparison(@op, 1u64, @mutable prog) == |selected|::SELECT_REFUSAL_INVALID_COMPARE);
 }

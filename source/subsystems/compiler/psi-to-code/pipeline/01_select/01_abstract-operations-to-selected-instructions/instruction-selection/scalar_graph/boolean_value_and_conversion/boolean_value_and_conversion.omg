@@ -1,3 +1,10 @@
+// Boolean value and conversion entry point (`boolean_value_and_conversion`).
+//
+// Directory map:
+// - `boolean_value_and_conversion.omg`: comparison signedness, boolean materialization, and mixed-signedness comparisons
+// - `boolean_ieee_and_conversion_lowering.omg`: IEEE float and scalar conversion lowering
+// - `compare.omg`: scalar comparison instruction selection
+//
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 
 // 1:1 port of instruction-selection `selection/scalar_graph/arithmetic/`:

@@ -1,7 +1,6 @@
 use local_vector_and_fragment_compatibility.omg as lvf;
 use place_aliasing.omg as pa;
 use place_aliasing_analysis.omg as paa;
-use place_aliasing_entrypoints.omg as ep;
 
 public trait PlaceAliasingTests {
     machine run()
@@ -725,14 +724,14 @@ public machine test_wired_place_aliasing_entrypoints()
     satisfies PlaceAliasingTests::run
     crashes? Trap
 {
-    require_true(|ep|::place_aliasing_direct_fragment_scalar_read_ok(0u32, 8u32));
-    require_true(!|ep|::place_aliasing_direct_fragment_scalar_read_ok(6u32, 4u32));
+    require_true(|lvf|::direct_fragment_scalar_read_ok(0u32, 8u32));
+    require_true(!|lvf|::direct_fragment_scalar_read_ok(6u32, 4u32));
     mutable events: [|pa|::ReturnHopEvent; 1];
     mutable hops: [|pa|::DeferredHopEntry; 1];
-    require_true(|ep|::place_aliasing_trace_return_chain(@events[..], @hops[..], 0u32, 1u32, 1u32, 1u32, 1u32));
-    require_true(!|ep|::place_aliasing_trace_return_chain(@events[..], @hops[..], 0u32, 1u32, 1u32, 2u32, 2u32));
-    require_true(!|ep|::place_aliasing_inst_may_mutate_memory(|paa|::PaInstKind::PureScalar));
-    require_true(|ep|::place_aliasing_inst_may_mutate_memory(|paa|::PaInstKind::StoreStructuralField));
+    require_true(|pa|::trace_exclusive_indirect_return_chain(@events[..], @hops[..], 0u32, 1u32, 1u32, 1u32, 1u32));
+    require_true(!|pa|::trace_exclusive_indirect_return_chain(@events[..], @hops[..], 0u32, 1u32, 1u32, 2u32, 2u32));
+    require_true(!|paa|::instruction_may_mutate_existing_memory(|paa|::PaInstKind::PureScalar));
+    require_true(|paa|::instruction_may_mutate_existing_memory(|paa|::PaInstKind::StoreStructuralField));
 }
 
 machine fill_reverse_pa_params(
@@ -1049,7 +1048,7 @@ public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
     mutable pointer_backed: [|paa|::PointerBackedEntry; 256];
     mutable visited_stamp: [u32; 64];
 
-    let hdr: |paa|::PlaceAliasingFactsHeader = |ep|::place_aliasing_analyze_slices(
+    let hdr: |paa|::PlaceAliasingFactsHeader = |paa|::analyze_place_aliasing_slices(
         fn_in,
         @params[..],
         @blocks[..],
@@ -1085,20 +1084,20 @@ public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
     require_true(hdr.mention_len > 256u64);
 
     // Spot-check first and last (index 0 and index 39) beyond every former fixed cap.
-    require_true(!|ep|::place_aliasing_facts_is_immutable_result_slices(hdr, @mutated[..], 140u32));
-    require_true(|ep|::place_aliasing_facts_is_immutable_result_slices(hdr, @mutated[..], 4039u32));
-    require_true(|ep|::place_aliasing_facts_is_fragment_eligible_slices(hdr, @mutated[..], @needs_home[..], 4039u32));
-    require_true(!|ep|::place_aliasing_facts_is_fragment_eligible_slices(hdr, @mutated[..], @needs_home[..], 1039u32));
-    require_true(|ep|::place_aliasing_facts_is_immutable_source_slices(hdr, @mutated[..], @deferred_locals[..], 1039u32));
-    require_true(|ep|::place_aliasing_facts_is_deferred_establish_slices(hdr, @deferred_locals[..], 1039u32, 1039u32));
-    require_true(|ep|::place_aliasing_facts_is_deferred_store_slices(hdr, @deferred_locals[..], 2039u32, 1039u32, 180u32));
-    require_true(|ep|::place_aliasing_facts_is_overwritten_before_read_slices(hdr, @overwritten[..], 3039u32, 2039u32));
-    require_true(|ep|::place_aliasing_facts_is_same_block_unmutated_leaf_copy_slices(hdr, @leaf_copies[..], 5039u32, 3039u32));
-    require_true(|ep|::place_aliasing_facts_is_direct_indirect_return_record_slices(hdr, @direct_returns[..], 6039u32, 4039u32));
+    require_true(!|paa|::facts_is_immutable_result_slices(hdr, @mutated[..], 140u32));
+    require_true(|paa|::facts_is_immutable_result_slices(hdr, @mutated[..], 4039u32));
+    require_true(|paa|::facts_is_fragment_eligible_slices(hdr, @mutated[..], @needs_home[..], 4039u32));
+    require_true(!|paa|::facts_is_fragment_eligible_slices(hdr, @mutated[..], @needs_home[..], 1039u32));
+    require_true(|paa|::facts_is_immutable_source_slices(hdr, @mutated[..], @deferred_locals[..], 1039u32));
+    require_true(|paa|::facts_is_deferred_establish_slices(hdr, @deferred_locals[..], 1039u32, 1039u32));
+    require_true(|paa|::facts_is_deferred_store_slices(hdr, @deferred_locals[..], 2039u32, 1039u32, 180u32));
+    require_true(|paa|::facts_is_overwritten_before_read_slices(hdr, @overwritten[..], 3039u32, 2039u32));
+    require_true(|paa|::facts_is_same_block_unmutated_leaf_copy_slices(hdr, @leaf_copies[..], 5039u32, 3039u32));
+    require_true(|paa|::facts_is_direct_indirect_return_record_slices(hdr, @direct_returns[..], 6039u32, 4039u32));
 
     // Negative twin 1: undersized mutated slice latches overflowed and fails closed on every query.
     mutable tiny_mutated: [u32; 16];
-    let hdr_mut_ovf: |paa|::PlaceAliasingFactsHeader = |ep|::place_aliasing_analyze_slices(
+    let hdr_mut_ovf: |paa|::PlaceAliasingFactsHeader = |paa|::analyze_place_aliasing_slices(
         fn_in,
         @params[..],
         @blocks[..],
@@ -1123,14 +1122,14 @@ public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
         @mutable visited_stamp[..]
     );
     require_true(hdr_mut_ovf.overflowed);
-    require_true(!|ep|::place_aliasing_facts_is_immutable_result_slices(hdr_mut_ovf, @tiny_mutated[..], 4039u32));
-    require_true(!|ep|::place_aliasing_facts_is_fragment_eligible_slices(hdr_mut_ovf, @tiny_mutated[..], @needs_home[..], 4039u32));
-    require_true(!|ep|::place_aliasing_facts_is_immutable_source_slices(hdr_mut_ovf, @tiny_mutated[..], @deferred_locals[..], 4039u32));
-    require_true(!|ep|::place_aliasing_facts_is_direct_indirect_return_record_slices(hdr_mut_ovf, @direct_returns[..], 6039u32, 4039u32));
+    require_true(!|paa|::facts_is_immutable_result_slices(hdr_mut_ovf, @tiny_mutated[..], 4039u32));
+    require_true(!|paa|::facts_is_fragment_eligible_slices(hdr_mut_ovf, @tiny_mutated[..], @needs_home[..], 4039u32));
+    require_true(!|paa|::facts_is_immutable_source_slices(hdr_mut_ovf, @tiny_mutated[..], @deferred_locals[..], 4039u32));
+    require_true(!|paa|::facts_is_direct_indirect_return_record_slices(hdr_mut_ovf, @direct_returns[..], 6039u32, 4039u32));
 
     // Negative twin 2: undersized pred_counts slice latches overflowed and fails closed.
     mutable tiny_preds: [u32; 8];
-    let hdr_pred_ovf: |paa|::PlaceAliasingFactsHeader = |ep|::place_aliasing_analyze_slices(
+    let hdr_pred_ovf: |paa|::PlaceAliasingFactsHeader = |paa|::analyze_place_aliasing_slices(
         fn_in,
         @params[..],
         @blocks[..],
@@ -1155,7 +1154,7 @@ public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
         @mutable visited_stamp[..]
     );
     require_true(hdr_pred_ovf.overflowed);
-    require_true(!|ep|::place_aliasing_facts_is_deferred_establish_slices(hdr_pred_ovf, @deferred_locals[..], 1039u32, 1039u32));
+    require_true(!|paa|::facts_is_deferred_establish_slices(hdr_pred_ovf, @deferred_locals[..], 1039u32, 1039u32));
 
     // Negative twin 3: legacy fixed-cap PlaceAliasingFacts latches overflowed instead of silently misclassifying.
     let legacy_ovf: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
@@ -1190,7 +1189,7 @@ public machine test_lifted_256_block_caps_deferred_and_local_vector()
     // 1. 400-block straight-line deferred-local walk (> old 256 cap).
     fill_sl_blocks(@mutable scratch.sl_blocks[..], 0u64);
     let sl_insts: [|pa|::AliasInstSummary; 1] = [|pa|::AliasInstSummary { operation_id: 777u32, is_full_store_to_dest: true, is_streaming_store: false, store_source_place: 88u32, store_alignment_ok: true, store_source_alias_ok: true, mentions_target_place: true, may_mutate_memory: true, is_safe_owned_call_for_target: false }];
-    let sl_ok: |pa|::DeferredLocalWalkResult = |ep|::place_aliasing_scan_straight_line_deferred_local(
+    let sl_ok: |pa|::DeferredLocalWalkResult = |pa|::scan_straight_line_deferred_local(
         @scratch.sl_blocks[..],
         @sl_insts[..],
         0u32,
@@ -1207,7 +1206,7 @@ public machine test_lifted_256_block_caps_deferred_and_local_vector()
 
     // Negative twin: cycle back to block 0 before reaching the store returns None.
     scratch.sl_blocks[398u64].jump_target_block = 0u32;
-    let sl_cyc: |pa|::DeferredLocalWalkResult = |ep|::place_aliasing_scan_straight_line_deferred_local(
+    let sl_cyc: |pa|::DeferredLocalWalkResult = |pa|::scan_straight_line_deferred_local(
         @scratch.sl_blocks[..],
         @sl_insts[..],
         0u32,
@@ -1224,7 +1223,7 @@ public machine test_lifted_256_block_caps_deferred_and_local_vector()
 
     // 2. 400-block ascending chain + 1 outside block (401 blocks > old 256 cap).
     fill_lv_blocks(@mutable scratch.lv_blocks[..], 0u64);
-    let chain_len: u64 = |ep|::place_aliasing_build_ascending_straight_line_chain(@scratch.lv_blocks[..], 0u32, @mutable scratch.lv_chain[..]);
+    let chain_len: u64 = |lvf|::build_ascending_straight_line_chain(@scratch.lv_blocks[..], 0u32, @mutable scratch.lv_chain[..]);
     require_true(chain_len == 400u64 && scratch.lv_chain[0u64] == 0u32 && scratch.lv_chain[399u64] == 399u32);
 
     let lv_insts: [|lvf|::LocalVectorInst; 3] = [
@@ -1256,26 +1255,12 @@ public machine test_lifted_256_block_caps_deferred_and_local_vector()
             consumer_admitted: false
         }
     ];
-    require_true(|ep|::place_aliasing_check_packed_result_local_vector_only(
-        @scratch.lv_blocks[..],
-        @lv_insts[..],
-        0u32,
-        0u32,
-        10u32,
-        @mutable scratch.lv_chain[..]
-    ));
+    require_true(|lvf|::check_packed_result_local_vector_only(@scratch.lv_blocks[..], @lv_insts[..], 0u32, 0u32, 10u32, @mutable scratch.lv_chain[..]));
 
     // Negative twin: non-establish mention in outside block 400 rejects local-vector-only eligibility.
     scratch.lv_blocks[400u64].inst_start = 2u32;
     scratch.lv_blocks[400u64].inst_count = 1u32;
-    require_true(!|ep|::place_aliasing_check_packed_result_local_vector_only(
-        @scratch.lv_blocks[..],
-        @lv_insts[..],
-        0u32,
-        0u32,
-        10u32,
-        @mutable scratch.lv_chain[..]
-    ));
+    require_true(!|lvf|::check_packed_result_local_vector_only(@scratch.lv_blocks[..], @lv_insts[..], 0u32, 0u32, 10u32, @mutable scratch.lv_chain[..]));
 
     machine fill_sl_blocks(
         blocks: @mutable [|pa|::StraightLineBlockSummary],

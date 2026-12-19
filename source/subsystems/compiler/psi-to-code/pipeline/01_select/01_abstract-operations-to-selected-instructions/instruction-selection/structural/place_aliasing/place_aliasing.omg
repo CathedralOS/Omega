@@ -1,3 +1,9 @@
+// Place aliasing entry point (`place_aliasing`).
+//
+// Directory map:
+// - `place_aliasing.omg`: straight-line deferred-local walks, leaf-copy aliases, and indirect return chains
+// - `place_aliasing_analysis.omg`: function-level place-aliasing fact slices and queries
+// - `local_vector_and_fragment_compatibility.omg`: local-vector chains and fragment scalar-read compatibility
 /*
 place_aliasing.omg:
 1:1 Omega port of the core conservative immutable-aggregate aliasing analyses in
