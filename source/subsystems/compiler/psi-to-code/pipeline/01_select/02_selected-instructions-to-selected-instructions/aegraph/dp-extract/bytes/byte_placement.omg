@@ -43,7 +43,7 @@ public data PlacementOutcome [copy] {
     order_len: u64;
 }
 
-data SearchFrame [copy] {
+public data SearchFrame [copy] {
     next_choice: u64;
     checkpoint: u64;
     lower_bound: u64;

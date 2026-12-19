@@ -16,7 +16,7 @@ public data Key [copy] {
     case Captured(installed: bool, identity: [u8; 32], capture: [u8; 32]);
 }
 
-data Declaration [copy] {
+public data Declaration [copy] {
     installed: bool;
     identity: [u8; 32];
     capture: [u8; 32];

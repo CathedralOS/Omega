@@ -29,13 +29,13 @@ public data OracleClassSpan [copy] {
     choices_len: u32;
 }
 
-data OracleSearchFrame [copy] {
+public data OracleSearchFrame [copy] {
     next_choice: u64;
     checkpoint: u64;
     lower_bound: u64;
 }
 
-data OracleVerifyFrame [copy] {
+public data OracleVerifyFrame [copy] {
     class_index: u64;
     leaving: bool;
 }

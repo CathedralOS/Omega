@@ -88,7 +88,7 @@ public data PlacementReplacement [copy] {
     equivalent_node: u32;
 }
 
-data SearchFrame [copy] {
+public data SearchFrame [copy] {
     plan: PlacementPlan;
     ready: SlotMask128;
     raw: SlotMask128;
