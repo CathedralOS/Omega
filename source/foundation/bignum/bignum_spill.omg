@@ -1112,6 +1112,229 @@ public machine bi_spill_mul(
     }
 }
 
+// --- BigInt symmetric squaring (inline fast path + transparent spill) ---
+
+public machine bi_spill_square(
+    value: |bn|::BigInt,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    transition !bi_is_valid(value) {
+        true -> |bn|::bi_overflow(),
+        _ ->
+            match bi_spill_is_zero(value) {
+                true -> |bn|::bi_zero(),
+                _ ->
+                    match bi_is_inline(value) {
+                        true -> {
+                            let fast: |bn|::BigInt = |bn|::bi_square(value);
+                            match fast.overflow == |bn|::BI_STORAGE_INLINE {
+                                true -> fast,
+                                _ -> square_spilled(value, storage, pool)
+                            }
+                        },
+                        _ -> square_spilled(value, storage, pool)
+                    }
+            }
+    }
+
+    machine square_spilled(
+        value: |bn|::BigInt,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt {
+        let limb_len: u64 = bi_limb_count(value);
+        transition limb_len <= 9223372036854775807u64 {
+            false -> |bn|::bi_overflow(),
+            true -> {
+                let prod_len: u64 = limb_len * 2u64;
+                let res: SpillReserve = reserve_limbs(storage.length, pool, prod_len);
+                transition res.ok && res.offset <= storage.length && prod_len <= storage.length - res.offset {
+                    false -> |bn|::bi_overflow(),
+                    true -> {
+                        zero_slice_range(storage, res.offset, 0u64, prod_len);
+                        cross_outer(value, storage, res.offset, 0u64, limb_len, prod_len);
+                        double_window(storage, res.offset, 0u64, prod_len, 0u64);
+                        add_diagonals(value, storage, res.offset, 0u64, limb_len, prod_len, 0u64);
+                        finalize_window(storage, pool, res.offset, prod_len, false)
+                    }
+                }
+            }
+        }
+    }
+
+    machine cross_outer(
+        value: |bn|::BigInt,
+        storage: @mutable [u64],
+        start_offset: u64,
+        i: u64,
+        limb_len: u64,
+        prod_len: u64
+    )
+        requires i <= limb_len && limb_len <= 9223372036854775807u64 && prod_len == limb_len * 2u64
+        requires start_offset <= storage.length && prod_len <= storage.length - start_offset
+        terminates by limb_len - i
+    {
+        transition i < limb_len {
+            false -> {},
+            true -> {
+                let ai: u64 = bi_get_limb_mut(value, storage, i);
+                match ai != 0u64 {
+                    true -> {
+                        let carry: u64 = cross_inner(ai, value, storage, start_offset, i, i + 1u64, limb_len, prod_len, 0u64);
+                        let end_pos: u64 = i + limb_len;
+                        match carry != 0u64 && end_pos < prod_len {
+                            true -> {
+                                add_sq_carry(storage, start_offset, end_pos, prod_len, carry);
+                            },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                cross_outer(value, storage, start_offset, i + 1u64, limb_len, prod_len)
+            }
+        }
+    }
+
+    machine cross_inner(
+        ai: u64,
+        value: |bn|::BigInt,
+        storage: @mutable [u64],
+        start_offset: u64,
+        i: u64,
+        j: u64,
+        limb_len: u64,
+        prod_len: u64,
+        carry: u64
+    ) -> u64
+        requires i < limb_len && j <= limb_len && limb_len <= 9223372036854775807u64 && prod_len == limb_len * 2u64
+        requires start_offset <= storage.length && prod_len <= storage.length - start_offset
+        terminates by limb_len - j
+    {
+        transition j < limb_len {
+            false -> carry,
+            true -> {
+                let aj: u64 = bi_get_limb_mut(value, storage, j);
+                let prod: Mul64Pair = u64_mul_wide(ai, aj);
+                let dst_pos: u64 = u64_wrap_add(i, j);
+                let cur: u64 = storage_read(storage, start_offset, dst_pos);
+                let s0: u64 = u64_wrap_add(cur, prod.lo);
+                let c0: u64 = match s0 < cur {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                let s1: u64 = u64_wrap_add(s0, carry);
+                let c1: u64 = match s1 < s0 {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                storage_write(storage, start_offset, dst_pos, s1);
+                let next_carry: u64 = u64_wrap_add(prod.hi, c0 + c1);
+                cross_inner(ai, value, storage, start_offset, i, j + 1u64, limb_len, prod_len, next_carry)
+            }
+        }
+    }
+
+    machine add_sq_carry(
+        storage: @mutable [u64],
+        start_offset: u64,
+        position: u64,
+        prod_len: u64,
+        carry: u64
+    )
+        requires position <= prod_len
+        requires start_offset <= storage.length && prod_len <= storage.length - start_offset
+        terminates by prod_len - position
+    {
+        transition carry != 0u64 && position < prod_len {
+            false -> {},
+            true -> {
+                let cur: u64 = storage[start_offset + position];
+                let sum: u64 = u64_wrap_add(cur, carry);
+                storage[start_offset + position] = sum;
+                match sum < cur {
+                    true -> add_sq_carry(storage, start_offset, position + 1u64, prod_len, 1u64),
+                    _ -> {}
+                }
+            }
+        }
+    }
+
+    machine double_window(
+        storage: @mutable [u64],
+        start_offset: u64,
+        k: u64,
+        prod_len: u64,
+        bit_carry: u64
+    )
+        requires k <= prod_len
+        requires start_offset <= storage.length && prod_len <= storage.length - start_offset
+        terminates by prod_len - k
+    {
+        transition k < prod_len {
+            false -> {},
+            true -> {
+                let w: u64 = storage[start_offset + k];
+                storage[start_offset + k] = u64_wrap_add(w, w) | bit_carry;
+                double_window(storage, start_offset, k + 1u64, prod_len, w >> 63u64)
+            }
+        }
+    }
+
+    machine add_diagonals(
+        value: |bn|::BigInt,
+        storage: @mutable [u64],
+        start_offset: u64,
+        i: u64,
+        limb_len: u64,
+        prod_len: u64,
+        carry: u64
+    )
+        requires i <= limb_len && limb_len <= 9223372036854775807u64 && prod_len == limb_len * 2u64
+        requires start_offset <= storage.length && prod_len <= storage.length - start_offset
+        terminates by limb_len - i
+    {
+        transition i < limb_len {
+            false -> {},
+            true -> {
+                let ai: u64 = bi_get_limb_mut(value, storage, i);
+                let sq: Mul64Pair = u64_mul_wide(ai, ai);
+                let lo_pos: u64 = i * 2u64;
+                let hi_pos: u64 = lo_pos + 1u64;
+
+                let cur_lo: u64 = storage_read(storage, start_offset, lo_pos);
+                let lo0: u64 = u64_wrap_add(cur_lo, sq.lo);
+                let c0: u64 = match lo0 < cur_lo {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                let lo1: u64 = u64_wrap_add(lo0, carry);
+                let c1: u64 = match lo1 < lo0 {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                storage_write(storage, start_offset, lo_pos, lo1);
+                let mid_carry: u64 = c0 + c1;
+
+                let cur_hi: u64 = storage_read(storage, start_offset, hi_pos);
+                let hi0: u64 = u64_wrap_add(cur_hi, sq.hi);
+                let d0: u64 = match hi0 < cur_hi {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                let hi1: u64 = u64_wrap_add(hi0, mid_carry);
+                let d1: u64 = match hi1 < hi0 {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                storage_write(storage, start_offset, hi_pos, hi1);
+                add_diagonals(value, storage, start_offset, i + 1u64, limb_len, prod_len, d0 + d1)
+            }
+        }
+    }
+}
+
 // --- BigInt shifts (inline fast path + transparent spill/demote) ---
 
 public machine bi_spill_shl_bits(
@@ -1476,7 +1699,7 @@ public machine bi_spill_pow10(
                 };
                 let next_exp: u64 = remaining_exp / 2u64;
                 let next_base: |bn|::BigInt = match next_exp != 0u64 {
-                    true -> bi_spill_mul(base, base, storage, pool),
+                    true -> bi_spill_square(base, storage, pool),
                     _ -> base
                 };
                 loop_pow(next_result, next_base, next_exp, storage, pool)
@@ -2506,16 +2729,41 @@ public machine bi_spill_from_decimal(
         transition digit_len == 0u64 {
             true -> |bn|::bi_overflow(),
             _ -> {
-                let mag: |bn|::BigInt = parse_decimal_range_spill(text, start, digit_len, |bn|::bi_zero(), storage, pool);
-                match !bi_is_valid(mag) {
-                    true -> |bn|::bi_overflow(),
-                    _ ->
-                        match negative {
-                            true -> bi_spill_negate(mag),
-                            _ -> mag
+                // #21502: skip leading '0' padding so padded decimals stay inline with zero spill.
+                let first_nz: u64 = skip_leading_zeros(text, start);
+                transition first_nz == text.length {
+                    true -> |bn|::bi_zero(),
+                    _ -> {
+                        let mag: |bn|::BigInt = parse_decimal_range_spill(text, first_nz, text.length - first_nz, |bn|::bi_zero(), storage, pool);
+                        match !bi_is_valid(mag) {
+                            true -> |bn|::bi_overflow(),
+                            _ ->
+                                match negative {
+                                    true -> bi_spill_negate(mag),
+                                    _ -> mag
+                                }
                         }
+                    }
                 }
             }
+        }
+    }
+
+    machine skip_leading_zeros(
+        text: @[u8],
+        pos: u64
+    ) -> u64
+        requires pos <= text.length
+        ensures result >= pos && result <= text.length
+        terminates by text.length - pos
+    {
+        transition pos < text.length {
+            true ->
+                match text[pos] == 48u8 {
+                    true -> skip_leading_zeros(text, pos + 1u64),
+                    _ -> pos
+                },
+            _ -> pos
         }
     }
 }

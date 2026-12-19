@@ -540,3 +540,101 @@ public machine test_spilled_knuth_division_add_back_pow2_and_shifted_gcd(
     let odd_b: |bn|::BigInt = |bs|::bi_spill_mul(d17_odd, |bn|::bi_from_u64(23u64), @mutable bufs.storage[..], @mutable pool);
     require_true(|bs|::bi_spill_eq(|bs|::bi_spill_gcd(odd_a, odd_b, @mutable bufs.storage[..], @mutable pool), d17_odd, @bufs.storage[..]));
 }
+
+public machine test_spilled_symmetric_squaring_and_padded_decimal(
+    bufs: @mutable BignumSpillTestBufs
+)
+    satisfies BignumSpillTests::run
+    crashes? Trap
+{
+    mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+
+    // 1. Inline 8-limb square stays inline with ZERO spill pool usage.
+    let w8: [u64; 8] = [
+        0xffffffffffffffffu64,
+        0x123456789abcdef0u64,
+        0x0000000000000000u64,
+        0x8000000000000001u64,
+        0xdeadbeefcafebabeu64,
+        0x7fffffffffffffffu64,
+        0xaaaaaaaaaaaaaaaau64,
+        0xffffffffffffffffu64
+    ];
+    let x8: |bn|::BigInt = |bn|::bi_from_canonical_words(true, @w8[..]);
+    let sq8: |bn|::BigInt = |bs|::bi_spill_square(x8, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_inline(sq8) && pool.used_limbs == 0u64);
+    require_true(|bn|::bi_eq(sq8, |bn|::bi_mul(x8, x8)));
+
+    // 2. 400-leading-zero padded decimal stays inline with ZERO spill pool usage.
+    mutable padded: [u8; 403];
+    padded[0u64] = 45u8; // '-'
+    fill_ascii_zeros(@mutable padded[..], 1u64, 401u64);
+    padded[401u64] = 52u8; // '4'
+    padded[402u64] = 50u8; // '2'
+    let parsed_neg42: |bn|::BigInt = |bs|::bi_spill_from_decimal(@padded[..], @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_inline(parsed_neg42) && pool.used_limbs == 0u64 && |bn|::bi_eq(parsed_neg42, |bn|::bi_from_i64(-42)));
+
+    mutable padded_zero: [u8; 128];
+    fill_ascii_zeros(@mutable padded_zero[..], 0u64, 128u64);
+    let parsed_zero: |bn|::BigInt = |bs|::bi_spill_from_decimal(@padded_zero[..], @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_inline(parsed_zero) && pool.used_limbs == 0u64 && |bs|::bi_spill_is_zero(parsed_zero));
+
+    // 3. 16-limb all-ones (2^1024 - 1) spills to 32 limbs and matches `bi_spill_mul` bit-for-bit.
+    let w16_max: [u64; 16] = [
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64,
+        0xffffffffffffffffu64
+    ];
+    let x16_max: |bn|::BigInt = |bn|::bi_from_canonical_words(true, @w16_max[..]);
+    let sq16: |bn|::BigInt = |bs|::bi_spill_square(x16_max, @mutable bufs.storage[..], @mutable pool);
+    let mul16: |bn|::BigInt = |bs|::bi_spill_mul(x16_max, x16_max, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(sq16) && !|bs|::bi_spill_is_neg(sq16) && |bs|::bi_limb_count(sq16) == 32u64);
+    require_true(|bs|::bi_spill_eq(sq16, mul16, @bufs.storage[..]));
+
+    // 4. Spilled 20-limb operand (with interior zeros and high-bit limbs) matches `bi_spill_mul`.
+    let big20: |bn|::BigInt = |bs|::bi_spill_add(
+        |bs|::bi_spill_shl_bits(x8, 768u64, @mutable bufs.storage[..], @mutable pool),
+        |bn|::bi_from_u64(0x9876543210fedcbau64),
+        @mutable bufs.storage[..],
+        @mutable pool
+    );
+    let sq20: |bn|::BigInt = |bs|::bi_spill_square(big20, @mutable bufs.storage[..], @mutable pool);
+    let mul20: |bn|::BigInt = |bs|::bi_spill_mul(big20, big20, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(sq20) && |bs|::bi_spill_eq(sq20, mul20, @bufs.storage[..]));
+
+    // Negative twin: tiny 16-limb storage fails closed cleanly when squaring a 16-limb value (needs 32 limbs).
+    mutable tiny_storage: [u64; 16];
+    mutable tiny_pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+    let ovf_sq: |bn|::BigInt = |bs|::bi_spill_square(x16_max, @mutable tiny_storage[..], @mutable tiny_pool);
+    require_true(!|bs|::bi_is_valid(ovf_sq) && |bs|::spill_pool_needs_grow(tiny_pool, 16u64));
+
+    machine fill_ascii_zeros(
+        dst: @mutable [u8],
+        pos: u64,
+        end_pos: u64
+    )
+        requires pos <= end_pos && end_pos <= dst.length
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            false -> {},
+            true -> {
+                dst[pos] = 48u8;
+                fill_ascii_zeros(dst, pos + 1u64, end_pos)
+            }
+        }
+    }
+}
