@@ -38,12 +38,13 @@ Native code encodes structural domains, access plans and quotient declarations t
   package review and Build waits still refuse it.
   Psi execution uses `first_unreviewed_row`. Native lowering uses
   `first_unreviewed_publication_row` so checked hardware assembly
-  (`141`, `142`) reaches native Stage 01 target checking.
-  [Static interrupt scopes](synchronization/interrupts.rs) also reach
-  native checking when the installation, helper selections and handler
-  declarations agree with the scanned module. The report keeps both
-  callback and registration obligations (`152`, `153`). The interpreter
-  still refuses these modules.
+  (`141`, `142`), checked asynchronous native callback registrations
+  (`152`), and [static interrupt scopes](synchronization/interrupts.rs)
+  (`152`, `153`) reach native Stage 01 target and provider checking.
+  In-memory preparation (`admit_psi_preparation`) admits checked local
+  fences and checked asynchronous native callbacks; saved `.psi`
+  publication (`admit_psi_publication`), Build waits, and the
+  interpreter still refuse tag `152` outside static interrupt scopes.
   Before installation, `admit_psi_publication` also permits a provider
   choice with local candidates for the declared synchronous services.
   An uninstalled program may retain an open provider requirement only with
@@ -85,8 +86,8 @@ or a body with a blocking or suspension declaration. The instruction
 list excludes indirect calls, boundary calls, assembly, cleanup calls
 and suspension crossings. Only the original in-memory module retains
 the checked policy roots. The compile-time interpreter checks the
-selected entry against those roots. Ordinary Psi execution, program
-publication and native lowering continue to refuse tag 152.
+selected entry against those roots. Ordinary Psi execution and portable
+`.psi` publication continue to refuse tag 152.
 
 When an executable program still has local provider choices, the compiler
 may need a calling policy to plan the installation itself. The complete

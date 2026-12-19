@@ -35,6 +35,7 @@ pub(crate) fn review_build_waits(
         |_| false,
         false,
         false,
+        false,
     ) {
         return Err(format!(
             "Psi synchronization admission refused machine {machine}, tag {tag}"
