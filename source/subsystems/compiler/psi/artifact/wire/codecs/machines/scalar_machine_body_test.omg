@@ -3925,16 +3925,16 @@ public machine test_native_service_reach_matches_both_contract_lists()
     require_true(|bytes|::write_bytes(@mutable raw[..], 420, reach).ok);
     require_true(|bytes|::write_bytes(@mutable raw[..], 432, @tick[412..]).ok);
     require_true(|bytes|::write_bytes(@mutable raw[..], 486, reach).ok);
-    require_true(read_services(@raw[..], 486));
-    require_true(!read_services(@raw[..], 0));
+    require_true(read_services(@raw[..], 486, 0));
+    require_true(!read_services(@raw[..], 0, 0));
     raw[396] = 8;
-    require_true(!read_services(@raw[..], 486));
+    require_true(!read_services(@raw[..], 486, 0));
     raw[396] = 7;
     raw[424] = 8;
-    require_true(!read_services(@raw[..], 486));
+    require_true(!read_services(@raw[..], 486, 0));
     raw[424] = 7;
     raw[490] = 8;
-    require_true(!read_services(@raw[..], 486));
+    require_true(!read_services(@raw[..], 486, 0));
 
     // No authored list. Keep the nonempty published reach and require
     // the independent envelope to match it exactly.
@@ -3943,14 +3943,33 @@ public machine test_native_service_reach_matches_both_contract_lists()
     require_true(|bytes|::write_bytes(@mutable inferred[..], 408, reach).ok);
     require_true(|bytes|::write_bytes(@mutable inferred[..], 420, @tick[412..]).ok);
     require_true(|bytes|::write_bytes(@mutable inferred[..], 474, reach).ok);
-    require_true(read_services(@inferred[..], 474));
-    require_true(!read_services(@inferred[..], 0));
+    require_true(read_services(@inferred[..], 474, 0));
+    require_true(!read_services(@inferred[..], 0, 0));
     inferred[412] = 8;
-    require_true(!read_services(@inferred[..], 474));
+    require_true(!read_services(@inferred[..], 474, 0));
+
+    // The invocation list is independent of reach. A declared entry must
+    // match the checked publication even when the reach list is empty.
+    mutable entries: [u8; 498];
+    require_true(|bytes|::write_bytes(@mutable entries[..], 0, @tick[..392]).ok);
+    entries[392] = 1;
+    require_true(|bytes|::write_bytes(@mutable entries[..], 393, reach).ok);
+    require_true(|bytes|::write_bytes(@mutable entries[..], 405, @tick[393..412]).ok);
+    require_true(|bytes|::write_bytes(@mutable entries[..], 424, reach).ok);
+    require_true(|bytes|::write_bytes(@mutable entries[..], 436, @tick[416..]).ok);
+    require_true(|bytes|::write_bytes(@mutable entries[..], 486, reach).ok);
+    require_true(read_services(@entries[..], 0, 486));
+    require_true(!read_services(@entries[..], 486, 0));
+    entries[397] = 8;
+    require_true(!read_services(@entries[..], 0, 486));
+    entries[397] = 7;
+    entries[428] = 8;
+    require_true(!read_services(@entries[..], 0, 486));
 
     machine read_services(
         encoded: @[u8],
-        services: u64
+        services: u64,
+        synchronous: u64
     ) -> bool {
         mutable table: |body|::ScalarBlocks;
         mutable types: [u32; 1];
@@ -3980,7 +3999,7 @@ public machine test_native_service_reach_matches_both_contract_lists()
             @mutable heads[..],
             true,
             @rows[..0],
-            |body|::ContractSpans { services: services, .. }
+            |body|::ContractSpans { services: services, synchronous: synchronous, .. }
         );
         result.ok && result.next_offset +| 12 == encoded.length
     }

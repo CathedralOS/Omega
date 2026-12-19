@@ -719,7 +719,9 @@ public machine bind_program_graph(
         root != 0 && !select_closure(graph, root, evidence, checked, @tables.machines[..count], @tables.callable_descriptors[..counts.callable_descriptor_count]) ->
             false,
         counts.service_count > tables.services.length || counts.concrete_reach_count > tables.concrete_reach.length -> false,
-        !installed_services(@tables.concrete_reach[..counts.concrete_reach_count], @tables.boundary_machines[..counts.boundary_machine_count], 0) -> false,
+        // Declaration validation resolved the root services. A reach ceiling
+        // need not own a boundary. Only checked_installation and link_calls
+        // above can supply a body for an actual boundary call.
         _ -> bind_machines(bytes, tables, identities, counts.service_count, graph, root, @tables.concrete_reach[..counts.concrete_reach_count], 0)
     }
 }
@@ -1473,37 +1475,6 @@ machine summary_calls(
     }
 }
 
-// Only the target-selected closure has an installation. Its concrete
-// root reach may name only services owned by checked, bound boundaries.
-machine installed_services(
-    services: @[u64],
-    boundaries: @[|access|::BoundaryMachineRow],
-    i: u64
-) -> bool
-    requires i <= services.length
-    terminates by services.length - i
-{
-    transition {
-        i == services.length -> true,
-        services[i] == 0 || !owned(boundaries, services[i], 0) -> false,
-        _ -> installed_services(services, boundaries, i + 1)
-    }
-    machine owned(
-        rows: @[|access|::BoundaryMachineRow],
-        service: u64,
-        i: u64
-    ) -> bool
-        requires i <= rows.length
-        terminates by rows.length - i
-    {
-        transition {
-            i == rows.length -> false,
-            rows[i].has_owning_service && rows[i].owning_service == service -> true,
-            _ -> owned(rows, service, i + 1)
-        }
-    }
-}
-
 // Root IDs are strictly ordered by the catalog. The entry must publish
 // that exact list. A helper can publish a subset of the same services.
 machine closed_reach(
@@ -1650,16 +1621,19 @@ public machine evaluation_reach(
     }
 }
 
-// Native scalar forwarding has one callable input per machine. The
-// declaration validator has already checked the full mixed signature.
+// Declaration validation matched every service invocation to the published
+// list. In canonical order a plain callable parameter precedes those services.
+// Forward at most one such parameter and refuse projected invocations.
 machine invoked_parameter(
     bytes: @[u8],
     envelope: |ccat|::EnvelopeSummary,
+    services: u64,
     selected: bool
 ) -> u64 {
     transition {
-        envelope.invocation_count == 0 -> 0,
-        !selected || envelope.invocation_count != 1 -> 18446744073709551615u64,
+        !selected && envelope.invocation_count != 0 -> 18446744073709551615u64,
+        envelope.invocation_count == services -> 0,
+        envelope.invocation_count != services +| 1 -> 18446744073709551615u64,
         _ -> {
             mutable reader: |record|::WireReader = |record|::WireReader { offset: envelope.invocations_start };
             let site: |ccat|::Invocation = |ccat|::read_invocation(@mutable reader, bytes);
@@ -1700,7 +1674,7 @@ machine bind_machines(
                 true -> {
                     let behavior: |providers|::UnoptimizedBehaviorRow = tables.unoptimized_behavior[slot];
                     let envelope: |ccat|::OptionalEnvelopeRow = tables.machine_envelopes[slot];
-                    let invoked: u64 = invoked_parameter(bytes, envelope.envelope, root != 0);
+                    let invoked: u64 = invoked_parameter(bytes, envelope.envelope, tables.machines[slot].contract.published_synchronous_entry_count, root != 0);
                     let start: u64 = tables.machines[slot].start;
                     let end: u64 = tables.machines[slot].end;
                     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: behavior.operations_start };
@@ -1719,6 +1693,10 @@ machine bind_machines(
                             graph.rows[index].decl.contract.services = match envelope.envelope.service_reach_count == 0 {
                                 true -> 0,
                                 false -> envelope.envelope.service_reach_start
+                            };
+                            graph.rows[index].decl.contract.synchronous = match tables.machines[slot].contract.published_synchronous_entry_count == 0 {
+                                true -> 0,
+                                false -> tables.machines[slot].contract.published_synchronous_entries_start
                             };
                             graph.rows[index].decl.contract.requirements = |inputs|::RequirementSpan {
                                 start: tables.machines[slot].contract.predicates.requires_start,

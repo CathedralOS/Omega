@@ -3586,11 +3586,12 @@ public data ContractSpans [copy] {
     requirements: |inputs|::RequirementSpan;
     structural_parameters: u64;
     services: u64;
+    synchronous: u64;
 }
 
-// Rust checks an authored list only when present. An inferred reach
-// still has to match the envelope at the mandatory published list.
-machine service_ceiling(
+// An authored list is optional. Both lists must agree with the checked
+// publication when present, including their order and multiplicity.
+machine service_list(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     start: u64,
@@ -4306,17 +4307,17 @@ machine contract_tail(
     mutable effects: |callbacks|::Effects;
     body.semantic_declaration = header.semantic_declaration;
     body.contract = header.contract;
-    body.has_services = contract.services != 0;
+    body.has_services = contract.services != 0 || contract.synchronous != 0;
     let blocking: u8 = match header.published_may_block {
         true -> 1u8,
         false -> 0u8
     };
-    // No boundary lifetimes, entry claims or synchronous entries.
+    // No boundary lifetimes or entry claims.
     // Explicit crash routes with checked guards and explicit
     // non-suspending promises. The blocking ceiling must match publication.
     transition {
         !byte_is(bytes, pos, 0) || !count_is(bytes, pos, 0) -> false,
-        !service_ceiling(bytes, pos, contract.services, true) || !service_ceiling(bytes, pos, 0, true) -> false,
+        !service_list(bytes, pos, contract.services, true) || !service_list(bytes, pos, contract.synchronous, true) -> false,
         !byte_is(bytes, pos, 1) -> false,
         _ -> {
             mutable declared: |crash_routes|::RoutePredicates;
@@ -4329,8 +4330,9 @@ machine contract_tail(
                 // Published suspension and blocking, then the retained application.
                 !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, blocking) || !|callbacks|::read(bytes, pos, header, operations, body, table, @mutable effects) ->
                     false,
-                // Checked service ceiling and no synchronous entries, then optional writes.
-                !service_ceiling(bytes, pos, contract.services, false) || !count_is(bytes, pos, 0) || !published_writes(bytes, pos, locals, body) -> false,
+                // Checked service reach and synchronous entries, then optional writes.
+                !service_list(bytes, pos, contract.services, false) || !service_list(bytes, pos, contract.synchronous, false) || !published_writes(bytes, pos, locals, body) ->
+                    false,
                 !termination_promise(bytes, pos, body) -> false,
                 header.has_specialization && (!|callbacks|::published(effects.writes, body) || body.termination_guaranteed != effects.terminates || declared_mask != effects.crashes) ->
                     false,
