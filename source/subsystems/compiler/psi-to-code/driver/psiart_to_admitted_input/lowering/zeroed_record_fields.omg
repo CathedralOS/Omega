@@ -36,12 +36,12 @@ public data ArrayHome [copy] {
 
 // The field table describes the layout once. Stores and forwarding
 // facts are private to one home, even for identical record types.
-data FieldBytes [copy] {
+public data FieldBytes [copy] {
     byte_offset: u32;
     byte_size: u32;
 }
 
-data RecordHome [copy] {
+public data RecordHome [copy] {
     reference: bool;
     address: u64;
     count: u64;
