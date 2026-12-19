@@ -30,7 +30,6 @@ use super::{
     compute_dominators_if_cyclic, compute_loop_peak_class_live, dominates, is_obligation_read_role,
     lookup_block_pos,
 };
-use register_model::RegisterUnitId;
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
     SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole, SelectedSuccessor,
@@ -193,67 +192,6 @@ fn make_scalar_store_instruction(
     })
 }
 
-fn unit_may_be_live_after_instruction(
-    function: &SelectedFunction,
-    succs: &FlatBlockGraph,
-    block_idx: usize,
-    inst_idx: usize,
-    clobbers: &[RegisterUnitId],
-) -> bool {
-    if clobbers.is_empty() {
-        return false;
-    }
-    let block = &function.blocks[block_idx];
-    for &unit in clobbers {
-        let mut decided = false;
-        for inst in block.instructions[inst_idx + 1..]
-            .iter()
-            .chain(std::iter::once(terminator_instruction(&block.terminator)))
-        {
-            if inst.implicit_uses.contains(&unit) {
-                return true;
-            }
-            if inst.implicit_defs.contains(&unit) || inst.clobbers.contains(&unit) {
-                decided = true;
-                break;
-            }
-        }
-        if decided {
-            continue;
-        }
-        let mut visited = vec![false; function.blocks.len()];
-        let mut stack: Vec<usize> = succs.neighbors(block_idx).to_vec();
-        while let Some(succ_idx) = stack.pop() {
-            if visited[succ_idx] {
-                continue;
-            }
-            visited[succ_idx] = true;
-            let succ_block = &function.blocks[succ_idx];
-            let mut killed = false;
-            for inst in
-                succ_block
-                    .instructions
-                    .iter()
-                    .chain(std::iter::once(terminator_instruction(
-                        &succ_block.terminator,
-                    )))
-            {
-                if inst.implicit_uses.contains(&unit) {
-                    return true;
-                }
-                if inst.implicit_defs.contains(&unit) || inst.clobbers.contains(&unit) {
-                    killed = true;
-                    break;
-                }
-            }
-            if !killed {
-                stack.extend_from_slice(succs.neighbors(succ_idx));
-            }
-        }
-    }
-    false
-}
-
 fn make_copy_or_zext_instruction(
     inst_id: SelectedInstructionId,
     width: u8,
@@ -262,35 +200,21 @@ fn make_copy_or_zext_instruction(
     provenance: SelectedInstructionProvenance,
     copy_key: RegisterConstraintKey,
     copy_row: &RegisterInstructionConstraint,
-    extend_key: RegisterConstraintKey,
-    extend_row: &RegisterInstructionConstraint,
 ) -> SelectedInstruction {
-    let (kind, constraint, row) = match width {
-        1 => (
-            SelectedInstructionKind::ZeroExtendU8,
-            extend_key,
-            extend_row,
-        ),
-        2 => (
-            SelectedInstructionKind::ZeroExtendU16,
-            extend_key,
-            extend_row,
-        ),
-        4 => (
-            SelectedInstructionKind::ZeroExtendU32,
-            extend_key,
-            extend_row,
-        ),
-        _ => (SelectedInstructionKind::CopyI64, copy_key, copy_row),
+    let kind = match width {
+        1 => SelectedInstructionKind::ZeroExtendU8,
+        2 => SelectedInstructionKind::ZeroExtendU16,
+        4 => SelectedInstructionKind::ZeroExtendU32,
+        _ => SelectedInstructionKind::CopyI64,
     };
     SelectedInstruction {
         id: inst_id,
         kind,
-        constraint,
-        operands: make_operands(row, &[src_vreg, dst_vreg]),
-        implicit_uses: row.implicit_uses.clone(),
-        implicit_defs: row.implicit_defs.clone(),
-        clobbers: row.clobbers.clone(),
+        constraint: copy_key,
+        operands: make_operands(copy_row, &[src_vreg, dst_vreg]),
+        implicit_uses: copy_row.implicit_uses.clone(),
+        implicit_defs: copy_row.implicit_defs.clone(),
+        clobbers: copy_row.clobbers.clone(),
         provenance,
     }
 }
@@ -364,13 +288,11 @@ pub(super) fn promote_loop_scalar_fields(
     let Some(copy_row) = environment.constraint(keys.copy_i64) else {
         return false;
     };
-    if copy_row.operands.len() != 2 || !copy_row.clobbers.is_empty() {
-        return false;
-    }
-    let Some(extend_row) = environment.constraint(keys.extend_integer_word) else {
-        return false;
-    };
-    if extend_row.operands.len() != 2 {
+    if copy_row.operands.len() != 2
+        || !copy_row.implicit_uses.is_empty()
+        || !copy_row.implicit_defs.is_empty()
+        || !copy_row.clobbers.is_empty()
+    {
         return false;
     }
     let gpr64_class = copy_row.operands[0].class;
@@ -882,19 +804,6 @@ pub(super) fn promote_loop_scalar_fields(
                             disqualified_roots.insert(root);
                             continue;
                         }
-                        if is_store
-                            && width < 8
-                            && unit_may_be_live_after_instruction(
-                                function,
-                                &succs,
-                                block_idx,
-                                inst_idx,
-                                &extend_row.clobbers,
-                            )
-                        {
-                            disqualified_roots.insert(root);
-                            continue;
-                        }
                         let Some(total_offset) = base_off.checked_add(byte_offset) else {
                             disqualified_roots.insert(root);
                             continue;
@@ -1222,8 +1131,6 @@ pub(super) fn promote_loop_scalar_fields(
                                 inst.provenance,
                                 keys.copy_i64,
                                 copy_row,
-                                keys.extend_integer_word,
-                                extend_row,
                             ));
                         } else {
                             let dst_vreg = inst.operands[1].virtual_register;
@@ -1235,8 +1142,6 @@ pub(super) fn promote_loop_scalar_fields(
                                 inst.provenance,
                                 keys.copy_i64,
                                 copy_row,
-                                keys.extend_integer_word,
-                                extend_row,
                             ));
                         }
                     } else if is_direct_internal_call(&inst.kind) {

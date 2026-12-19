@@ -4422,13 +4422,37 @@ fn loop_scalar_promotion_promotes_mutable_struct_field_and_refuses_overlapping_w
         "overlapping field must remain stored inside the loop"
     );
 
-    // Sub-word store promotion must use `keys.extend_integer_word`, not `keys.copy_i64`.
+    // Sub-word store promotion must use `keys.copy_i64`, matching the ISA machine-effect
+    // declaration for `ZeroExtendU32` on both AArch64 and x86-64.
+    let zext = promoted_func.blocks[1]
+        .instructions
+        .iter()
+        .find(|inst| matches!(inst.kind, SelectedInstructionKind::ZeroExtendU32))
+        .expect("promoted sub-word store must emit ZeroExtendU32");
+    assert_eq!(
+        zext.constraint, keys.copy_i64,
+        "promoted sub-word store must emit ZeroExtendU32 with copy_i64 constraint"
+    );
+    assert_eq!(
+        keys.for_semantic(selected_instructions::MachineSemanticKind::ZeroExtendU32),
+        Some(zext.constraint)
+    );
+    let aarch64_catalog = selected_instruction_analyses::prepared_machine_effect_catalog(
+        env.target(),
+        env.constraints(),
+    )
+    .unwrap();
     assert!(
-        promoted_func.blocks[1].instructions.iter().any(|inst| {
-            matches!(inst.kind, SelectedInstructionKind::ZeroExtendU32)
-                && inst.constraint == keys.extend_integer_word
-        }),
-        "promoted sub-word store must emit ZeroExtendU32 with extend_integer_word constraint"
+        aarch64_catalog
+            .catalog()
+            .declarations
+            .iter()
+            .any(
+                |decl| decl.semantic == selected_instructions::MachineSemanticKind::ZeroExtendU32
+                    && decl.constraint == zext.constraint
+            ),
+        "AArch64 machine-effect catalog must declare (ZeroExtendU32, {:?})",
+        zext.constraint
     );
 }
 
@@ -4784,18 +4808,36 @@ fn loop_scalar_promotion_enforces_x86_flags_sparse_settlements_and_untracked_ali
     };
 
     // 1. On x86-64, a sub-word store sitting between CompareI64Zero and
-    //    ConditionalBranchNonZero must NOT be rewritten into ZeroExtendU32
-    //    (which clobbers condition_flags).
+    //    ConditionalBranchNonZero promotes safely to ZeroExtendU32 (`mov r32, r32`),
+    //    which uses `keys.copy_i64` with empty clobbers and preserves condition_flags.
     let mut live_flags_func = build_x86_func(true, false, false);
     assert!(
-        !super::licm::hoist_loop_invariants(
-            &mut live_flags_func,
-            &env,
-            vec_class,
-            |_| 0,
-            |_| false
-        ),
-        "must refuse sub-word promotion when ZeroExtendU32 would clobber live x86-64 condition flags"
+        super::licm::hoist_loop_invariants(&mut live_flags_func, &env, vec_class, |_| 0, |_| false),
+        "sub-word promotion with flag-preserving ZeroExtendU32 (copy_i64) must succeed"
+    );
+    let zext = live_flags_func.blocks[1]
+        .instructions
+        .iter()
+        .find(|inst| matches!(inst.kind, SelectedInstructionKind::ZeroExtendU32))
+        .expect("promoted sub-word store must emit ZeroExtendU32");
+    assert_eq!(zext.constraint, keys.copy_i64);
+    assert!(zext.clobbers.is_empty());
+    let x86_catalog = selected_instruction_analyses::prepared_machine_effect_catalog(
+        env.target(),
+        env.constraints(),
+    )
+    .unwrap();
+    assert!(
+        x86_catalog
+            .catalog()
+            .declarations
+            .iter()
+            .any(
+                |decl| decl.semantic == selected_instructions::MachineSemanticKind::ZeroExtendU32
+                    && decl.constraint == zext.constraint
+            ),
+        "x86-64 machine-effect catalog must declare (ZeroExtendU32, {:?})",
+        zext.constraint
     );
 
     // 2. An untracked rostered store to the same place via derived pointer
