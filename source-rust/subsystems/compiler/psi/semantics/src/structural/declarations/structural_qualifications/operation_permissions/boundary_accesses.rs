@@ -721,14 +721,10 @@ impl Permissions<'_, '_> {
         Some(accesses)
     }
 
-    /// A non-unsafe provider boundary (`OsPageMemory`, `StandardOutput`,
-    /// `Allocator`, etc.) with no `UnsafeAtom` reach, no installation-bound
-    /// reach, no synchronous re-entry, no suspension, no governed parameters or
-    /// results, and only `Owned` or read-only `SharedBorrow` non-borrowing
-    /// structural inputs (`SharedMutation::None`) cannot mutate caller-retained
-    /// storage. Returning `Read` accesses for its inputs still enforces any
-    /// reader policies when `check_reads` is active.
-    pub(super) fn non_unsafe_read_only_boundary_accesses(
+    /// For a closed provider without unsafe reach, account for every input
+    /// at the caller. Plain owned or shared values contribute reads. A mutable
+    /// slice of inline elements contributes a read and write to its backing.
+    pub(super) fn non_unsafe_boundary_accesses(
         &self,
         operation: &Operation,
         call: &crate::descriptor_results::DescriptorInvocation,
@@ -824,6 +820,13 @@ impl Permissions<'_, '_> {
             return None;
         }
         let types = self.analysis.type_index();
+        let has_mutable_input = header
+            .structural_parameters
+            .iter()
+            .any(|formal| formal.access == terminal_psi::StructuralAccess::MutableBorrow);
+        if has_mutable_input && !call.native_address_arguments.is_empty() {
+            return None;
+        }
         let ungoverned_result = match &header.result {
             terminal_psi::BoundaryMachineResult::Unit => true,
             terminal_psi::BoundaryMachineResult::Scalar(v) => non_address_scalar(v.scalar_type),
@@ -834,6 +837,7 @@ impl Permissions<'_, '_> {
                     .copied()
                     .chain(result.projected_qualifications.iter().map(|row| row.domain))
                     .all(|domain| !has_operation_rules(self.module, domain))
+                    && (!has_mutable_input || inline_data(types, result.structural_type))
                     && !type_has_governed_scalar(self.module, result.structural_type)
                     && crate::borrowed_result_leaves(
                         types,
@@ -866,6 +870,7 @@ impl Permissions<'_, '_> {
                     formal.access,
                     terminal_psi::StructuralAccess::Owned
                         | terminal_psi::StructuralAccess::SharedBorrow
+                        | terminal_psi::StructuralAccess::MutableBorrow
                 )
                 || formal
                     .qualifications
@@ -881,6 +886,34 @@ impl Permissions<'_, '_> {
                     .any(|domain| has_operation_rules(self.module, domain))
                 || type_has_governed_scalar(self.module, formal.structural_type)
             {
+                return None;
+            }
+            if formal.access == terminal_psi::StructuralAccess::MutableBorrow {
+                // Each view lends its entire backing. Check both reads and
+                // writes there, including through helpers and subslices.
+                let (query, bytes) = match types.find(formal.structural_type)?.shape {
+                    StructuralTypeShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView {
+                            access: None | Some(terminal_psi::StructuralAccess::MutableBorrow),
+                        },
+                    ) if formal.multiplicity
+                        == terminal_psi::StructuralMultiplicity::Unrestricted =>
+                    {
+                        (query.clone()?, Some(ByteSequenceAccess::Bytes))
+                    }
+                    _ => (
+                        inline_view_elements(types, formal, query.as_ref(), formal.access)?,
+                        None,
+                    ),
+                };
+                accesses.push(BoundaryAccess {
+                    operation: AccessOperation::CompoundMutation,
+                    query,
+                    bytes,
+                });
+                continue;
+            }
+            if has_mutable_input && !inline_data(types, formal.structural_type) {
                 return None;
             }
             let shape = &types.find(formal.structural_type)?.shape;

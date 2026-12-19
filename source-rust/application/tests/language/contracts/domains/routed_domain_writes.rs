@@ -742,6 +742,102 @@ machine build(builder: @mutable BuildPlan) {
 }
 
 #[test]
+fn provider_writes_check_each_borrowed_slice_at_the_callers_storage() {
+    let source = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+data Entry [copy] { key: u64; }
+
+public data Page {
+    bytes: [u8; 4];
+    rows: [Entry; 2];
+}
+public domain Page::Sealed access Policy;
+Policy satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none
+    {
+        mutable policy: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(seal_page)] });
+        |access|::allow_writers(@mutable policy, schema, []);
+        policy
+    }
+}
+machine seal_page(
+) -> Page in Page::Sealed {
+    Page { bytes: [0, 0, 0, 0], .. } as + Page::Sealed
+}
+public data Pages {
+    fixed: Page in Page::Sealed;
+    scratch: [u8; 4];
+}
+
+public boundary trait Fill {
+    machine write(rows: @mutable [Entry], bytes: @mutable [u8]) -> bool
+        reaches Fill;
+}
+
+public Writer satisfies Fill {
+    machine write(rows: @mutable [Entry], bytes: @mutable [u8]) -> bool
+        reaches Fill
+    {
+        transition rows.length > 0 && bytes.length > 0 {
+            true -> {
+                rows[0].key = 42;
+                bytes[0] = 7;
+                true
+            },
+            false -> false
+        }
+    }
+}
+
+machine forward(rows: @mutable [Entry], bytes: @mutable [u8]) -> bool
+    reaches Fill
+{
+    Fill::write(rows, bytes)
+}
+
+public machine main()
+    reaches Fill
+    crashes? Trap
+{
+    mutable pages: Pages = Pages { fixed: seal_page(), scratch: [0, 0, 0, 0] };
+    mutable records: [Entry; 2];
+    let wrote: bool = forward(@mutable ROWS[..], @mutable pages.ARRAY[1..3]);
+    transition wrote && pages.scratch[1] == 7 && records[0].key == 42 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}"#;
+    let build = r#"use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "checked_views" };
+    Build::select_provider::<|app|::Fill, |app|::Writer>(builder, windows_x86_64);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+}"#;
+    for (label, rows, bytes, allowed) in [
+        ("scratch-views", "records", "scratch", true),
+        ("sealed-bytes", "records", "fixed.bytes", false),
+        ("sealed-rows", "pages.fixed.rows", "scratch", false),
+    ] {
+        let main = source.replace("ROWS", rows).replace("ARRAY", bytes);
+        let (ok, report) = project::check(
+            label,
+            &[("main.omg", &main), ("build.omg", build)],
+            &["--check", "--target", "windows_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{label}: {report}");
+        if !allowed {
+            assert!(report.contains("not allowed to write"), "{label}: {report}");
+        }
+    }
+}
+
+#[test]
 fn native_mutable_byte_view_checks_the_callers_backing() {
     // Native calls are checked only. No foreign routine is loaded or executed.
     let source = r#"use {omega}/language/core/memory/access.omg;
