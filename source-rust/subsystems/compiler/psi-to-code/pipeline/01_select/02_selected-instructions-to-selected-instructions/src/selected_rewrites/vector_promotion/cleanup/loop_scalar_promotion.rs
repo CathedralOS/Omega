@@ -31,8 +31,10 @@ use super::{
 };
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
-    SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole, SelectedSuccessor,
-    SelectedValueTransport, terminator_successors_mut,
+    SelectedAddressBase, SelectedCaseDispatchSource, SelectedCasePayloadTransport,
+    SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
+    SelectedStructuralTransport, SelectedSuccessor, SelectedValueTransport,
+    terminator_successors_mut,
 };
 use semantic_vocabulary::PlaceId;
 use terminal_psi::StructuralAccess;
@@ -683,7 +685,11 @@ pub(super) fn promote_loop_scalar_fields(
                                     SelectedBlockOrigin::Source(_)
                                 );
                             let can_split = edge.role == SelectedSuccessorRole::Semantic
-                                && edge.psi_edge.is_some();
+                                && edge.psi_edge.is_some()
+                                && matches!(
+                                    function.blocks[target_idx].origin,
+                                    SelectedBlockOrigin::Source(_)
+                                );
                             if !can_prepend && !can_split {
                                 exit_edges_ok = false;
                                 break;
@@ -750,20 +756,118 @@ pub(super) fn promote_loop_scalar_fields(
                     }
                 };
 
+            let disqualify_edge_ptr =
+                |vreg: VirtualRegisterId,
+                 disqualified_roots: &mut SmallSet<LicmPtrRoot>,
+                 disqualified_places: &mut Vec<PlaceId>,
+                 disqualify_all_structural_params: &mut bool| {
+                    if let Some(&(root, _)) = loop_ptr_origins.get(&vreg) {
+                        if matches!(root, LicmPtrRoot::External(_)) {
+                            *disqualify_all_structural_params = true;
+                        } else {
+                            disqualified_roots.insert(root);
+                            if let LicmPtrRoot::StructuralParam { place, .. } = root
+                                && !disqualified_places.contains(&place)
+                            {
+                                disqualified_places.push(place);
+                            }
+                        }
+                    } else {
+                        *disqualify_all_structural_params = true;
+                    }
+                };
+
+            // Preheader loads are inserted BEFORE `preheader`'s Jump terminator, so any
+            // local slot initialized by `preheader`'s structural_bindings is not yet valid
+            // at the load insertion point.
+            if let SelectedTerminator::Jump { successor, .. } =
+                &function.blocks[preheader].terminator
+            {
+                for binding in &successor.structural_bindings {
+                    match binding.transport {
+                        SelectedStructuralTransport::Unused => {}
+                        SelectedStructuralTransport::WholeValue { destination, .. }
+                        | SelectedStructuralTransport::ScalarReference { destination, .. }
+                        | SelectedStructuralTransport::Address { destination, .. } => {
+                            disqualified_roots.insert(LicmPtrRoot::Local(destination));
+                            if let Some(place) = destination.structural_place()
+                                && !disqualified_places.contains(&place)
+                            {
+                                disqualified_places.push(place);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // A `@mutable` structural parameter passed through a non-exit edge into a
+            // `BlockParameter` not tracked by `invariant_header_params` (or a case payload)
+            // creates an untracked alias register; disqualify that place.
+            for (src_idx, block) in function.blocks.iter().enumerate() {
+                let src_in_loop = in_loop[src_idx];
+                for succ in terminator_successors(&block.terminator) {
+                    let target_in_loop = lookup_block_pos(
+                        &function.blocks,
+                        blocks_sorted,
+                        &block_index_by_id,
+                        succ.block,
+                    )
+                    .is_some_and(|idx| in_loop[idx]);
+                    if src_in_loop && !target_in_loop {
+                        continue;
+                    }
+                    for binding in &succ.bindings {
+                        if let SelectedValueTransport::Registers {
+                            argument,
+                            parameter,
+                        } = binding.transport
+                            && !invariant_header_params.contains_key(parameter.0)
+                            && let Some(&(
+                                LicmPtrRoot::StructuralParam {
+                                    place,
+                                    access: StructuralAccess::MutableBorrow,
+                                },
+                                _,
+                            )) = loop_ptr_origins.get(&argument)
+                            && !disqualified_places.contains(&place)
+                        {
+                            disqualified_places.push(place);
+                        }
+                    }
+                    if let Some(case) = &succ.structural_case {
+                        for payload in &case.payloads {
+                            if let SelectedCasePayloadTransport::Registers { argument, .. } =
+                                payload.transport
+                                && let Some(&(
+                                    LicmPtrRoot::StructuralParam {
+                                        place,
+                                        access: StructuralAccess::MutableBorrow,
+                                    },
+                                    _,
+                                )) = loop_ptr_origins.get(&argument)
+                                && !disqualified_places.contains(&place)
+                            {
+                                disqualified_places.push(place);
+                            }
+                        }
+                    }
+                }
+            }
+
             for &block_idx in &ordered_loop_blocks {
                 for succ in terminator_successors(&function.blocks[block_idx].terminator) {
+                    let target_in_loop = lookup_block_pos(
+                        &function.blocks,
+                        blocks_sorted,
+                        &block_index_by_id,
+                        succ.block,
+                    )
+                    .is_some_and(|idx| in_loop[idx]);
                     for binding in &succ.structural_bindings {
                         match binding.transport {
-                            selected_instructions::SelectedStructuralTransport::Unused => {}
-                            selected_instructions::SelectedStructuralTransport::WholeValue {
-                                destination,
-                                ..
-                            }
-                            | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                                destination,
-                                ..
-                            }
-                            | selected_instructions::SelectedStructuralTransport::Address {
+                            SelectedStructuralTransport::Unused => {}
+                            SelectedStructuralTransport::WholeValue {
+                                argument,
                                 destination,
                                 ..
                             } => {
@@ -773,7 +877,83 @@ pub(super) fn promote_loop_scalar_fields(
                                 {
                                     disqualified_places.push(place);
                                 }
+                                if target_in_loop {
+                                    disqualify_edge_ptr(
+                                        argument,
+                                        &mut disqualified_roots,
+                                        &mut disqualified_places,
+                                        &mut disqualify_all_structural_params,
+                                    );
+                                    let arg_place = binding.semantic.argument.place;
+                                    if !disqualified_places.contains(&arg_place) {
+                                        disqualified_places.push(arg_place);
+                                    }
+                                }
                             }
+                            SelectedStructuralTransport::ScalarReference {
+                                base,
+                                destination,
+                                ..
+                            }
+                            | SelectedStructuralTransport::Address {
+                                base, destination, ..
+                            } => {
+                                disqualified_roots.insert(LicmPtrRoot::Local(destination));
+                                if let Some(place) = destination.structural_place()
+                                    && !disqualified_places.contains(&place)
+                                {
+                                    disqualified_places.push(place);
+                                }
+                                if target_in_loop {
+                                    match base {
+                                        SelectedAddressBase::Local(slot) => {
+                                            disqualified_roots.insert(LicmPtrRoot::Local(slot));
+                                            if let Some(place) = slot.structural_place()
+                                                && !disqualified_places.contains(&place)
+                                            {
+                                                disqualified_places.push(place);
+                                            }
+                                        }
+                                        SelectedAddressBase::Register(reg) => {
+                                            disqualify_edge_ptr(
+                                                reg,
+                                                &mut disqualified_roots,
+                                                &mut disqualified_places,
+                                                &mut disqualify_all_structural_params,
+                                            );
+                                        }
+                                    }
+                                    let arg_place = binding.semantic.argument.place;
+                                    if !disqualified_places.contains(&arg_place) {
+                                        disqualified_places.push(arg_place);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if target_in_loop && let Some(case) = &succ.structural_case {
+                        match case.source {
+                            SelectedCaseDispatchSource::Local { slot } => {
+                                disqualified_roots.insert(LicmPtrRoot::Local(slot));
+                                if let Some(place) = slot.structural_place()
+                                    && !disqualified_places.contains(&place)
+                                {
+                                    disqualified_places.push(place);
+                                }
+                            }
+                            SelectedCaseDispatchSource::Borrowed { pointer, .. } => {
+                                disqualify_edge_ptr(
+                                    pointer,
+                                    &mut disqualified_roots,
+                                    &mut disqualified_places,
+                                    &mut disqualify_all_structural_params,
+                                );
+                            }
+                        }
+                        if let Some(place) = case.source.place()
+                            && !disqualified_places.contains(&place)
+                        {
+                            disqualified_places.push(place);
                         }
                     }
                 }
@@ -874,9 +1054,11 @@ pub(super) fn promote_loop_scalar_fields(
                         if inst.operands[0].access != RegisterOperandAccess::Use
                             || inst.operands[0].fixed_view.is_some()
                             || inst.operands[0].tied_to.is_some()
+                            || inst.operands[0].early_clobber
                             || value_op.access != expected_value_access
                             || value_op.fixed_view.is_some()
                             || value_op.tied_to.is_some()
+                            || value_op.early_clobber
                             || !inst.implicit_uses.is_empty()
                             || !inst.implicit_defs.is_empty()
                             || !inst.clobbers.is_empty()
@@ -909,6 +1091,8 @@ pub(super) fn promote_loop_scalar_fields(
                                     )
                                     && !(access == StructuralAccess::Owned
                                         && ptr_info.escaped_owned_params.contains(&place))
+                                    && !(access == StructuralAccess::MutableBorrow
+                                        && ptr_info.escaped_mutable_params.contains(&place))
                             }
                             LicmPtrRoot::ReadOnlyStatic { .. }
                             | LicmPtrRoot::Incoming { .. }
@@ -1427,7 +1611,9 @@ pub(super) fn promote_loop_scalar_fields(
                                         SelectedBlockOrigin::Source(_)
                                     )
                                 {
-                                    prepend_targets.push(target_idx);
+                                    if !prepend_targets.contains(&target_idx) {
+                                        prepend_targets.push(target_idx);
+                                    }
                                 } else {
                                     split_edges.push((edge_ord, target_idx));
                                 }

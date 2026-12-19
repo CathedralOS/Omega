@@ -5,7 +5,10 @@
 use super::strength_reduce::compute_flags_live_on_entry;
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
-use selected_instructions::{SelectedMemoryAccess, SelectedSuccessor, SelectedValueTransport};
+use selected_instructions::{
+    SelectedAddressBase, SelectedCaseDispatchSource, SelectedCasePayloadTransport,
+    SelectedMemoryAccess, SelectedStructuralTransport, SelectedSuccessor, SelectedValueTransport,
+};
 
 const MIN_UNROLL_TRIP_COUNT: usize = 2;
 const MAX_UNROLL_TRIP_COUNT: usize = 8;
@@ -44,6 +47,7 @@ fn match_constant_header_branch(
             operand.access != RegisterOperandAccess::Use
                 || operand.fixed_view.is_some()
                 || operand.tied_to.is_some()
+                || operand.early_clobber
         })
     {
         return None;
@@ -157,7 +161,8 @@ fn match_constant_header_branch(
                             && mat_inst.operands[0].access == RegisterOperandAccess::Def
                             && mat_inst.operands[0].virtual_register == bound_reg
                             && mat_inst.operands[0].fixed_view.is_none()
-                            && mat_inst.operands[0].tied_to.is_none() =>
+                            && mat_inst.operands[0].tied_to.is_none()
+                            && !mat_inst.operands[0].early_clobber =>
                     {
                         let SelectedInstructionKind::MaterializeI64 { value } = mat_inst.kind
                         else {
@@ -837,6 +842,7 @@ pub(super) fn unroll_tiny_constant_loops(
                             operand.access == RegisterOperandAccess::UseDef
                                 || operand.fixed_view.is_some()
                                 || operand.tied_to.is_some()
+                                || operand.early_clobber
                                 || forbidden_vregs.contains(operand.virtual_register.0)
                         })
                     {
@@ -1093,6 +1099,7 @@ pub(super) fn unroll_tiny_constant_loops(
             let mut new_mem_accesses: Vec<SelectedMemoryAccess> =
                 Vec::with_capacity(body_mem_accesses.len() * trip_count);
             let mut new_vregs: Vec<VirtualRegister> = Vec::new();
+            let first_new_vreg_id = next_vreg_id;
 
             // `current_param_values` maps each header BlockParameter to its value
             // entering the current iteration. On iteration 0, each parameter maps
@@ -1339,6 +1346,147 @@ pub(super) fn unroll_tiny_constant_loops(
             }
 
             if has_post_loop_remap {
+                // `edge_values::validate_transports` requires every register bound in
+                // `SelectedValueTransport::Registers` to carry a `EntryParameter`,
+                // `BlockParameter`, or `InstructionResult` origin whose `source_value`
+                // matches `binding.semantic.argument`, with matching `scalar_type` and
+                // `class`. Upgrade freshly-created `InstructionScratch` defs to
+                // `InstructionResult` when uniquely compatible, and refuse unrolling
+                // when any surviving edge transport cannot preserve valid origins.
+                let validate_edge_remap = |edge: &SelectedSuccessor,
+                                           new_vregs: &mut [VirtualRegister]|
+                 -> bool {
+                    for sb in &edge.structural_bindings {
+                        let used = match sb.transport {
+                            SelectedStructuralTransport::Address {
+                                base: SelectedAddressBase::Register(reg),
+                                ..
+                            }
+                            | SelectedStructuralTransport::ScalarReference {
+                                base: SelectedAddressBase::Register(reg),
+                                ..
+                            }
+                            | SelectedStructuralTransport::WholeValue { argument: reg, .. } => {
+                                Some(reg)
+                            }
+                            SelectedStructuralTransport::Address { .. }
+                            | SelectedStructuralTransport::ScalarReference { .. }
+                            | SelectedStructuralTransport::Unused => None,
+                        };
+                        if used.is_some_and(|reg| post_loop_remap.contains_key(reg.0)) {
+                            return false;
+                        }
+                    }
+                    if let Some(case) = &edge.structural_case {
+                        if let SelectedCaseDispatchSource::Borrowed { pointer, .. } = case.source
+                            && post_loop_remap.contains_key(pointer.0)
+                        {
+                            return false;
+                        }
+                        for payload in &case.payloads {
+                            if let SelectedCasePayloadTransport::Registers { argument, .. } =
+                                payload.transport
+                                && post_loop_remap.contains_key(argument.0)
+                            {
+                                return false;
+                            }
+                        }
+                    }
+                    for binding in &edge.bindings {
+                        let SelectedValueTransport::Registers {
+                            argument,
+                            parameter,
+                        } = binding.transport
+                        else {
+                            continue;
+                        };
+                        let Some(&final_val) = post_loop_remap.get(argument.0) else {
+                            continue;
+                        };
+                        let Some(&dest_idx) = vreg_meta.get(parameter.0) else {
+                            return false;
+                        };
+                        let dest_class = function.virtual_registers[dest_idx].class;
+                        let expected_source_value = binding.semantic.argument;
+                        let expected_scalar_type = binding.semantic.scalar_type;
+                        if final_val.0 >= first_new_vreg_id {
+                            let new_idx = (final_val.0 - first_new_vreg_id) as usize;
+                            let Some(vreg) = new_vregs.get_mut(new_idx) else {
+                                return false;
+                            };
+                            if vreg.scalar_type != expected_scalar_type || vreg.class != dest_class
+                            {
+                                return false;
+                            }
+                            match vreg.origin {
+                                VirtualRegisterOrigin::InstructionScratch {
+                                    instruction, ..
+                                } => {
+                                    vreg.origin = VirtualRegisterOrigin::InstructionResult {
+                                        instruction,
+                                        source_value: expected_source_value,
+                                    };
+                                }
+                                VirtualRegisterOrigin::InstructionResult {
+                                    source_value, ..
+                                } if source_value == expected_source_value => {}
+                                VirtualRegisterOrigin::ActivationOwner
+                                | VirtualRegisterOrigin::StructuralParameter { .. }
+                                | VirtualRegisterOrigin::SpillAddress { .. }
+                                | VirtualRegisterOrigin::StructuralObservation { .. }
+                                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                                | VirtualRegisterOrigin::AbiTransport { .. }
+                                | VirtualRegisterOrigin::EntryParameter { .. }
+                                | VirtualRegisterOrigin::BlockParameter { .. }
+                                | VirtualRegisterOrigin::InstructionResult { .. } => {
+                                    return false;
+                                }
+                            }
+                        } else {
+                            let Some(&existing_idx) = vreg_meta.get(final_val.0) else {
+                                return false;
+                            };
+                            let existing = &function.virtual_registers[existing_idx];
+                            if existing.scalar_type != expected_scalar_type
+                                || existing.class != dest_class
+                            {
+                                return false;
+                            }
+                            let origin_matches = matches!(
+                                existing.origin,
+                                VirtualRegisterOrigin::EntryParameter { source_value, .. }
+                                    | VirtualRegisterOrigin::BlockParameter { source_value, .. }
+                                    | VirtualRegisterOrigin::InstructionResult {
+                                        source_value,
+                                        ..
+                                    }
+                                    if source_value == expected_source_value
+                            );
+                            if !origin_matches {
+                                return false;
+                            }
+                        }
+                    }
+                    true
+                };
+
+                if !validate_edge_remap(&new_exit_edge, &mut new_vregs) {
+                    continue 'header_loop;
+                }
+                for (blk_idx, block) in function.blocks.iter().enumerate() {
+                    if blk_idx == header_idx
+                        || removed_blocks[blk_idx]
+                        || body_indices.contains(&blk_idx)
+                    {
+                        continue;
+                    }
+                    for succ in terminator_successors(&block.terminator) {
+                        if !validate_edge_remap(succ, &mut new_vregs) {
+                            continue 'header_loop;
+                        }
+                    }
+                }
+
                 remap_successor_arguments(&mut new_exit_edge, &post_loop_remap);
             }
 
@@ -2021,6 +2169,215 @@ mod tests {
                 fixture.gpr_class
             ),
             "trapping body instruction must refuse unrolling"
+        );
+    }
+
+    #[test]
+    fn unroll_upgrades_exit_edge_origins_and_guards_conflicting_edge_remaps_and_early_clobber() {
+        let fixture = LoopFixture::new();
+        let make_liveness_valid_loop = |bind_exit_param: bool, bind_conflicting_param: bool| {
+            let mut func = fixture.build_loop_with_header_bound(false);
+            let contracts = Arc::make_mut(&mut func.contracts);
+            // Give entry constants `InstructionResult` origins matching `binding(0, 2)` and
+            // `binding(1, 3)` (`ValueId(1)` and `ValueId(2)`), and populate `definition_site`
+            // on block parameters so `analyze_liveness` validates the full function.
+            contracts.virtual_registers[0].origin = VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(1),
+                source_value: ValueId::new(1).unwrap(),
+            };
+            contracts.virtual_registers[1].origin = VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(2),
+                source_value: ValueId::new(2).unwrap(),
+            };
+            contracts.virtual_registers[2].definition_site = Some(
+                operation_evidence::provenance::ValueDefinitionSite::BlockParameter {
+                    block: BlockId::new(2).unwrap(),
+                    position: 0,
+                },
+            );
+            contracts.virtual_registers[3].definition_site = Some(
+                operation_evidence::provenance::ValueDefinitionSite::BlockParameter {
+                    block: BlockId::new(2).unwrap(),
+                    position: 1,
+                },
+            );
+            contracts.virtual_registers[5].origin = VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(7),
+                source_value: ValueId::new(6).unwrap(),
+            };
+            contracts.virtual_registers[6].origin = VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(8),
+                source_value: ValueId::new(7).unwrap(),
+            };
+
+            if bind_exit_param {
+                let exit_param = VirtualRegisterId(8);
+                contracts.virtual_registers.push(VirtualRegister {
+                    id: exit_param,
+                    class: fixture.gpr_class,
+                    scalar_type: fixture.u64_ty,
+                    origin: VirtualRegisterOrigin::BlockParameter {
+                        block: SelectedBlockId(3),
+                        source_value: ValueId::new(9).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: Some(
+                        operation_evidence::provenance::ValueDefinitionSite::BlockParameter {
+                            block: BlockId::new(4).unwrap(),
+                            position: 0,
+                        },
+                    ),
+                    entry_fixed_view: None,
+                });
+                if let SelectedTerminator::ConditionalBranchU64LessThan { when_not_less, .. } =
+                    &mut func.blocks[1].terminator
+                {
+                    when_not_less.bindings.push(fixture.binding(3, 8));
+                }
+                if let SelectedTerminator::Return { instruction, .. } =
+                    &mut func.blocks[3].terminator
+                {
+                    instruction.operands[0].virtual_register = exit_param;
+                }
+            }
+
+            if bind_conflicting_param {
+                // Add a second header parameter `v9` (`ValueId(10)`) initialized to `v1` and
+                // updated on the backedge to the SAME `v5` (`acc_next`) as `v3`, then pass BOTH
+                // `v3` (`ValueId(4)`) and `v9` (`ValueId(10)`) to exit block parameters `v8` and
+                // `v10`. One fresh unrolled vreg cannot simultaneously carry two distinct
+                // `source_value`s on the exit edge, so unrolling must refuse.
+                let extra_header_param = VirtualRegisterId(9);
+                let extra_exit_param = VirtualRegisterId(10);
+                let contracts = Arc::make_mut(&mut func.contracts);
+                contracts.virtual_registers.push(VirtualRegister {
+                    id: extra_header_param,
+                    class: fixture.gpr_class,
+                    scalar_type: fixture.u64_ty,
+                    origin: VirtualRegisterOrigin::BlockParameter {
+                        block: SelectedBlockId(1),
+                        source_value: ValueId::new(10).unwrap(),
+                        parameter_index: 2,
+                    },
+                    definition_site: Some(
+                        operation_evidence::provenance::ValueDefinitionSite::BlockParameter {
+                            block: BlockId::new(2).unwrap(),
+                            position: 2,
+                        },
+                    ),
+                    entry_fixed_view: None,
+                });
+                contracts.virtual_registers.push(VirtualRegister {
+                    id: extra_exit_param,
+                    class: fixture.gpr_class,
+                    scalar_type: fixture.u64_ty,
+                    origin: VirtualRegisterOrigin::BlockParameter {
+                        block: SelectedBlockId(3),
+                        source_value: ValueId::new(11).unwrap(),
+                        parameter_index: 1,
+                    },
+                    definition_site: Some(
+                        operation_evidence::provenance::ValueDefinitionSite::BlockParameter {
+                            block: BlockId::new(4).unwrap(),
+                            position: 1,
+                        },
+                    ),
+                    entry_fixed_view: None,
+                });
+                if let SelectedTerminator::Jump { successor, .. } = &mut func.blocks[0].terminator {
+                    successor.bindings.push(fixture.binding(1, 9));
+                }
+                if let SelectedTerminator::Jump { successor, .. } = &mut func.blocks[2].terminator {
+                    successor.bindings.push(fixture.binding(5, 9));
+                }
+                if let SelectedTerminator::ConditionalBranchU64LessThan { when_not_less, .. } =
+                    &mut func.blocks[1].terminator
+                {
+                    when_not_less.bindings.push(fixture.binding(9, 10));
+                }
+            }
+
+            func
+        };
+
+        let make_program = |func: SelectedFunction| {
+            let work_schedule = semantic_vocabulary::WorkScheduleIdentity::new(2).unwrap();
+            selected_instructions::SelectedProgram {
+                plan: Arc::new(selected_instructions::SelectedInstructionPlan {
+                    contracts: Arc::new(selected_instructions::SelectedProgramContracts::default()),
+                    psi: terminal_psi::TerminalPsiIdentity {
+                        vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+                        program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([1; 32]),
+                    },
+                    work_schedule,
+                    target: NativeTarget::linux_arm64(),
+                    entry: func.machine,
+                    functions: selected_instructions::SelectedFunctions::from(vec![func]),
+                }),
+                optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([3; 32]),
+                work_schedule,
+            }
+        };
+
+        // Positive: unrolling with a remapped header parameter bound on the exit edge upgrades
+        // the unrolled accumulator def to `InstructionResult` and passes both structural
+        // invariants and `analyze_liveness`.
+        let mut with_exit_binding = make_liveness_valid_loop(true, false);
+        assert!(
+            selected_instruction_analyses::liveness::analyze_liveness(&make_program(
+                with_exit_binding.clone()
+            ))
+            .is_ok(),
+            "baseline fixture must pass analyze_liveness before unrolling"
+        );
+        assert!(
+            unroll_tiny_constant_loops(
+                &mut with_exit_binding,
+                &fixture.env,
+                &fixture.keys,
+                fixture.gpr_class
+            ),
+            "loop with exit-edge register binding should unroll cleanly"
+        );
+        assert_eq!(
+            selected_instructions::invariants::verify_selected_function_invariants(
+                &with_exit_binding
+            ),
+            Ok(()),
+            "unrolled function must satisfy selected-function invariants"
+        );
+        assert!(
+            selected_instruction_analyses::liveness::analyze_liveness(&make_program(
+                with_exit_binding
+            ))
+            .is_ok(),
+            "unrolled function with exit-edge binding must pass analyze_liveness"
+        );
+
+        // Negative 1: two remapped header parameters sharing one fresh final vreg with distinct
+        // exit-edge `source_value`s must refuse unrolling.
+        let mut conflicting = make_liveness_valid_loop(true, true);
+        assert!(
+            !unroll_tiny_constant_loops(
+                &mut conflicting,
+                &fixture.env,
+                &fixture.keys,
+                fixture.gpr_class
+            ),
+            "conflicting exit-edge source_values sharing one fresh def must refuse unrolling"
+        );
+
+        // Negative 2: an `early_clobber` body operand must refuse unrolling.
+        let mut early_clobber_body = fixture.build_loop_with_header_bound(false);
+        early_clobber_body.blocks[2].instructions[0].operands[2].early_clobber = true;
+        assert!(
+            !unroll_tiny_constant_loops(
+                &mut early_clobber_body,
+                &fixture.env,
+                &fixture.keys,
+                fixture.gpr_class
+            ),
+            "body instruction with early_clobber operand must refuse unrolling"
         );
     }
 }
