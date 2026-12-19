@@ -29,12 +29,46 @@ public machine element_suffix(
     offset: |integer|::OperandFact,
     extent: |integer|::OperandFact
 ) -> u64 {
+    view_subslice(input, machine_id, producer, false, source, storage, descriptor, obligation, start, length, length, offset, extent, extent)
+}
+
+// Publish a shared byte-sequence or element-view subslice `[start..end]`,
+// including suffixes where `end == length`. The immediately preceding
+// measurement supplies `length` and the exact source argument row.
+public machine view_subslice(
+    input: @mutable |publish|::CanonicalPublishInput,
+    machine_id: u64,
+    producer: u64,
+    byte_view: bool,
+    source: u64,
+    storage: u64,
+    descriptor: u64,
+    obligation: u64,
+    start: u64,
+    end: u64,
+    length: u64,
+    offset: |integer|::OperandFact,
+    limit: |integer|::OperandFact,
+    extent: |integer|::OperandFact
+) -> u64 {
     let op: u64 = input.op_count;
     let item: u64 = input.struct_op_count;
+    let expected_measure: u8 = match byte_view {
+        true -> |operations|::OP_BYTE_SEQUENCE_LENGTH,
+        false -> |operations|::OP_ELEMENT_VIEW_LENGTH
+    };
+    let subslice_tag: u8 = match byte_view {
+        true -> |operations|::OP_BYTE_SEQUENCE_SUBSLICE,
+        false -> |operations|::OP_ELEMENT_VIEW_SUBSLICE
+    };
+    let shape_ok: bool = match byte_view {
+        true -> storage == descriptor && compatible_byte(input, storage),
+        false -> compatible(input, storage, descriptor)
+    };
     transition {
         op == 0 || op >= input.ops.length || item == 0 || item >= input.struct_ops.length -> 0,
         source == 0 || source > input.structural_place_count || source > input.structural_places.length -> 0,
-        !compatible(input, storage, descriptor) || !source_type(input, source, storage, descriptor) -> 0,
+        !shape_ok || !source_type(input, source, storage, descriptor) -> 0,
         _ -> {
             let previous: |scalar|::ScalarOperation = input.ops[op - 1];
             let measure: |publish|::PublishedStructOp = input.struct_ops[item - 1];
@@ -42,14 +76,14 @@ public machine element_suffix(
             transition {
                 previous.kind != |publish|::OP_STRUCTURAL_DISPATCH || previous.constant != item - 1 || previous.id == 0 || previous.id >= producer -> 0,
                 previous.result.id != length || !|scalar|::same_type(previous.result.scalar_type, |scalar|::unsigned_type(64)) -> 0,
-                measure.op_tag != |operations|::OP_ELEMENT_VIEW_LENGTH || measure.result_kind != |blocks|::TAG_OP_RESULT_SCALAR -> 0,
+                measure.op_tag != expected_measure || measure.result_kind != |blocks|::TAG_OP_RESULT_SCALAR -> 0,
                 measure.count_a != 1 || first >= input.struct_arg_count || first >= input.struct_args.length -> 0,
                 input.struct_args[first].place_id != source || input.struct_args[first].seg_count != 0 || input.struct_args[first].access != |access|::ACCESS_SHARED_BORROW ->
                     0,
                 _ -> {
                     let count: u64 = input.evidence_seal_count;
                     let used: u64 = input.evidence_payload_len;
-                    transition push_suffix(input, machine_id, obligation, start, length, offset, extent) {
+                    transition push_range(input, machine_id, obligation, start, end, length, offset, limit, extent) {
                         false -> 0,
                         true -> {
                             let id: u64 = |publish|::push_structural_home(
@@ -57,7 +91,7 @@ public machine element_suffix(
                                 producer,
                                 descriptor,
                                 |access|::MULTIPLICITY_UNRESTRICTED,
-                                |operations|::OP_ELEMENT_VIEW_SUBSLICE,
+                                subslice_tag,
                                 start,
                                 measure.first_a,
                                 1
@@ -68,7 +102,7 @@ public machine element_suffix(
                                     input.evidence_payload_len = used;
                                 },
                                 false -> {
-                                    input.struct_ops[item].id_b = length;
+                                    input.struct_ops[item].id_b = end;
                                     input.struct_ops[item].id_c = length;
                                     input.struct_ops[item].id_d = obligation;
                                 }
@@ -120,6 +154,19 @@ machine source_type(
     }
 }
 
+machine compatible_byte(
+    input: @|publish|::CanonicalPublishInput,
+    storage: u64
+) -> bool {
+    transition storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length {
+        true -> false,
+        false -> {
+            let view: |publish|::PublishedStructuralTypeSpec = input.structural_types[storage - 1];
+            view.id == storage && view.shape_tag == |types|::TAG_BYTE_SEQUENCE && view.multiplicity == |access|::MULTIPLICITY_UNRESTRICTED && !view.owns_linear_claim
+        }
+    }
+}
+
 machine compatible(
     input: @|publish|::CanonicalPublishInput,
     storage: u64,
@@ -165,6 +212,67 @@ public machine push_suffix(
             transition payload.cursor.ok && used <= payload.bytes.length {
                 true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
                 false -> false
+            }
+        }
+    }
+}
+
+public machine push_range(
+    input: @mutable |publish|::CanonicalPublishInput,
+    machine_id: u64,
+    obligation: u64,
+    start: u64,
+    end: u64,
+    length: u64,
+    offset: |integer|::OperandFact,
+    limit: |integer|::OperandFact,
+    extent: |integer|::OperandFact
+) -> bool {
+    transition {
+        end == length -> push_suffix(input, machine_id, obligation, start, length, offset, extent),
+        machine_id == 0 || obligation == 0 || start == 0 || end == 0 || length == 0 || start == length -> false,
+        input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
+        start == end -> {
+            let end_upper: |integer|::Witness = |integer|::checked_endpoint(limit, true, 0, 18446744073709551615i128);
+            let len_lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
+            transition !end_upper.known || !len_lower.known || len_lower.constant || end_upper.endpoint > len_lower.endpoint {
+                true -> false,
+                false -> {
+                    mutable payload: |integer|::Payload;
+                    payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+                    payload.carrier = |scalar|::unsigned_type(64);
+                    payload.left = start;
+                    payload.right = length;
+                    encode_empty_range(@mutable payload, input.evidence_seal_count + 1, end_upper, len_lower);
+                    let used: u64 = payload.cursor.next_pos;
+                    transition payload.cursor.ok && used <= payload.bytes.length {
+                        true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
+                        false -> false
+                    }
+                }
+            }
+        },
+        _ -> {
+            let start_upper: |integer|::Witness = |integer|::checked_endpoint(offset, true, 0, 18446744073709551615i128);
+            let end_lower: |integer|::Witness = |integer|::checked_endpoint(limit, false, 0, 18446744073709551615i128);
+            let end_upper: |integer|::Witness = |integer|::checked_endpoint(limit, true, 0, 18446744073709551615i128);
+            let len_lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
+            transition {
+                !start_upper.known || !end_lower.known || !end_upper.known || !len_lower.known || len_lower.constant -> false,
+                end_lower.constant != end_upper.constant || start_upper.endpoint > end_lower.endpoint || end_upper.endpoint > len_lower.endpoint -> false,
+                _ -> {
+                    mutable payload: |integer|::Payload;
+                    payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+                    payload.carrier = |scalar|::unsigned_type(64);
+                    payload.left = start;
+                    payload.right = length;
+                    encode_range(@mutable payload, input.evidence_seal_count + 1, start, end, length, start_upper, end_lower, end_upper, len_lower);
+                    let used: u64 = payload.cursor.next_pos;
+                    transition payload.cursor.ok && used <= payload.bytes.length {
+                        true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
+                        false -> false
+                    }
+                }
             }
         }
     }
@@ -262,6 +370,201 @@ machine encode(
     slice_goal(payload, length);
     |integer|::count(payload, 4);
     |integer|::count(payload, 6);
+}
+
+machine encode_empty_range(
+    payload: @mutable |integer|::Payload,
+    identity: u64,
+    end_upper: |integer|::Witness,
+    len_lower: |integer|::Witness
+) {
+    let start: u64 = payload.left;
+    let length: u64 = payload.right;
+    let offset: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: len_lower.endpoint, .. };
+    let extent: |goal|::ScalarBound = |goal|::ScalarBound { limit: len_lower.endpoint, .. };
+    slice_goal(payload, start);
+    match end_upper.constant {
+        true -> {
+            |integer|::count(payload, 1);
+            |integer|::hypothesis(payload, extent, len_lower);
+            |integer|::count(payload, 1);
+            |integer|::hypothesis(payload, offset, end_upper);
+        },
+        false -> {
+            |integer|::count(payload, 2);
+            |integer|::hypothesis(payload, offset, end_upper);
+            |integer|::hypothesis(payload, extent, len_lower);
+            |integer|::count(payload, 0);
+        }
+    };
+    |integer|::word(payload, identity);
+    |integer|::short(payload, 11);
+    |integer|::count(payload, 8);
+    // Nodes 0..1 derive start <= start from reflexive equality.
+    |integer|::tag(payload, 2);
+    |integer|::tag(payload, 1);
+    |integer|::count(payload, 1);
+    comparison(payload, start, start, true);
+    |integer|::tag(payload, 13);
+    |integer|::count(payload, 1);
+    comparison(payload, start, start, false);
+    |integer|::count(payload, 0);
+    // Nodes 2..6 derive start <= minimum <= length.
+    |integer|::prove(payload, offset, end_upper, 0, 2);
+    |integer|::tag(payload, 4);
+    |integer|::word(
+        payload,
+        match end_upper.constant {
+            true -> 0,
+            false -> 1
+        }
+    );
+    |integer|::hypothesis(payload, extent, len_lower);
+    |integer|::tag(payload, 20);
+    |integer|::count(payload, 1);
+    comparison(payload, start, length, false);
+    |integer|::count(payload, 4);
+    |integer|::count(payload, 5);
+    // Node 7: start <= start && start <= length.
+    |integer|::tag(payload, 5);
+    |integer|::count(payload, 2);
+    slice_goal(payload, start);
+    |integer|::count(payload, 1);
+    |integer|::count(payload, 6);
+}
+
+machine encode_range(
+    payload: @mutable |integer|::Payload,
+    identity: u64,
+    start: u64,
+    end: u64,
+    length: u64,
+    start_upper: |integer|::Witness,
+    end_lower: |integer|::Witness,
+    end_upper: |integer|::Witness,
+    len_lower: |integer|::Witness
+) {
+    let start_bound: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: end_lower.endpoint, .. };
+    let end_lo_bound: |goal|::ScalarBound = |goal|::ScalarBound { left: false, upper: false, limit: end_lower.endpoint, .. };
+    let end_hi_bound: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: len_lower.endpoint, .. };
+    let len_bound: |goal|::ScalarBound = |goal|::ScalarBound { left: false, upper: false, limit: len_lower.endpoint, .. };
+    let has_start_hyp: bool = !start_upper.constant;
+    let has_end_hyp: bool = !end_lower.constant;
+    let hyp_count: u32 = 1u32 + match has_start_hyp {
+        true -> 1u32,
+        false -> 0u32
+    } + match has_end_hyp {
+        true -> 2u32,
+        false -> 0u32
+    };
+    let def_count: u32 = match start_upper.constant {
+        true -> 1u32,
+        false -> 0u32
+    } + match end_lower.constant {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let start_hyp_idx: u64 = 0u64;
+    let end_lo_hyp_idx: u64 = match has_start_hyp {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let end_hi_hyp_idx: u64 = end_lo_hyp_idx + 1u64;
+    let len_hyp_idx: u64 = match has_end_hyp {
+        true -> end_hi_hyp_idx + 1u64,
+        false -> end_lo_hyp_idx
+    };
+    let start_def_idx: u64 = 0u64;
+    let end_def_idx: u64 = match start_upper.constant {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let start_idx: u64 = match start_upper.constant {
+        true -> start_def_idx,
+        false -> start_hyp_idx
+    };
+    let end_lo_idx: u64 = match end_lower.constant {
+        true -> end_def_idx,
+        false -> end_lo_hyp_idx
+    };
+    let end_hi_idx: u64 = match end_upper.constant {
+        true -> end_def_idx,
+        false -> end_hi_hyp_idx
+    };
+
+    payload.left = start;
+    payload.right = length;
+    slice_goal(payload, end);
+
+    // Assumptions list: non-constant bounds for start, end (lower & upper), and length.
+    |integer|::count(payload, hyp_count);
+    payload.left = start;
+    payload.right = end;
+    match has_start_hyp {
+        true -> |integer|::hypothesis(payload, start_bound, start_upper),
+        false -> {}
+    };
+    match has_end_hyp {
+        true -> |integer|::hypothesis(payload, end_lo_bound, end_lower),
+        false -> {}
+    };
+    payload.left = end;
+    payload.right = length;
+    match has_end_hyp {
+        true -> |integer|::hypothesis(payload, end_hi_bound, end_upper),
+        false -> {}
+    };
+    |integer|::hypothesis(payload, len_bound, len_lower);
+
+    // Definitions list: constant equalities for start and/or end.
+    |integer|::count(payload, def_count);
+    payload.left = start;
+    payload.right = end;
+    match start_upper.constant {
+        true -> |integer|::hypothesis(payload, start_bound, start_upper),
+        false -> {}
+    };
+    match end_lower.constant {
+        true -> |integer|::hypothesis(payload, end_lo_bound, end_lower),
+        false -> {}
+    };
+
+    |integer|::word(payload, identity);
+    |integer|::short(payload, 11);
+    |integer|::count(payload, 13);
+
+    // Nodes 0..6 derive start <= end_lower.endpoint <= end.
+    payload.left = start;
+    payload.right = end;
+    |integer|::prove(payload, start_bound, start_upper, start_idx, 0);
+    |integer|::prove(payload, end_lo_bound, end_lower, end_lo_idx, 3);
+    |integer|::tag(payload, 20);
+    |integer|::count(payload, 1);
+    comparison(payload, start, end, false);
+    |integer|::count(payload, 2);
+    |integer|::count(payload, 5);
+
+    // Nodes 7..11 derive end <= len_lower.endpoint <= length.
+    payload.left = end;
+    payload.right = length;
+    |integer|::prove(payload, end_hi_bound, end_upper, end_hi_idx, 7);
+    |integer|::tag(payload, 4);
+    |integer|::word(payload, len_hyp_idx);
+    |integer|::hypothesis(payload, len_bound, len_lower);
+    |integer|::tag(payload, 20);
+    |integer|::count(payload, 1);
+    comparison(payload, end, length, false);
+    |integer|::count(payload, 9);
+    |integer|::count(payload, 10);
+
+    // Node 12: start <= end && end <= length.
+    payload.left = start;
+    payload.right = length;
+    |integer|::tag(payload, 5);
+    |integer|::count(payload, 2);
+    slice_goal(payload, end);
+    |integer|::count(payload, 6);
+    |integer|::count(payload, 11);
 }
 
 public machine encode_goal(

@@ -10087,3 +10087,148 @@ public machine test_mutable_scalar_slice_establish_write_read_and_length()
         }
     }
 }
+
+public machine test_scalar_byte_and_element_subslices_suffix_and_range()
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    mutable bufs: CanonicalPsiartTestBufs;
+
+    // Positive 1 & 2: @[u8] suffix [1..] and bounded [1..3], aliased into an immutable local and read.
+    check_subslice_case(@mutable bufs, |typed_table|::TYPE_U8, false, |structural|::OP_BYTE_SEQUENCE_SUBSLICE, 4u64, true);
+    check_subslice_case(@mutable bufs, |typed_table|::TYPE_U8, true, |structural|::OP_BYTE_SEQUENCE_SUBSLICE, 4u64, true);
+
+    // Positive 3 & 4: @[i32] suffix [1..] and bounded [1..3], aliased into an immutable local and read.
+    check_subslice_case(@mutable bufs, |typed_table|::TYPE_I32, false, |structural|::OP_ELEMENT_VIEW_SUBSLICE, 4u64, true);
+    check_subslice_case(@mutable bufs, |typed_table|::TYPE_I32, true, |structural|::OP_ELEMENT_VIEW_SUBSLICE, 4u64, true);
+
+    // Negative twin: bounded [1..3] with minimum length 2 (< 3) must fail closed.
+    check_subslice_case(@mutable bufs, |typed_table|::TYPE_I32, true, |structural|::OP_ELEMENT_VIEW_SUBSLICE, 2u64, false);
+
+    machine check_subslice_case(
+        bufs: @mutable CanonicalPsiartTestBufs,
+        elem_ty: u32,
+        bounded: bool,
+        expected_op: u8,
+        min_len: u64,
+        expect_ok: bool
+    )
+        crashes? Trap
+    {
+        mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+        mutable typed: |typed_table|::TypedSyntaxSideTable;
+        mutable program: |lowered_ir|::LoweredProgram;
+        |resolved_table|::init_side_table(@mutable resolved);
+        |typed_table|::init_typed_side_table(@mutable typed);
+        |lowered_ir|::init_lowered_program(@mutable program);
+
+        let fn_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "sub_first");
+        let param_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, fn_sym, "src");
+        let local_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_LOCAL, fn_sym, "sub");
+        require_ok(fn_sym > 0u32 && (fn_sym as u64) <= typed.sym_types.length && param_sym > 0u32 && (param_sym as u64) <= typed.sym_types.length
+            && local_sym > 0u32 && (local_sym as u64) <= typed.sym_types.length);
+
+        let slice_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, elem_ty, 0u32, 0u32);
+        let shared_slice_ty: u32 = |typed_table|::intern_type(
+            @mutable typed.pool,
+            |typed_table|::TY_KIND_REFERENCE,
+            slice_ty,
+            |typed_table|::REF_ACCESS_SHARED,
+            0u32
+        );
+        let args_start: u32 = typed.pool.args_count;
+        require_ok(|typed_table|::append_type_arg(@mutable typed.pool, shared_slice_ty));
+        let fn_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, args_start, 1u32, elem_ty);
+        typed.sym_types[(fn_sym - 1u32) as u64] = fn_ty;
+        typed.sym_types[(param_sym - 1u32) as u64] = shared_slice_ty;
+        typed.sym_types[(local_sym - 1u32) as u64] = shared_slice_ty;
+
+        let b0: u32 = |lowered_ir|::append_block(@mutable program);
+        let p_local: u32 = |lowered_ir|::append_local(@mutable program, param_sym, shared_slice_ty, true, false);
+        let sub_local: u32 = |lowered_ir|::append_local(@mutable program, local_sym, shared_slice_ty, false, false);
+        let p_src: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_PARAM, shared_slice_ty, p_local, 0u32, 0u64);
+        let c_start: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 1u64);
+        let c_end: u32 = match bounded {
+            true -> |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 3u64),
+            false -> 0u32
+        };
+        let win: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_COLLECTION_WINDOW, shared_slice_ty, p_src, c_start, c_end as u64);
+        _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_STORE_LOCAL, shared_slice_ty, sub_local, win, 0u64);
+        let load_sub: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_LOAD_LOCAL, shared_slice_ty, sub_local, 0u32, 0u64);
+        let c_zero: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 0u64);
+        let elem_read: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_INDEX_READ, elem_ty, load_sub, c_zero, 0u64);
+        |lowered_ir|::set_block_terminator(@mutable program, b0, |lowered_ir|::TERM_RETURN, elem_read, 0u32, 0u32, 0u32);
+        _ = |lowered_ir|::append_machine(
+            @mutable program,
+            |lowered_ir|::LoweredMachine {
+                sym_id: fn_sym,
+                spec_id: 1u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: elem_ty,
+                entry_block: b0,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 2u32
+            }
+        );
+
+        mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+        |checked_verdict|::init_checked_verdict(@mutable verdict);
+        verdict.admitted = true;
+        verdict.checked_machine_count = program.machine_count;
+        require_ok(c_start > 0u32 && (c_start as u64) <= verdict.ranges.length && c_zero > 0u32 && (c_zero as u64) <= verdict.ranges.length && win > 0u32
+            && (win as u64) <= verdict.index_minimum_length.length && (win as u64) <= verdict.window_end.length && elem_read > 0u32 && (elem_read as u64) <= verdict.index_minimum_length.length);
+        verdict.ranges[(c_start - 1u32) as u64] = |checked_verdict|::Interval { known: true, minimum: 1i128, maximum: 1i128 };
+        verdict.ranges[(c_zero - 1u32) as u64] = |checked_verdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 };
+        verdict.index_minimum_length[(win - 1u32) as u64] = min_len;
+        verdict.index_minimum_length[(elem_read - 1u32) as u64] = 1u64;
+        match bounded && c_end > 0u32 && (c_end as u64) <= verdict.ranges.length {
+            true -> {
+                verdict.ranges[(c_end - 1u32) as u64] = |checked_verdict|::Interval { known: true, minimum: 3i128, maximum: 3i128 };
+                verdict.window_end[(win - 1u32) as u64] = c_end;
+            },
+            false -> {}
+        };
+
+        let result: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+            @resolved,
+            @typed,
+            @program,
+            @verdict,
+            @mutable bufs.workspace,
+            @mutable bufs.out_bytes[..]
+        );
+        require_ok(result.ok == expect_ok);
+        match expect_ok {
+            true -> {
+                require_ok(result.written > 0u64);
+                require_ok(count_tag(@bufs.workspace.input, expected_op, 0u64, 0u64) == 1u64);
+                require_ok(count_tag(@bufs.workspace.input, |structural|::OP_RELEASE_REFERENCE, 0u64, 0u64) == 1u64);
+            },
+            false -> {}
+        };
+    }
+
+    machine count_tag(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        wanted_tag: u8,
+        op_index: u64,
+        acc: u64
+    ) -> u64
+        requires op_index <= input.struct_ops.length
+        terminates by input.struct_ops.length - op_index
+    {
+        transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
+            true -> acc,
+            false -> {
+                let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
+                    true -> acc +| 1u64,
+                    false -> acc
+                };
+                count_tag(input, wanted_tag, op_index + 1u64, next_acc)
+            }
+        }
+    }
+}

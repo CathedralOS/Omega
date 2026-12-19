@@ -228,3 +228,138 @@ public machine test_subslice_goal_uses_the_end_on_both_comparisons(
     index.end = 0;
     |fixtures|::require_ok(!|suffix|::encode_goal(@mutable payload, index));
 }
+
+public machine test_bounded_range_and_byte_subslice_evidence(
+    buffers: @mutable |fixtures|::PublishTestBufs
+)
+    satisfies SuffixEvidenceTests::run
+    crashes? Trap
+{
+    let start_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1, .. };
+    let end_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 3, .. };
+    let start_bounded: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 0, hi_mag: 2, .. };
+    let end_bounded: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 2, hi_mag: 3, .. };
+    let extent_4: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 4, hi_mag: 18446744073709551615, .. };
+    let extent_2: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 2, hi_mag: 18446744073709551615, .. };
+
+    // Positive 1: constant [1..3] on length >= 4 produces 1 assumption + 2 definitions with valid proof envelope.
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(|suffix|::push_range(@mutable buffers.input, 5, 11, 4294967301, 4294967303, 4294967302, start_const, end_const, extent_4));
+    verify_envelope(@buffers.input, 1, 2);
+
+    // Positive 2: bounded non-constant [0..2 <= end <= 3] on length >= 4 produces 4 assumptions + 0 definitions.
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(|suffix|::push_range(@mutable buffers.input, 5, 11, 4294967301, 4294967303, 4294967302, start_bounded, end_bounded, extent_4));
+    verify_envelope(@buffers.input, 4, 0);
+
+    // Positive 3: empty range start == end produces 1 assumption + 1 definition.
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(|suffix|::push_range(@mutable buffers.input, 5, 11, 4294967301, 4294967301, 4294967302, start_const, start_const, extent_4));
+    verify_envelope(@buffers.input, 1, 1);
+
+    // Negative twins: start > end, end > length_min, and unknown end fail closed without appending seals.
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(!|suffix|::push_range(@mutable buffers.input, 5, 11, 4294967301, 4294967303, 4294967302, end_const, start_const, extent_4));
+    |fixtures|::require_ok(!|suffix|::push_range(@mutable buffers.input, 5, 11, 4294967301, 4294967303, 4294967302, start_const, end_const, extent_2));
+    |fixtures|::require_ok(!|suffix|::push_range(
+        @mutable buffers.input,
+        5,
+        11,
+        4294967301,
+        4294967303,
+        4294967302,
+        start_const,
+        |publish|::operand_fact_unknown(),
+        extent_4
+    ));
+    |fixtures|::require_ok(buffers.input.evidence_seal_count == 0 && buffers.input.evidence_payload_len == 0);
+
+    // Positive 4: byte view_subslice emits OP_BYTE_SEQUENCE_SUBSLICE and rejects mismatched measure tags.
+    |publish|::reset_publish_input(@mutable buffers.input);
+    buffers.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
+        id: 1,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |types|::TAG_BYTE_SEQUENCE,
+        ..
+    };
+    buffers.input.structural_type_count = 1;
+    let param_place: u64 = |publish|::push_parameter_place(@mutable buffers.input, 0, 1, |access|::ACCESS_SHARED_BORROW, false);
+    |fixtures|::require_ok(param_place == 1);
+    buffers.input.struct_args[0] = |publish|::PublishedStructArg { place_id: 1, access: |access|::ACCESS_SHARED_BORROW, .. };
+    buffers.input.struct_arg_count = 1;
+    buffers.input.struct_ops[0] = |publish|::PublishedStructOp {
+        op_tag: |operations|::OP_BYTE_SEQUENCE_LENGTH,
+        result_kind: |blocks|::TAG_OP_RESULT_SCALAR,
+        first_a: 0,
+        count_a: 1,
+        ..
+    };
+    buffers.input.struct_op_count = 1;
+    buffers.input.ops[0] = |scalar|::ScalarOperation {
+        id: 8,
+        kind: |publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 0,
+        result: |scalar|::ScalarValue { id: 4294967302, scalar_type: |scalar|::unsigned_type(64) },
+        ..
+    };
+    buffers.input.op_count = 1;
+    // Negative twin: element-view subslice against byte-sequence length fails closed.
+    |fixtures|::require_ok(|suffix|::view_subslice(
+        @mutable buffers.input,
+        5,
+        9,
+        false,
+        1,
+        1,
+        1,
+        11,
+        4294967301,
+        4294967303,
+        4294967302,
+        start_const,
+        end_const,
+        extent_4
+    ) == 0);
+    // Positive: byte-sequence subslice succeeds and emits OP_BYTE_SEQUENCE_SUBSLICE with end=4294967303.
+    let sub_place: u64 = |suffix|::view_subslice(
+        @mutable buffers.input,
+        5,
+        9,
+        true,
+        1,
+        1,
+        1,
+        11,
+        4294967301,
+        4294967303,
+        4294967302,
+        start_const,
+        end_const,
+        extent_4
+    );
+    |fixtures|::require_ok(sub_place == 2);
+    let sub_op: |publish|::PublishedStructOp = buffers.input.struct_ops[1];
+    |fixtures|::require_ok(sub_op.op_tag == |operations|::OP_BYTE_SEQUENCE_SUBSLICE && sub_op.id_a == 4294967301 && sub_op.id_b == 4294967303
+        && sub_op.id_c == 4294967302 && sub_op.id_d == 11);
+
+    machine verify_envelope(
+        input: @|publish|::CanonicalPublishInput,
+        hypotheses: u64,
+        definitions: u64
+    )
+        crashes? Trap
+    {
+        |fixtures|::require_ok(input.evidence_seal_count == 1);
+        let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0];
+        let size: u64 = input.evidence_payload_len;
+        |fixtures|::require_ok(size == seal.payload_len && size <= input.evidence_payload_bytes.length);
+        let bytes: @[u8] = @input.evidence_payload_bytes[..size];
+        mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+        |fixtures|::require_ok(|contracts|::decode_proposition_stream(@mutable reader, bytes) == |codec|::CODEC_OK);
+        let assumptions: |wire|::ReadU64Result = |contracts|::decode_propositions_list(@mutable reader, bytes);
+        let axioms: |wire|::ReadU64Result = |contracts|::decode_propositions_list(@mutable reader, bytes);
+        |fixtures|::require_ok(assumptions.status == |codec|::CODEC_OK && assumptions.value == hypotheses);
+        |fixtures|::require_ok(axioms.status == |codec|::CODEC_OK && axioms.value == definitions);
+        |fixtures|::require_ok(|contracts|::decode_proof_evidence_envelope(@mutable reader, bytes, true).status == |codec|::CODEC_OK && reader.offset == size);
+    }
+}
