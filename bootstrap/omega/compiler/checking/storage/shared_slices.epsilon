@@ -1877,6 +1877,65 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
     machine match_left_kind(src: i32) {
         transition self.value_kinds[src] {
             OmegaCheckedValueKind::MatchExpr -> match_left_stable(src, self.parser.expressions[src])
+            OmegaCheckedValueKind::ExactSubtraction -> sub_complement(src, self.parser.binary_expressions[self.value_payloads[src]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> sub_complement_word(src, self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> sub_complement_word(src, self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            _ -> small_bridge()
+        }
+    }
+    machine sub_complement_word(src: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> sub_complement(src, row)
+            _ -> small_bridge()
+        }
+    }
+    // For checked exact unsigned subtractions `a - b` where `b == K - right`,
+    // `a - (K - right) <=/< right` holds whenever `a <=/< K`.
+    machine sub_complement(src: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (src == left) ||
+            ((self.stable_predicate(state_index, row.left) == 1) && (self.stable_predicate(state_index, row.right) == 1)) {
+            true -> sub_complement_b(row.left, row.right, self.immutable_value_source(row.right))
+            _ -> small_bridge()
+        }
+    }
+    machine sub_complement_b(a: i32, b: i32, b_src: i32) {
+        transition self.value_kinds[b_src] {
+            OmegaCheckedValueKind::ExactSubtraction -> sub_complement_check(a, b, b_src,
+                self.parser.binary_expressions[self.value_payloads[b_src]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> sub_complement_b_word(a, b, b_src,
+                self.parser.binary_expressions[self.parser.expressions[b_src].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> sub_complement_b_word(a, b, b_src,
+                self.parser.binary_expressions[self.parser.expressions[b_src].payload0])
+            _ -> small_bridge()
+        }
+    }
+    machine sub_complement_b_word(a: i32, b: i32, b_src: i32, b_row: OmegaBinaryExpressionSyntax) {
+        transition b_row.operator {
+            OmegaBinaryOperatorKind::Subtract -> sub_complement_check(a, b, b_src, b_row)
+            _ -> small_bridge()
+        }
+    }
+    machine sub_complement_check(a: i32, b: i32, b_src: i32, b_row: OmegaBinaryExpressionSyntax) {
+        transition ((b_src == b) ||
+                ((self.stable_predicate(state_index, b_row.left) == 1) && (self.stable_predicate(state_index, b_row.right) == 1))) &&
+            (self.same_unsigned_value(b_row.right, right) == 1) {
+            true -> sub_complement_prove(a, b_row.left, self.interval_literal(b_row.left))
+            _ -> small_bridge()
+        }
+    }
+    machine sub_complement_prove(a: i32, k_expr: i32, k_lit: i32) {
+        transition (k_lit >= strict) &&
+            (self.prove_bound(source, state_index, before, a, 0, k_lit - strict, guard, truth) == 1) {
+            true -> 1
+            _ -> sub_complement_order(a, k_expr)
+        }
+    }
+    machine sub_complement_order(a: i32, k_expr: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_actual_scalar_order(source, state_index, before, a, k_expr, guard, truth, strict);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
             _ -> small_bridge()
         }
     }

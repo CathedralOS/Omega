@@ -3081,7 +3081,43 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             (((wide == 1) && (width > 0) && (width <= 64)) ||
              (omega_word_upper_fits_width(total, width) == 1)) {
             true -> 1
+            _ -> check_diff_pair_sum_init(lo1, hi1, lo2, hi2, s1, s2, off1, off2, pkind, width, offset)
+        }
+    }
+    machine check_diff_pair_sum_init(lo1: i32, hi1: i32, lo2: i32, hi2: i32,
+        s1: i32, s2: i32, off1: i32, off2: i32, pkind: i32, width: i32, offset: i32) {
+        transition (offset >= 0) && (offset <= 65535) && (width > 0) && (width <= 64) &&
+            (self.parameter_order(source, state, 0, lo1, 0, hi1, off1, -1, 0, 0) == 1) &&
+            (self.parameter_order(source, state, 0, lo2, 0, hi2, off2, -1, 0, 0) == 1) {
+            true -> check_diff_pair_sum_scan(lo1, hi1, lo2, hi2, s1, s2, off1, off2, pkind, width, offset, 0)
             _ -> check_diff_pair_small(lo1, hi1, lo2, hi2, s1, s2, pkind, offset)
+        }
+    }
+    machine check_diff_pair_sum_scan(lo1: i32, hi1: i32, lo2: i32, hi2: i32,
+        s1: i32, s2: i32, off1: i32, off2: i32, pkind: i32, width: i32, offset: i32, index: i32) {
+        transition index < self.bound_count[state] {
+            true -> check_diff_pair_sum_row(lo1, hi1, lo2, hi2, s1, s2, off1, off2, pkind, width, offset, index,
+                self.entry_bounds[self.bound_first[state] + index])
+            _ -> check_diff_pair_small(lo1, hi1, lo2, hi2, s1, s2, pkind, offset)
+        }
+    }
+    machine check_diff_pair_sum_row(lo1: i32, hi1: i32, lo2: i32, hi2: i32,
+        s1: i32, s2: i32, off1: i32, off2: i32, pkind: i32, width: i32, offset: i32, index: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::SumCeiling -> check_diff_pair_sum_match(lo1, hi1, lo2, hi2, s1, s2, off1, off2, pkind, width, offset, index, row)
+            _ -> check_diff_pair_sum_scan(lo1, hi1, lo2, hi2, s1, s2, off1, off2, pkind, width, offset, index + 1)
+        }
+    }
+    machine check_diff_pair_sum_match(lo1: i32, hi1: i32, lo2: i32, hi2: i32,
+        s1: i32, s2: i32, off1: i32, off2: i32, pkind: i32, width: i32, offset: i32, index: i32, row: OmegaEntryBound) {
+        let bound_total: OmegaWordUpper = omega_u64_add_upper(
+            OmegaWordUpper::AtMost(row.maximum, row.ceiling_high), OmegaWordUpper::AtMost(offset, 0));
+        transition (row.field < 0) && (row.right_field < 0) &&
+            (((row.root == hi1) && (row.offset == off1) && (row.right == hi2) && (row.right_offset == off2)) ||
+             ((row.root == hi2) && (row.offset == off2) && (row.right == hi1) && (row.right_offset == off1))) &&
+            (omega_word_upper_fits_width(bound_total, width) == 1) {
+            true -> 1
+            _ -> check_diff_pair_sum_scan(lo1, hi1, lo2, hi2, s1, s2, off1, off2, pkind, width, offset, index + 1)
         }
     }
     machine check_diff_pair_small(lo1: i32, hi1: i32, lo2: i32, hi2: i32, s1: i32, s2: i32, pkind: i32, offset: i32) {

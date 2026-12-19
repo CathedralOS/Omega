@@ -42604,6 +42604,305 @@ public machine main() -> u8 { 42u8 }
         ],
     )
 
+def equal_field_bounds_sub_complement_slice_diff_exit_and_sum_diff_rank_pr189_cases():
+    pos_equal_field = rb"""
+const MAX_BLOCKS: u64 = 16u64;
+
+data Block [copy] {
+    tag: u8;
+}
+
+data Func [copy] {
+    block_count: u64;
+    blocks: [Block; 16];
+}
+
+machine inspect_block(func: @mutable Func, block_index: u64) -> u8
+    requires func.block_count <= MAX_BLOCKS
+    requires block_index < func.block_count
+{
+    let last_idx: u64 = func.block_count - 1u64;
+    func.blocks[block_index].tag +% func.blocks[last_idx].tag
+}
+
+machine walk_blocks(func: @mutable Func, block_count: u64, block_index: u64) -> u8
+    requires func.block_count == block_count
+    requires block_count >= 1u64
+    requires block_count <= MAX_BLOCKS
+    requires block_index < block_count
+{
+    inspect_block(func, block_index)
+}
+
+public machine main() -> u8 {
+    mutable f: Func;
+    f.blocks[1u64].tag = 20u8;
+    f.blocks[2u64].tag = 22u8;
+    f.block_count = 3u64;
+    transition f.block_count <= MAX_BLOCKS && 1u64 < f.block_count {
+        true -> inspect_block(@mutable f, 1u64),
+        _ -> 1u8
+    }
+}
+"""
+    neg_equal_field_ceil = rb"""
+const MAX_BLOCKS: u64 = 16u64;
+
+data Func [copy] {
+    block_count: u64;
+}
+
+machine need_cap(func: @mutable Func) -> u64
+    requires func.block_count <= MAX_BLOCKS
+{
+    func.block_count
+}
+
+machine bad_cap(func: @mutable Func, block_count: u64) -> u64
+    requires func.block_count == block_count
+    requires block_count <= MAX_BLOCKS + 1u64
+{
+    need_cap(func)
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    neg_equal_field_order = rb"""
+const MAX_BLOCKS: u64 = 16u64;
+
+data Func [copy] {
+    block_count: u64;
+}
+
+machine need_lt(func: @mutable Func, block_index: u64) -> u64
+    requires func.block_count <= MAX_BLOCKS
+    requires block_index < func.block_count
+{
+    block_index
+}
+
+machine bad_lt(func: @mutable Func, block_count: u64, block_index: u64) -> u64
+    requires func.block_count == block_count
+    requires block_count <= MAX_BLOCKS
+    requires block_index <= block_count
+{
+    need_lt(func, block_index)
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_sub_complement = rb"""
+machine active_bits_const(size: u32, lz: u32) -> u32
+    requires size <= 64u32
+    requires lz <= 64u32
+{
+    match lz >= 64u32 - size {
+        true -> {
+            let high_zeros: u32 = lz - (64u32 - size);
+            size - high_zeros
+        },
+        false -> 0u32
+    }
+}
+
+machine active_bits_param(cap: u32, size: u32, lz: u32) -> u32
+    requires size <= cap
+    requires lz <= cap
+{
+    match lz >= cap - size {
+        true -> {
+            let high_zeros: u32 = lz - (cap - size);
+            size - high_zeros
+        },
+        false -> 0u32
+    }
+}
+
+public machine main() -> u8 {
+    let a: u32 = active_bits_const(32u32, 40u32);
+    let b: u32 = active_bits_param(48u32, 30u32, 30u32);
+    transition a == 24u32 && b == 18u32 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_sub_complement = rb"""
+machine bad_active(size: u32, lz: u32) -> u32
+    requires size <= 64u32
+    requires lz <= 65u32
+{
+    match lz >= 64u32 - size {
+        true -> {
+            let high_zeros: u32 = lz - (64u32 - size);
+            size - high_zeros
+        },
+        false -> 0u32
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_slice_diff_exit = rb"""
+machine consume_blocks(data: @[u8], pos: u64) -> u64
+    requires pos <= data.length
+    ensures result <= data.length && data.length - result < 64u64
+    terminates by data.length - pos
+{
+    transition 64u64 <= data.length - pos {
+        true -> consume_blocks(data, pos + 64u64),
+        false -> pos
+    }
+}
+
+machine consume_wrapper(data: @[u8]) -> u64
+    ensures result <= data.length && data.length - result < 64u64
+{
+    consume_blocks(data, 0u64)
+}
+
+machine run_feed(data: @[u8]) -> u8 {
+    let tail: u64 = consume_wrapper(data);
+    let rem: u64 = data.length - tail;
+    transition tail == 128u64 && rem == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+
+public machine main() -> u8 {
+    mutable data: [u8; 170];
+    run_feed(@data[..])
+}
+"""
+    neg_slice_diff_exit = rb"""
+machine consume_bad(data: @[u8], pos: u64) -> u64
+    requires pos <= data.length
+    ensures result <= data.length && data.length - result < 64u64
+    terminates by data.length - pos
+{
+    transition 65u64 <= data.length - pos {
+        true -> consume_bad(data, pos + 65u64),
+        false -> pos
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_sum_diff_rank = rb"""
+const U64_MAX_VAL: u64 = 18446744073709551615u64;
+
+machine merge_unparen(a: @[u8], b: @[u8], li: u64, ri: u64, acc: u64) -> u64
+    requires a.length <= U64_MAX_VAL - b.length
+    requires li <= a.length
+    requires ri <= b.length
+    requires acc <= 1000u64
+    terminates by a.length - li + b.length - ri
+{
+    match li < a.length && ri < b.length {
+        true -> match acc < 1000u64 {
+            false -> acc,
+            true -> match a[li] <= b[ri] {
+                true -> merge_unparen(a, b, li + 1u64, ri, acc + 1u64),
+                false -> merge_unparen(a, b, li, ri + 1u64, acc + 1u64)
+            }
+        },
+        false -> match li < a.length {
+            true -> match acc < 1000u64 {
+                true -> merge_unparen(a, b, li + 1u64, ri, acc + 1u64),
+                false -> acc
+            },
+            false -> match ri < b.length {
+                true -> match acc < 1000u64 {
+                    true -> merge_unparen(a, b, li, ri + 1u64, acc + 1u64),
+                    false -> acc
+                },
+                false -> acc
+            }
+        }
+    }
+}
+
+machine merge_paren(a: @[u8], b: @[u8], li: u64, ri: u64, acc: u64) -> u64
+    requires a.length <= U64_MAX_VAL - b.length
+    requires li <= a.length
+    requires ri <= b.length
+    requires acc <= 1000u64
+    terminates by (a.length - li) + (b.length - ri)
+{
+    match li < a.length {
+        true -> match acc < 1000u64 {
+            true -> merge_paren(a, b, li + 1u64, ri, acc + 1u64),
+            false -> acc
+        },
+        false -> match ri < b.length {
+            true -> match acc < 1000u64 {
+                true -> merge_paren(a, b, li, ri + 1u64, acc + 1u64),
+                false -> acc
+            },
+            false -> acc
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u8; 3] = [1u8, 4u8, 6u8];
+    let b: [u8; 2] = [2u8, 5u8];
+    let c1: u64 = merge_unparen(@a[..], @b[..], 0u64, 0u64, 0u64);
+    let c2: u64 = merge_paren(@a[..], @b[..], 0u64, 0u64, 0u64);
+    transition c1 == 5u64 && c2 == 5u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_sum_diff_rank = rb"""
+machine merge_missing_cap(a: @[u8], b: @[u8], li: u64, ri: u64) -> u64
+    requires li <= a.length
+    requires ri <= b.length
+    terminates by a.length - li + b.length - ri
+{
+    match li < a.length {
+        true -> merge_missing_cap(a, b, li + 1u64, ri),
+        false -> match ri < b.length {
+            true -> merge_missing_cap(a, b, li, ri + 1u64),
+            false -> 0u64
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    p1 = encode([("app", 0)], [], [(0, pos_equal_field)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_sub_complement)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_slice_diff_exit)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_sum_diff_rank)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_equal_field_ceil)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_equal_field_order)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_sub_complement)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_slice_diff_exit)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_sum_diff_rank)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("equal-field-ceiling-lower-and-order-pr189", p1, 42),
+            ("sub-complement-scalar-order-pr189", p2, 42),
+            ("slice-length-minus-result-exit-bound-pr189", p3, 42),
+            ("sum-ceiling-diff-pair-rank-pr189", p4, 42),
+        ],
+        [
+            ("equal-field-ceiling-too-loose-refused-pr189", n1, (2, n1r[0][1] + neg_equal_field_ceil.index(b"need_cap(func)"))),
+            ("equal-field-order-nonstrict-refused-pr189", n2, (2, n2r[0][1] + neg_equal_field_order.index(b"need_lt(func, block_index)"))),
+            ("sub-complement-above-k-refused-pr189", n3, (2, n3r[0][1] + neg_sub_complement.index(b"- high_zeros"))),
+            ("slice-diff-exit-too-wide-refused-pr189", n4, (2, n4r[0][1] + neg_slice_diff_exit.index(b"ensures result <= data.length"))),
+            ("sum-diff-rank-missing-cap-refused-pr189", n5, (1, n5r[0][1] + neg_sum_diff_rank.index(b"machine merge_missing_cap"))),
+        ],
+    )
 
 
 if __name__ == "__main__":
@@ -43182,6 +43481,9 @@ if __name__ == "__main__":
     rc_pr188_pos, rc_pr188_neg = reversed_const_shifted_tail_stepped_eq_field_lower_and_guarded_sum_pr188_cases()
     programs.extend(rc_pr188_pos)
     refusals.extend(rc_pr188_neg)
+    ef_pr189_pos, ef_pr189_neg = equal_field_bounds_sub_complement_slice_diff_exit_and_sum_diff_rank_pr189_cases()
+    programs.extend(ef_pr189_pos)
+    refusals.extend(ef_pr189_neg)
     run_cases(__doc__, programs, refusals)
 
 

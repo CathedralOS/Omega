@@ -531,6 +531,25 @@ machine OmegaScalarCompiler::shifted_field_order(@mutable self, source: @[u8], s
         transition fact.kind {
             OmegaEntryBoundKind::StrictOrder -> matches(need, index, cursor, fact, 1)
             OmegaEntryBoundKind::InclusiveOrder -> matches(need, index, cursor, fact, 0)
+            OmegaEntryBoundKind::EqualOrder -> equal_peer(need, index, cursor, fact)
+            _ -> row(need, index, cursor + 1)
+        }
+    }
+    machine equal_peer(need: i32, index: i32, cursor: i32, fact: OmegaEntryBound) {
+        transition (fact.root == root) && (fact.offset == offset) && (fact.field == field) &&
+            (fact.right_field < 0) &&
+            (self.preserve_entry_place(state, before, fact.right, fact.right_offset) == 1) &&
+            (self.parameter_order(source, state, before, index, 0, fact.right, fact.right_offset, guard, truth, need) == 1) {
+            true -> 1
+            _ -> equal_peer_rev(need, index, cursor, fact)
+        }
+    }
+    machine equal_peer_rev(need: i32, index: i32, cursor: i32, fact: OmegaEntryBound) {
+        transition (fact.right == root) && (fact.right_offset == offset) && (fact.right_field == field) &&
+            (fact.field < 0) &&
+            (self.preserve_entry_place(state, before, fact.root, fact.offset) == 1) &&
+            (self.parameter_order(source, state, before, index, 0, fact.root, fact.offset, guard, truth, need) == 1) {
+            true -> 1
             _ -> row(need, index, cursor + 1)
         }
     }

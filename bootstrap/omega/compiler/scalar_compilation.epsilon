@@ -13571,19 +13571,63 @@ machine OmegaScalarCompiler::prove_place_bound(
         }
     }
     machine equal_ceiling(index: i32, bound: OmegaEntryBound) {
-        transition (minimum <= 0) && (maximum >= 0) && (omega_unsigned_width(kind) > 0) &&
-            (field < 0) && (bound.field < 0) && (bound.right_field < 0) {
+        transition (omega_unsigned_width(kind) > 0) &&
+            (((minimum <= 0) && (maximum >= 0)) || ((minimum >= 1) && (maximum < 0))) {
             true -> equal_ceiling_dir(index, bound)
             _ -> contract(index + 1)
         }
     }
     machine equal_ceiling_dir(index: i32, bound: OmegaEntryBound) {
-        transition ((bound.root == root) && (bound.offset == offset) &&
-                (self.entry_order_ceiling(state_index, bound, maximum, 0) == 1)) ||
-            ((bound.right == root) && (bound.right_offset == offset) &&
-                (self.entry_word_ceiling(state_index, before, bound.root, bound.offset, maximum, 0) == 1)) {
-            true -> 1
+        transition (bound.root == root) && (bound.offset == offset) && (bound.field == field) &&
+            (self.preserve_entry_place(state_index, before, bound.right, bound.right_offset) == 1) {
+            true -> equal_ceiling_peer(index, bound, bound.right, bound.right_offset, bound.right_field, 1)
+            _ -> equal_ceiling_rev(index, bound)
+        }
+    }
+    machine equal_ceiling_rev(index: i32, bound: OmegaEntryBound) {
+        transition (bound.right == root) && (bound.right_offset == offset) && (bound.right_field == field) &&
+            (self.preserve_entry_place(state_index, before, bound.root, bound.offset) == 1) {
+            true -> equal_ceiling_peer(index, bound, bound.root, bound.offset, bound.field, 0)
             _ -> contract(index + 1)
+        }
+    }
+    machine equal_ceiling_peer(index: i32, bound: OmegaEntryBound, peer_root: i32, peer_off: i32, peer_fld: i32, is_fwd: i32) {
+        transition (minimum <= 0) && (maximum >= 0) && (peer_fld < 0) &&
+            (((is_fwd == 1) && (self.entry_order_ceiling(state_index, bound, maximum, 0) == 1)) ||
+             (self.entry_word_ceiling(state_index, before, peer_root, peer_off, maximum, 0) == 1)) {
+            true -> 1
+            _ -> equal_ceiling_scan(index, peer_root, peer_off, peer_fld, 0)
+        }
+    }
+    machine equal_ceiling_scan(index: i32, peer_root: i32, peer_off: i32, peer_fld: i32, bidx: i32) {
+        transition bidx < self.bound_count[state_index] {
+            true -> equal_ceiling_fact(index, peer_root, peer_off, peer_fld, bidx,
+                self.entry_bounds[self.bound_first[state_index] + bidx])
+            _ -> contract(index + 1)
+        }
+    }
+    machine equal_ceiling_fact(index: i32, peer_root: i32, peer_off: i32, peer_fld: i32, bidx: i32, pb: OmegaEntryBound) {
+        transition pb.kind {
+            OmegaEntryBoundKind::Interval -> equal_ceiling_interval(index, peer_root, peer_off, peer_fld, bidx, pb)
+            OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> equal_ceiling_interval(index, peer_root, peer_off, peer_fld, bidx, pb)
+            OmegaEntryBoundKind::UnsignedCeiling -> equal_ceiling_ucap(index, peer_root, peer_off, peer_fld, bidx, pb)
+            _ -> equal_ceiling_scan(index, peer_root, peer_off, peer_fld, bidx + 1)
+        }
+    }
+    machine equal_ceiling_interval(index: i32, peer_root: i32, peer_off: i32, peer_fld: i32, bidx: i32, pb: OmegaEntryBound) {
+        transition (pb.root == peer_root) && (pb.offset == peer_off) && (pb.field == peer_fld) &&
+            (pb.minimum >= minimum) &&
+            ((maximum < 0) || ((pb.maximum >= 0) && (pb.maximum <= maximum))) {
+            true -> 1
+            _ -> equal_ceiling_scan(index, peer_root, peer_off, peer_fld, bidx + 1)
+        }
+    }
+    machine equal_ceiling_ucap(index: i32, peer_root: i32, peer_off: i32, peer_fld: i32, bidx: i32, pb: OmegaEntryBound) {
+        transition (minimum <= 0) && (maximum >= 0) &&
+            (pb.root == peer_root) && (pb.offset == peer_off) && (pb.field == peer_fld) &&
+            (pb.ceiling_high == 0) && (pb.maximum >= 0) && (pb.maximum <= maximum) {
+            true -> 1
+            _ -> equal_ceiling_scan(index, peer_root, peer_off, peer_fld, bidx + 1)
         }
     }
     machine interval(index: i32, bound: OmegaEntryBound) {
