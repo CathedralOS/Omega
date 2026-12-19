@@ -11,7 +11,7 @@ use {backend_target_x86_64}/model/catalog_and_effects.omg as x86_ce;
 use {backend_target_x86_64}/model/float_sizes.omg as sizes;
 use {backend_target_x86_64}/model/frame_protocol.omg as tfp;
 use {backend_target_x86_64}/model/physical_model.omg as pm;
-use {backend_target_x86_64}/inspection.omg as insp;
+use {backend_target_x86_64}/inspection/inspection.omg as insp;
 use {backend_target_x86_64}/entry/write_line.omg as wl;
 use float/ieee_float.omg as ifl;
 use system/hosted_kernel.omg as hk;

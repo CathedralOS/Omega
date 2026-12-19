@@ -19,14 +19,14 @@ use model/float_sizes.omg as fs;
 use model/saturating_forms.omg as sat;
 use entry/write_line.omg as wl;
 use entry/generated_entry.omg as ge;
-use inspection.omg as insp;
+use inspection/inspection.omg as insp;
 use model/physical_model.omg as pm;
 use model/preservation_storage.omg as aps;
 use model/form_effects.omg as fe;
 use entry/calling_and_keys.omg as ck;
 use model/catalog_and_effects.omg as ce;
-use memory_inspection.omg as mem_insp;
-use target_aarch64_entrypoints.omg as a64_ep;
+use inspection/memory_inspection.omg as mem_insp;
+use target_aarch64.omg as a64_ep;
 
 public data TargetAarch64Bufs {
     insts: [|pl|::GeneratedEntryInstruction; 16];

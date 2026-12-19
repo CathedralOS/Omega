@@ -1,8 +1,9 @@
-// Package facade wiring all 14 canonical `backend_target_aarch64` modules:
-// `entry/{callback_geometry, calling_and_keys, generated_entry, import_thunk,
-// write_line}`, `inspection`, `memory_inspection`, and
-// `model/{catalog_and_effects, float_sizes, form_effects, frame_protocol,
-// physical_model, preservation_storage, saturating_forms}`.
+// AArch64 target model entry point (`backend_target_aarch64`).
+//
+// Directory map:
+// - `entry/`: callback geometry, calling/keys, generated entry, import thunks, and write_line
+// - `inspection/`: instruction inspection (`inspection.omg`) and memory inspection (`memory_inspection.omg`)
+// - `model/`: catalog/effects, float sizes, form effects, frame protocol, physical model, preservation storage, and saturating forms
 
 use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
@@ -17,8 +18,8 @@ use entry/calling_and_keys.omg as ck;
 use entry/generated_entry.omg as ge;
 use entry/import_thunk.omg as it;
 use entry/write_line.omg as wl;
-use inspection.omg as insp;
-use memory_inspection.omg as mem_insp;
+use inspection/inspection.omg as insp;
+use inspection/memory_inspection.omg as mem_insp;
 use model/catalog_and_effects.omg as ce;
 use model/float_sizes.omg as fs;
 use model/form_effects.omg as fe;

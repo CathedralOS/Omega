@@ -1,8 +1,9 @@
-// Package facade wiring all 15 canonical `backend_target_x86_64` modules:
-// `entry/{callback_geometry, calling_and_keys, generated_entry, hosted_kernel,
-// import_thunk, write_line}`, `inspection`, `instruction_bytes`, and
-// `model/{catalog_and_effects, float_sizes, form_effects, frame_protocol,
-// model_specific_state, physical_model, preservation_storage}`.
+// x86-64 target model entry point (`backend_target_x86_64`).
+//
+// Directory map:
+// - `entry/`: callback geometry, calling/keys, generated entry, hosted kernel, import thunks, and write_line
+// - `inspection/`: instruction inspection (`inspection.omg`) and raw byte decoding (`instruction_bytes.omg`)
+// - `model/`: catalog/effects, float sizes, form effects, frame protocol, MSRs, physical model, and preservation storage
 
 use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
@@ -20,8 +21,8 @@ use entry/generated_entry.omg as ge;
 use entry/hosted_kernel.omg as hk;
 use entry/import_thunk.omg as it;
 use entry/write_line.omg as wl;
-use inspection.omg as insp;
-use instruction_bytes.omg as ib;
+use inspection/inspection.omg as insp;
+use inspection/instruction_bytes.omg as ib;
 use model/catalog_and_effects.omg as ce;
 use model/float_sizes.omg as fs;
 use model/form_effects.omg as fe;

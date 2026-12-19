@@ -10,7 +10,7 @@ use {backend_target}/features/aarch64_features.omg as af;
 use {backend_calling_conventions}/layout/frame_unwind.omg as fu;
 use {backend_target_aarch64}/model/frame_protocol.omg as tfp;
 use {backend_target_aarch64}/model/physical_model.omg as pm;
-use {backend_target_aarch64}/inspection.omg as insp;
+use {backend_target_aarch64}/inspection/inspection.omg as insp;
 use {backend_target_aarch64}/entry/write_line.omg as wl;
 use encoding/immediate_offset.omg as io;
 use system/floating_control.omg as fc;
