@@ -2776,11 +2776,17 @@ machine OmegaScalarCompiler::same_sum_place_at(@mutable self, expr: i32, expecte
         transition self.value_kinds[expected] {
             OmegaCheckedValueKind::ForwardedReference -> self.guard_place(expr, self.value_payloads[expected], offset)
             OmegaCheckedValueKind::Borrow -> field_borrow(self.value_payloads[expected])
+            OmegaCheckedValueKind::Place -> field_place(expected)
             _ -> 0
         }
     }
     machine field_borrow(place: i32) {
         return (self.index_plans[place].schema == 0) &&
+            (self.guard_place(expr, self.place_roots[place], self.place_offsets[place] + offset) == 1);
+    }
+    machine field_place(place: i32) {
+        return (self.index_plans[place].schema == 0) &&
+            (self.place_indirect[expr] == self.place_indirect[place]) &&
             (self.guard_place(expr, self.place_roots[place], self.place_offsets[place] + offset) == 1);
     }
     machine non_field() {
@@ -4149,10 +4155,8 @@ machine OmegaScalarCompiler::active_scope_proves(
     machine order_both_places(lo: i32, hi: i32, is_strict: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
         transition (omega_unsigned_width(self.place_types[lo]) > 0) &&
             (omega_unsigned_width(self.place_types[hi]) > 0) &&
-            (self.place_fields[lo] < 0) && (self.place_fields[hi] < 0) &&
             (self.place_indirect[lo] == 0) && (self.place_indirect[hi] == 0) &&
-            ((self.place_offsets[lo] == 0) || (self.place_offsets[lo] == 8)) &&
-            ((self.place_offsets[hi] == 0) || (self.place_offsets[hi] == 8)) &&
+            (self.place_offsets[lo] >= 0) && (self.place_offsets[hi] >= 0) &&
             (self.active_scope_goal(expr, OmegaGuardGoal::OrderedCells(
                 self.place_roots[lo], self.place_offsets[lo],
                 self.place_roots[hi], self.place_offsets[hi], is_strict), stable_only) == 1) {
@@ -4163,8 +4167,7 @@ machine OmegaScalarCompiler::active_scope_proves(
     machine order_lit_hi(lo: i32, hi: i32, is_strict: i32, k: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
         transition (k >= is_strict) &&
             (omega_unsigned_width(self.place_types[lo]) > 0) &&
-            (self.place_fields[lo] < 0) && (self.place_indirect[lo] == 0) &&
-            ((self.place_offsets[lo] == 0) || (self.place_offsets[lo] == 8)) &&
+            (self.place_indirect[lo] == 0) && (self.place_offsets[lo] >= 0) &&
             (self.active_scope_goal(expr, OmegaGuardGoal::WordCeiling(
                 self.place_roots[lo], self.place_offsets[lo], k - is_strict, 0), stable_only) == 1) {
             true -> 1
@@ -4185,11 +4188,32 @@ machine OmegaScalarCompiler::active_scope_proves(
     }
     machine order_lit_lo_check(hi: i32, is_strict: i32, k: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
         transition (omega_unsigned_width(self.place_types[hi]) > 0) &&
-            (self.place_fields[hi] < 0) && (self.place_indirect[hi] == 0) &&
-            ((self.place_offsets[hi] == 0) || (self.place_offsets[hi] == 8)) &&
+            (self.place_indirect[hi] == 0) && (self.place_offsets[hi] >= 0) &&
             (self.active_scope_goal(expr, OmegaGuardGoal::WordFloor(
                 self.place_roots[hi], self.place_offsets[hi], k + is_strict, 0), stable_only) == 1) {
             true -> 1
+            _ -> order_lit_lo_excl_start(hi, k + is_strict, fallback_diff, sub_expr, lit_expr, need_lit)
+        }
+    }
+    // For unsigned x and small need (1..=8), x != 0 && ... && x != need - 1 implies x >= need.
+    machine order_lit_lo_excl_start(hi: i32, need: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
+        transition (omega_unsigned_width(self.place_types[hi]) > 0) &&
+            (self.place_indirect[hi] == 0) && (self.place_offsets[hi] >= 0) &&
+            (need >= 1) && (need <= 8) {
+            true -> order_lit_lo_excl(hi, need, 0, fallback_diff, sub_expr, lit_expr, need_lit)
+            _ -> order_fallback(fallback_diff, sub_expr, lit_expr, need_lit)
+        }
+    }
+    machine order_lit_lo_excl(hi: i32, need: i32, val: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
+        transition val < need {
+            true -> order_lit_lo_excl_step(hi, need, val, fallback_diff, sub_expr, lit_expr, need_lit)
+            _ -> 1
+        }
+    }
+    machine order_lit_lo_excl_step(hi: i32, need: i32, val: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
+        transition self.active_scope_goal(expr, OmegaGuardGoal::PlaceNotEqualWord(
+            self.place_roots[hi], self.place_offsets[hi], val, 0), stable_only) == 1 {
+            true -> order_lit_lo_excl(hi, need, val + 1, fallback_diff, sub_expr, lit_expr, need_lit)
             _ -> order_fallback(fallback_diff, sub_expr, lit_expr, need_lit)
         }
     }

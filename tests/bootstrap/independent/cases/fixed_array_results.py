@@ -14,7 +14,7 @@ def block_words():
         f"words[{offset // 4}] == {int.from_bytes(data[offset:offset + 4], 'little')}u32"
         for offset in range(0, len(data), 4)
     )
-    return hasher + "\n" + source[start:end] + f"""
+    return "const BLOCK_LEN: u64 = 64u64;\n" + hasher + "\n" + source[start:end] + f"""
 machine load_block_words(hasher: @Hasher) -> [u32; 16] {{
     mutable out: [u32; 16];
     load_block_words_into(hasher, @mutable out);
@@ -60,6 +60,82 @@ machine rows() -> [Row; 2] { [Row { value: 7 }, Row { value: 42 }] }
 machine main() -> u8 { let result: [Row; 2] = rows(); result[1].value }
 """
 
+disjunctive_field_ok = """
+data Summary [copy] {
+    ok: bool;
+    owned_count: u64;
+    required_bytes: u64;
+}
+machine need_reg(reg: u8) -> u8
+    requires reg < 32u8
+{ reg + 35u8 }
+machine check_summary(summary: Summary, reg: u8, cap: u64) -> u8 {
+    let fits: bool = summary.owned_count < 2u64 || (reg < 32u8 && summary.required_bytes <= cap);
+    transition !summary.ok || !fits {
+        true -> 0u8,
+        false -> {
+            match {
+                summary.owned_count == 0u64 -> 1u8,
+                summary.owned_count == 1u64 -> 2u8,
+                _ -> need_reg(reg)
+            }
+        }
+    }
+}
+machine main() -> u8 {
+    check_summary(Summary { ok: true, owned_count: 2u64, required_bytes: 8u64 }, 7u8, 16u64)
+}
+"""
+disjunctive_field_bad = disjunctive_field_ok.replace(
+    "summary.owned_count == 1u64 -> 2u8,\n", ""
+)
+sum_sub_shifted_ok = """
+const MAX_I: u64 = 16u64;
+data Prog { slots: [u8; 16]; }
+data Fuse [copy] { new_len: u64; }
+machine write_last(block_start: u64, block_len: u64, fused: Fuse, prog: @mutable Prog) -> u8
+    requires block_start <= MAX_I && block_len <= MAX_I - block_start
+{
+    transition fused.new_len <= block_len && fused.new_len > 0u64 {
+        true -> {
+            let offset: u64 = fused.new_len - 1u64;
+            prog.slots[block_start + offset] = 42u8;
+            prog.slots[block_start + offset]
+        },
+        false -> 0u8
+    }
+}
+machine main() -> u8 {
+    mutable p: Prog;
+    write_last(12u64, 4u64, Fuse { new_len: 4u64 }, @mutable p)
+}
+"""
+sum_sub_shifted_bad = sum_sub_shifted_ok.replace(
+    "prog.slots[block_start + offset] = 42u8;\n            prog.slots[block_start + offset]",
+    "prog.slots[block_start + fused.new_len] = 42u8;\n            prog.slots[block_start + offset]",
+)
+mixed_u8_sum_ok = """
+data St [copy] { flt_idx: u8; loc_len: u64; }
+machine outer(st: St, members: u8) -> u8 {
+    transition members >= 1u8 && members <= 2u8 && st.flt_idx <= 8u8 && (8u8 - st.flt_idx) >= members {
+        true -> place_hfa(members, st),
+        _ -> 0u8
+    }
+    machine place_hfa(members: u8, st: St) -> u8
+        requires members >= 1u8 && members <= 2u8 && st.flt_idx <= 8u8 && (8u8 - st.flt_idx) >= members
+    {
+        st.flt_idx + members
+    }
+}
+machine main() -> u8 {
+    match outer(St { flt_idx: 6u8, loc_len: 0u64 }, 2u8) == 8u8 { true -> 42u8, _ -> 1u8 }
+}
+"""
+mixed_u8_sum_bad = mixed_u8_sum_ok.replace(
+    "transition members >= 1u8 && members <= 2u8 && st.flt_idx <= 8u8 && (8u8 - st.flt_idx) >= members {",
+    "transition members >= 1u8 && members <= 2u8 && st.flt_idx <= 9u8 && (9u8 - st.flt_idx) >= members {",
+)
+
 if __name__ == "__main__":
     # Cross the source-size threshold and the pooled expression capacity.
     # The caller and the provider then each have their own syntax-row numbers.
@@ -71,9 +147,15 @@ if __name__ == "__main__":
         ("copy-records", record, 42),
         ("cross-file-result", (caller, provider), 42),
         ("per-file-result", units, 42),
+        ("disjunctive-field-exclusion", disjunctive_field_ok, 42),
+        ("sum-sub-const-shifted-index", sum_sub_shifted_ok, 42),
+        ("mixed-field-u8-sum-ceiling", mixed_u8_sum_ok, 42),
     ], [
         ("wrong-extent", (caller, provider.replace("[u8; 2]", "[u8; 3]").replace("[value, 7]", "[value, 7, 7]")), 1),
         ("wrong-element", (caller, provider.replace("u8", "u32")), 1),
         ("wrong-transfer", transfer.replace("forward(result: [u8; 2]) -> [u8; 2] { result }",
                                             "forward(result: [u8; 2]) -> [u8; 1] { [7] }"), 1),
+        ("disjunctive-field-exclusion-missing-one", disjunctive_field_bad, 2),
+        ("sum-sub-const-no-subtract", sum_sub_shifted_bad, 2),
+        ("mixed-field-u8-sum-ceiling-weak-guard", mixed_u8_sum_bad, 2),
     ])

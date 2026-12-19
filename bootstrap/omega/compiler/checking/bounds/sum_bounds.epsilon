@@ -880,8 +880,31 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
              ((self.place_fields[right_expr] >= 0) && (self.place_indirect[right_expr] == 0) &&
               (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
               (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0))) {
-            true -> field_var_sum_limit(strict, a_root, a_off, a_fld, root, self.place_offsets[right_expr], self.place_fields[right_expr], kind, limit)
+            true -> field_var_sum_limit_kind(strict, a_root, a_off, a_fld, root, self.place_offsets[right_expr], self.place_fields[right_expr],
+                kind, limit, self.parser.expressions[limit])
             _ -> unsupported()
+        }
+    }
+    machine field_var_sum_limit_kind(strict: i32, a_root: i32, a_off: i32, a_fld: i32,
+        b_root: i32, b_off: i32, b_fld: i32, kind: i32, limit: i32, value: OmegaExpressionSyntax) {
+        transition value.kind {
+            OmegaExpressionKind::Integer -> field_var_sum_int_limit(strict, a_root, a_off, a_fld, b_root, b_off, b_fld, kind, value)
+            OmegaExpressionKind::Path -> field_var_sum_path_limit(strict, a_root, a_off, a_fld, b_root, b_off, b_fld, kind, limit)
+            _ -> field_var_sum_limit(strict, a_root, a_off, a_fld, b_root, b_off, b_fld, kind, limit)
+        }
+    }
+    machine field_var_sum_int_limit(strict: i32, a_root: i32, a_off: i32, a_fld: i32,
+        b_root: i32, b_off: i32, b_fld: i32, kind: i32, value: OmegaExpressionSyntax) {
+        transition strict < 2 {
+            true -> scan_at(strict, a_root, a_off, a_fld, b_root, b_off, b_fld, kind, value)
+            _ -> unsupported()
+        }
+    }
+    machine field_var_sum_path_limit(strict: i32, a_root: i32, a_off: i32, a_fld: i32,
+        b_root: i32, b_off: i32, b_fld: i32, kind: i32, limit: i32) {
+        transition strict < 2 {
+            true -> const_or_field_limit(strict, a_root, a_off, a_fld, b_root, b_off, b_fld, kind, limit)
+            _ -> field_var_sum_limit(strict, a_root, a_off, a_fld, b_root, b_off, b_fld, kind, limit)
         }
     }
     machine field_var_sum_limit(strict: i32, a_root: i32, a_off: i32, a_fld: i32,
@@ -2285,7 +2308,7 @@ machine OmegaScalarCompiler::prove_sum_guard_monotone(
     machine scan_facts(idx: i32) {
         transition idx < self.operand_fact_count {
             true -> check_fact(idx, self.operand_facts[idx])
-            _ -> 0
+            _ -> scan_arms_start()
         }
     }
     machine check_fact(idx: i32, fact: OmegaBranchFact) {
@@ -2294,6 +2317,34 @@ machine OmegaScalarCompiler::prove_sum_guard_monotone(
                 guard, truth, fact.condition, fact.truth, 8) == 1) {
             true -> 1
             _ -> scan_facts(idx + 1)
+        }
+    }
+    machine scan_arms_start() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> scan_arm_edge(self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine scan_arm_edge(edge: i32) {
+        transition edge > 0 {
+            true -> check_arm(edge - 1, 1)
+            _ -> scan_arm_neg(edge)
+        }
+    }
+    machine scan_arm_neg(edge: i32) {
+        transition edge < 0 {
+            true -> check_arm(-1 - edge, 0)
+            _ -> 0
+        }
+    }
+    machine check_arm(test: i32, arm_truth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.stable_predicate(state, cond) == 1) &&
+            (self.prove_sum_guard_expr(source, state, before, left, right, maximum, cap_high,
+                guard, truth, cond, arm_truth, 8) == 1) {
+            true -> 1
+            _ -> scan_arm_edge(self.enclosing_match_edges[test])
         }
     }
 }
@@ -2504,6 +2555,30 @@ machine OmegaScalarCompiler::prove_sum_split_conservation(
     machine check_sub_monotone(add_expr: i32, a: i32, b_row: OmegaBinaryExpressionSyntax, retry: i32) {
         transition self.sum_pair_proved(source, state, before, add_expr, b_row.left, maximum, cap_high, guard, truth) == 1 {
             true -> 1
+            _ -> check_sub_shifted(add_expr, a, b_row, self.expr_const_pos_i32(b_row.right), retry)
+        }
+    }
+    // b_row is a checked exact subtraction `b_row.left - k` (so `b_row.left >= k`).
+    // If `cap + k` fits in u64 and `add_expr + b_row.left <= cap + k`, then
+    // `add_expr + (b_row.left - k) <= cap`.
+    machine check_sub_shifted(add_expr: i32, a: i32, b_row: OmegaBinaryExpressionSyntax, k: i32, retry: i32) {
+        transition k > 0 {
+            true -> check_sub_shifted_cap(add_expr, a, b_row,
+                omega_u64_add_upper(OmegaWordUpper::AtMost(maximum, cap_high), OmegaWordUpper::AtMost(k, 0)), retry)
+            _ -> check_add_kind(add_expr, a, b_row, retry)
+        }
+    }
+    machine check_sub_shifted_cap(add_expr: i32, a: i32, b_row: OmegaBinaryExpressionSyntax,
+        shifted: OmegaWordUpper, retry: i32) {
+        transition shifted {
+            OmegaWordUpper::AtMost{low, high} -> check_sub_shifted_prove(add_expr, a, b_row, low, high, retry)
+            _ -> check_add_kind(add_expr, a, b_row, retry)
+        }
+    }
+    machine check_sub_shifted_prove(add_expr: i32, a: i32, b_row: OmegaBinaryExpressionSyntax,
+        new_lo: i32, new_hi: i32, retry: i32) {
+        transition self.sum_pair_proved(source, state, before, add_expr, b_row.left, new_lo, new_hi, guard, truth) == 1 {
+            true -> 1
             _ -> check_add_kind(add_expr, a, b_row, retry)
         }
     }
@@ -2631,6 +2706,8 @@ machine OmegaScalarCompiler::sum_pair_proved(
 ) -> i32 {
     return (self.guard_implies(OmegaGuardGoal::SumCeilingAt(a, 0, -1, b, 0, -1, maximum, cap_high), guard, truth) == 1) ||
         (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::SumCeilingAt(a, 0, -1, b, 0, -1, maximum, cap_high)) == 1) ||
-        (self.preserved_sum_ceiling_at(source, state, before, a, 0, -1, b, 0, -1, maximum, cap_high, guard, truth) == 1);
+        (self.preserved_sum_ceiling_at(source, state, before, a, 0, -1, b, 0, -1, maximum, cap_high, guard, truth) == 1) ||
+        ((self.derived_order_depth < 4) &&
+         (self.prove_sum_guard_monotone(source, state, before, a, b, maximum, cap_high, guard, truth) == 1));
 }
 
