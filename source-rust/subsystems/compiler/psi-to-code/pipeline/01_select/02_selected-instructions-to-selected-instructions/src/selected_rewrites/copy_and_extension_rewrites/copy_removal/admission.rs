@@ -237,6 +237,14 @@ pub(crate) fn admit<'source>(
     }
     if function.call(copy).is_some()
         || function.memory_access(copy).is_some()
+        || copy_instruction.provenance.has_any_obligations()
+        || !copy_instruction.provenance.edges.is_empty()
+        || copy_instruction.provenance.work.iter().any(|settlement| {
+            matches!(
+                settlement.site,
+                operation_evidence::provenance::PsiProvenance::Edge(_)
+            )
+        })
         || crate::selected_rewrites::rewrites::belongs_to_normalized_foreign_call(
             function,
             copy_instruction,
@@ -930,5 +938,97 @@ mod tests {
                 }
             )
         );
+    }
+
+    #[test]
+    fn copy_removal_refuses_work_obligations_and_edge_provenance() {
+        use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+        use selected_instructions::{
+            SelectedInstructionProvenance, SelectedInstructionProvenanceData,
+        };
+        use semantic_vocabulary::{EdgeId, MachineId, ObligationId, OperationId};
+
+        let environment =
+            baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+        let base_fn = swapping_edge(&environment);
+        let budget = OptimizationWorkBudget::new(1, 1, 1000, 1, 1).unwrap();
+        let run = |provenance: SelectedInstructionProvenance| {
+            let mut function = base_fn.clone();
+            function.blocks[0].instructions[0].provenance = provenance;
+            let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+            plan.target = environment.target();
+            plan.entry = function.machine;
+            plan.functions = vec![function].into();
+            let program = SelectedProgram {
+                work_schedule: plan.work_schedule,
+                plan: Arc::new(plan),
+                optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([3; 32]),
+            };
+            super::super::remove_selected_copy(
+                &program,
+                0,
+                SelectedInstructionId(0),
+                &environment,
+                budget,
+            )
+        };
+
+        // Positive twin: clean copy (including operation-only work) removes cleanly.
+        let op = OperationId::new(1).unwrap();
+        let with_op_work =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![op],
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Operation(op),
+                    units: 1,
+                }],
+                ..Default::default()
+            });
+        assert!(run(with_op_work).is_ok());
+
+        // Negative 1: edge work settlement on copy must not be dropped.
+        let with_edge_work =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Edge(EdgeId::new(4).unwrap()),
+                    units: 1,
+                }],
+                ..Default::default()
+            });
+        assert!(matches!(
+            run(with_edge_work),
+            Err(CopyRemovalError::UnsupportedInstruction)
+        ));
+
+        // Negative 2: direct obligation on copy must not be dropped.
+        let with_obl =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                obligations: vec![ObligationId::new(1).unwrap()],
+                ..Default::default()
+            });
+        assert!(matches!(
+            run(with_obl),
+            Err(CopyRemovalError::UnsupportedInstruction)
+        ));
+
+        // Negative 3: inlined obligation on copy must not be dropped.
+        let mut with_inlined_obl = SelectedInstructionProvenance::default();
+        with_inlined_obl
+            .push_inlined_obligation(MachineId::new(7).unwrap(), ObligationId::new(2).unwrap());
+        assert!(matches!(
+            run(with_inlined_obl),
+            Err(CopyRemovalError::UnsupportedInstruction)
+        ));
+
+        // Negative 4: edge provenance on copy must not be dropped.
+        let with_edge =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                edges: vec![EdgeId::new(4).unwrap()],
+                ..Default::default()
+            });
+        assert!(matches!(
+            run(with_edge),
+            Err(CopyRemovalError::UnsupportedInstruction)
+        ));
     }
 }
