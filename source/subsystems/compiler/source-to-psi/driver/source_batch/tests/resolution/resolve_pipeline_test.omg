@@ -2846,6 +2846,12 @@ public machine test_application_checks_arithmetic_even_after_a_tail_value()
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
+    // Negation lowers to checked subtraction from zero. The minimum
+    // signed value still has no representable positive counterpart.
+    check("machine main() { let n: i32 = 7i32; let x: i32 = 0i32 - n; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let n: i32 = 7i32; let x: i32 = -n; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let n: i8 = 7i8; let x: i8 = -(n + 1i8); }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let n: i32 = -2147483648i32; let x: i32 = -n; }", false, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine main() { let x: u64 = 40; let answer: u64 = x + 2; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine main() { let answer: u64 = 6u64 * 7u64; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine calc(x: u64) -> u64 { x +% 2 } machine main() {}", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
