@@ -160,12 +160,15 @@ impl BuildOperation {
             (
                 Self::ProviderSelection
                 | Self::ProviderExport
+                | Self::ProviderReadiness
                 | Self::ServiceExclusion
                 | Self::ServiceAudit
                 | Self::ServiceDescription,
                 0,
             ) => Some(Role::BoundarySubject),
-            (Self::ProviderSelection | Self::ProviderExport, 1) => Some(Role::Provider),
+            (Self::ProviderSelection | Self::ProviderExport | Self::ProviderReadiness, 1) => {
+                Some(Role::Provider)
+            }
             (Self::BoundaryAcceptance, 0) => Some(Role::RootGrantSubject),
             (Self::ParameterDescription, 0) => Some(Role::Formal),
             (Self::FieldDescription, 0) => Some(Role::Field),
@@ -191,16 +194,16 @@ impl BuildOperation {
             | Self::ParameterDescription
             | Self::FieldDescription
             | Self::CaseDescription => count == 1,
-            Self::ProviderSelection | Self::ProviderExport | Self::RepresentationSelection => {
-                count == 2
-            }
+            Self::ProviderSelection
+            | Self::ProviderExport
+            | Self::ProviderReadiness
+            | Self::RepresentationSelection => count == 2,
             Self::ServiceExclusion | Self::ServiceAudit | Self::BoundaryAcceptance => count == 1,
             Self::TestGroupRegistration => matches!(count, 1 | 2),
             Self::WireCompatibilityRequest => count >= 5,
-            Self::ProviderReadiness
-            | Self::OptimizationSelection
-            | Self::OptimizationReportRequest
-            | Self::LogWriteLine => false,
+            Self::OptimizationSelection | Self::OptimizationReportRequest | Self::LogWriteLine => {
+                false
+            }
         }
     }
 
@@ -219,14 +222,14 @@ impl BuildOperation {
             Self::FieldDescription => Some((Protocol::DescribeField, 0)),
             Self::CaseDescription => Some((Protocol::DescribeCase, 0)),
             Self::ProviderSelection => Some((Protocol::SelectProvider, 3)),
+            Self::ProviderReadiness => Some((Protocol::AwaitProvider, 1)),
             Self::ProviderExport
             | Self::ServiceExclusion
             | Self::ServiceAudit
             | Self::BoundaryAcceptance
             | Self::WireCompatibilityRequest
             | Self::RepresentationSelection => Some((Protocol::Select, 1)),
-            Self::ProviderReadiness
-            | Self::OptimizationSelection
+            Self::OptimizationSelection
             | Self::OptimizationReportRequest
             | Self::LogWriteLine
             | Self::ServiceDescription

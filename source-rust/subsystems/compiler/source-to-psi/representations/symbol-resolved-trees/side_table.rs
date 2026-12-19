@@ -151,6 +151,8 @@ pub enum BuildCall {
     EnableUnsafe,
     RequireWireCompatibility,
     AuditService,
+    AwaitProvider,
+    ExportProvider,
     Unsupported,
 }
 
@@ -170,7 +172,8 @@ impl BuildCall {
             "enable_unsafe" => Self::EnableUnsafe,
             "require_wire_compatibility" => Self::RequireWireCompatibility,
             "audit_service" => Self::AuditService,
-            "await_provider" | "export_provider" => Self::Unsupported,
+            "await_provider" => Self::AwaitProvider,
+            "export_provider" => Self::ExportProvider,
             _ => return None,
         })
     }
@@ -187,6 +190,8 @@ impl BuildCall {
             Self::AcceptBoundary => Some(BuildOperation::BoundaryAcceptance),
             Self::EnableUnsafe => Some(BuildOperation::EnableUnsafe),
             Self::RequireWireCompatibility => Some(BuildOperation::WireCompatibilityRequest),
+            Self::AwaitProvider => Some(BuildOperation::ProviderReadiness),
+            Self::ExportProvider => Some(BuildOperation::ProviderExport),
             _ => None,
         }
     }

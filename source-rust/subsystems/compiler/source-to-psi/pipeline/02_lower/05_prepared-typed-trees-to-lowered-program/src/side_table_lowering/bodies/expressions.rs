@@ -2126,6 +2126,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Borrow(borrow) => {
+                if borrow.access != language_core::ReferenceAccess::Shared
+                    && self.is_constant_borrow_root(borrow.target)
+                {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        "a constant has no writable storage",
+                    ));
+                }
                 let mut place = self.lower_expression(borrow.target)?;
                 if matches!(
                     place.kind,
@@ -2191,7 +2200,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             source,
                         });
                     }
-                    return Ok(place);
+                    return Ok(self.shared_borrow_place(borrow.target, place));
                 }
                 if borrow.access == language_core::ReferenceAccess::Shared {
                     place = self.shared_borrow_place(borrow.target, place);
