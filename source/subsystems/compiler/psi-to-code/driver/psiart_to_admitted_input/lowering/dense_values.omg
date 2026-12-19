@@ -331,9 +331,15 @@ machine block_results(
     requires kept <= index, index <= ops.length
     terminates by ops.length - index
 {
-    transition index < ops.length {
-        false -> kept,
-        true -> {
+    transition {
+        index >= ops.length -> kept,
+        // All uses were resolved to checked calls during inspection.
+        // Descriptor values have no remaining register representation.
+        ops[index].kind == |body|::SELECT_MACHINE -> {
+            ops[index] = |body|::ScalarOperation { .. };
+            block_results(map, ops, index + 1, kept)
+        },
+        _ -> {
             mutable op: |body|::ScalarOperation = ops[index];
             let previous: u64 = match {
                 op.obligation != 0 || op.result.id == 0 -> 0,

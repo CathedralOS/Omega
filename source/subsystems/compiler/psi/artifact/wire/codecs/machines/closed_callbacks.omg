@@ -113,7 +113,7 @@ public machine read(
     transition {
         body.operation_count > ops.length -> false,
         !header.has_specialization -> byte(input, pos, 0) && complete(@ops[..body.operation_count], 0, false),
-        header.specialization.has_capture || body.has_services || body.has_installed_call || body.crash_exit_count != 0 || body.has_trapping_integer -> false,
+        header.specialization.has_capture || body.has_services || body.has_indirect_call || body.crash_exit_count != 0 || body.has_trapping_integer -> false,
         !byte(input, pos, 1) || !count(input, pos, header.specialization.template_semantic_declaration as u64) -> false,
         _ -> {
             mutable app: Application;

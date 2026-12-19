@@ -653,7 +653,7 @@ public data ScalarBodyResult [copy] {
     crash_exit_count: u64;
     call_obligation_count: u64;
     reference_obligation_count: u64;
-    has_installed_call: bool;
+    has_indirect_call: bool;
     has_guarded_call: bool;
     has_trapping_integer: bool;
     has_safety_obligations: bool;
@@ -716,6 +716,7 @@ machine empty_lists(
 }
 
 machine value_decl(
+    operation: bool,
     rows: @|prelude|::QualificationRows,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor
@@ -725,7 +726,10 @@ machine value_decl(
     let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
     pos.offset = reader.offset;
     let qualifications: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-    mutable scalar_type: ScalarType = admitted_type(ty.value);
+    mutable scalar_type: ScalarType = match operation && ty.value.tag == |places|::SCALAR_CALLABLE {
+        true -> callable_type(ty.value.contract_id),
+        false -> admitted_type(ty.value)
+    };
     scalar_type.qualifications = qualifications.value;
     transition id.ok && id.value != 0 && ty.status == |err|::CODEC_OK && scalar_type.tag != 0 && qualifications.ok && |policies|::admits(
             rows,
@@ -1449,7 +1453,7 @@ machine read_operations(
                     };
                     let result: ScalarValue = match unit || storage {
                         true -> ScalarValue { id: 0, scalar_type: unit_result_type() },
-                        _ -> value_decl(qualifications, bytes, pos)
+                        _ -> value_decl(true, qualifications, bytes, pos)
                     };
                     let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
                     let next_site: u64 = body.site_count;
@@ -1485,7 +1489,9 @@ machine read_operations(
                     let call: bool = direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR || returns_record(op.kind);
                     transition {
                         op.has_binding && (boundary || !direct_call(op.kind)) -> false,
-                        !kind.ok || unit != unit_operation(op.kind) || storage != storage_operation(op.kind) || (!unit && !storage && result.id == 0) -> false,
+                        (result.scalar_type.tag == |places|::SCALAR_CALLABLE) != (op.kind == SELECT_MACHINE) -> false,
+                        !kind.ok || (op.kind != CALL_MACHINE && unit != unit_operation(op.kind)) || storage != storage_operation(op.kind) || (!unit && !storage && result.id == 0) ->
+                            false,
                         (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id) != call || !read_operands(bytes, pos, @mutable op, site, records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
                             false,
                         !call && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.result.scalar_type.qualifications != 0 -> false,
@@ -1529,7 +1535,7 @@ machine admit_operation(
             };
             body.has_data_obligations = body.has_data_obligations || |obligations|::pending(@op.data_domain);
             body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0 || op.runtime_index.obligation != 0;
-            body.has_installed_call = body.has_installed_call || boundary;
+            body.has_indirect_call = body.has_indirect_call || boundary || op.kind == CALL_MACHINE;
             body.has_guarded_call = body.has_guarded_call || !|crash_routes|::unconditional(op.routes);
             body.has_trapping_integer = body.has_trapping_integer || op.kind == |structural|::OP_TRAPPING_INTEGER;
             // EstablishReference creates one Loan before the operation.
@@ -1541,9 +1547,14 @@ machine admit_operation(
                 false -> {}
             };
             body.argument_end = op.argument_start +% op.argument_count;
-            match direct_call(op.kind) {
+            match direct_call(op.kind) || op.kind == CALL_MACHINE {
                 true -> {
-                    body.site_count = body.site_count +| 1;
+                    match op.kind != CALL_MACHINE {
+                        true -> {
+                            body.site_count = body.site_count +| 1;
+                        },
+                        false -> {}
+                    };
                     // Rust mints one obligation per requirement, loan and
                     // possible crash cause before numbering arrivals.
                     let loans: u64 = op.record_arguments.loans as u64;
@@ -1912,12 +1923,26 @@ machine call_payload(
         site.callee == 0 || target.id == 0 || target.id != expected -> false,
         !boundary && !compact && !empty_lists(bytes, pos, 2) -> false,
         (boundary || op.kind != SCALAR_CALL) && (!record_arguments(bytes, pos, op, records, locals, entry) || !count_is(bytes, pos, 0)) -> false,
+        _ -> call_evidence(bytes, pos, op, locals, boundary, record, site.boundary_crash_mask)
+    }
+}
+
+machine call_evidence(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable ScalarOperation,
+    locals: @mutable |local_records|::Locals,
+    boundary: bool,
+    record: bool,
+    crash_mask: u8
+) -> bool {
+    transition {
         !|conditions|::read_obligations(bytes, pos, @mutable op.requirements) -> false,
         // BoundaryCall ends after requirement obligations. Installation
         // checked the routes, so use the same coverage as a direct call
         // without consuming continuation bytes from the next operation.
         boundary -> {
-            op.constant = site.boundary_crash_mask as u64;
+            op.constant = crash_mask as u64;
             true
         },
         _ -> {
@@ -2371,6 +2396,29 @@ machine read_operands(
                     home.live && record.storage != 0 && (home.case_count == 0 || |local_records|::bind_sum(locals, place))
                 }
             }
+        },
+        op.kind == SELECT_MACHINE -> {
+            let descriptor: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            op.callee = descriptor.value;
+            descriptor.ok && descriptor.value != 0
+        },
+        op.kind == CALL_MACHINE -> {
+            let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let target: DecodedTarget = read_target(bytes, pos, arguments, op.argument_start);
+            op.left = value.value;
+            op.callee = target.id;
+            op.argument_count = target.count;
+            // The four lists precede the same proof and crash tail used
+            // for direct calls. Only ordinary scalar arguments here.
+            value.ok && value.value != 0 && target.id != 0 && locals.open_reference == 0 && empty_lists(bytes, pos, 4) && call_evidence(
+                bytes,
+                pos,
+                op,
+                locals,
+                false,
+                false,
+                0
+            )
         },
         direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR -> call_operands(bytes, pos, op, site, records, arguments, locals, entry),
         op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH ->
@@ -3192,7 +3240,7 @@ machine read_blocks(
             remaining == 0 -> true,
             index >= MAX_BLOCK_PARAMS -> false,
             _ -> {
-                let param: ScalarValue = value_decl(qualifications, bytes, pos);
+                let param: ScalarValue = value_decl(false, qualifications, bytes, pos);
                 table.params[index] = param;
                 table.param_count = index + 1;
                 transition param.id != 0 {
@@ -3517,7 +3565,7 @@ machine scalar_parameters(
         param_index == count -> true,
         param_index >= values.length -> false,
         _ -> {
-            let value: ScalarValue = value_decl(qualifications, bytes, pos);
+            let value: ScalarValue = value_decl(false, qualifications, bytes, pos);
             transition {
                 value.id == 0 || parameter_type(values, param_index, value.id).tag != 0 -> false,
                 _ -> {
@@ -4645,7 +4693,7 @@ machine signature(
                             contract_tail(table, @decl.declaration, operations, contract, bytes, pos, values, locals, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_SCALAR -> {
-                            body.result = value_decl(qualifications, bytes, pos);
+                            body.result = value_decl(false, qualifications, bytes, pos);
                             body.result.id != 0 && contract_tail(table, @decl.declaration, operations, contract, bytes, pos, values, locals, body)
                         },
                         _ -> false
@@ -6323,6 +6371,8 @@ machine valid_scalar_operation(
     let kind: u8 = normal_return_kind(operation);
     let result: ScalarType = operation.result.scalar_type;
     transition {
+        kind == SELECT_MACHINE -> operation.callee != 0 && same_type(result, callable_type(result.contract_id)),
+        kind == CALL_MACHINE -> same_qualified_type(left, callable_type(operation.callee)),
         !native_checked_integer(kind) -> valid_leaf(operation, left, right),
         operation.kind != |structural|::OP_TRAPPING_INTEGER && operation.obligation == 0 -> false,
         kind == |structural|::OP_INTEGER_EXACT_CAST -> operation.right == 0 && fixed_integer(left) && fixed_integer(result),
@@ -6386,10 +6436,10 @@ public machine supports_native_output(
 ) -> bool {
     let frame: bool = match body.has_trapping_integer {
         true -> !body.has_empty_write_frame && (body.crash_mask & CRASH_MASK_TRAP) != 0,
-        // The publisher cannot infer an empty frame through a boundary.
-        // Preserve the conservative frame. Every installed call still
+        // The publisher cannot infer an empty frame through a boundary or callable.
+        // Preserve the conservative frame. Every resolved call still
         // checks the callee's writes against the caller in covers_call.
-        false -> body.has_empty_write_frame || body.frame.writable || (body.has_installed_call && !body.frame.precise)
+        false -> body.has_empty_write_frame || body.frame.writable || (body.has_indirect_call && !body.frame.precise)
     };
     body.ok && frame && (!body.has_safety_obligations || checked_integers)
 }
@@ -6543,7 +6593,7 @@ public machine read_with_records(
         ok: false,
         tail_count: 0,
         crash_exit_count: 0,
-        has_installed_call: false,
+        has_indirect_call: false,
         has_trapping_integer: false,
         has_safety_obligations: false,
         has_empty_write_frame: false,
@@ -6564,6 +6614,7 @@ public machine read_with_records(
         ..
     };
     mutable bindings: |policies|::Bindings;
+    mutable runtime: RuntimeSites;
     mutable tails: TailSites;
     mutable arrays: StorageDefinitions;
     mutable locals: |local_records|::Locals;
@@ -6576,7 +6627,8 @@ public machine read_with_records(
             body,
         !native_admission && locals.count != 0 -> body,
         !field_layout(@locals, @mutable body.layout, 0) || !field_memberships(qualifications, @locals, @mutable body.layout, locals.member_count) -> body,
-        !read_formations(bytes, @mutable pos, sites, machine_id, @mutable tails, native_admission) || !empty_lists(bytes, @mutable pos, 3) -> body,
+        !read_formations(bytes, @mutable pos, sites, machine_id, @mutable tails, @mutable runtime, native_admission) || !empty_lists(bytes, @mutable pos, 3) ->
+            body,
         !entry_requirements(bytes, contract.requirements, @mutable locals, @mutable body) -> body,
         !read_blocks(qualifications, @mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established +| match locals.result_place != 0 { true -> 1u64, false -> 0u64 } != locals.count || !|sets|::empty(locals.roots) ->
             body,
@@ -6586,6 +6638,8 @@ public machine read_with_records(
         !native_admission && (body.has_guarded_call || !|crash_routes|::unconditional(body.routes)) -> body,
         !prepare_flow(table, @mutable body) || (locals.count != 0 && body.cyclic) -> body,
         body.operation_count > operations.length || body.parameter_count > parameters.length -> body,
+        runtime.count > runtime.ids.length || !matches_runtime_sites(@operations[..body.operation_count], @runtime.ids[..runtime.count], 0, 0, native_admission) ->
+            body,
         !begin_clauses(bytes, @mutable pos, @mutable body.result_bound) -> body,
         locals.count != 0 && !define_array_parameters(table, @body, @locals, @mutable arrays, locals.count) -> body,
         locals.count != 0 && !check_array_reads(parameters, table, @body, @mutable operations[..body.operation_count], @mutable arrays, 0) -> body,
@@ -6607,6 +6661,11 @@ public machine read_with_records(
     }
 }
 
+data RuntimeSites {
+    count: u64;
+    ids: [u64; MAX_CALL_SITES];
+}
+
 data TailSites {
     count: u64;
     owner_edge: u64;
@@ -6622,6 +6681,7 @@ machine read_formations(
     sites: @[CallSite],
     owner: u64,
     tails: @mutable TailSites,
+    runtime: @mutable RuntimeSites,
     native_admission: bool
 ) -> bool {
     mutable ids: [u64; MAX_CALL_SITES];
@@ -6633,11 +6693,12 @@ machine read_formations(
         !count.ok || total < sites.length || sites.length > ids.length || operations > sites.length -> false,
         !native_admission && operations != sites.length -> false,
         !mark_blocking(sites, @ids[..sites.length], operations, @mutable blocking[..sites.length], 0) -> false,
-        total - operations > MAX_BLOCKS || !formations(bytes, pos, @ids[..operations], @blocking[..operations], 0) -> false,
+        !formations(bytes, pos, @ids[..operations], @blocking[..operations], runtime, total, 0, 0) -> false,
+        runtime.count > total - operations || (!native_admission && runtime.count != 0) || total - operations - runtime.count > MAX_BLOCKS -> false,
         _ -> {
             tails.count = 0;
             tails.owner_edge = 0;
-            edges(bytes, pos, owner, tails, @ids[operations..sites.length], @blocking[operations..sites.length], total - operations, 0, 0)
+            edges(bytes, pos, owner, tails, @ids[operations..sites.length], @blocking[operations..sites.length], total - operations - runtime.count, 0, 0)
         }
     }
 
@@ -6909,28 +6970,64 @@ machine permits_blocking(
     !possible || row.acknowledgement.block_modality == |formation|::TAG_MODALITY_MAY
 }
 
+// Proof sites cover named callees. Merge them with the operation
+// prefix of the formation table, retaining the other IDs for CallMachine.
 machine formations(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     sites: @[u64],
     blocking: @[bool],
-    site_index: u64
+    runtime: @mutable RuntimeSites,
+    remaining: u64,
+    index: u64,
+    previous: u64
 ) -> bool
-    requires site_index <= sites.length
-    terminates by sites.length - site_index
+    terminates by remaining
 {
-    transition site_index == sites.length {
-        true -> true,
+    transition {
+        remaining == 0 || pos.offset >= bytes.length || bytes[pos.offset] != |formation|::TAG_CALL_SITE_OPERATION -> index == sites.length,
         _ -> {
             let decoded: |formation|::DecodeCallFormation = |formation|::decode_call_formation(bytes, pos.offset);
             let row: |formation|::CallFormationRecord = decoded.value;
+            let id: u64 = row.site.id;
             pos.offset = decoded.offset;
-            transition decoded.code == |formation|::OK && local_formation(row) && row.site.tag == |formation|::TAG_CALL_SITE_OPERATION && row.site.id == sites[site_index]
-                    && !row.has_tail_callee && site_index < blocking.length && permits_blocking(row, blocking[site_index]) {
-                true -> formations(bytes, pos, sites, blocking, site_index + 1),
-                _ -> false
+            transition {
+                decoded.code != |formation|::OK || !local_formation(row) || row.has_tail_callee || id <= previous -> false,
+                index < sites.length && id == sites[index] -> {
+                    transition index < blocking.length && permits_blocking(row, blocking[index]) {
+                        true -> formations(bytes, pos, sites, blocking, runtime, remaining - 1, index + 1, id),
+                        false -> false
+                    }
+                },
+                (index < sites.length && id > sites[index]) || runtime.count >= runtime.ids.length -> false,
+                _ -> {
+                    runtime.ids[runtime.count] = id;
+                    runtime.count = runtime.count + 1;
+                    formations(bytes, pos, sites, blocking, runtime, remaining - 1, index, id)
+                }
             }
         }
+    }
+}
+
+// valid_ops independently enforces unique operation IDs. The equal count
+// and membership check therefore cover the entire runtime inventory.
+machine matches_runtime_sites(
+    ops: @[ScalarOperation],
+    ids: @[u64],
+    index: u64,
+    matched: u64,
+    native_admission: bool
+) -> bool
+    requires index <= ops.length
+    terminates by ops.length - index
+{
+    transition {
+        index >= ops.length -> matched == ids.length,
+        !native_admission && ops[index].kind == SELECT_MACHINE -> false,
+        ops[index].kind != CALL_MACHINE -> matches_runtime_sites(ops, ids, index + 1, matched, native_admission),
+        matched >= ids.length || |foundation|::bsearch_u64(ids, ops[index].id, 0, ids.length) >= ids.length -> false,
+        _ -> matches_runtime_sites(ops, ids, index + 1, matched + 1, native_admission)
     }
 }
 

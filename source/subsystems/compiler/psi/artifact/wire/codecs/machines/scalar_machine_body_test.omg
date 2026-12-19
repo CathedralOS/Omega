@@ -194,6 +194,65 @@ public machine test_rust_machine_selection_and_runtime_calls()
     select.result.scalar_type = |body|::callable_type(0);
     require_true(!|body|::write_operation(@args[..0], @mutable out[..], 0, select).ok);
 
+    // Reuse the signature and block of tick(u32) -> u32. Select into
+    // value 3 and call it on the incoming value 1, returning value 4.
+    mutable tick: [u8; 466];
+    tick_bytes(@mutable tick[..]);
+    mutable wire: [u8; 512];
+    require_true(|bytes|::write_bytes(@mutable wire[..], 0, @tick[..86]).ok);
+    wire[82] = 1;
+    require_true(|bytes|::write_bytes(@mutable wire[..], 86, "\0\x03\0\0\0\0\0\0\0\0\0\0\x01\0").ok);
+    require_true(|bytes|::write_bytes(@mutable wire[..], 100, @tick[86..138]).ok);
+    require_true(|bytes|::write_bytes(@mutable wire[..], 152, selected).ok);
+    wire[163] = 3;
+    require_true(|bytes|::write_bytes(@mutable wire[..], 198, invoked).ok);
+    wire[209] = 4;
+    wire[218] = 2; // Return the unsigned carrier declared by tick.
+    wire[230] = 3;
+    wire[250] = 1;
+    require_true(|bytes|::write_bytes(@mutable wire[..], 283, @tick[237..]).ok);
+    require_true(read_runtime(@wire[..]));
+    require_true(!decode(@wire[..]).ok);
+    wire[87] = 1; // Formation refers to the selection.
+    require_true(!read_runtime(@wire[..]));
+    wire[87] = 3;
+    wire[238] = 2; // A different contract.
+    require_true(!read_runtime(@wire[..]));
+    wire[238] = 1;
+    wire[230] = 1; // An ordinary scalar cannot be invoked.
+    require_true(!read_runtime(@wire[..]));
+
+    machine read_runtime(
+        data: @[u8]
+    ) -> bool {
+        mutable types: [u32; 1];
+        mutable params: [|body|::ScalarValue; 1];
+        mutable ops: [|body|::ScalarOperation; 2];
+        mutable sites: [|body|::CallSite; 0];
+        mutable arguments: [u64; 1];
+        mutable heads: [u64; 1];
+        mutable table: |body|::ScalarBlocks;
+        |body|::reset_blocks(@mutable table);
+        let row: |body|::ScalarBodyResult = |body|::read_for_target(
+            data,
+            63,
+            1,
+            0,
+            63,
+            @mutable types[..],
+            @mutable params[..],
+            @mutable ops[..],
+            @sites[..],
+            @mutable arguments[..],
+            0,
+            @mutable table,
+            @mutable heads[..],
+            true
+        );
+        row.ok && row.next_offset == data.length && row.site_count == 0 && row.operation_count == 2 && ops[0].kind == |body|::SELECT_MACHINE && ops[1].kind == |body|::CALL_MACHINE
+            && ops[1].left == 3 && arguments[0] == 1
+    }
+
     machine expect(
         op: |body|::ScalarOperation,
         actuals: @[u64],
@@ -1320,7 +1379,7 @@ public machine test_primitive_homes_use_checked_scalar_slots()
     let installed: |body|::ScalarBodyResult = decode(@request[..], @rows[..], @mutable ops[..], bound);
     require_true(installed.ok && installed.next_offset +| 12 == caller.next_offset && installed.argument_end == caller.argument_end);
     require_true(ops[2].kind == |body|::SCALAR_CALL && ops[2].callee == 1 && ops[2].record_arguments.count == 1);
-    require_true(installed.has_installed_call && !caller.has_installed_call);
+    require_true(installed.has_indirect_call && !caller.has_indirect_call);
     mutable opaque: |body|::ScalarBodyResult = installed;
     opaque.has_empty_write_frame = false;
     opaque.frame.precise = false;
@@ -1329,7 +1388,7 @@ public machine test_primitive_homes_use_checked_scalar_slots()
     opaque.has_safety_obligations = true;
     require_true(!|body|::supports_native_output(@opaque, false));
     opaque.has_safety_obligations = false;
-    opaque.has_installed_call = false;
+    opaque.has_indirect_call = false;
     require_true(!|body|::supports_native_output(@opaque, false));
     bound.callee = 0;
     require_true(!decode(@request[..], @rows[..], @mutable ops[..], bound).ok);
