@@ -4297,3 +4297,166 @@ public machine test_record_init_from_zeroed_scalar_array_field(
         @mutable bufs.bridge_workspace.input_program
     ).ok);
 }
+
+public machine test_zeroed_record_array_element_replace_and_read(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+
+    mutable locals: |places|::LocalFields;
+    // Place 1: zeroed [Item; 3] -> 6 flat u32 fields (0..6).
+    // Place 2: Item { key: vreg 1, val: vreg 2 } -> 2 flat u32 fields (6..8).
+    locals.layout.first[0] = 0;
+    locals.layout.first[1] = 6;
+    locals.layout.fields[0] = u32_type;
+    locals.layout.fields[1] = u32_type;
+    locals.layout.fields[2] = u32_type;
+    locals.layout.fields[3] = u32_type;
+    locals.layout.fields[4] = u32_type;
+    locals.layout.fields[5] = u32_type;
+    locals.layout.fields[6] = u32_type;
+    locals.layout.fields[7] = u32_type;
+    locals.next_register = 20;
+
+    let args: [u64; 2] = [1, 2];
+
+    // 1. Establish zeroed [Item; 3] with full count = 6.
+    let zero_arr: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 1,
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 1,
+        right: 21,
+        constant: 6,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    let s1: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        zero_arr,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s1.ok && locals.homes[0].count == 6);
+
+    // 2. Establish Item { key: vreg 1, val: vreg 2 } at place 2.
+    let init_item: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2,
+        kind: |structural|::OP_ESTABLISH_RECORD,
+        left: 2,
+        right: 20,
+        constant: 2,
+        argument_start: 0,
+        argument_count: 2,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    let s2: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        init_item,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        s1.next_dest,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s2.ok && locals.homes[1].count == 2);
+
+    // 3. Replace element 2 (flat offset 4, width 2) of place 1 with place 2.
+    let replace_elem: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3,
+        kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        left: 1,
+        right: 2,
+        constant: 2,
+        constant_high: 4,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    let s3: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        replace_elem,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        s2.next_dest,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s3.ok);
+
+    // 4. Read items[2].val (flat field 5) -> copies vreg 2; items[0].key (flat field 0) -> zero constant.
+    let read_replaced: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 4,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 1,
+        constant: 5,
+        result: |scalar_body|::ScalarValue { id: 10, scalar_type: u32_type },
+        ..
+    };
+    let s4: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        read_replaced,
+        |abstract_ir|::SCALAR_TYPE_U32,
+        true,
+        s3.next_dest,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s4.ok && s4.next_dest == 1);
+    require_ok(bufs.bridge_workspace.input_program.operations[0].operation_kind == |abstract_ir|::ADMIT_OP_ZEXT);
+    require_ok(bufs.bridge_workspace.input_program.operations[0].left_value_id == 2 && bufs.bridge_workspace.input_program.operations[0].immediate_magnitude == 32);
+
+    let read_zero: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 5,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 1,
+        constant: 0,
+        result: |scalar_body|::ScalarValue { id: 11, scalar_type: u32_type },
+        ..
+    };
+    let s5: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        read_zero,
+        |abstract_ir|::SCALAR_TYPE_U32,
+        true,
+        s4.next_dest,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s5.ok && s5.next_dest == 2);
+    require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
+    require_ok(bufs.bridge_workspace.input_program.operations[1].immediate_magnitude == 0);
+
+    // Negative twin: out-of-range destination offset (5 + 2 > 6) must fail closed.
+    let bad_replace: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 6,
+        kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        left: 1,
+        right: 2,
+        constant: 2,
+        constant_high: 5,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        bad_replace,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        s5.next_dest,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+}

@@ -554,13 +554,14 @@ machine describe_view(
     }
 }
 
-// Embedded fixed-array fields inside unrestricted records admit owned, shared,
+// Embedded fixed-array fields inside plain records admit owned, shared,
 // and mutable borrows (all passed by backing address); write-only loans remain refused.
 machine array_access(
     access: u8,
     multiplicity: u8
 ) -> bool {
-    multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && (access == |tags|::ACCESS_OWNED || access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_MUTABLE_BORROW)
+    (multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || multiplicity == |tags|::MULTIPLICITY_AFFINE) && (access == |tags|::ACCESS_OWNED || access == |tags|::ACCESS_SHARED_BORROW
+        || access == |tags|::ACCESS_MUTABLE_BORROW)
 }
 
 // Top-level fixed scalar arrays are passed by address, so mutable borrows
@@ -1031,7 +1032,7 @@ machine read_storage(
             place.multiplicity = row.header.multiplicity;
             place.requirements = requirements(@row);
             place.primitive = row.header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR;
-            read_slots(bytes, records, @row, locals, true, row.header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)
+            read_slots(bytes, records, @row, locals, true, true)
         }
     }
 }
@@ -1981,7 +1982,8 @@ public machine copy_member(
 ) -> Member {
     transition {
         source == 0 || source > locals.count || source > locals.slots.length || !locals.slots[source - 1].live -> Member { .. },
-        locals.open_reference != 0 || is_write_only(locals, source) || !readable_record(locals, source) -> Member { .. },
+        locals.open_reference != 0 || is_write_only(locals, source) || (!readable_record(locals, source) && (locals.closed || !owns_root(locals, source))) ->
+            Member { .. },
         _ -> {
             let home: Place = locals.slots[source - 1];
             transition {
@@ -2751,7 +2753,9 @@ public machine read_store(
     transition {
         pos.offset == 0 || locals.discard != 0 -> false,
         |stores|::decode_store_structural_field(@mutable reader, bytes, store) != |codec|::CODEC_OK -> false,
-        store.streaming || store.field != 0 || store.path.len != 0 -> false,
+        store.streaming || store.field != 0 -> false,
+        store.path.len != 0 && (store.disposition != |storage|::DISPOSITION_REPLACE_DISCARDABLE || store.path.len != 1 || store.path.segments[0].tag != |places|::SEG_FIXED_INDEX) ->
+            false,
         _ -> {
             store.destination = local_id(locals, store.destination);
             store.value.place = local_id(locals, store.value.place);
@@ -2759,6 +2763,7 @@ public machine read_store(
             let dest: u64 = store.destination;
             transition {
                 dest == 0 || dest > locals.slots.length -> false,
+                store.path.len == 1 -> replace_record_element(locals, dest, store.path.segments[0].u64_a, @store.value),
                 store.disposition == |storage|::DISPOSITION_REPLACE_DISCARDABLE -> replace_record(locals, dest, @store.value),
                 store.disposition != |storage|::DISPOSITION_VACANT || dest != locals.vacant || !transfer(locals, dest, @store.value) -> false,
                 _ -> {
@@ -2767,6 +2772,29 @@ public machine read_store(
                     true
                 }
             }
+        }
+    }
+}
+
+public machine replace_record_element(
+    locals: @mutable Locals,
+    dest: u64,
+    element_index: u64,
+    argument: @|operands|::StructuralArgument
+) -> bool {
+    let source: u64 = argument.place;
+    transition {
+        dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || locals.vacant != 0 -> false,
+        source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
+        is_shared(locals, dest) || is_write_only(locals, dest) -> false,
+        !stable_record(locals, source) || borrowed_parameter(locals, source) -> false,
+        _ -> {
+            let target: Place = locals.slots[dest - 1];
+            let value: Place = locals.slots[source - 1];
+            target.live && !target.primitive && !target.byte_view && target.referent == 0 && target.case_count == 0 && target.record_element != 0
+                && target.rank <= 1 && target.fields_per_element > 0 && element_index < target.extent && target.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+                && (!locals.closed || |sets|::contains (locals.copies, dest)) && value.live && value.storage == target.record_element && value.count == target.fields_per_element
+                && value.case_count == 0 && value.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && pass_record(locals, source, argument.access)
         }
     }
 }

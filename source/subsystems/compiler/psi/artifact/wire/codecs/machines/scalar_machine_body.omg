@@ -2584,7 +2584,16 @@ machine read_operands(
                     transition op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE {
                         false -> true,
                         true -> {
-                            op.constant = locals.slots[store.destination - 1].count;
+                            let target: |local_records|::Place = locals.slots[store.destination - 1];
+                            let indexed: bool = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_FIXED_INDEX;
+                            op.constant = match indexed {
+                                true -> target.fields_per_element,
+                                false -> target.count
+                            };
+                            op.constant_high = match indexed {
+                                true -> store.path.segments[0].u64_a *| target.fields_per_element,
+                                false -> 0
+                            };
                             entry || |sets|::contains (locals.addressed, store.destination)
                         }
                     }
@@ -2775,7 +2784,10 @@ machine read_operands(
             locals.ordered = locals.ordered || (!entry && home.count != 0);
             // The decoded element type identifies an array even when its
             // literal extent and operand count are both zero.
-            op.constant = home.count;
+            op.constant = match op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && home.record_element != 0 && home.rank <= 1 {
+                true -> home.extent *| home.fields_per_element,
+                false -> home.count
+            };
             op.right = match home.count == 0 {
                 true -> home.extent,
                 false -> home.storage
