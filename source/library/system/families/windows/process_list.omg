@@ -1,0 +1,165 @@
+use process_list.omg as listing;
+use arguments.omg;
+use families/windows/arguments.omg as encoding;
+use {omega}/language/core/math/nat.omg;
+
+// Tool Help uses the same PROCESSENTRY32W layout on both Win64 targets.
+// Use aligned storage for the whole record, including its trailing padding.
+// The PID starts at byte 8 and the 260 UTF-16 code units start at byte 44.
+const SNAP_PROCESS: u32 = 2;
+const ENTRY_BYTES: u64 = 568;
+const NO_MORE_FILES: u32 = 18;
+const INVALID_DATA: u32 = 13;
+
+boundary trait WindowsProcessIo {
+    machine current_id(
+    ) -> u32
+        reaches |listing|::ProcessListHost;
+    machine snapshot(
+        flags: u32,
+        process_id: u32
+    ) -> u64
+        requires flags == SNAP_PROCESS && process_id == 0
+        reaches |listing|::ProcessListHost;
+    machine first(
+        handle: u64,
+        record: @mutable [u64; 71]
+    ) -> i32
+        reaches |listing|::ProcessListHost;
+    machine next(
+        handle: u64,
+        record: @mutable [u64; 71]
+    ) -> i32
+        reaches |listing|::ProcessListHost;
+    machine last_error(
+    ) -> u32
+        reaches |listing|::ProcessListHost;
+    machine close(
+        handle: u64
+    ) -> i32
+        reaches |listing|::ProcessListHost;
+}
+
+public WindowsProcessList satisfies |listing|::ProcessListHost {
+    machine current_id(
+    ) -> u32
+        reaches |listing|::ProcessListHost
+    {
+        WindowsProcessIo::current_id()
+    }
+
+    machine read(
+        entries: @mutable [|listing|::ProcessEntry],
+        names: @mutable [u8]
+    ) -> |listing|::ProcessListResult
+        reaches |listing|::ProcessListHost
+    {
+        let handle: u64 = WindowsProcessIo::snapshot(SNAP_PROCESS, 0);
+        transition handle == 18446744073709551615u64 {
+            true -> |listing|::ProcessListResult::Error { code: WindowsProcessIo::last_error() },
+            false -> {
+                mutable record: [u64; 71];
+                record[0] = ENTRY_BYTES;
+                let first: i32 = WindowsProcessIo::first(handle, @mutable record);
+                let result: |listing|::ProcessListResult = collect(handle, @mutable record, first, entries, names, 0, 0);
+                transition WindowsProcessIo::close(handle) == 0 {
+                    true -> |listing|::ProcessListResult::Error { code: WindowsProcessIo::last_error() },
+                    false -> result
+                }
+            }
+        }
+    }
+}
+
+// Read one record past the end of a full output buffer so an exact fit
+// is distinguishable from a partial snapshot.
+machine collect(
+    handle: u64,
+    record: @mutable [u64; 71],
+    status: i32,
+    entries: @mutable [|listing|::ProcessEntry],
+    names: @mutable [u8],
+    count: u64,
+    used: u64
+) -> |listing|::ProcessListResult
+    reaches |listing|::ProcessListHost
+    terminates by (count, entries.length) -> |nat|::Nat::BoundedDistance
+{
+    transition {
+        status == 0 -> {
+            let error: u32 = WindowsProcessIo::last_error();
+            transition error == NO_MORE_FILES {
+                true -> |listing|::ProcessListResult::Complete { count: count, bytes: used },
+                false -> |listing|::ProcessListResult::Error { code: error }
+            }
+        },
+        count >= entries.length || used > names.length -> |listing|::ProcessListResult::InsufficientStorage { count: count, bytes: used },
+        _ -> {
+            let capacity: u64 = names.length;
+            let encoded: |arguments|::EnvironmentRead = encode_name(record, @mutable names[used..capacity]);
+            transition encoded {
+                |arguments|::EnvironmentRead::Ok { length } -> {
+                    transition length <= capacity - used {
+                        true -> {
+                            let end: u64 = used + length;
+                            entries[count] = |listing|::ProcessEntry {
+                                process_id: (record[1] & 4294967295u64) as u32,
+                                name_start: used,
+                                name_end: end
+                            };
+                            record[0] = ENTRY_BYTES;
+                            let next: i32 = WindowsProcessIo::next(handle, record);
+                            collect(handle, record, next, entries, names, count + 1, end)
+                        },
+                        false -> |listing|::ProcessListResult::Error { code: INVALID_DATA }
+                    }
+                },
+                |arguments|::EnvironmentRead::InsufficientStorage { .. } -> |listing|::ProcessListResult::InsufficientStorage { count: count, bytes: used },
+                _ -> |listing|::ProcessListResult::Error { code: INVALID_DATA }
+            }
+        }
+    }
+}
+
+machine encode_name(
+    record: @[u64; 71],
+    output: @mutable [u8]
+) -> |arguments|::EnvironmentRead {
+    mutable units: [u16; 260];
+    let length: u64 = unpack(record, @mutable units, 0);
+    transition length < 260 {
+        true -> |encoding|::encode_utf16(@units[0..length], output),
+        false -> |arguments|::EnvironmentRead::InvalidEncoding
+    }
+
+    machine unpack(
+        record: @[u64; 71],
+        units: @mutable [u16; 260],
+        index: u64
+    ) -> u64
+        terminates by (index, 260u64) -> |nat|::Nat::BoundedDistance
+    {
+        transition index < 260 {
+            true -> {
+                let position: u64 = index + 22;
+                let slot: u64 = position / 4;
+                let packed: u64 = record[slot];
+                let part: u64 = match position % 4 {
+                    0 -> packed,
+                    1 -> packed >> 16u64,
+                    2 -> packed >> 32u64,
+                    _ -> packed >> 48u64
+                };
+                let unit: u16 = (part & 65535u64) as u16;
+                transition unit == 0 {
+                    true -> index,
+                    false -> {
+                        units[index] = unit;
+                        unpack(record, units, index + 1)
+                    }
+                }
+            },
+            false -> 260
+        }
+    }
+}

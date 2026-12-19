@@ -1,0 +1,39 @@
+// A process snapshot for task lists and application pickers. Reading the
+// list does not open any of the listed processes. IDs can be reused.
+public data ProcessEntry [copy] {
+    process_id: u32;
+    name_start: u64;
+    name_end: u64;
+}
+
+public data ProcessListResult [copy] {
+    case Complete(count: u64, bytes: u64);
+    case InsufficientStorage(count: u64, bytes: u64);
+    case Error(code: u32);
+}
+
+// The caller supplies row storage and a separate UTF-8 name buffer.
+// Complete and InsufficientStorage both publish only whole rows. The
+// count and bytes describe the initialized prefix of each buffer.
+// To obtain a larger list, grow the buffers and take a fresh snapshot.
+public boundary trait ProcessListHost {
+    machine current_id(
+    ) -> u32
+        reaches ProcessListHost;
+
+    machine read(
+        entries: @mutable [ProcessEntry],
+        names: @mutable [u8]
+    ) -> ProcessListResult
+        reaches ProcessListHost;
+}
+
+public machine name<'names>(
+    entry: ProcessEntry,
+    names: @'names[u8]
+) -> @'names[u8] {
+    transition entry.name_start <= entry.name_end && entry.name_end <= names.length {
+        true -> (@names[entry.name_start..entry.name_end]),
+        false -> (@names[0..0])
+    }
+}

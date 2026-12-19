@@ -79,6 +79,7 @@ use bindings/console_process_windows.omg as build_cp_windows;
 use bindings/filesystem_posix.omg as build_fs_posix;
 use bindings/filesystem_windows.omg as build_fs_windows;
 use bindings/gui_windows.omg as build_gui_windows;
+use bindings/process_list_windows.omg as build_process_list_windows;
 use bindings/network_posix.omg as build_net_posix;
 use bindings/network_windows.omg as build_net_windows;
 use bindings/uefi.omg as build_uefi;
@@ -143,6 +144,7 @@ machine build<'selection>(
     configure_virtual_memory(builder);
     |build_uefi|::configure_uefi_boot_services(builder);
     |build_gui_windows|::configure_windows_gui(builder);
+    |build_process_list_windows|::configure_windows_process_list(builder);
     configure_macos_gui(builder);
     // Bind the complete ObjectiveC family once. String extents stay static.
     Build::bind_native::<|macos_gui|::ObjectiveC::get_class>(
