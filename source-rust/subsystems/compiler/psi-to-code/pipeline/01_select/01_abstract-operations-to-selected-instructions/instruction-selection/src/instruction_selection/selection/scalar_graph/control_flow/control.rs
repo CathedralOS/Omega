@@ -1311,6 +1311,10 @@ fn visit_successor_required_values(
         }
     }
     for binding in &successor.structural_bindings {
+        super::super::arithmetic::integer_arithmetic::visit_path_runtime_indices(
+            &binding.semantic.argument.path,
+            visit,
+        );
         for index in &binding.indices {
             visit(index.operand.value);
         }
@@ -1322,6 +1326,9 @@ fn visit_terminator_required_values(
     is_required: &impl Fn(semantic_vocabulary::ValueId) -> bool,
     mut visit: impl FnMut(semantic_vocabulary::ValueId),
 ) {
+    for (_, call) in terminator.cleanup_calls() {
+        super::super::arithmetic::integer_arithmetic::visit_call_values(call, &mut visit);
+    }
     match terminator {
         LegalizedScalarTerminator::Jump { successor, .. } => {
             visit_successor_required_values(successor, is_required, &mut visit);
@@ -1337,31 +1344,27 @@ fn visit_terminator_required_values(
             visit_successor_required_values(when_false, is_required, &mut visit);
         }
         LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
-            for argument in &call.arguments {
-                if let Some(value) = argument.scalar_source() {
-                    visit(value);
-                }
-                if let legalized_operations::LegalizedScalarArgument::Structural {
-                    indices, ..
-                } = argument
-                {
-                    for index in indices {
-                        visit(index.operand.value);
-                    }
-                }
-            }
+            super::super::arithmetic::integer_arithmetic::visit_call_values(call, &mut visit);
         }
-        LegalizedScalarTerminator::ExternalCompletion { arguments, .. } => {
+        LegalizedScalarTerminator::ExternalCompletion {
+            arguments,
+            structural_arguments,
+            ..
+        } => {
             for argument in arguments {
                 visit(argument.source.source_value());
             }
+            for argument in structural_arguments {
+                super::super::arithmetic::integer_arithmetic::visit_path_runtime_indices(
+                    &argument.path,
+                    &mut visit,
+                );
+            }
         }
         LegalizedScalarTerminator::EliminateEmpty { path, .. } => {
-            for segment in path {
-                if let terminal_psi::StructuralPathSegment::RuntimeIndex { index, .. } = segment {
-                    visit(*index);
-                }
-            }
+            super::super::arithmetic::integer_arithmetic::visit_path_runtime_indices(
+                path, &mut visit,
+            );
         }
         LegalizedScalarTerminator::Crash { .. } => {}
         LegalizedScalarTerminator::PrivilegeExit {
@@ -1373,17 +1376,32 @@ fn visit_terminator_required_values(
                 visit(operand);
             }
             if let Some(regs) = restored_registers {
+                super::super::arithmetic::integer_arithmetic::visit_path_runtime_indices(
+                    &regs.path, &mut visit,
+                );
                 for index in &regs.indices {
                     visit(index.operand.value);
                 }
             }
         }
-        LegalizedScalarTerminator::StructuralCase { cases, indices, .. } => {
+        LegalizedScalarTerminator::StructuralCase {
+            path,
+            cases,
+            indices,
+            ..
+        } => {
+            super::super::arithmetic::integer_arithmetic::visit_path_runtime_indices(
+                path, &mut visit,
+            );
             for index in indices {
                 visit(index.operand.value);
             }
             for case in cases {
                 for binding in &case.structural_bindings {
+                    super::super::arithmetic::integer_arithmetic::visit_path_runtime_indices(
+                        &binding.semantic.argument.path,
+                        &mut visit,
+                    );
                     for index in &binding.indices {
                         visit(index.operand.value);
                     }
@@ -1486,7 +1504,8 @@ pub(crate) fn plan_branch_with_uses<'a>(
     // Scalar Boolean bindings of `*condition` on `when_true` / `when_false`
     // (short-circuit `&&` / `||` joins) materialize constant `1` / `0` on the
     // taken/fallthrough edge bridge without keeping `*condition` in a register.
-    // Non-Boolean bindings or structural index uses still prevent fusion.
+    // Non-Boolean bindings, structural index uses, or edge cleanup calls that
+    // consume `*condition` still prevent fusion.
     if [when_true, when_false].into_iter().any(|edge| {
         edge.bindings.iter().any(|binding| {
             is_required(binding.parameter)
@@ -1497,6 +1516,19 @@ pub(crate) fn plan_branch_with_uses<'a>(
                 .indices
                 .iter()
                 .any(|index| index.operand.value == *condition)
+                || binding.semantic.argument.path.iter().any(|segment| {
+                    segment
+                        .runtime_index()
+                        .is_some_and(|(index, _)| index == *condition)
+                })
+        }) || edge.cleanup_calls.iter().any(|(_, call)| {
+            let mut uses_condition = false;
+            super::super::arithmetic::integer_arithmetic::visit_call_values(call, &mut |value| {
+                if value == *condition {
+                    uses_condition = true;
+                }
+            });
+            uses_condition
         })
     }) {
         plan.base = Some(*condition);
@@ -3190,5 +3222,162 @@ mod tests {
                 });
             }
         }
+    }
+
+    #[test]
+    fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() {
+        let i64_ty = ClosedScalarType::Integer(
+            semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap(),
+        );
+        let bool_ty = ClosedScalarType::Boolean;
+        let v_lhs = ValueId::new(1).unwrap();
+        let v_rhs = ValueId::new(2).unwrap();
+        let v_cond = ValueId::new(3).unwrap();
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(HOST()),
+            &CallSignature {
+                parameters: vec![calling_conventions::ValueShape::integer(1, 1)],
+                result: None,
+            },
+        )
+        .unwrap();
+        let cleanup_call = (
+            target_vocabulary::CallSiteOwner::CleanupAction {
+                edge: EdgeId::new(1).unwrap(),
+                action_ordinal: 0,
+            },
+            LegalizedScalarCall {
+                suspension_crossing: None,
+                descriptor_origins: Vec::new(),
+                access_bindings: Vec::new(),
+                source: target_vocabulary::NativeCallOrigin::Authored,
+                target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+                call_plan: call_plan.clone(),
+                arguments: vec![LegalizedScalarArgument::Scalar {
+                    source: operation_operands::values::AbstractResult {
+                        value: v_cond,
+                        scalar_type: ScalarType::Boolean,
+                    },
+                    placement: call_plan.parameters[0].clone(),
+                }],
+                result_placement: None,
+                structural_result: None,
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        );
+        let make_func = |cleanup_calls| LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: call_plan.clone(),
+            structural: None,
+            parameters: Vec::new(),
+            entry_block: b1,
+            blocks: vec![
+                LegalizedScalarBlock {
+                    id: b1,
+                    parameters: Vec::new(),
+                    structural_parameters: std::sync::Arc::from([]),
+                    instructions: vec![LegalizedScalarInstruction {
+                        operation: OperationId::new(1).unwrap(),
+                        result: Some(LegalizedValueDefinition {
+                            value: v_cond,
+                            scalar_type: bool_ty,
+                            definition_site:
+                                operation_evidence::provenance::ValueDefinitionSite::Node {
+                                    block: b1,
+                                    node: 0,
+                                },
+                        }),
+                        kind: LegalizedScalarInstructionKind::Compare {
+                            predicate: LegalizedScalarComparison::LessThan,
+                            operand_type: i64_ty,
+                            right_operand_type: i64_ty,
+                            left: v_lhs,
+                            right: v_rhs,
+                        },
+                        work: Vec::new(),
+                        effect: operation_evidence::provenance::EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    }],
+                    terminator: LegalizedScalarTerminator::Conditional {
+                        condition: v_cond,
+                        when_true: LegalizedScalarSuccessor {
+                            edge: EdgeId::new(1).unwrap(),
+                            target: b2,
+                            bindings: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            work: Vec::new(),
+                            cleanup_calls,
+                        },
+                        when_false: LegalizedScalarSuccessor {
+                            edge: EdgeId::new(2).unwrap(),
+                            target: b2,
+                            bindings: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            work: Vec::new(),
+                            cleanup_calls: Vec::new(),
+                        },
+                        effect: operation_evidence::provenance::EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    },
+                },
+                LegalizedScalarBlock {
+                    id: b2,
+                    parameters: Vec::new(),
+                    structural_parameters: std::sync::Arc::from([]),
+                    instructions: Vec::new(),
+                    terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                        edge: EdgeId::new(3).unwrap(),
+                        value: LegalizedScalarReturnValue::Unit,
+                        work: Vec::new(),
+                        effect: operation_evidence::provenance::EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: Vec::new(),
+                    }),
+                },
+            ],
+        };
+
+        let with_cleanup = make_func(vec![cleanup_call]);
+        let guards = BooleanGuards::analyze(&with_cleanup);
+        let plan_with_cleanup = super::plan_branch(
+            &guards,
+            &with_cleanup,
+            &with_cleanup.blocks[0],
+            None,
+            |_| true,
+            &mut Vec::new(),
+        );
+        assert_eq!(
+            plan_with_cleanup.start, 1,
+            "condition consumed by edge cleanup call must remain materialized"
+        );
+
+        let without_cleanup = make_func(Vec::new());
+        let plan_without_cleanup = super::plan_branch(
+            &guards,
+            &without_cleanup,
+            &without_cleanup.blocks[0],
+            None,
+            |_| true,
+            &mut Vec::new(),
+        );
+        assert_eq!(
+            plan_without_cleanup.start, 0,
+            "condition without edge cleanup call still fuses into branch suffix"
+        );
     }
 }

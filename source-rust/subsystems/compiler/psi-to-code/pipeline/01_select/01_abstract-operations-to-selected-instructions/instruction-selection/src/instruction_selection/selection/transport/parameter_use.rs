@@ -31,25 +31,49 @@ pub(crate) fn referent_used(
             legalized_operations::LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
                 call_uses_referent(call, place)
             }
-            legalized_operations::LegalizedScalarTerminator::StructuralCase { source, .. } => {
+            legalized_operations::LegalizedScalarTerminator::StructuralCase {
+                source, cases, ..
+            } => {
                 source.place() == place
+                    || cases.iter().any(|case| {
+                        case.structural_bindings
+                            .iter()
+                            .any(|binding| binding.semantic.argument.place == place)
+                    })
             }
             legalized_operations::LegalizedScalarTerminator::PrivilegeExit {
                 restored_registers: Some(regs),
                 ..
             } => regs.source == place,
+            legalized_operations::LegalizedScalarTerminator::EliminateEmpty { source, .. } => {
+                *source == place
+            }
+            legalized_operations::LegalizedScalarTerminator::ExternalCompletion {
+                structural_arguments,
+                ..
+            } => structural_arguments
+                .iter()
+                .any(|argument| argument.place == place),
             legalized_operations::LegalizedScalarTerminator::Return(returned)
             | legalized_operations::LegalizedScalarTerminator::ReturnCleanup { returned, .. } => {
-                matches!(
-                    returned.value,
+                match &returned.value {
                     legalized_operations::LegalizedScalarReturnValue::StructuralParameter {
-                        place: returned
-                    } | legalized_operations::LegalizedScalarReturnValue::SharedDescriptor {
-                        place: returned
-                    } if returned == place
-                )
+                        place: returned,
+                    }
+                    | legalized_operations::LegalizedScalarReturnValue::SharedDescriptor {
+                        place: returned,
+                    } => *returned == place,
+                    legalized_operations::LegalizedScalarReturnValue::Structural { source } => {
+                        source.place() == place
+                    }
+                    legalized_operations::LegalizedScalarReturnValue::Unit
+                    | legalized_operations::LegalizedScalarReturnValue::Value { .. } => false,
+                }
             }
-            legalized_operations::LegalizedScalarTerminator::EliminateEmpty { .. } | legalized_operations::LegalizedScalarTerminator::ExternalCompletion { .. } | legalized_operations::LegalizedScalarTerminator::Crash { .. } | legalized_operations::LegalizedScalarTerminator::PrivilegeExit { .. } | legalized_operations::LegalizedScalarTerminator::Jump { .. } | legalized_operations::LegalizedScalarTerminator::Conditional { .. } => false,
+            legalized_operations::LegalizedScalarTerminator::Crash { .. }
+            | legalized_operations::LegalizedScalarTerminator::PrivilegeExit { .. }
+            | legalized_operations::LegalizedScalarTerminator::Jump { .. }
+            | legalized_operations::LegalizedScalarTerminator::Conditional { .. } => false,
         };
         terminator_uses
             || block.instructions.iter().any(|row| match &row.kind {
@@ -244,4 +268,193 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                 | LegalizedScalarInstructionKind::Compare { .. } => false,
             })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::referent_used;
+    use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometry};
+    use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
+    use legalized_operations::*;
+    use operation_evidence::provenance::EffectLink;
+    use semantic_vocabulary::{
+        BlockId, BoundaryMachineId, EdgeId, ExternalCompletionKind, MachineId, PlaceId,
+        StructuralCaseId, StructuralTypeId,
+    };
+    use target::NativeTarget;
+    use terminal_psi::{StructuralAccess, StructuralArgument, StructuralMultiplicity};
+
+    fn base_function(terminator: LegalizedScalarTerminator) -> LegalizedScalarFunction {
+        let b1 = BlockId::new(1).unwrap();
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(NativeTarget::macos_arm64()),
+            &CallSignature {
+                parameters: Vec::new(),
+                result: None,
+            },
+        )
+        .unwrap();
+        LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan,
+            parameters: Vec::new(),
+            entry_block: b1,
+            structural: None,
+            blocks: vec![LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: std::sync::Arc::from([]),
+                instructions: Vec::new(),
+                terminator,
+            }],
+        }
+    }
+
+    #[test]
+    fn referent_used_covers_structural_case_bindings_structural_return_external_completion_and_empty()
+     {
+        let p_used = PlaceId::new(1).unwrap();
+        let p_other = PlaceId::new(2).unwrap();
+        let p_unused = PlaceId::new(3).unwrap();
+        let st = StructuralTypeId::new(1).unwrap();
+        let b1 = BlockId::new(1).unwrap();
+        let effect = EffectLink {
+            input: 0,
+            output: 0,
+        };
+        let geometry = NativeGeometry::new(&[], NativeTarget::macos_arm64()).unwrap();
+
+        // 1. StructuralCase arm structural_bindings
+        let case_func = base_function(LegalizedScalarTerminator::StructuralCase {
+            psi_block: b1,
+            source: LegalizedStructuralCaseSource::Parameter {
+                declaration: terminal_psi::StructuralParameterDeclaration {
+                    place: p_other,
+                    position: 0,
+                    structural_type: st,
+                    access: StructuralAccess::SharedBorrow,
+                    multiplicity: StructuralMultiplicity::Affine,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                },
+            },
+            path: Vec::new(),
+            indices: Vec::new(),
+            root_shape: ValueShape::integer(8, 8),
+            byte_offset: 0,
+            layout: calling_conventions::ConventionalSumLayout {
+                shape: ValueShape::integer(8, 8),
+                tag_byte_offset: 0,
+                tag_shape: ValueShape::integer(1, 1),
+                case_tag_values: None,
+                common_fields: Vec::new(),
+                payload_byte_offset: 8,
+                cases: Vec::new(),
+                discriminant: layout_plans::SumDiscriminantEncoding::Tagged,
+            },
+            pointer_slots: Vec::new(),
+            region_byte_size: 8,
+            cases: vec![LegalizedStructuralCaseSuccessor {
+                edge: EdgeId::new(1).unwrap(),
+                target: b1,
+                case: StructuralCaseId::new(1).unwrap(),
+                case_tag: 0,
+                payloads: Vec::new(),
+                structural_bindings: vec![LegalizedStructuralBinding {
+                    semantic: operation_operands::values::AbstractStructuralBinding {
+                        parameter: p_other,
+                        argument: StructuralArgument {
+                            place: p_used,
+                            path: Vec::new(),
+                            access: StructuralAccess::SharedBorrow,
+                        },
+                    },
+                    indices: Vec::new(),
+                }],
+                cleanup_actions: Vec::new(),
+                cleanup_calls: Vec::new(),
+                work: Vec::new(),
+            }],
+            effect,
+            ownership: Vec::new(),
+        });
+        let case_native = NativeFunction::new(&case_func, &geometry);
+        assert!(referent_used(&case_native, p_used));
+        assert!(!referent_used(&case_native, p_unused));
+
+        // 2. Return(Structural)
+        let ret_func = base_function(LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+            edge: EdgeId::new(1).unwrap(),
+            value: LegalizedScalarReturnValue::Structural {
+                source: LegalizedStructuralCaseSource::Parameter {
+                    declaration: terminal_psi::StructuralParameterDeclaration {
+                        place: p_used,
+                        position: 0,
+                        structural_type: st,
+                        access: StructuralAccess::SharedBorrow,
+                        multiplicity: StructuralMultiplicity::Affine,
+                        qualifications: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                        additional_input_qualifications: Vec::new(),
+                    },
+                },
+            },
+            work: Vec::new(),
+            effect,
+            ownership: Vec::new(),
+        }));
+        let ret_native = NativeFunction::new(&ret_func, &geometry);
+        assert!(referent_used(&ret_native, p_used));
+        assert!(!referent_used(&ret_native, p_unused));
+
+        // 3. ExternalCompletion structural_arguments
+        let ext_call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(NativeTarget::macos_arm64()),
+            &CallSignature {
+                parameters: Vec::new(),
+                result: None,
+            },
+        )
+        .unwrap();
+        let ext_func = base_function(LegalizedScalarTerminator::ExternalCompletion {
+            psi_edge: EdgeId::new(1).unwrap(),
+            boundary: BoundaryMachineId::new(1).unwrap(),
+            kind: ExternalCompletionKind::ProcessExit,
+            arguments: Vec::new(),
+            binding: target_vocabulary::ExternalCompletionBinding::Checked {
+                callee: MachineId::new(2).unwrap(),
+                origin: target_vocabulary::NativeCallOrigin::Authored,
+                call_plan: ext_call_plan,
+            },
+            structural_arguments: vec![StructuralArgument {
+                place: p_used,
+                path: Vec::new(),
+                access: StructuralAccess::SharedBorrow,
+            }],
+            requirement_obligations: Vec::new(),
+            frontier_lower_bound: Vec::new(),
+            work: Vec::new(),
+            effect,
+            ownership: Vec::new(),
+        });
+        let ext_native = NativeFunction::new(&ext_func, &geometry);
+        assert!(referent_used(&ext_native, p_used));
+        assert!(!referent_used(&ext_native, p_unused));
+
+        // 4. EliminateEmpty source
+        let empty_func = base_function(LegalizedScalarTerminator::EliminateEmpty {
+            psi_edge: EdgeId::new(1).unwrap(),
+            source: p_used,
+            path: Vec::new(),
+            work: Vec::new(),
+            effect,
+            ownership: Vec::new(),
+        });
+        let empty_native = NativeFunction::new(&empty_func, &geometry);
+        assert!(referent_used(&empty_native, p_used));
+        assert!(!referent_used(&empty_native, p_unused));
+    }
 }

@@ -4045,3 +4045,226 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
         Some(true)
     );
 }
+
+#[test]
+fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_operand() {
+    let b1 = BlockId::new(1).unwrap();
+    let b2 = BlockId::new(2).unwrap();
+    let v_param = ValueId::new(1).unwrap();
+    let v_sel = ValueId::new(2).unwrap();
+    let v_sum = ValueId::new(3).unwrap();
+    let call_plan = calling_conventions::evaluate_call_plan(
+        calling_conventions::CallingPolicy::native_for_target(target::NativeTarget::macos_arm64()),
+        &calling_conventions::CallSignature {
+            parameters: vec![calling_conventions::ValueShape::integer(8, 8)],
+            result: None,
+        },
+    )
+    .unwrap();
+    let caps = ImmediateCapabilities {
+        architecture: target::Architecture::Aarch64,
+        add_i64_immediate: true,
+        subtract_i64_immediate: true,
+        compare_i64_immediate: true,
+    };
+
+    // Case 1: constant used once in ExactBinary::Add and again as an
+    // InvokeNoNormal Callable selector must not be folded away.
+    let invoke_func = LegalizedScalarFunction {
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        call_plan: call_plan.clone(),
+        structural: None,
+        parameters: vec![legalized_operations::LegalizedScalarParameter {
+            value: v_param,
+            scalar_type: u64_type(),
+            definition_site: ValueDefinitionSite::FunctionParameter(0),
+            placement: call_plan.parameters[0].clone(),
+        }],
+        entry_block: b1,
+        blocks: vec![LegalizedScalarBlock {
+            id: b1,
+            parameters: Vec::new(),
+            structural_parameters: std::sync::Arc::new([]),
+            instructions: vec![
+                inst(
+                    1,
+                    Some(def(2, u64_type())),
+                    LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(1)),
+                ),
+                inst(
+                    2,
+                    Some(def(3, u64_type())),
+                    LegalizedScalarInstructionKind::ExactBinary {
+                        operator: legalized_operations::LegalizedExactIntegerOperator::Add,
+                        left: v_param,
+                        right: v_sel,
+                        obligation: ObligationId::new(1).unwrap(),
+                        accepted_fact:
+                            optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+                    },
+                ),
+            ],
+            terminator: LegalizedScalarTerminator::InvokeNoNormal {
+                psi_edge: EdgeId::new(1).unwrap(),
+                call: legalized_operations::LegalizedScalarCall {
+                    suspension_crossing: None,
+                    descriptor_origins: Vec::new(),
+                    access_bindings: Vec::new(),
+                    source: target_vocabulary::NativeCallOrigin::Authored,
+                    target: target_vocabulary::NativeCallTarget::Callable {
+                        callee: v_sel,
+                        contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
+                    },
+                    call_plan: call_plan.clone(),
+                    arguments: vec![legalized_operations::LegalizedScalarArgument::Scalar {
+                        source: operation_operands::values::AbstractResult {
+                            value: v_sum,
+                            scalar_type: u64_type().as_checking(),
+                        },
+                        placement: call_plan.parameters[0].clone(),
+                    }],
+                    result_placement: None,
+                    structural_result: None,
+                    claim_transfers: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+                declared_result: operation_operands::values::AbstractFunctionResult::Unit,
+                work: Vec::new(),
+                effect: effect(),
+                ownership: Vec::new(),
+            },
+        }],
+    };
+    let required = crate::instruction_selection::selection::value_transport::required_values(
+        &invoke_func,
+        &[],
+    );
+    let imm = ImmediateConstants::analyze(&invoke_func, caps, &[2], &[], &required, None);
+    assert!(
+        !imm.is_folded_constant(&invoke_func.blocks[0].instructions[0]),
+        "constant used as InvokeNoNormal callable selector must remain materialized"
+    );
+
+    // Case 2: Boolean constant used in an earlier foldable Compare and also as
+    // `guard.operand` of a branch-suffix BooleanGuard (`c_false == c_true`)
+    // must be retained so branch lowering can resolve `guard.operand`.
+    let bool_ty = ClosedScalarType::Boolean;
+    let v_false = ValueId::new(10).unwrap();
+    let v_true = ValueId::new(11).unwrap();
+    let v_cmp_other = ValueId::new(12).unwrap();
+    let v_guard = ValueId::new(13).unwrap();
+    let v_flag = ValueId::new(14).unwrap();
+    let bool_call_plan = calling_conventions::evaluate_call_plan(
+        calling_conventions::CallingPolicy::native_for_target(target::NativeTarget::macos_arm64()),
+        &calling_conventions::CallSignature {
+            parameters: vec![calling_conventions::ValueShape::integer(1, 1)],
+            result: Some(calling_conventions::ValueShape::integer(1, 1)),
+        },
+    )
+    .unwrap();
+    let guard_func = LegalizedScalarFunction {
+        machine: MachineId::new(2).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        call_plan: bool_call_plan.clone(),
+        structural: None,
+        parameters: vec![legalized_operations::LegalizedScalarParameter {
+            value: v_flag,
+            scalar_type: bool_ty,
+            definition_site: ValueDefinitionSite::FunctionParameter(0),
+            placement: bool_call_plan.parameters[0].clone(),
+        }],
+        entry_block: b1,
+        blocks: vec![
+            LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: std::sync::Arc::new([]),
+                instructions: vec![
+                    inst(
+                        1,
+                        Some(def(10, bool_ty)),
+                        LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(0)),
+                    ),
+                    inst(
+                        2,
+                        Some(def(11, bool_ty)),
+                        LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(1)),
+                    ),
+                    // Earlier foldable compare using `v_false` as immediate `0`.
+                    inst(
+                        3,
+                        Some(def(12, bool_ty)),
+                        LegalizedScalarInstructionKind::Compare {
+                            predicate: legalized_operations::LegalizedScalarComparison::Equal,
+                            operand_type: bool_ty,
+                            right_operand_type: bool_ty,
+                            left: v_flag,
+                            right: v_false,
+                        },
+                    ),
+                    // Branch-suffix BooleanGuard whose `operand` is `v_false` and `constant` is `v_true`.
+                    inst(
+                        4,
+                        Some(def(13, bool_ty)),
+                        LegalizedScalarInstructionKind::Compare {
+                            predicate: legalized_operations::LegalizedScalarComparison::Equal,
+                            operand_type: bool_ty,
+                            right_operand_type: bool_ty,
+                            left: v_false,
+                            right: v_true,
+                        },
+                    ),
+                ],
+                terminator: LegalizedScalarTerminator::Conditional {
+                    condition: v_guard,
+                    when_true: legalized_operations::LegalizedScalarSuccessor {
+                        edge: EdgeId::new(1).unwrap(),
+                        target: b2,
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        work: Vec::new(),
+                        cleanup_calls: Vec::new(),
+                    },
+                    when_false: legalized_operations::LegalizedScalarSuccessor {
+                        edge: EdgeId::new(2).unwrap(),
+                        target: b2,
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        work: Vec::new(),
+                        cleanup_calls: Vec::new(),
+                    },
+                    effect: effect(),
+                    ownership: Vec::new(),
+                },
+            },
+            LegalizedScalarBlock {
+                id: b2,
+                parameters: Vec::new(),
+                structural_parameters: std::sync::Arc::new([]),
+                instructions: Vec::new(),
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(3).unwrap(),
+                    value: LegalizedScalarReturnValue::Value {
+                        value: v_cmp_other,
+                        scalar_type: bool_ty,
+                    },
+                    work: Vec::new(),
+                    effect: effect(),
+                    ownership: Vec::new(),
+                }),
+            },
+        ],
+    };
+    let required_guard =
+        crate::instruction_selection::selection::value_transport::required_values(&guard_func, &[]);
+    let imm_guard =
+        ImmediateConstants::analyze(&guard_func, caps, &[3, 0], &[], &required_guard, None);
+    assert!(
+        !imm_guard.is_folded_constant(&guard_func.blocks[0].instructions[0]),
+        "constant serving as branch-suffix BooleanGuard operand must not be folded away"
+    );
+}

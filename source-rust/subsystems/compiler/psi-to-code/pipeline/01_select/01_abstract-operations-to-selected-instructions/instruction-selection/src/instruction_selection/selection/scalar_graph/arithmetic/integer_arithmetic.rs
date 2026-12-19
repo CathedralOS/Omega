@@ -361,8 +361,6 @@ impl<'a> ImmediateConstants<'a> {
                 ) || absorbed_branch_constants
                     .binary_search(&instruction.operation)
                     .is_ok()
-                    || (index >= branch_suffix
-                        && scoped_ranges.boolean_guards.get(instruction).is_some())
                     || byte_slice_aliases.is_some_and(|plan| {
                         plan.is_aliased_array(instruction.operation)
                             || (plan.is_elidable_read(instruction.operation)
@@ -371,6 +369,14 @@ impl<'a> ImmediateConstants<'a> {
                                     .is_some_and(|res| !required_values.contains(&res.value)))
                     })
                 {
+                    continue;
+                }
+                if index >= branch_suffix
+                    && let Some(guard) = scoped_ranges.boolean_guards.get(instruction)
+                {
+                    if let Some(slot) = constants.slot(guard.operand) {
+                        constants.entries[slot].usage = ConstantUse::Retain;
+                    }
                     continue;
                 }
                 instruction.visit_scalar_operands(|value| {
@@ -1117,16 +1123,33 @@ fn selected_constant_for(
     }
 }
 
-fn visit_call_values(
+pub(crate) fn visit_path_runtime_indices(
+    path: &[terminal_psi::StructuralPathSegment],
+    visit: &mut impl FnMut(semantic_vocabulary::ValueId),
+) {
+    for segment in path {
+        if let Some((index, _)) = segment.runtime_index() {
+            visit(index);
+        }
+    }
+}
+
+pub(crate) fn visit_call_values(
     call: &legalized_operations::LegalizedScalarCall,
     visit: &mut impl FnMut(semantic_vocabulary::ValueId),
 ) {
+    if let Some(selector) = call.target.selector() {
+        visit(selector);
+    }
     for argument in &call.arguments {
         if let Some(value) = argument.scalar_source() {
             visit(value);
         }
-        if let legalized_operations::LegalizedScalarArgument::Structural { indices, .. } = argument
+        if let legalized_operations::LegalizedScalarArgument::Structural {
+            semantic, indices, ..
+        } = argument
         {
+            visit_path_runtime_indices(&semantic.path, visit);
             for index in indices {
                 visit(index.operand.value);
             }
@@ -1142,6 +1165,7 @@ fn visit_successor_values(
         visit(binding.argument);
     }
     for binding in &successor.structural_bindings {
+        visit_path_runtime_indices(&binding.semantic.argument.path, visit);
         for index in &binding.indices {
             visit(index.operand.value);
         }
@@ -1160,9 +1184,16 @@ pub(crate) fn visit_terminator_values(
     }
     match terminator {
         Terminator::InvokeNoNormal { call, .. } => visit_call_values(call, &mut visit),
-        Terminator::ExternalCompletion { arguments, .. } => {
+        Terminator::ExternalCompletion {
+            arguments,
+            structural_arguments,
+            ..
+        } => {
             for argument in arguments {
                 visit(argument.source.source_value());
+            }
+            for argument in structural_arguments {
+                visit_path_runtime_indices(&argument.path, &mut visit);
             }
         }
         Terminator::Return(returned) | Terminator::ReturnCleanup { returned, .. } => {
@@ -1181,12 +1212,19 @@ pub(crate) fn visit_terminator_values(
             visit_successor_values(when_true, &mut visit);
             visit_successor_values(when_false, &mut visit);
         }
-        Terminator::StructuralCase { cases, indices, .. } => {
+        Terminator::StructuralCase {
+            path,
+            cases,
+            indices,
+            ..
+        } => {
+            visit_path_runtime_indices(path, &mut visit);
             for index in indices {
                 visit(index.operand.value);
             }
             for case in cases {
                 for binding in &case.structural_bindings {
+                    visit_path_runtime_indices(&binding.semantic.argument.path, &mut visit);
                     for index in &binding.indices {
                         visit(index.operand.value);
                     }
@@ -1194,11 +1232,7 @@ pub(crate) fn visit_terminator_values(
             }
         }
         Terminator::EliminateEmpty { path, .. } => {
-            for segment in path {
-                if let Some((index, _)) = segment.runtime_index() {
-                    visit(index);
-                }
-            }
+            visit_path_runtime_indices(path, &mut visit);
         }
         Terminator::Crash { .. } => {}
         Terminator::PrivilegeExit {
@@ -1210,6 +1244,7 @@ pub(crate) fn visit_terminator_values(
                 visit(*value);
             }
             if let Some(regs) = restored_registers {
+                visit_path_runtime_indices(&regs.path, &mut visit);
                 for index in &regs.indices {
                     visit(index.operand.value);
                 }
