@@ -314,6 +314,10 @@ mod tests {
                 shortened: None,
             },
             target::Architecture::X86_64 => {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "test fixture encodes only conditional branch MachineAlternativeFamily variants"
+                )]
                 let encode = |key: MachineAlternativeKey, short| match key.family {
                     MachineAlternativeFamily::ConditionalBranchNonZero if short => {
                         isa_x86_64::encode_x86_64_selected_short_nonzero_branch_form(
@@ -448,7 +452,9 @@ mod tests {
                 | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
                 | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
                 | SelectedTerminator::Jump { .. } => deferred_row(terminator, alternatives),
-                _ => encoded_row(terminator, footprint, encoded),
+                selected_instructions::terminator_no_successor_pattern!(..) => {
+                    encoded_row(terminator, footprint, encoded)
+                }
             });
         }
         rows
@@ -486,6 +492,10 @@ mod tests {
 
     impl Alternatives {
         fn of(&self, instruction: &SelectedInstruction) -> &MachineAlternative {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "test helper selects branch/jump/plain alternative over full 595+ variant SelectedInstructionKind catalog"
+            )]
             match instruction.kind {
                 SelectedInstructionKind::ConditionalBranchNonZero => &self.branch,
                 SelectedInstructionKind::Jump => &self.jump,

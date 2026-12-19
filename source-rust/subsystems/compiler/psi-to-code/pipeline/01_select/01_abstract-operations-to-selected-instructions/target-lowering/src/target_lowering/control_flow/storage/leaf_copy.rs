@@ -19,6 +19,10 @@ pub(crate) fn transport(
 ) -> Result<(), LoweringError> {
     let (function, types) = (site.function, site.types);
     let owned_path;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     let (psi_operation, result, source, path, package_storage_type, transfer) = match operation {
         AbstractOperation::StructuralLeafCopy {
             psi_operation,
@@ -219,7 +223,8 @@ pub(crate) fn copy_extent(
                     })
                 })
             }),
-        _ => None,
+        abstract_operations::StructuralCopyPath::Ordinary(_)
+        | abstract_operations::StructuralCopyPath::Case(_) => None,
     };
     if package_storage_type.is_some_and(|storage| storage != endpoint) {
         return Err(LoweringError::unsupported_control_flow(function.machine));

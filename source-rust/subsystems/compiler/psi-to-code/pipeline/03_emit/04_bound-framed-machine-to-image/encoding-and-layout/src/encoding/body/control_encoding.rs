@@ -46,6 +46,10 @@ pub(crate) fn encode(
 ) -> Result<EncodedControlAlternatives, Error> {
     let key = machine.alternative.key;
     let expected = &machine.alternative.encoded;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     let family = match kind {
         Kind::Jump => Family::Jump,
         Kind::ConditionalBranchNonZero => Family::ConditionalBranchNonZero,
@@ -69,6 +73,10 @@ pub(crate) fn encode(
                 return Err(Error::ArtifactMismatch);
             }
             let encode = |key: MachineAlternativeKey, short: bool| {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+                )]
                 match kind {
                     Kind::Jump => isa_x86_64::encode_x86_64_selected_jump_form(physical, key, 0),
                     Kind::ConditionalBranchNonZero if short => {

@@ -215,7 +215,9 @@ pub(crate) fn lower_write_only_primitive_store(
                     }
                 }
             }
-            scalar_type => {
+            scalar_type @ ScalarType::Boolean
+            | scalar_type @ ScalarType::IeeeFloat(_)
+            | scalar_type @ ScalarType::Callable(_) => {
                 if let Some((parameter_index, _)) =
                     function
                         .parameters

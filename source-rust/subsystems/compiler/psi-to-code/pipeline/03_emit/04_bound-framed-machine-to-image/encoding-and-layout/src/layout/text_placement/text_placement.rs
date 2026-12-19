@@ -242,7 +242,12 @@ fn image_address_operation(
             operation,
             ..
         } => operations.last().copied().or(Some(operation)),
-        _ => operations.last().copied(),
+        selected_instructions::SelectedImageAddressReference::PrivateFunction { .. }
+        | selected_instructions::SelectedImageAddressReference::NativeCodeLayout { .. }
+        | selected_instructions::SelectedImageAddressReference::RetainedEntryStorageStart
+        | selected_instructions::SelectedImageAddressReference::MachineDescriptor { .. } => {
+            operations.last().copied()
+        }
     }
 }
 

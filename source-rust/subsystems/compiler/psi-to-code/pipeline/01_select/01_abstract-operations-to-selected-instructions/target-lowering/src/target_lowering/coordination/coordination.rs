@@ -114,11 +114,14 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         settlement_roster::index_settlement_bindings(&boundary_machines, settlement_bindings)?;
     if let Some(operation) = plan
         .operations()
-        .filter_map(|operation| match operation {
-            AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { psi_operation, .. } => {
+        .filter_map(|operation| {
+            if let AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { psi_operation, .. } =
+                operation
+            {
                 Some(*psi_operation)
+            } else {
+                None
             }
-            _ => None,
         })
         .min()
     {

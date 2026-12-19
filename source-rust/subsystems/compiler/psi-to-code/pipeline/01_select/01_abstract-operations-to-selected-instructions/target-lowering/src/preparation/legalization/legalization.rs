@@ -730,6 +730,10 @@ fn verify_target_source_correspondence(
                 {
                     return Err(LegalizationError::custody().attributed(machine, Some(expected_op)));
                 }
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 85+ variant TargetUnitOperation catalog"
+                )]
                 let literal_ok = match &row.kind {
                     TargetUnitOperation::IntegerConstant {
                         psi_operation,

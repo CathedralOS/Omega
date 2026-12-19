@@ -52,13 +52,15 @@ pub(crate) fn project_call(
     }
     let structural_result = match result {
         target_operations::TargetCallResult::Structural { result, .. } => Some(result.clone()),
-        _ => None,
+        target_operations::TargetCallResult::Unit
+        | target_operations::TargetCallResult::Scalar(_) => None,
     };
     let mut descriptor_origins = match result {
         target_operations::TargetCallResult::Structural {
             descriptor_origins, ..
         } => descriptor_origins.clone(),
-        _ => Vec::new(),
+        target_operations::TargetCallResult::Unit
+        | target_operations::TargetCallResult::Scalar(_) => Vec::new(),
     };
     // Reference-typed call results carry their own origin envelopes; fold them into
     // `descriptor_origins` so downstream aliasing/escape checks see one unified list,

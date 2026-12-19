@@ -577,6 +577,10 @@ pub(crate) fn lower(
     }
     transfers::validate_parameters(function, &mut definitions)?;
     for operation in function.operations() {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         let result = match operation {
             abstract_operations::constant_value_triple_pattern!(result, ..)
             | AbstractOperation::IeeeFloatCompare { result, .. }
@@ -647,6 +651,10 @@ pub(crate) fn lower(
         }
     }
     for operation in function.operations() {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         let established = match operation {
             AbstractOperation::EstablishPrimitiveLocal { result, .. }
             | AbstractOperation::PackedIntegerUnary { result, .. }
@@ -733,6 +741,10 @@ pub(crate) fn lower(
             .operations
             .last()
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         match terminator {
             AbstractOperation::ReturnStructural { .. }
             | AbstractOperation::InvokeNoNormal { .. }
@@ -1247,7 +1259,14 @@ pub(crate) fn lower(
                     retain_work(&mut case.work, case.psi_edge, source)?;
                 }
             }
-            _ => {}
+            TargetControlTerminator::EliminateEmpty { .. }
+            | TargetControlTerminator::InvokeNoNormal { .. }
+            | TargetControlTerminator::ExternalCompletion { .. }
+            | TargetControlTerminator::Crash { .. }
+            | TargetControlTerminator::PrivilegeExit { .. }
+            | TargetControlTerminator::ReturnStructural { .. }
+            | TargetControlTerminator::ReturnScalar { .. }
+            | TargetControlTerminator::Return { .. } => {}
         }
         blocks.push(TargetControlBlock {
             block: pending.block,

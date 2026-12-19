@@ -90,7 +90,18 @@ pub(crate) fn byte_view_referent_size(
         StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BoundedOwned {
             capacity,
         }) => u32::try_from(capacity.checked_add(8)?).ok(),
-        _ => None,
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => None,
     }
 }
 
@@ -253,23 +264,26 @@ pub(crate) fn lower_byte_observation_with_lengths(
             terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. } => {
                 KnownInteger::Immediate(IntegerValue::Unsigned(u128::from(*capacity)))
             }
-            _ => KnownInteger::Runtime(TargetIntegerExpression::ByteSequenceLength {
-                psi_operation: *psi_operation,
-                source_value: result.value,
-                source: source.clone(),
-                indices,
-                // `BoundedOwned` places its live length at offset 0 before
-                // inline bytes; `BorrowedView` places `(ptr, len)` so length
-                // sits at byte offset 8.
-                length_byte_offset: if matches!(
-                    carrier,
-                    terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
-                ) {
-                    0
-                } else {
-                    8
-                },
-            }),
+            terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+            | terminal_psi::ByteSequenceCarrier::BoundedOwned { .. } => {
+                KnownInteger::Runtime(TargetIntegerExpression::ByteSequenceLength {
+                    psi_operation: *psi_operation,
+                    source_value: result.value,
+                    source: source.clone(),
+                    indices,
+                    // `BoundedOwned` places its live length at offset 0 before
+                    // inline bytes; `BorrowedView` places `(ptr, len)` so length
+                    // sits at byte offset 8.
+                    length_byte_offset: if matches!(
+                        carrier,
+                        terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
+                    ) {
+                        0
+                    } else {
+                        8
+                    },
+                })
+            }
         };
         insert_value(
             values,
@@ -279,6 +293,10 @@ pub(crate) fn lower_byte_observation_with_lengths(
         provenance.push(*psi_operation);
         return Ok(true);
     }
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     let (psi_operation, result, source) = match operation {
         AbstractOperation::ByteSequenceRead {
             psi_operation,
@@ -308,6 +326,10 @@ pub(crate) fn lower_byte_observation_with_lengths(
     }) {
         return Err(invalid());
     }
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     let expression = match operation {
         AbstractOperation::ByteSequenceRead {
             index,
@@ -400,6 +422,10 @@ pub(crate) fn resolve_byte_view(
     let mut establish_view_op = None;
     let mut subslice_op = None;
     for operation in function.operations() {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         match operation {
             AbstractOperation::EstablishByteSequenceConcatenation {
                 psi_operation,
@@ -662,7 +688,9 @@ pub(crate) fn resolve_byte_view(
         StructuralMultiplicity::Affine if source_access == StructuralAccess::MutableBorrow => {
             StructuralAccess::MutableBorrow
         }
-        _ => return Err(invalid()),
+        StructuralMultiplicity::Unrestricted
+        | StructuralMultiplicity::Affine
+        | StructuralMultiplicity::Linear => return Err(invalid()),
     };
     Ok((
         TargetByteView::Subslice {

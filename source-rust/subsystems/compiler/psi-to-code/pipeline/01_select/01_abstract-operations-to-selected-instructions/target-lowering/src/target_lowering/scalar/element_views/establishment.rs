@@ -206,7 +206,17 @@ pub(crate) fn source(
             let original = match &*collection_shape {
                 StructuralTypeShape::FixedArray { element, .. }
                 | StructuralTypeShape::ElementView { element, .. } => *element,
-                _ => return Err(invalid()),
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => return Err(invalid()),
             };
             if collection.owned_sequence.is_some()
                 || byte_window.is_some()
@@ -282,12 +292,18 @@ pub(crate) fn source(
                         terminal_semantics::CollectionExtent::Fixed(length) => {
                             source_stride.checked_mul(length)
                         }
-                        _ => None,
+                        terminal_semantics::CollectionExtent::Parameter { .. }
+                        | terminal_semantics::CollectionExtent::Application(_)
+                        | terminal_semantics::CollectionExtent::LiveLength { .. }
+                        | terminal_semantics::CollectionExtent::StoredLength => None,
                     }
                 } else if representation.is_some() {
                     match extent_kind {
                         terminal_semantics::CollectionExtent::Fixed(length) => Some(length),
-                        _ => None,
+                        terminal_semantics::CollectionExtent::Parameter { .. }
+                        | terminal_semantics::CollectionExtent::Application(_)
+                        | terminal_semantics::CollectionExtent::LiveLength { .. }
+                        | terminal_semantics::CollectionExtent::StoredLength => None,
                     }
                 } else {
                     match extent_kind {

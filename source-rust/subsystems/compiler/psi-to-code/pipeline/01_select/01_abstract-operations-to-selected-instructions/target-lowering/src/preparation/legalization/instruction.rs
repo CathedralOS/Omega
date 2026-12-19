@@ -797,7 +797,24 @@ pub(crate) fn project(
                     source: argument.source.source_value(),
                 }
             }
-            _ => return Err(Error::custody()),
+            target_operations::BoundaryRealization::EmptyRunRelease
+            | target_operations::BoundaryRealization::RunPartition(_)
+            | target_operations::BoundaryRealization::RunSlice(_)
+            | target_operations::BoundaryRealization::ByteRun(_)
+            | target_operations::BoundaryRealization::ZeroedRun { .. }
+            | target_operations::BoundaryRealization::StaticInterrupt { .. }
+            | target_operations::BoundaryRealization::AccessLifecycle { .. }
+            | target_operations::BoundaryRealization::ProgramImageRetainedSuffixStart
+            | target_operations::BoundaryRealization::WasmIntrinsic
+            | target_operations::BoundaryRealization::AccessorScalarAccess(_)
+            | target_operations::BoundaryRealization::MetadataOnlyPort(_)
+            | target_operations::BoundaryRealization::DirectPortReadU8(_)
+            | target_operations::BoundaryRealization::LinuxWriteLine(_)
+            | target_operations::BoundaryRealization::HostedExitProcessI32(_)
+            | target_operations::BoundaryRealization::ClaimCompletionOnly(_)
+            | target_operations::BoundaryRealization::NearestIeeeFloatArithmetic(_) => {
+                return Err(Error::custody());
+            }
         },
         Operation::EstablishByteSequenceLiteral {
             place,
@@ -943,7 +960,15 @@ fn boolean_operand(expression: &Boolean) -> Result<ValueId, Error> {
         Boolean::Immediate { source_value, .. } | Boolean::Parameter { source_value, .. } => {
             Ok(*source_value)
         }
-        _ => Err(Error::custody()),
+        Boolean::ElementViewRead { .. }
+        | Boolean::StructuralField { .. }
+        | Boolean::Not { .. }
+        | Boolean::Equal { .. }
+        | Boolean::IntegerEqual { .. }
+        | Boolean::IntegerLessThan { .. }
+        | Boolean::IntegerLessOrEqual { .. }
+        | Boolean::ByteSequencePredicate { .. }
+        | Boolean::ByteSequenceEqual { .. } => Err(Error::custody()),
     }
 }
 
@@ -1017,7 +1042,12 @@ fn scalar(
                 Scalar::Boolean(Boolean::IntegerLessThan { .. }) => {
                     legalized_operations::LegalizedScalarComparison::LessThan
                 }
-                _ => legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                Scalar::Source(_)
+                | Scalar::IeeeFloatElementViewRead { .. }
+                | Scalar::Boolean(_)
+                | Scalar::Integer { .. } => {
+                    legalized_operations::LegalizedScalarComparison::LessOrEqual
+                }
             },
             operand_type: semantic_vocabulary::ClosedScalarType::Integer(
                 types.integer(*scalar_type).ok_or_else(Error::custody)?,
@@ -1161,9 +1191,19 @@ fn scalar(
                     }
                 }
             }
-            _ => return Err(Error::custody()),
+            Integer::BlockParameter(_)
+            | Integer::ScalarHome(_)
+            | Integer::ByteSequenceRead { .. }
+            | Integer::ByteSequenceLength { .. }
+            | Integer::ElementViewRead { .. }
+            | Integer::ElementViewLength { .. }
+            | Integer::Immediate { .. }
+            | Integer::Parameter { .. }
+            | Integer::StructuralField { .. } => return Err(Error::custody()),
         },
-        _ => return Err(Error::custody()),
+        Scalar::Source(_) | Scalar::IeeeFloatElementViewRead { .. } | Scalar::Boolean(_) => {
+            return Err(Error::custody());
+        }
     })
 }
 

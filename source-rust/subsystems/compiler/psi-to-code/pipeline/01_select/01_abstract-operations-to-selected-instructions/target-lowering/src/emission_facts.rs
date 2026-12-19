@@ -48,6 +48,10 @@ fn function(source: &abstract_operations::AbstractFunction) -> EmissionFunctionF
     };
     for operation in source.operations() {
         let identity = operation.psi_operation();
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         let boundary = match operation {
             Operation::BoundaryCall {
                 boundary,
@@ -71,6 +75,10 @@ fn function(source: &abstract_operations::AbstractFunction) -> EmissionFunctionF
                 boundary,
             },
         );
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         let descriptor = match operation {
             Operation::ByteSequenceSubslice {
                 psi_operation,
@@ -126,6 +134,10 @@ fn function(source: &abstract_operations::AbstractFunction) -> EmissionFunctionF
                 initializer: *value,
             });
         }
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         let scalar = match operation {
             Operation::CallStructural {
                 psi_operation,
@@ -152,6 +164,10 @@ fn function(source: &abstract_operations::AbstractFunction) -> EmissionFunctionF
                 result,
             });
         }
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         let source = match operation {
             Operation::EstablishAccessReference { .. } => Some(RamSource::PlacedBacking),
             Operation::BoundaryCall { psi_operation, .. } => {

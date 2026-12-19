@@ -503,7 +503,14 @@ pub(crate) fn project(
                     .ok_or(LegalizationError::custody())?
                     .cleanup_calls
             }
-            _ => return Err(LegalizationError::custody()),
+            LegalizedScalarTerminator::EliminateEmpty { .. }
+            | LegalizedScalarTerminator::InvokeNoNormal { .. }
+            | LegalizedScalarTerminator::ExternalCompletion { .. }
+            | LegalizedScalarTerminator::Crash { .. }
+            | LegalizedScalarTerminator::PrivilegeExit { .. }
+            | LegalizedScalarTerminator::Return(_)
+            | LegalizedScalarTerminator::ReturnCleanup { .. }
+            | LegalizedScalarTerminator::Jump { .. } => return Err(LegalizationError::custody()),
         };
         destination.push((owner, call));
     }

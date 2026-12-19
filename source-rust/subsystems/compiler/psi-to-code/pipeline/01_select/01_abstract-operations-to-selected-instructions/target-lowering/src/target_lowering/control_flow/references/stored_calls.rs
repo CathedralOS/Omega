@@ -138,7 +138,7 @@ fn native_root(
             (incoming(&query.exact_location()?)?, projection)
         }
         Source::Provider(provider) => return effects.provider_origin(&provider),
-        _ => return None,
+        Source::OwnerBacking(_) | Source::Backing(_) => return None,
     };
     let path = projection.captured_storage_path();
     let extent = if path.is_some() && !projection.is_native_enclosing_storage() {

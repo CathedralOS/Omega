@@ -75,6 +75,7 @@
 //! ```
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use encoding_admission::layout::OptimizedResolvedSelectedFormLayoutError;
 use encoding_admission::layout::geometry::{InstructionRows, declared_size_matches};
@@ -217,7 +218,7 @@ impl LayoutError {
             Self::Relaxation(ResolvedLayoutOptimizationError::Catalog(
                 FunctionRelativeLayoutCatalogError::UnsupportedTarget { optimization, .. },
             )) => Some(*optimization),
-            _ => None,
+            Self::Baseline(_) | Self::Relaxation(_) => None,
         }
     }
 }

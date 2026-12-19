@@ -432,6 +432,10 @@ fn retained_view_inputs_project_without_bodies_and_keep_independent_custody() {
             crate::preparation::legalization::source::scalar_graph::instruction::storage_instructions::project_subslice(machine, facts, row)
         };
         let lowered = project(machine(), std::slice::from_ref(&fact), &row).unwrap();
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         match lowered {
             legalized_operations::LegalizedScalarInstructionKind::ByteSequenceSubslice {
                 start: actual_start,

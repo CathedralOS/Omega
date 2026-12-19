@@ -111,7 +111,10 @@ pub(super) fn fold(f: &mut FunctionFragment, c: &SelectedProgramContracts) -> bo
                     operation,
                     place,
                 } => (owner, operation, place),
-                _ => continue,
+                Ref::PrivateFunction { .. }
+                | Ref::NativeCodeLayout { .. }
+                | Ref::RetainedEntryStorageStart
+                | Ref::MachineDescriptor { .. } => continue,
             };
             let Some(lit) = c
                 .publication()

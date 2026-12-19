@@ -1900,4 +1900,67 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
     assert_eq!(function.blocks[2].structural_parameters[0].place, p_b2);
 }
 
+#[test]
+fn rejects_scalar_candidate_used_as_runtime_index_in_unrewritten_paths() {
+    let idx_param = id::<ValueId>(10);
+    let idx_root = id::<ValueId>(1);
+    let mut resolved = DenseIdMap::new();
+    resolved.insert(idx_param, idx_root);
+    let runtime_index_path = vec![StructuralPathSegment::RuntimeIndex {
+        index: idx_param,
+        obligation: id::<semantic_vocabulary::ObligationId>(1),
+    }];
+    let indexed_arg = StructuralArgument {
+        place: id::<PlaceId>(1),
+        path: runtime_index_path.clone(),
+        access: StructuralAccess::SharedBorrow,
+    };
+
+    let cases = [
+        Kind::ReleaseReference {
+            source: id::<PlaceId>(1),
+            path: runtime_index_path,
+        },
+        Kind::DecomposeStructuralValue {
+            subject: indexed_arg.clone(),
+        },
+        Kind::ByteSequenceEqual {
+            left: terminal_psi::control_flow::ByteSequenceOperand::Whole {
+                source: indexed_arg.clone(),
+                length: id::<ValueId>(2),
+            },
+            right: terminal_psi::control_flow::ByteSequenceOperand::Whole {
+                source: StructuralArgument {
+                    place: id::<PlaceId>(2),
+                    path: Vec::new(),
+                    access: StructuralAccess::SharedBorrow,
+                },
+                length: id::<ValueId>(3),
+            },
+        },
+        Kind::ReleaseActivationClaim {
+            source: indexed_arg,
+            claim: id::<semantic_vocabulary::ClaimId>(1),
+        },
+    ];
+
+    for kind in cases {
+        let instr = LegalizedScalarInstruction {
+            operation: id::<OperationId>(1),
+            result: None,
+            kind,
+            work: Vec::new(),
+            effect: effect(),
+            ownership: Vec::new(),
+        };
+        let mut rejected = DenseIdSet::new();
+        audit_unsupported_scalar_uses(&instr, &resolved, &mut rejected);
+        assert!(
+            rejected.contains(&idx_param),
+            "scalar block parameter referenced via RuntimeIndex in unrewritten path must be rejected: {:?}",
+            instr.kind
+        );
+    }
+}
+
 mod call_operands;

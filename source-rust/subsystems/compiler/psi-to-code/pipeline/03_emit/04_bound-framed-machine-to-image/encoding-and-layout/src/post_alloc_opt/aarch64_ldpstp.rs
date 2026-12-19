@@ -245,7 +245,7 @@ fn can_move_earlier(
                 MemAccess::Load(other) | MemAccess::Store(other) if may_alias_loc(other, loc) => {
                     return false;
                 }
-                _ => {}
+                MemAccess::None | MemAccess::Load(_) | MemAccess::Store(_) => {}
             }
         }
     }
@@ -269,7 +269,7 @@ fn can_move_store_later(
             MemAccess::Load(other) | MemAccess::Store(other) if may_alias_loc(other, loc) => {
                 return false;
             }
-            _ => {}
+            MemAccess::None | MemAccess::Load(_) | MemAccess::Store(_) => {}
         }
     }
     true

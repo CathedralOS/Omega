@@ -187,6 +187,10 @@ fn fixture_controls(
                 widened: None, shortened: None,
             },
             target::Architecture::X86_64 => {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "test fixture encodes only conditional branch MachineAlternativeFamily variants"
+                )]
                 let encode = |key: MachineAlternativeKey, short| match key.family {
                     MachineAlternativeFamily::ConditionalBranchNonZero if short => isa_x86_64::encode_x86_64_selected_short_nonzero_branch_form(physical, key, 0),
                     MachineAlternativeFamily::ConditionalBranchNonZero => isa_x86_64::encode_x86_64_selected_nonzero_branch_form(physical, key, 0),

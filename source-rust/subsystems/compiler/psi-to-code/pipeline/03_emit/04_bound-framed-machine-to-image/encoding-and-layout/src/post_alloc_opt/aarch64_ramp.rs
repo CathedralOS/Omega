@@ -152,7 +152,7 @@ fn plan(
                     Branch::Conditional(c)
                         if c.decoded_register_reads.is_empty()
                             && read_u32_le(&row.bytes)? & 0xff00_0010 == 0x5400_0000 => {}
-                    _ => return None,
+                    Branch::Conditional(_) | Branch::Jump(_) => return None,
                 }
                 if entry.is_none()
                     && (!row.bytes.is_empty()

@@ -214,7 +214,12 @@ fn make_ret_inst(
     let bytes = match arch {
         Architecture::Aarch64 => 0xd65f_03c0_u32.to_le_bytes().to_vec(),
         Architecture::X86_64 => vec![0xc3],
-        _ => unreachable!(),
+        Architecture::Riscv64
+        | Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => {
+            unreachable!()
+        }
     };
     machine_code::FunctionFragmentInstructionSpan {
         instruction: SelectedInstructionId(id),

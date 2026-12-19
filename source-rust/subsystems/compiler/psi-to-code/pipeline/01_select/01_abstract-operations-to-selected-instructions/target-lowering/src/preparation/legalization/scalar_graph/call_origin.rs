@@ -200,9 +200,12 @@ pub(crate) fn validate_qualified_numeric_executions(
         .functions
         .iter()
         .flat_map(|function| function.graph.operations())
-        .filter_map(|operation| match operation {
-            TargetUnitOperation::NearestIeeeFloatArithmetic { boundary, .. } => Some(*boundary),
-            _ => None,
+        .filter_map(|operation| {
+            if let TargetUnitOperation::NearestIeeeFloatArithmetic { boundary, .. } = operation {
+                Some(*boundary)
+            } else {
+                None
+            }
         })
         .collect();
     if consumed.is_empty() {

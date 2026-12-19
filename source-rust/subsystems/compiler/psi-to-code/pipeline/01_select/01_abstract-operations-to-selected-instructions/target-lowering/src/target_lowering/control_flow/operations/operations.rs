@@ -930,6 +930,10 @@ pub(crate) fn lower_operation(
             Ok(())
         }
         AbstractOperation::StructuralScalarFieldStore { .. } => {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 100+ variant operation catalog"
+            )]
             let reference_destination = match operation {
                 AbstractOperation::StructuralScalarFieldStore {
                     destination, path, ..
@@ -1357,7 +1361,27 @@ pub(crate) fn lower_operation(
                 structural_types,
             )
         }
-        _ => Err(LoweringError::unsupported_control_flow(function.machine)),
+        abstract_operations::AbstractOperation::IntegerConstant {
+            scalar_type:
+                semantic_vocabulary::ScalarType::Boolean
+                | semantic_vocabulary::ScalarType::IeeeFloat(_)
+                | semantic_vocabulary::ScalarType::Callable(_),
+            ..
+        }
+        | abstract_operations::AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | abstract_operations::AbstractOperation::Jump { .. }
+        | abstract_operations::AbstractOperation::Conditional { .. }
+        | abstract_operations::AbstractOperation::StructuralCase { .. }
+        | abstract_operations::AbstractOperation::Return { .. }
+        | abstract_operations::AbstractOperation::ReturnUnit { .. }
+        | abstract_operations::AbstractOperation::ReturnStructural { .. }
+        | abstract_operations::AbstractOperation::EliminateEmpty { .. }
+        | abstract_operations::AbstractOperation::InvokeNoNormal { .. }
+        | abstract_operations::AbstractOperation::ExternalCompletion { .. }
+        | abstract_operations::AbstractOperation::Crash { .. }
+        | abstract_operations::AbstractOperation::PrivilegeExit { .. } => {
+            Err(LoweringError::unsupported_control_flow(function.machine))
+        }
     }?;
     if let (Some(selected), Some((_, origin))) = (selected, resolved) {
         retain_origin(&mut site.operations[first_output..], selected, origin)?;

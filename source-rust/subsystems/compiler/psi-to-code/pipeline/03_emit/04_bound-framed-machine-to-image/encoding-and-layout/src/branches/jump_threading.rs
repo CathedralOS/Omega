@@ -103,7 +103,7 @@ fn destinations(
                     cursor = next;
                 }
                 Destination::Visiting(_) => break Destination::Cycle,
-                known => break known,
+                known @ Destination::Cycle | known @ Destination::End(..) => break known,
             }
         };
         let mut back = start;

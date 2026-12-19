@@ -194,6 +194,10 @@ pub(crate) fn lower(
         types.get(identity).is_some_and(|declaration|
         matches!(declaration.shape, StructuralTypeShape::PrimitiveScalar(expected) if expected == scalar_type))
     };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     let (identity, lowered) = match operation {
         AbstractOperation::StructuralByteSequenceFieldLength {
             psi_operation,

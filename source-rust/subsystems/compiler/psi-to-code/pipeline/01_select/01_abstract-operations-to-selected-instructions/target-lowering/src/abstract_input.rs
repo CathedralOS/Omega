@@ -509,6 +509,10 @@ fn source_checked_obligation_facts(
         let mut native_geometry = None;
         for block in &function.blocks {
             for node in &block.nodes {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 100+ variant operation catalog"
+                )]
                 match &node.operation {
                     abstract_operations::AbstractOperation::EstablishReference {
                         psi_operation,
@@ -703,6 +707,10 @@ fn source_checked_obligation_facts(
                     .iter()
                     .take_while(|(candidate, _)| *candidate == key)
                     .find_map(|(_, operation)| {
+                        #[allow(
+                            clippy::wildcard_enum_match_arm,
+                            reason = "subset dispatch over full 100+ variant operation catalog"
+                        )]
                         let (value, restriction) = match operation {
                             abstract_operations::AbstractOperation::WriteOnlyPrimitiveStore {
                                 destination,
@@ -756,7 +764,7 @@ fn source_checked_obligation_facts(
                                         operand,
                                         ..
                                     } => Some(*operand),
-                                    _ => None,
+                                    abstract_operations::AbstractAtomicEvent::Load { .. } | abstract_operations::AbstractAtomicEvent::Store { .. } | abstract_operations::AbstractAtomicEvent::Swap { .. } | abstract_operations::AbstractAtomicEvent::CompareExchange { .. } | abstract_operations::AbstractAtomicEvent::CompareExchangeOnce { .. } | abstract_operations::AbstractAtomicEvent::Fence { .. } => None,
                                 })?;
                                 (value, terminal_psi::StructuralFieldType::from(cell))
                             }
@@ -786,6 +794,10 @@ fn source_checked_obligation_facts(
         // Cleanup lists are not terminator storage uses and carry no seal.
         for block in &function.blocks {
             for node in &block.nodes {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 100+ variant operation catalog"
+                )]
                 let checked_block = match &node.operation {
                     abstract_operations::AbstractOperation::StructuralCase {
                         psi_block, ..
@@ -961,11 +973,17 @@ fn sealed_fingerprint(
             terminal_codec::EvidenceSealValidationError::Codec(error) => {
                 AbstractInputError::PropositionCodec(error)
             }
-            _ => AbstractInputError::EvidenceSealMismatch {
-                machine,
-                site,
-                obligation,
-            },
+            terminal_codec::EvidenceSealValidationError::ModuleIdentityMismatch
+            | terminal_codec::EvidenceSealValidationError::UnknownSelectedMachine(_)
+            | terminal_codec::EvidenceSealValidationError::DuplicateSeal { .. }
+            | terminal_codec::EvidenceSealValidationError::UnownedSeal { .. }
+            | terminal_codec::EvidenceSealValidationError::SealMismatch { .. } => {
+                AbstractInputError::EvidenceSealMismatch {
+                    machine,
+                    site,
+                    obligation,
+                }
+            }
         })?;
     let Some((position, fingerprint)) = found else {
         return Ok(([0; 32], None));

@@ -94,13 +94,16 @@ impl<'a> ElementViewBackings<'a> {
         // An operation ID and a place must identify the same sole owner.
         let mut owners = function.operations().filter(|operation| {
             operation.psi_operation() == Some(producer)
-                || match operation {
-                    AbstractOperation::EstablishByteSequenceLiteral {
-                        place: declaration, ..
-                    } => declaration.id == place,
-                    _ => operation
+                || if let AbstractOperation::EstablishByteSequenceLiteral {
+                    place: declaration,
+                    ..
+                } = operation
+                {
+                    declaration.id == place
+                } else {
+                    operation
                         .structural_result()
-                        .is_some_and(|(_, result)| result.place == place),
+                        .is_some_and(|(_, result)| result.place == place)
                 }
         });
         let operation = owners
@@ -353,6 +356,10 @@ pub(crate) fn lower_element_observation_with_lengths(
         provenance.push(*psi_operation);
         return Ok(true);
     }
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     let (psi_operation, result, source) = match operation {
         AbstractOperation::ElementViewRead {
             psi_operation,
@@ -369,6 +376,10 @@ pub(crate) fn lower_element_observation_with_lengths(
         backings,
         source,
     )?;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     let known = match operation {
         AbstractOperation::ElementViewRead {
             index,
@@ -425,7 +436,7 @@ pub(crate) fn lower_element_observation_with_lengths(
                         element_byte_offset,
                     },
                 ),
-                _ => return Err(invalid()),
+                ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => return Err(invalid()),
             }
         }
         _ => return Ok(false),
@@ -601,6 +612,10 @@ pub(crate) fn resolve_element_view(
     let mut establish_op = None;
     let mut subslice_op = None;
     for operation in function.operations() {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         match operation {
             AbstractOperation::EstablishElementView { destination, .. }
                 if establish_op.is_none() && *destination == place =>
@@ -627,7 +642,9 @@ pub(crate) fn resolve_element_view(
     {
         let expected_multiplicity = match source.access {
             StructuralAccess::MutableBorrow => StructuralMultiplicity::Affine,
-            _ => StructuralMultiplicity::Unrestricted,
+            StructuralAccess::Owned
+            | StructuralAccess::SharedBorrow
+            | StructuralAccess::WriteOnlyBorrow => StructuralMultiplicity::Unrestricted,
         };
         if result.place != place
             || result.multiplicity != expected_multiplicity
@@ -658,7 +675,17 @@ pub(crate) fn resolve_element_view(
                                     )
                                 })
                     }
-                    _ => false,
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => false,
                 })
         {
             return Err(invalid());
@@ -834,7 +861,7 @@ pub(crate) fn resolve_element_view(
         StructuralMultiplicity::Affine if source_access == StructuralAccess::MutableBorrow => {
             StructuralAccess::MutableBorrow
         }
-        _ => return Err(invalid()),
+        StructuralMultiplicity::Affine | StructuralMultiplicity::Linear => return Err(invalid()),
     };
     if !structural_types
         .get(source_type)

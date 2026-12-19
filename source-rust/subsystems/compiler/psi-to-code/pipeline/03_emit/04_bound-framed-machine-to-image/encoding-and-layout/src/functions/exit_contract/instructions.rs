@@ -169,7 +169,9 @@ pub(super) fn validate_normalized_foreign_call(
             layout.normalized_foreign_call_fixup.is_none()
                 && footprint.encoded.control == MachineEncodedControlEffect::IndirectExternalCallV1
         }
-        _ => false,
+        ExitInstructionForm::InternalCall(_)
+        | ExitInstructionForm::DeferredControl
+        | ExitInstructionForm::ImageAddress => false,
     };
     if encoding.disposition != ExitInstructionDisposition::Retained
         || bytes != layout.bytes
@@ -182,7 +184,10 @@ pub(super) fn validate_normalized_foreign_call(
     }
     let callbacks = match &encoding.form {
         ExitInstructionForm::ForeignCall(fixup) => fixup.callbacks.as_slice(),
-        _ => &[],
+        ExitInstructionForm::Encoded
+        | ExitInstructionForm::InternalCall(_)
+        | ExitInstructionForm::DeferredControl
+        | ExitInstructionForm::ImageAddress => &[],
     };
     let effects_match =
         call_memory_stack_effects_match(target, stack_pointer, footprint, callbacks, None);
@@ -268,7 +273,19 @@ pub(super) fn call_memory_stack_effects_match(
             | Architecture::Wasm32
             | Architecture::Wasm64 => false,
         },
-        _ => false,
+        MachineEncodedControlEffect::CrashV1
+        | MachineEncodedControlEffect::FallThroughOrTrapV1
+        | MachineEncodedControlEffect::FallThroughOrStopV1
+        | MachineEncodedControlEffect::PrivilegedStopV1
+        | MachineEncodedControlEffect::HostedExitOrTrapV1
+        | MachineEncodedControlEffect::HostedWriteReturnOrTrapV1
+        | MachineEncodedControlEffect::FallThroughV1
+        | MachineEncodedControlEffect::AtomicRetryUntilCommitV1
+        | MachineEncodedControlEffect::ConditionalRelativeBranchV1
+        | MachineEncodedControlEffect::ReturnFromActivationStackV1
+        | MachineEncodedControlEffect::ReturnIndirectRegisterV1 { .. }
+        | MachineEncodedControlEffect::SupervisorCallV1
+        | MachineEncodedControlEffect::UnconditionalRelativeBranchV1 => false,
     };
     stack_matches && memory_matches
 }

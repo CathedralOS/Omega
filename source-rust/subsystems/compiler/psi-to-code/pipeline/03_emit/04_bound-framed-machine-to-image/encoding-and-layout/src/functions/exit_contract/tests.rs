@@ -386,8 +386,14 @@ fn callback_writes_require_memory_destinations_and_the_target_call_stack() {
         for destination in destinations {
             let code_byte_count = match &destination {
                 CallbackAddressDestination::OutgoingStack { .. } => 12,
-                _ if x86 => 17,
-                _ => 16,
+                CallbackAddressDestination::Register(_)
+                | CallbackAddressDestination::RecordField { .. } => {
+                    if x86 {
+                        17
+                    } else {
+                        16
+                    }
+                }
             };
             let callback = SelectedFormCallbackMaterialization {
                 destination,

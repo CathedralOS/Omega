@@ -80,11 +80,15 @@ pub(crate) mod optimized {
             .scalar_functions
             .iter()
             .flat_map(|function| function.instructions())
-            .filter_map(|instruction| match &instruction.kind {
-                legalized_operations::LegalizedScalarInstructionKind::NormalizedForeignCall(
+            .filter_map(|instruction| {
+                if let legalized_operations::LegalizedScalarInstructionKind::NormalizedForeignCall(
                     call,
-                ) => Some(&call.callbacks),
-                _ => None,
+                ) = &instruction.kind
+                {
+                    Some(&call.callbacks)
+                } else {
+                    None
+                }
             })
             .flatten()
             .map(|callback| callback.callback_function)
@@ -262,6 +266,10 @@ pub(crate) mod optimized {
         let phase = OptimizationExecutionPhase::TargetOperations;
         let rules = optimized.selections().project_phase(phase);
         for rule in rules.selections().as_slice() {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "stage-scoped dispatch over full 75+ variant Optimization catalog"
+            )]
             match *rule {
                 Optimization::UnsignedPowerOfTwoRemainderMask
                 | Optimization::LoopFusion

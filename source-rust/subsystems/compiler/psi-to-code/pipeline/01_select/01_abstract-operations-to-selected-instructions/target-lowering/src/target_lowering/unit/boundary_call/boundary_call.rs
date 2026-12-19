@@ -61,6 +61,10 @@ pub(crate) fn lower_boundary_call(
     operations: &mut Vec<TargetUnitOperation>,
     provenance: &mut TerminalPsiProvenance,
 ) -> Result<(), LoweringError> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     match operation {
         AbstractOperation::BoundaryCall {
             psi_operation,
@@ -200,7 +204,23 @@ pub(crate) fn lower_boundary_call(
                             IntegerType::new(IntegerSign::Signed, 32).expect("i32 is a valid type"),
                             ValueShape::integer(4, 4),
                         ),
-                        _ => {
+                        BoundaryRealization::EmptyRunRelease
+                        | BoundaryRealization::RunPartition(_)
+                        | BoundaryRealization::RunSlice(_)
+                        | BoundaryRealization::ByteRun(_)
+                        | BoundaryRealization::ZeroedRun { .. }
+                        | BoundaryRealization::StaticInterrupt { .. }
+                        | BoundaryRealization::AccessLifecycle { .. }
+                        | BoundaryRealization::ProgramImageRetainedSuffixStart
+                        | BoundaryRealization::WasmIntrinsic
+                        | BoundaryRealization::AlphaConsoleWriteByte
+                        | BoundaryRealization::AccessorScalarAccess(_)
+                        | BoundaryRealization::MetadataOnlyPort(_)
+                        | BoundaryRealization::LinuxWriteLine(_)
+                        | BoundaryRealization::HostedExitProcessI32(_)
+                        | BoundaryRealization::HostedWriteByteI32(_)
+                        | BoundaryRealization::ClaimCompletionOnly(_)
+                        | BoundaryRealization::NearestIeeeFloatArithmetic(_) => {
                             return Err(
                                 LoweringError::ResultBearingBoundarySettlementRequiresNativeRealization {
                                     machine: function.machine,

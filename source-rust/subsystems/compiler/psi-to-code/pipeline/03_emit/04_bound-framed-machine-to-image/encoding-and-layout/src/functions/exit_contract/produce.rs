@@ -84,7 +84,12 @@ pub(crate) fn check_exits(
                 WholeFunctionExitPolicy::DarwinAapcs64FramelessLeafV1 => {
                     WholeFunctionExitPolicy::DarwinAapcs64CanonicalFixedFrameV1
                 }
-                _ => return Err(WholeFunctionExitContractError::UnsupportedTargetPolicy),
+                WholeFunctionExitPolicy::SystemVAMD64CanonicalFixedFrameV1
+                | WholeFunctionExitPolicy::Aapcs64CanonicalFixedFrameV1
+                | WholeFunctionExitPolicy::DarwinAapcs64CanonicalFixedFrameV1
+                | WholeFunctionExitPolicy::MicrosoftX64CanonicalFixedFrameV1 => {
+                    return Err(WholeFunctionExitContractError::UnsupportedTargetPolicy);
+                }
             };
             (
                 policy,
@@ -327,7 +332,17 @@ pub(crate) fn check_exits(
                 let control = origin.control().map_err(|_| RootMismatch)?;
                 let return_edge = match control {
                     Control::Return { psi_return_edge } => Some(*psi_return_edge),
-                    _ => None,
+                    Control::EliminateEmpty { .. }
+                    | Control::OperationTrap { .. }
+                    | Control::Crash { .. }
+                    | Control::PrivilegeExit { .. }
+                    | Control::HostedExitProcess { .. }
+                    | Control::None
+                    | Control::Jump { .. }
+                    | Control::InternalCall { .. }
+                    | Control::TailCall { .. }
+                    | Control::NormalizedForeignCall { .. }
+                    | Control::ConditionalBranch { .. } => None,
                 };
                 if origin.id != instruction.id {
                     return Err(InstructionRosterMismatch(instruction.id));

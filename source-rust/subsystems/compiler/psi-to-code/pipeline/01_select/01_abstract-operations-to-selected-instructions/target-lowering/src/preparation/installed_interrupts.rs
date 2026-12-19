@@ -60,6 +60,10 @@ pub(crate) fn authorize_target(
             .operations()
             .map(move |row| (function.machine, row))
     }) {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 85+ variant TargetUnitOperation catalog"
+        )]
         match row {
             TargetUnitOperation::StaticInterrupt {
                 psi_operation,

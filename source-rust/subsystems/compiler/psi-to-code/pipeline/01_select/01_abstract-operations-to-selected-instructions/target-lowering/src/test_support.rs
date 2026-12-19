@@ -130,7 +130,14 @@ pub fn target_plan(
                     case.work = edge_work(case.psi_edge);
                 }
             }
-            _ => {}
+            TargetControlTerminator::EliminateEmpty { .. }
+            | TargetControlTerminator::InvokeNoNormal { .. }
+            | TargetControlTerminator::ExternalCompletion { .. }
+            | TargetControlTerminator::Crash { .. }
+            | TargetControlTerminator::PrivilegeExit { .. }
+            | TargetControlTerminator::ReturnStructural { .. }
+            | TargetControlTerminator::ReturnScalar { .. }
+            | TargetControlTerminator::Return { .. } => {}
         }
     }
     let shapes = function

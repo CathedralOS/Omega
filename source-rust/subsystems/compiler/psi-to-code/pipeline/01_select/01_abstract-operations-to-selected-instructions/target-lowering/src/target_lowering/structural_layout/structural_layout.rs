@@ -323,7 +323,12 @@ fn contiguous_primitive_projection(
                 });
                 Some((scalar, payload_offset, indices))
             }
-            _ => None,
+            StructuralPathSegment::AllElements
+            | StructuralPathSegment::Case(_)
+            | StructuralPathSegment::Field(_)
+            | StructuralPathSegment::FixedRange { .. }
+            | StructuralPathSegment::RepresentationView { .. }
+            | StructuralPathSegment::Referent => None,
         };
     }
     if let Some((StructuralPathSegment::Field(identity), carrier_path)) = path.split_last() {
@@ -334,7 +339,15 @@ fn contiguous_primitive_projection(
             let scalar = match field.field_type {
                 StructuralFieldType::Scalar(scalar @ ScalarType::IeeeFloat(_)) => Some(scalar),
                 StructuralFieldType::IeeeFloat(format) => Some(ScalarType::IeeeFloat(format)),
-                _ => None,
+                StructuralFieldType::Scalar(_)
+                | StructuralFieldType::Atomic(_)
+                | StructuralFieldType::AtomicBoundedInteger(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
+                | StructuralFieldType::ByteSequence(_)
+                | StructuralFieldType::PredicateByteSequence { .. }
+                | StructuralFieldType::Structural(_)
+                | StructuralFieldType::Erased { .. } => None,
             };
             if let Some(scalar) = scalar {
                 let field_offset =
@@ -346,7 +359,18 @@ fn contiguous_primitive_projection(
     let (leaf, _, byte_offset, runs) = runtime_projection(root, path, declarations).ok()?;
     match declarations.get(leaf)?.shape {
         StructuralTypeShape::PrimitiveScalar(scalar) => Some((scalar, byte_offset, runs)),
-        _ => None,
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => None,
     }
 }
 
@@ -804,7 +828,20 @@ pub(crate) fn runtime_storage_projection<'types>(
                         }
                         *element
                     }
-                    _ => return Err(LoweringError::UnknownStructuralType(structural_type)),
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => {
+                        return Err(LoweringError::UnknownStructuralType(structural_type));
+                    }
                 };
                 let shape = structural_shape(element, declarations)?;
                 let stride = match repeated_stride.take() {
@@ -827,13 +864,32 @@ pub(crate) fn runtime_storage_projection<'types>(
                                     length: terminal_psi::ArrayExtent::Literal(length),
                                     ..
                                 } => Some(length),
-                                _ => None,
+                                StructuralTypeShape::Opaque
+                                | StructuralTypeShape::BorrowingOpaque { .. }
+                                | StructuralTypeShape::Reference { .. }
+                                | StructuralTypeShape::PrimitiveScalar(_)
+                                | StructuralTypeShape::ByteSequence(_)
+                                | StructuralTypeShape::ElementView { .. }
+                                | StructuralTypeShape::Record { .. }
+                                | StructuralTypeShape::FixedArray { .. }
+                                | StructuralTypeShape::Sum { .. }
+                                | StructuralTypeShape::Mixed { .. }
+                                | StructuralTypeShape::TargetSum { .. }
+                                | StructuralTypeShape::AtomicCell(_)
+                                | StructuralTypeShape::TypeParameter => None,
                             },
                             obligation: *obligation,
                         });
                         0
                     }
-                    _ => return Err(LoweringError::UnknownStructuralType(structural_type)),
+                    StructuralPathSegment::AllElements
+                    | StructuralPathSegment::Case(_)
+                    | StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::FixedRange { .. }
+                    | StructuralPathSegment::RepresentationView { .. }
+                    | StructuralPathSegment::Referent => {
+                        return Err(LoweringError::UnknownStructuralType(structural_type));
+                    }
                 };
                 let offset = elements_offset
                     .checked_add(offset)
