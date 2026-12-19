@@ -4,6 +4,33 @@ use super::project;
 
 use std::path::{Path, PathBuf};
 
+#[test]
+fn declaration_inventory_checks_without_installing_a_program_entry() {
+    let source = "public data Item { value: u64; }";
+    let case = project::stage("declaration-inventory", &[("main.omg", source)]);
+    let root = case.path();
+    let checked = project::omega(root, &["--check", "main.omg"]);
+    assert!(checked.status.success(), "{checked:?}");
+    let run = project::omega(root, &["run", "main.omg"]);
+    let native = project::omega(root, &["build", "--build-dir", "out", "main.omg"]);
+    for output in [run, native] {
+        assert!(!output.status.success(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("no unique checked entry contract"),
+            "{stderr}"
+        );
+    }
+    assert!(!root.join("out/omega-program").exists());
+    std::fs::write(root.join("main.omg"), source.replace("u64", "Missing")).unwrap();
+    let rejected = project::omega(root, &["--check", "main.omg"]);
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("Missing"),
+        "{rejected:?}"
+    );
+}
+
 const UNPROVED: &str = "may overflow `u64`";
 
 const APP_BUILD: &str = "use {omega}/build/dependency.omg;
