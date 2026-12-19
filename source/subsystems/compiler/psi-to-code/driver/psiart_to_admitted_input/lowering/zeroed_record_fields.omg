@@ -858,6 +858,7 @@ machine bind_input(
 ) -> bool {
     let extent: u64 = row.array_extent;
     transition {
+        row.reference -> !incoming && |inputs|::valid_reference(row) && bind_reference(locals, row.place, base),
         !incoming && extent == 0 -> !|dense|::by_address(row) && bind_record(locals, row.place, base, row.count),
         base == 0 || (incoming && base > locals.incoming.length) -> false,
         extent != 0 -> {
@@ -1253,7 +1254,8 @@ machine operand(
 }
 
 // Each edge assigns the registers of its destination in parallel.
-// An immutable array uses one backing address, just as at a call.
+// Arrays carry one backing address. An owned reference similarly
+// transfers its pointer, never the current contents of its referent.
 // Only the source may need an implicit zero. The destination must be
 // a register already bound by its block's parameter declaration.
 public machine edge_bindings(
@@ -1278,15 +1280,15 @@ public machine edge_bindings(
         bindings
     )
 
-    machine array_binding(
+    machine address_binding(
         locals: @LocalFields,
         from: |inputs|::Input,
         to: |inputs|::Input
     ) -> |ir|::ScalarBinding {
         transition {
             from.place == 0 || from.place > locals.homes.length || to.place == 0 || to.place > locals.homes.length -> |ir|::ScalarBinding { .. },
-            !locals.arrays[from.place - 1].live || !locals.arrays[to.place - 1].live -> |ir|::ScalarBinding { .. },
-            from.array_extent != (locals.arrays[from.place - 1].extent as u64) || to.array_extent != (locals.arrays[to.place - 1].extent as u64) ->
+            from.reference && (!locals.homes[from.place - 1].reference || !locals.homes[to.place - 1].reference) -> |ir|::ScalarBinding { .. },
+            !from.reference && (!locals.arrays[from.place - 1].live || !locals.arrays[to.place - 1].live || from.array_extent != (locals.arrays[from.place - 1].extent as u64) || to.array_extent != (locals.arrays[to.place - 1].extent as u64)) ->
                 |ir|::ScalarBinding { .. },
             _ ->
                 |ir|::ScalarBinding {
@@ -1319,8 +1321,8 @@ public machine edge_bindings(
                 let from: |inputs|::Input = records.rows[source];
                 let to: |inputs|::Input = records.rows[target];
                 let width: u64 = |dense|::width(to);
-                let binding: |ir|::ScalarBinding = match from.array_extent != 0 {
-                    true -> array_binding(locals, from, to),
+                let binding: |ir|::ScalarBinding = match from.reference || from.array_extent != 0 {
+                    true -> address_binding(locals, from, to),
                     false -> {
                         let param: LocalField = field_at(locals, to.place, field);
                         let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, param);

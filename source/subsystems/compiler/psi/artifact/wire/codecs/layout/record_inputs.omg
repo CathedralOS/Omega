@@ -20,6 +20,8 @@ public data Projection [copy] {
 }
 
 public data Input [copy] {
+    // An owned reference on a block edge transfers the pointer itself.
+    reference: bool;
     // Data-domain standing of the parameter's declared storage.
     requirements: RequirementSpan;
     // Proof and frame checks always see the owner in place. A stored
@@ -184,6 +186,13 @@ public machine append(
     }
 }
 
+public machine valid_reference(
+    row: Input
+) -> bool {
+    row.reference && row.access == |tags|::ACCESS_OWNED && row.multiplicity == |tags|::MULTIPLICITY_AFFINE && row.storage != 0 && row.projection.position == 0
+        && row.array_extent == 0 && row.count == 1
+}
+
 machine same_storage(
     actual: Input,
     formal: Input
@@ -191,7 +200,8 @@ machine same_storage(
     let field: |places|::ScalarTypeWire = actual.primitive;
     let expected: |places|::ScalarTypeWire = formal.primitive;
     transition {
-        formal.projection.position != 0 -> false,
+        actual.reference != formal.reference || formal.projection.position != 0 -> false,
+        actual.reference -> valid_reference(actual) && valid_reference(formal) && actual.storage == formal.storage,
         actual.projection.position == 0 -> actual.storage == formal.storage,
         _ ->
             actual.projection.position <= actual.projection.owner_width && actual.access == |tags|::ACCESS_MUTABLE_BORROW && actual.count == 1

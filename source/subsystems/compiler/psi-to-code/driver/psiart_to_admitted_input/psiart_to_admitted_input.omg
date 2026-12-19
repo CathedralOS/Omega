@@ -29,7 +29,7 @@ public const BRIDGE_ERR_UNSUPPORTED_PROFILE: u32 = 504u32;
 // Source spans use program-wide offsets. Values stay local to one machine.
 const OP_CAPACITY: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
 
-machine arch_for_profile(
+public machine arch_for_profile(
     selected_profile: u8
 ) -> u8 {
     // Host-relative targets remain unresolved during cross compilation.

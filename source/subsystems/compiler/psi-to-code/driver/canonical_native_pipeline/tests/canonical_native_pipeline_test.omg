@@ -17,6 +17,7 @@ use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
 use canonical_native_pipeline.omg as entry;
 use psiart_to_canonical_native.omg as psiart_bridge;
+use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as admission;
 use {psiart_to_admitted_input}/lowering/value_types.omg;
 use {psiart_to_admitted_input}/lowering/zeroed_record_fields.omg as zrf;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
@@ -1008,8 +1009,7 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
     require_ok(!bad_res.admitted && bad_res.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
     require_ok(bad_res.status_code == |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART);
 
-    // Reuse a previously successful workspace. A changed synchronization
-    // contract must be rejected before any output is written.
+    // A synchronous entry can declare MayBlock without suspending.
     bufs.publish_input.machines[0].may_block = true;
     let blocked: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
@@ -1017,9 +1017,26 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
         @mutable bufs.psiart_bytes[..]
     );
     require_ok(blocked.ok && blocked.written > 0u64 && blocked.written <= 16384u64);
+    let blocking: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[..blocked.written],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(blocking.admitted && blocking.image_byte_length > 0 && blocking.object_format == |target_profile_mod|::FMT_ELF);
+
+    // A suspension contract cannot reuse that admission or write output.
+    bufs.publish_input.machines[0].may_block = false;
+    bufs.publish_input.machines[0].may_suspend = true;
+    let suspending: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    require_ok(suspending.ok && suspending.written > 0u64 && suspending.written <= 16384u64);
     bufs.image_output[0] = 91u8;
     let refused: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
-        @bufs.psiart_bytes[..blocked.written],
+        @bufs.psiart_bytes[..suspending.written],
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..]
@@ -1368,7 +1385,7 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap
 {
-    require_ok(|psiart_bridge|::arch_for_profile(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP) == |abstract_ir|::TARGET_ARCH_ALPHA);
+    require_ok(|admission|::arch_for_profile(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP) == |abstract_ir|::TARGET_ARCH_ALPHA);
     seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_ALPHA);
     bufs.bridge_workspace.input_program.block_count = 3;
     bufs.bridge_workspace.input_program.functions[0].blocks_len = 3;

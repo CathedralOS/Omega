@@ -1700,6 +1700,8 @@ public machine block_parameter(
             transition {
                 declaration.block != block || declaration.position as u64 != position || declaration.live -> false,
                 (row.count == 0 && row.element.tag == 0) || row.multiplicity != parameter.multiplicity -> false,
+                row.referent != 0 && (locals.open_reference != 0 || row.record_loan || row.count != 1 || row.access != |tags|::ACCESS_MUTABLE_BORROW || row.multiplicity != |tags|::MULTIPLICITY_AFFINE) ->
+                    false,
                 !copy_cases(locals, row.first_case, row.case_count) -> false,
                 _ -> {
                     row.first_case = match row.case_count == 0 {
@@ -1707,6 +1709,15 @@ public machine block_parameter(
                         false -> start
                     };
                     row.block = block;
+                    // record_layout copies only the declaration. Different
+                    // predecessors can bind different backing places.
+                    match row.referent != 0 {
+                        true -> {
+                            locals.open_reference = id;
+                            parameter.reference = true;
+                        },
+                        false -> {}
+                    };
                     parameter.array_extent = row.extent;
                     parameter.place = id;
                     parameter.count = row.count;
@@ -2164,6 +2175,45 @@ public machine keeps_loan(
     }
 }
 
+// Transfer the affine root to the successor. Only unrestricted local
+// storage can back this reference. The successor has no single origin
+// and may dereference and release the loan, but cannot return it.
+public machine move_reference_to_edge(
+    locals: @mutable Locals,
+    argument: @|operands|::StructuralArgument,
+    output: @mutable |inputs|::Input
+) -> bool {
+    let id: u64 = argument.place;
+    transition {
+        argument.access != |tags|::ACCESS_OWNED || argument.path.len != 0 -> false,
+        id == 0 || id > locals.slots.length || id != locals.open_reference -> false,
+        _ -> {
+            let home: Place = locals.slots[id - 1];
+            let root: u64 = home.origin;
+            transition {
+                root == 0 || root > locals.slots.length || root == id || borrowed_parameter(locals, root) -> false,
+                home.record_loan || home.referent == 0 || home.count != 1 || home.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
+                home.storage == 0 || home.multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
+                locals.slots[root - 1].producer == 0 || locals.slots[root - 1].requirements.end != 0 -> false,
+                locals.slots[root - 1].multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || !copyable_argument(locals, root) -> false,
+                !finish_reference(locals, id, false) -> false,
+                _ -> {
+                    $output = |inputs|::Input {
+                        place: id,
+                        count: 1,
+                        access: argument.access,
+                        reference: true,
+                        storage: home.storage,
+                        multiplicity: home.multiplicity,
+                        ..
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
 public machine finish_reference(
     locals: @mutable Locals,
     place: u64,
@@ -2191,6 +2241,7 @@ public machine finish_reference(
             let home: Place = locals.slots[place - 1];
             transition {
                 home.referent == 0 || !home.live -> false,
+                returning && home.origin != place && !borrowed_parameter(locals, home.origin) -> false,
                 returning && (home.record_loan || home.projection.position != 0 || home.origin == 0 || home.origin > |sets|::CAPACITY) -> false,
                 _ -> {
                     match returning {

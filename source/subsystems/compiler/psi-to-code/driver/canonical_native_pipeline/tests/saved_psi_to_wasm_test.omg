@@ -1391,20 +1391,20 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
     require_true(unit_comp.wit_byte_length == 84u64);
     require_true(bytes_equal(@buffers.wit_output[0u64..84u64], @expected_unit_wit[..]));
 
-    // Reuse the successful workspace with a different, blocking contract.
-    // Neither output form can reuse the earlier admission.
-    buffers.publish_input.machines[0].may_block = true;
-    let blocked: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+    // A suspension contract cannot reuse a successful synchronous
+    // admission. Both output forms must leave the destination intact.
+    buffers.publish_input.machines[0].may_suspend = true;
+    let suspending: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @buffers.publish_input,
         @mutable buffers.publish_scratch,
         @mutable buffers.artifact_bytes[..]
     );
-    require_true(blocked.ok && blocked.written > 0u64 && blocked.written <= 16384u64);
+    require_true(suspending.ok && suspending.written > 0u64 && suspending.written <= 16384u64);
     buffers.wasm_output[0] = 91u8;
     buffers.component_output[0] = 92u8;
     buffers.wit_output[0] = 93u8;
     let refused_module: |wasm_compiler|::CompiledWasmModule = |stack|::compile_module(
-        @buffers.artifact_bytes[..blocked.written],
+        @buffers.artifact_bytes[..suspending.written],
         load_limits,
         |wasm_compiler|::CoreEntry::Function,
         @mutable buffers.ids[..],
@@ -1415,7 +1415,7 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
     require_true(refused_module.status == |wasm_compiler|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE);
     require_true(refused_module.wasm_byte_length == 0u64 && buffers.wasm_output[0] == 91u8);
     let refused_component: |wasm_compiler|::CompiledWasmComponent = |stack|::compile_component(
-        @buffers.artifact_bytes[..blocked.written],
+        @buffers.artifact_bytes[..suspending.written],
         load_limits,
         @unit_pkg[..],
         @unit_export[..],
