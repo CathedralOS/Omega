@@ -1097,6 +1097,23 @@ machine OmegaUtf8Validation::validate(@mutable self, source: @[u8]) {
     }
 
     machine scan(index: i32) {
+        transition index + 8 <= source.len {
+            true -> ascii8(index)
+            _ -> tail(index)
+        }
+    }
+
+    machine ascii8(index: i32) {
+        transition (source[index] < 128) && (source[index + 1] < 128) &&
+            (source[index + 2] < 128) && (source[index + 3] < 128) &&
+            (source[index + 4] < 128) && (source[index + 5] < 128) &&
+            (source[index + 6] < 128) && (source[index + 7] < 128) {
+            true -> scan(index + 8)
+            _ -> first(index)
+        }
+    }
+
+    machine tail(index: i32) {
         transition index < source.len {
             true -> first(index)
             _ -> {}
@@ -1106,7 +1123,7 @@ machine OmegaUtf8Validation::validate(@mutable self, source: @[u8]) {
     machine first(index: i32) {
         let byte0: i32 = source[index];
         transition byte0 < 128 {
-            true -> advance(index, 1)
+            true -> scan(index + 1)
             _ -> two_lead(index, byte0)
         }
     }

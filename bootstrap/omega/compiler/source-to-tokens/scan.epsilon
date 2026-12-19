@@ -1641,6 +1641,13 @@ machine OmegaLexScan::validated_import_extent(
             '#' -> scan(cursor + 1, extent)
             '\\' -> scan(cursor + 1, extent)
             '\x27' -> scan(cursor + 1, extent)
+            '/' -> slash(cursor, extent)
+            _ -> token(cursor, extent)
+        }
+    }
+    machine slash(cursor: i32, extent: i32) {
+        transition (source.len - cursor >= 2) && (source[cursor + 1] == '/') {
+            true -> scan(omega_line_comment_end(source, cursor + 2), extent)
             _ -> token(cursor, extent)
         }
     }
@@ -1730,5 +1737,143 @@ machine omega_whitespace_end(source: @[u8], first: i32) -> i32 {
     }
     machine other(index: i32, byte: i32) {
         transition omega_is_whitespace(byte) { 1 -> scan(index + 1) _ -> index }
+    }
+}
+
+machine omega_line_comment_end(source: @[u8], first: i32) -> i32 {
+    transition (first >= 0) && (first <= source.len) { true -> scan(first) _ -> -1 }
+    machine scan(index: i32) {
+        transition index < source.len { true -> one(index) _ -> index }
+    }
+    machine one(index: i32) {
+        transition source[index] == '\n' {
+            true -> index + 1
+            _ -> scan(index + 1)
+        }
+    }
+}
+
+// Fast preflighted identifier/keyword emission for OmegaLexScan::scan_significant.
+machine OmegaLexScan::emit_preflighted_ident(
+    @mutable self,
+    source: @[u8],
+    start: i32,
+    end: i32,
+    first_byte: i32
+) {
+    self.token_start = start;
+    self.token_end = end;
+    self.next_cursor = end;
+    self.has_token = 1;
+    self.accepted = 1;
+    self.internal_failure = 0;
+    transition end - start {
+        2 -> two()
+        3 -> three()
+        4 -> four()
+        5 -> five()
+        6 -> six()
+        7 -> seven()
+        8 -> eight()
+        10 -> ten()
+        18 -> check_kw("calling_convention", OmegaKeywordKind::CallingConvention)
+        _ -> ident()
+    }
+    machine two() {
+        transition first_byte {
+            'a' -> check_kw("as", OmegaKeywordKind::As)
+            'i' -> check_kw("if", OmegaKeywordKind::If)
+            _ -> ident()
+        }
+    }
+    machine three() {
+        transition first_byte {
+            'l' -> check_kw("let", OmegaKeywordKind::Let)
+            'u' -> check_kw("use", OmegaKeywordKind::Use)
+            _ -> ident()
+        }
+    }
+    machine four() {
+        transition first_byte {
+            'S' -> check_kw("Self", OmegaKeywordKind::SelfType)
+            'c' -> check_kw("case", OmegaKeywordKind::Case)
+            'd' -> check_kw("data", OmegaKeywordKind::Data)
+            'e' -> four_e()
+            'h' -> check_kw("host", OmegaKeywordKind::Host)
+            'l' -> check_kw("loop", OmegaKeywordKind::Loop)
+            'o' -> check_kw("owns", OmegaKeywordKind::Owns)
+            's' -> check_kw("self", OmegaKeywordKind::SelfValue)
+            't' -> check_kw("true", OmegaKeywordKind::True)
+            'w' -> check_kw("when", OmegaKeywordKind::When)
+            _ -> ident()
+        }
+    }
+    machine four_e() {
+        transition source[start + 1] {
+            'l' -> check_kw("else", OmegaKeywordKind::Else)
+            'n' -> check_kw("enum", OmegaKeywordKind::Enum)
+            _ -> ident()
+        }
+    }
+    machine five() {
+        transition first_byte {
+            'f' -> check_kw("false", OmegaKeywordKind::False)
+            'm' -> check_kw("match", OmegaKeywordKind::Match)
+            'w' -> check_kw("while", OmegaKeywordKind::While)
+            _ -> ident()
+        }
+    }
+    machine six() {
+        transition first_byte {
+            'p' -> check_kw("public", OmegaKeywordKind::Pub)
+            'r' -> check_kw("return", OmegaKeywordKind::Return)
+            's' -> check_kw("struct", OmegaKeywordKind::Struct)
+            't' -> check_kw("target", OmegaKeywordKind::Target)
+            _ -> ident()
+        }
+    }
+    machine seven() {
+        transition first_byte {
+            'f' -> check_kw("foreign", OmegaKeywordKind::Foreign)
+            'l' -> check_kw("library", OmegaKeywordKind::Library)
+            'm' -> check_kw("machine", OmegaKeywordKind::Machine)
+            _ -> ident()
+        }
+    }
+    machine eight() {
+        transition first_byte {
+            'c' -> check_kw("contains", OmegaKeywordKind::Contains)
+            'p' -> check_kw("platform", OmegaKeywordKind::Platform)
+            _ -> ident()
+        }
+    }
+    machine ten() {
+        transition first_byte {
+            'c' -> check_kw("capability", OmegaKeywordKind::Capability)
+            't' -> check_kw("transition", OmegaKeywordKind::Transition)
+            _ -> ident()
+        }
+    }
+    machine check_kw(spelling: @[u8], kind: OmegaKeywordKind) {
+        transition true { true -> cmp(1, spelling, kind) }
+    }
+    machine cmp(index: i32, spelling: @[u8], kind: OmegaKeywordKind) {
+        transition index < spelling.len {
+            true -> cmp_byte(index, spelling, kind)
+            _ -> kw(kind)
+        }
+    }
+    machine cmp_byte(index: i32, spelling: @[u8], kind: OmegaKeywordKind) {
+        transition source[start + index] == spelling[index] {
+            true -> cmp(index + 1, spelling, kind)
+            _ -> ident()
+        }
+    }
+    machine kw(kind: OmegaKeywordKind) {
+        self.token_kind = OmegaTokenKind::Keyword;
+        self.keyword = kind;
+    }
+    machine ident() {
+        self.token_kind = OmegaTokenKind::Identifier;
     }
 }

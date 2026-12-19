@@ -846,8 +846,15 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine semantic_token(purpose: i32) {
-        transition source[self.scan.token_start] == '\\' {
-            true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, self.scan.token_start, self.scan.token_end)
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> check_backslash(purpose)
+            _ -> grammar_token(purpose)
+        }
+    }
+
+    machine check_backslash(purpose: i32) {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Backslash -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, self.scan.token_start, self.scan.token_end)
             _ -> grammar_token(purpose)
         }
     }
@@ -18022,19 +18029,127 @@ machine OmegaLexScan::scan_significant(@mutable self, source: @[u8], first: i32)
     transition true { true -> scan(first) }
     machine scan(cursor: i32) {
         transition (cursor >= 0) && (cursor < source.len) {
-            true -> trivia_or_token(cursor)
+            true -> trivia_or_token(cursor, source[cursor])
             _ -> read(cursor)
         }
     }
-    machine trivia_or_token(cursor: i32) {
-        transition omega_is_whitespace(source[cursor]) {
-            1 -> whitespace(cursor, omega_whitespace_end(source, cursor + 1))
-            _ -> read(cursor)
+    machine trivia_or_token(cursor: i32, byte: i32) {
+        transition (byte == ' ') || (byte == '\n') || (byte == '\t') || (byte == '\r') {
+            true -> whitespace(cursor, omega_whitespace_end(source, cursor + 1))
+            _ -> check_fast(cursor, byte)
         }
     }
     machine whitespace(cursor: i32, after: i32) {
         // At EOF retain the scanner's ordinary trailing-trivia observation.
-        transition after == source.len { true -> read(cursor) _ -> read(after) }
+        transition after == source.len { true -> read(cursor) _ -> scan(after) }
+    }
+    machine check_fast(cursor: i32, byte: i32) {
+        transition (((byte >= 'a') && (byte <= 'z') && (byte != 'r')) ||
+            ((byte >= 'A') && (byte <= 'Z')) || (byte == '_')) {
+            true -> fast_ident(cursor, byte)
+            _ -> fast_punct(cursor, byte)
+        }
+    }
+    machine fast_ident(cursor: i32, byte: i32) {
+        self.emit_preflighted_ident(source, cursor, omega_identifier_end(source, cursor + 1), byte);
+        return OmegaParserScanResult::Token;
+    }
+    machine fast_punct(cursor: i32, byte: i32) {
+        transition byte {
+            ';' -> emit_punct(cursor, 1, OmegaPunctuationKind::Semicolon)
+            ',' -> emit_punct(cursor, 1, OmegaPunctuationKind::Comma)
+            '(' -> emit_punct(cursor, 1, OmegaPunctuationKind::LeftParen)
+            ')' -> emit_punct(cursor, 1, OmegaPunctuationKind::RightParen)
+            '{' -> emit_punct(cursor, 1, OmegaPunctuationKind::LeftBrace)
+            '}' -> emit_punct(cursor, 1, OmegaPunctuationKind::RightBrace)
+            '[' -> emit_punct(cursor, 1, OmegaPunctuationKind::LeftBracket)
+            ']' -> emit_punct(cursor, 1, OmegaPunctuationKind::RightBracket)
+            '@' -> emit_punct(cursor, 1, OmegaPunctuationKind::At)
+            '^' -> emit_punct(cursor, 1, OmegaPunctuationKind::Caret)
+            '~' -> emit_punct(cursor, 1, OmegaPunctuationKind::Tilde)
+            '?' -> emit_punct(cursor, 1, OmegaPunctuationKind::Question)
+            '$' -> emit_punct(cursor, 1, OmegaPunctuationKind::Dollar)
+            '#' -> emit_punct(cursor, 1, OmegaPunctuationKind::Hash)
+            '\\' -> emit_punct(cursor, 1, OmegaPunctuationKind::Backslash)
+            ':' -> punct2(cursor, ':', OmegaPunctuationKind::ColonColon, OmegaPunctuationKind::Colon)
+            '=' -> punct2(cursor, '=', OmegaPunctuationKind::EqualEqual, OmegaPunctuationKind::Equal)
+            '!' -> punct2(cursor, '=', OmegaPunctuationKind::ExclamationEqual, OmegaPunctuationKind::Exclamation)
+            '+' -> punct2(cursor, '=', OmegaPunctuationKind::PlusEqual, OmegaPunctuationKind::Plus)
+            '*' -> punct2(cursor, '=', OmegaPunctuationKind::AsteriskEqual, OmegaPunctuationKind::Asterisk)
+            '%' -> punct2(cursor, '=', OmegaPunctuationKind::PercentEqual, OmegaPunctuationKind::Percent)
+            '&' -> punct2(cursor, '&', OmegaPunctuationKind::AndAnd, OmegaPunctuationKind::Ampersand)
+            '|' -> punct2(cursor, '|', OmegaPunctuationKind::PipePipe, OmegaPunctuationKind::Pipe)
+            '-' -> fast_minus(cursor)
+            '<' -> fast_less(cursor)
+            '>' -> fast_greater(cursor)
+            '/' -> fast_slash(cursor)
+            _ -> read(cursor)
+        }
+    }
+    machine fast_slash(cursor: i32) {
+        transition (cursor + 1 < source.len) && (source[cursor + 1] == '/') {
+            true -> line_comment(cursor, omega_line_comment_end(source, cursor + 2))
+            _ -> read(cursor)
+        }
+    }
+    machine line_comment(cursor: i32, after: i32) {
+        transition after == source.len { true -> read(cursor) _ -> scan(after) }
+    }
+    machine punct2(cursor: i32, second: i32, pair_kind: OmegaPunctuationKind, single_kind: OmegaPunctuationKind) {
+        transition (cursor + 1 < source.len) && (source[cursor + 1] == second) {
+            true -> emit_punct(cursor, 2, pair_kind)
+            _ -> emit_punct(cursor, 1, single_kind)
+        }
+    }
+    machine fast_minus(cursor: i32) {
+        transition cursor + 1 < source.len {
+            true -> fast_minus2(cursor, source[cursor + 1])
+            _ -> emit_punct(cursor, 1, OmegaPunctuationKind::Minus)
+        }
+    }
+    machine fast_minus2(cursor: i32, next: i32) {
+        transition next {
+            '>' -> emit_punct(cursor, 2, OmegaPunctuationKind::Arrow)
+            '=' -> emit_punct(cursor, 2, OmegaPunctuationKind::MinusEqual)
+            _ -> emit_punct(cursor, 1, OmegaPunctuationKind::Minus)
+        }
+    }
+    machine fast_less(cursor: i32) {
+        transition cursor + 1 < source.len {
+            true -> fast_less2(cursor, source[cursor + 1])
+            _ -> emit_punct(cursor, 1, OmegaPunctuationKind::Less)
+        }
+    }
+    machine fast_less2(cursor: i32, next: i32) {
+        transition next {
+            '<' -> emit_punct(cursor, 2, OmegaPunctuationKind::LessLess)
+            '=' -> emit_punct(cursor, 2, OmegaPunctuationKind::LessEqual)
+            _ -> emit_punct(cursor, 1, OmegaPunctuationKind::Less)
+        }
+    }
+    machine fast_greater(cursor: i32) {
+        transition cursor + 1 < source.len {
+            true -> fast_greater2(cursor, source[cursor + 1])
+            _ -> emit_punct(cursor, 1, OmegaPunctuationKind::Greater)
+        }
+    }
+    machine fast_greater2(cursor: i32, next: i32) {
+        transition next {
+            '>' -> emit_punct(cursor, 2, OmegaPunctuationKind::GreaterGreater)
+            '=' -> emit_punct(cursor, 2, OmegaPunctuationKind::GreaterEqual)
+            _ -> emit_punct(cursor, 1, OmegaPunctuationKind::Greater)
+        }
+    }
+    machine emit_punct(cursor: i32, width: i32, kind: OmegaPunctuationKind) {
+        self.token_kind = OmegaTokenKind::Punctuation;
+        self.punctuation = kind;
+        self.token_start = cursor;
+        self.token_end = cursor + width;
+        self.next_cursor = cursor + width;
+        self.has_token = 1;
+        self.accepted = 1;
+        self.internal_failure = 0;
+        return OmegaParserScanResult::Token;
     }
     machine read(cursor: i32) {
         self.scan_preflighted_stage(source, cursor);

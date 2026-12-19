@@ -892,7 +892,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         transition true { true -> pop() }
     }
     machine load_machine(index: i32) {
-        transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Machine, index)) {
+        transition self.select_construction_unit_full(source, self.declaration_unit(OmegaDeclarationKind::Machine, index)) {
             1 -> machine_clauses(index, self.parser.machine_items[index].first_clause,
                 self.parser.machine_items[index].first_clause + self.parser.machine_items[index].clause_count)
             _ -> 0
