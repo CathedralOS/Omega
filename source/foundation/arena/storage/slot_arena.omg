@@ -353,12 +353,21 @@ public machine slot_arena_free(
     }
 }
 
-// Clears all rows and advances `fresh_generation`, invalidating every prior handle.
+// Clears all rows and advances `fresh_generation` past the highest generation
+// ever issued by any slot, invalidating every prior handle without ABA reuse.
 public machine slot_arena_clear(
     arena: @mutable SlotArena
 ) {
-    let next_gen: u32 = match arena.fresh_generation < 4294967295u32 {
-        true -> arena.fresh_generation + 1u32,
+    let slot_count: u64 = match arena.len <= ARENA_MAX_SLOTS {
+        true -> arena.len,
+        _ -> ARENA_MAX_SLOTS
+    };
+    let latest_gen: u32 = match arena.implicit_slot_metadata {
+        true -> arena.fresh_generation,
+        _ -> max_slot_generation(arena, 0u64, slot_count, arena.fresh_generation)
+    };
+    let next_gen: u32 = match latest_gen < 4294967295u32 {
+        true -> latest_gen + 1u32,
         _ -> 1u32
     };
     arena.len = 0u64;
@@ -373,6 +382,28 @@ public machine slot_arena_clear(
             arena.rewrite_revision = arena.rewrite_revision + 1u64;
         },
         _ -> {}
+    }
+
+    machine max_slot_generation(
+        arena: @SlotArena,
+        slot_index: u64,
+        slot_count: u64,
+        best_gen: u32
+    ) -> u32
+        requires slot_index <= slot_count && slot_count <= ARENA_MAX_SLOTS
+        terminates by slot_count - slot_index
+    {
+        transition slot_index < slot_count {
+            true -> {
+                let slot_gen: u32 = arena.generations[slot_index];
+                let next_best: u32 = match slot_gen > best_gen {
+                    true -> slot_gen,
+                    _ -> best_gen
+                };
+                max_slot_generation(arena, slot_index + 1u64, slot_count, next_best)
+            },
+            _ -> best_gen
+        }
     }
 }
 
@@ -935,7 +966,7 @@ public machine slot_arena_view_resolve(
     handle: |h|::Handle
 ) -> SlotResolveResult {
     match handle.arena_index == 0u32 {
-        true -> SlotResolveResult { valid: true, is_zero: true, storage_index: 0u64 },
+        true -> SlotResolveResult { valid: false, is_zero: true, storage_index: 0u64 },
         _ -> {
             let slot_index: u64 = (handle.arena_index - 1u32) as u64;
             transition slot_index < view.len && slot_index < view.cap {
