@@ -1,4 +1,11 @@
+// Access capabilities entry point (`psi_access_capabilities`).
 // Port of `source-rust/subsystems/compiler/psi/access/capabilities.rs`.
+//
+// Directory map:
+// - `capabilities.omg`: core structural multiplicity and access capabilities
+// - `borrows.omg`: borrow boundary sources, reborrow restoration classes, and retained custody
+// - `claims.omg`: claim transfers and completion receipts
+// - `cleanup.omg`: owned cleanup invocation summaries
 
 public data StructuralMultiplicity [copy] {
     case Unrestricted;
