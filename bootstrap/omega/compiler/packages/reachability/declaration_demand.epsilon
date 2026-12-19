@@ -853,6 +853,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     machine seed_host() {
         self.demand_data(self.exit_result);
         self.demand_data(self.console_byte_read);
+        self.demand_data(self.console_io_result);
         self.demand_machine(self.exit_provider_machine);
         transition true { true -> pop() }
     }

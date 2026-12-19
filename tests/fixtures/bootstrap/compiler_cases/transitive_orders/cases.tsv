@@ -25,3 +25,5 @@ exit-place-order-mutated-guard	refuse	2	0	ensures state.count <= buf.length
 exit-place-order-plus-two	refuse	2	0	ensures state.count <= buf.length
 signed-saturating-arithmetic	exit	42
 signed-saturating-mismatch	refuse	1	0	+|
+affine-sum-discard	exit	42
+linear-sum-discard-refused	refuse	2	0	data Token [linear]
