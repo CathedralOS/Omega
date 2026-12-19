@@ -98,7 +98,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         result_type: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
-        let is_reflect_field = self
+        let reflect_primitive: Option<(String, source_text::SourceId)> = self
             .context
             .machine_plans
             .iter()
@@ -107,26 +107,50 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 MachineSource::Item(item) => Some(item),
                 _ => None,
             })
-            .is_some_and(|item| {
+            .and_then(|item| {
                 let syntax_trees::item::Item::Machine(decl) = self.context.syntax.items.item(item)
                 else {
-                    return false;
+                    return None;
                 };
-                if decl.name.as_str(self.context.syntax) != "field" {
-                    return false;
+                let primitive_name = decl.name.as_str(self.context.syntax);
+                if !matches!(primitive_name, "field" | "callable" | "parameter") {
+                    return None;
                 }
                 let callee_source = decl.name.source_span().source_id;
-                self.context.syntax.root_items().any(|root| {
+                let is_reflect_module = self.context.syntax.root_items().any(|root| {
                     matches!(
                         root,
                         syntax_trees::item::Item::Data(def)
                             if def.name.source_span().source_id == callee_source
                                 && def.name.as_str(self.context.syntax) == "TypeSchema"
                     )
-                })
+                });
+                is_reflect_module.then(|| (primitive_name.to_owned(), callee_source))
             });
-        if !is_reflect_field {
+        let Some((primitive_name, reflect_source_id)) = reflect_primitive else {
             return Ok(None);
+        };
+        if primitive_name == "callable" {
+            return self
+                .lower_reflect_callable_query(
+                    reflect_source_id,
+                    expr_handle,
+                    call,
+                    result_type,
+                    source,
+                )
+                .map(Some);
+        }
+        if primitive_name == "parameter" {
+            return self
+                .lower_reflect_parameter_query(
+                    reflect_source_id,
+                    expr_handle,
+                    call,
+                    result_type,
+                    source,
+                )
+                .map(Some);
         }
 
         let arg_handles = self
@@ -395,6 +419,402 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             Some((&case_identity, &qualified_type, is_erased)),
         );
         Ok(Some(field_info_expr))
+    }
+
+    fn reflection_data_type_in_source(
+        &mut self,
+        reflect_source_id: source_text::SourceId,
+        data_name: &str,
+        result_type: Option<ValueType>,
+    ) -> Checked<ValueType> {
+        if let Some(ty @ ValueType::Record(..)) = result_type {
+            return Ok(ty);
+        }
+        let target = self
+            .context
+            .syntax
+            .roots
+            .items
+            .iter()
+            .copied()
+            .find_map(|item_handle| {
+                let syntax_trees::item::Item::Data(def) =
+                    self.context.syntax.items.item(item_handle)
+                else {
+                    return None;
+                };
+                if def.name.source_span().source_id == reflect_source_id
+                    && def.name.as_str(self.context.syntax) == data_name
+                {
+                    let sym = self
+                        .context
+                        .resolved
+                        .item_symbol(self.context.dense_index, item_handle)?;
+                    Some((sym.raw(), def.clone()))
+                } else {
+                    None
+                }
+            })
+            .ok_or_else(|| {
+                refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("reflection description definition not found"),
+                )
+            })?;
+        let record_id = match self.context.record_for_symbol(target.0) {
+            Some(existing) => existing,
+            None => self.context.materialize_data_record(
+                self.machine_id,
+                target.0,
+                &target.1,
+                &[],
+                &[],
+                None,
+            )?,
+        };
+        Ok(ValueType::record(record_id))
+    }
+
+    fn collect_trait_requirements(
+        &self,
+        caller_source_id: source_text::SourceId,
+        trait_name: &str,
+        req_name: &str,
+        boundary_only: bool,
+    ) -> Option<Vec<(String, syntax_trees::item::StateSignatureHandle)>> {
+        let syntax = self.context.syntax;
+        let find_trait = |name: &str| -> Option<syntax_trees::declarations::ItemHandle> {
+            let mut local = None;
+            let mut any = None;
+            for &item_handle in &syntax.roots.items {
+                if let syntax_trees::item::Item::Trait(def) = syntax.items.item(item_handle)
+                    && def.name.as_str(syntax) == name
+                {
+                    if def.name.source_span().source_id == caller_source_id {
+                        local = Some(item_handle);
+                        break;
+                    }
+                    if any.is_none() {
+                        any = Some(item_handle);
+                    }
+                }
+            }
+            local.or(any)
+        };
+        let root_handle = find_trait(trait_name)?;
+        if boundary_only {
+            let syntax_trees::item::Item::Trait(root_def) = syntax.items.item(root_handle) else {
+                return None;
+            };
+            if !root_def.is_boundary {
+                return None;
+            }
+        }
+        let mut visited: Vec<syntax_trees::declarations::ItemHandle> = Vec::new();
+        let mut worklist = vec![root_handle];
+        let mut found: Vec<(String, syntax_trees::item::StateSignatureHandle)> = Vec::new();
+        while let Some(current) = worklist.pop() {
+            if visited.contains(&current) {
+                continue;
+            }
+            visited.push(current);
+            let syntax_trees::item::Item::Trait(def) = syntax.items.item(current) else {
+                continue;
+            };
+            let owner_name = def.name.as_str(syntax).to_owned();
+            for &sig_handle in syntax.items.state_signatures(def.machines) {
+                let sig = syntax.items.state_signature(sig_handle);
+                if sig.name.as_str(syntax) == req_name {
+                    found.push((owner_name.clone(), sig_handle));
+                }
+            }
+            let parents = syntax.type_references.type_reference_handles(def.parents);
+            for parent_ref in parents.iter().copied().chain(def.refines) {
+                let parent_name = match syntax.type_references.type_reference(parent_ref) {
+                    syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                        Some(ident.as_str(syntax))
+                    }
+                    syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
+                        Some(base_name.as_str(syntax))
+                    }
+                    _ => None,
+                };
+                if let Some(parent_name) = parent_name
+                    && let Some(parent_handle) = find_trait(parent_name)
+                {
+                    worklist.push(parent_handle);
+                }
+            }
+        }
+        Some(found)
+    }
+
+    fn lower_reflect_callable_query(
+        &mut self,
+        reflect_source_id: source_text::SourceId,
+        expr_handle: ExpressionHandle,
+        call: &syntax_trees::expression::TableCallExpression,
+        result_type: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        let arg_handles = self
+            .context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        let &[operand] = arg_handles else {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "reflection callable query requires one selector argument",
+            ));
+        };
+        let syntax = self.context.syntax;
+        let ExpressionNode::Name {
+            members,
+            application,
+        } = syntax.expressions.expression(operand)
+        else {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "reflection callable selector must name a machine or requirement",
+            ));
+        };
+        let mut segments: Vec<String> = syntax
+            .expressions
+            .identifier_path_members(*members)
+            .iter()
+            .map(|ident| ident.as_str(syntax).to_owned())
+            .collect();
+        if let Some(app) = application {
+            let mut next_member = app.member;
+            while let Some(arg) = syntax.expressions.static_member(next_member) {
+                for ident in arg.path.iter() {
+                    segments.push(ident.as_str(syntax).to_owned());
+                }
+                next_member = arg
+                    .application
+                    .as_ref()
+                    .map_or(Handle::default(), |nested| nested.member);
+            }
+        }
+        let caller_source_id = syntax.expressions.source_span(expr_handle).source_id;
+        let str_ty = self
+            .context
+            .lower_type(self.machine_id, TypeId::STR, &[])?
+            .ok_or_else(|| {
+                refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Type("reflection byte slice type unavailable"),
+                )
+            })?;
+        let callable_info_ty =
+            self.reflection_data_type_in_source(reflect_source_id, "CallableInfo", result_type)?;
+        let byte_lit = |text: String| Expression {
+            call_context: None,
+            kind: ExpressionKind::ByteLiteral(text.into_bytes()),
+            result: Some(str_ty),
+            source,
+        };
+        if segments.len() >= 2 {
+            let trait_name = &segments[segments.len() - 2];
+            let req_name = &segments[segments.len() - 1];
+            if let Some(matches) =
+                self.collect_trait_requirements(caller_source_id, trait_name, req_name, false)
+            {
+                if matches.len() != 1 {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        "reflected callable must name one exact requirement",
+                    ));
+                }
+                let (owner_name, _) = &matches[0];
+                let decl_id = format!("{owner_name}::{req_name}");
+                let callable_id = format!("{trait_name}::{req_name}");
+                return Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Case {
+                        mutable_omission: None,
+                        case: 1,
+                        fields: vec![
+                            (0, byte_lit(decl_id)),
+                            (1, byte_lit(callable_id)),
+                            (2, byte_lit(String::new())),
+                        ],
+                        erased: Vec::new(),
+                    },
+                    result: Some(callable_info_ty),
+                    source,
+                });
+            }
+        }
+        if let Some(machine_name) = segments.last() {
+            let mut machine_matches = 0usize;
+            for item in syntax.root_items() {
+                if let syntax_trees::item::Item::Machine(decl) = item
+                    && decl.name.as_str(syntax) == machine_name
+                {
+                    machine_matches += 1;
+                }
+            }
+            if machine_matches == 1 {
+                let joined = segments.join("::");
+                return Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Case {
+                        mutable_omission: None,
+                        case: 0,
+                        fields: vec![
+                            (0, byte_lit(joined.clone())),
+                            (1, byte_lit(joined)),
+                            (2, byte_lit(String::new())),
+                        ],
+                        erased: Vec::new(),
+                    },
+                    result: Some(callable_info_ty),
+                    source,
+                });
+            }
+        }
+        Err(crate::reject(
+            self.machine_id,
+            source,
+            "reflected callable must name one exact requirement",
+        ))
+    }
+
+    fn lower_reflect_parameter_query(
+        &mut self,
+        reflect_source_id: source_text::SourceId,
+        expr_handle: ExpressionHandle,
+        call: &syntax_trees::expression::TableCallExpression,
+        result_type: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        let reject_kind = || {
+            crate::reject(
+                self.machine_id,
+                source,
+                "a parameter query selects a boundary requirement's declared formal",
+            )
+        };
+        let arg_handles = self
+            .context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        let &[operand] = arg_handles else {
+            return Err(reject_kind());
+        };
+        let syntax = self.context.syntax;
+        let ExpressionNode::Name {
+            members,
+            application,
+        } = syntax.expressions.expression(operand)
+        else {
+            return Err(reject_kind());
+        };
+        let mut segments: Vec<String> = syntax
+            .expressions
+            .identifier_path_members(*members)
+            .iter()
+            .map(|ident| ident.as_str(syntax).to_owned())
+            .collect();
+        if let Some(app) = application {
+            let mut next_member = app.member;
+            while let Some(arg) = syntax.expressions.static_member(next_member) {
+                for ident in arg.path.iter() {
+                    segments.push(ident.as_str(syntax).to_owned());
+                }
+                next_member = arg
+                    .application
+                    .as_ref()
+                    .map_or(Handle::default(), |nested| nested.member);
+            }
+        }
+        if segments.len() < 3 {
+            return Err(reject_kind());
+        }
+        let trait_name = &segments[segments.len() - 3];
+        let req_name = &segments[segments.len() - 2];
+        let param_name = &segments[segments.len() - 1];
+        let caller_source_id = syntax.expressions.source_span(expr_handle).source_id;
+        let Some(matches) =
+            self.collect_trait_requirements(caller_source_id, trait_name, req_name, true)
+        else {
+            return Err(reject_kind());
+        };
+        if matches.len() != 1 {
+            return Err(reject_kind());
+        }
+        let (owner_name, sig_handle) = &matches[0];
+        let sig = syntax.items.state_signature(*sig_handle);
+        let params = syntax.items.state_parameters(sig.parameters);
+        let Some((decl_pos, &param_handle)) = params
+            .iter()
+            .enumerate()
+            .find(|(_, p)| syntax.items.state_parameter(**p).name.as_str(syntax) == param_name)
+        else {
+            return Err(reject_kind());
+        };
+        let param = syntax.items.state_parameter(param_handle);
+        let qualified_type = self
+            .context
+            .format_schema_type_reference(param.type_reference);
+        let param_info_ty =
+            self.reflection_data_type_in_source(reflect_source_id, "ParameterInfo", result_type)?;
+        let str_ty = self
+            .context
+            .lower_type(self.machine_id, TypeId::STR, &[])?
+            .ok_or_else(|| {
+                refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Type("reflection byte slice type unavailable"),
+                )
+            })?;
+        let u64_ty = ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
+        ));
+        let byte_lit = |text: String| Expression {
+            call_context: None,
+            kind: ExpressionKind::ByteLiteral(text.into_bytes()),
+            result: Some(str_ty),
+            source,
+        };
+        let req_id = format!("{owner_name}::{req_name}");
+        let req_app = format!("{trait_name}::{req_name}");
+        let param_id = format!("{req_id}::{param_name}");
+        Ok(Expression {
+            call_context: None,
+            kind: ExpressionKind::Record {
+                mutable_omission: None,
+                package_witnesses: Vec::new(),
+                fields: vec![
+                    (0, byte_lit(req_id)),
+                    (1, byte_lit(req_app)),
+                    (2, byte_lit(param_id)),
+                    (3, byte_lit(qualified_type)),
+                    (
+                        4,
+                        Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Integer(IntegerValue::Unsigned(decl_pos as u128)),
+                            result: Some(u64_ty),
+                            source,
+                        },
+                    ),
+                    (5, byte_lit(String::new())),
+                ],
+                erased: Vec::new(),
+            },
+            result: Some(param_info_ty),
+            source,
+        })
     }
 
     pub(super) fn try_lower_reflection_field_visit(
@@ -1229,6 +1649,139 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         result_type: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
+        if !call.receiver.is_valid()
+            && self
+                .context
+                .syntax
+                .expressions
+                .expression_handles(call.arguments)
+                .is_empty()
+            && !call.machine_arguments.is_empty()
+        {
+            let is_address_of = self
+                .context
+                .effective_expression_symbol(self.active_spec, handle)
+                .is_some_and(|symbol| {
+                    self.context.resolved.intrinsic(symbol.raw())
+                        == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Address)
+                })
+                || (call.callee.is_valid()
+                    && matches!(
+                        self.context.syntax.expressions.expression(call.callee),
+                        ExpressionNode::Name { members, .. }
+                            if matches!(
+                                self.context.syntax.expressions.identifier_path_members(*members),
+                                [ident] if ident.as_str(self.context.syntax) == "address_of"
+                            )
+                    ));
+            if is_address_of {
+                if matches!(
+                    self.source,
+                    MachineSource::Item(item)
+                        if matches!(
+                            self.context.syntax.items.item(item),
+                            syntax_trees::item::Item::Const(_)
+                        )
+                ) {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        "address exposure cannot determine a portable compile-time constant",
+                    ));
+                }
+                let bad_target = || {
+                    crate::reject(
+                        self.machine_id,
+                        source,
+                        "address_of requires one exact executable machine application",
+                    )
+                };
+                let [selected] = call.machine_arguments.as_ref() else {
+                    return Err(bad_target());
+                };
+                let target_machine = self
+                    .active_spec
+                    .and_then(|spec_id| {
+                        let slot = self.context.dense_index.expression_slot(handle)?;
+                        let local_index = self
+                            .context
+                            .prepared
+                            .local_expression_index(spec_id, slot)?;
+                        match self
+                            .context
+                            .prepared
+                            .closed_call_target(spec_id, local_index)?
+                        {
+                            prepared_source::side_table::PreparedCallTarget::Machine {
+                                spec_id: target,
+                            } => self.context.machine_for_spec(target),
+                            _ => None,
+                        }
+                    })
+                    .or_else(|| {
+                        let ident = selected.path.last()?;
+                        let sym = self
+                            .context
+                            .resolved
+                            .static_machine_argument(ident.source_span())
+                            .or_else(|| {
+                                selected
+                                    .type_reference
+                                    .is_valid()
+                                    .then(|| {
+                                        self.context.resolved.type_symbol(
+                                            self.context.dense_index,
+                                            selected.type_reference,
+                                        )
+                                    })
+                                    .flatten()
+                            });
+                        let source_item = sym
+                            .and_then(|sym| self.context.machine_source_for_symbol(sym.raw()))
+                            .or_else(|| {
+                                if sym.is_some() {
+                                    return None;
+                                }
+                                let name = ident.as_str(self.context.syntax);
+                                let mut found = None;
+                                for &item_handle in &self.context.syntax.roots.items {
+                                    if let syntax_trees::item::Item::Machine(decl) =
+                                        self.context.syntax.items.item(item_handle)
+                                        && decl.name.as_str(self.context.syntax) == name
+                                    {
+                                        if found.is_some() {
+                                            return None;
+                                        }
+                                        found = Some(MachineSource::Item(item_handle));
+                                    }
+                                }
+                                found
+                            })?;
+                        let matching: Vec<MachineId> = self
+                            .context
+                            .machine_plans
+                            .iter()
+                            .filter(|plan| plan.state_index == 0 && plan.source == source_item)
+                            .map(|plan| plan.machine_id)
+                            .collect();
+                        (matching.len() == 1).then(|| matching[0])
+                    });
+                let Some(machine) = target_machine else {
+                    return Err(bad_target());
+                };
+                let result = result_type.unwrap_or_else(|| {
+                    ValueType::plain(ScalarType::Integer(
+                        IntegerType::address(64).expect("64-bit address type"),
+                    ))
+                });
+                return Ok(Some(Expression {
+                    call_context: None,
+                    source,
+                    result: Some(result),
+                    kind: ExpressionKind::MachineAddress { machine },
+                }));
+            }
+        }
         let Some((query, operand)) =
             super::super::storage_location_operand(self.context, handle, call)
         else {

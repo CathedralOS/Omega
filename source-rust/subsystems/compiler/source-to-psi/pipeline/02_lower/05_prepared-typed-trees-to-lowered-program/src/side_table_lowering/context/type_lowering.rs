@@ -1279,16 +1279,35 @@ impl<'a> SideTableContext<'a> {
                 || matches!(
                     length,
                     syntax_trees::types::FixedArrayLength::ConstParameter(_)
+                        | syntax_trees::types::FixedArrayLength::Expression(_)
                 ))
             && let Some(row) = self.typed.type_pool.row(type_id)
             && row.kind == TypeKind::Array
         {
-            return self.lower_fixed_array(
+            let extent_override = match length {
+                syntax_trees::types::FixedArrayLength::Expression(len_ref) => {
+                    match self.syntax.type_references.type_reference(*len_ref) {
+                        syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) => {
+                            self.evaluate_extent_expression(
+                                *expr_handle,
+                                true,
+                                0,
+                                Some((machine_id, spec_type_args)),
+                            )
+                            .map(terminal_psi::ArrayExtent::Literal)
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            return self.lower_fixed_array_with_extent(
                 machine_id,
                 type_id,
                 row.data_first,
                 Some(element_type),
                 spec_type_args,
+                extent_override,
             );
         }
         if type_reference.is_valid() {
@@ -2589,7 +2608,27 @@ impl<'a> SideTableContext<'a> {
         element_reference: Option<TypeReferenceHandle>,
         spec_type_args: &[u32],
     ) -> Checked<Option<ValueType>> {
+        self.lower_fixed_array_with_extent(
+            machine_id,
+            type_id,
+            element_type,
+            element_reference,
+            spec_type_args,
+            None,
+        )
+    }
+
+    pub(super) fn lower_fixed_array_with_extent(
+        &mut self,
+        machine_id: MachineId,
+        type_id: TypeId,
+        element_type: u32,
+        element_reference: Option<TypeReferenceHandle>,
+        spec_type_args: &[u32],
+        extent_override: Option<terminal_psi::ArrayExtent>,
+    ) -> Checked<Option<ValueType>> {
         if element_reference.is_none()
+            && extent_override.is_none()
             && spec_type_args.is_empty()
             && let Some(existing_id) = self.record_for_type(type_id)
         {
@@ -2602,75 +2641,80 @@ impl<'a> SideTableContext<'a> {
                 Unserved::Type("array type missing element TypeId"),
             )
         })?;
-        let array_extent = match self.typed.type_pool.array_extent(type_id) {
-            FixedArrayExtent::Literal(length) => terminal_psi::ArrayExtent::Literal(length),
-            FixedArrayExtent::ConstParameter { symbol_slot } => {
-                let resolved_const = SymbolId::new(symbol_slot)
-                    .and_then(|symbol| self.extent_for_symbol(machine_id, symbol, spec_type_args));
-                terminal_psi::ArrayExtent::Literal(resolved_const.ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("unresolved const-parameter array extent"),
-                    )
-                })?)
-            }
-            FixedArrayExtent::Expression {
-                expression_slot, ..
-            } => {
-                let resolved_expr = self
-                    .prepared
-                    .expression_const_value(expression_slot)
-                    .and_then(|value| match value {
-                        PreparedConstValue::Uint(length) => Some(length),
-                        PreparedConstValue::Int(length) => u64::try_from(length).ok(),
-                        _ => None,
-                    })
-                    .or_else(|| {
-                        let handle = self
-                            .dense_index
-                            .expressions
-                            .handle_at(expression_slot as usize)?;
-                        self.evaluate_extent_expression(
-                            handle,
-                            true,
-                            0,
-                            Some((machine_id, spec_type_args)),
-                        )
+        let array_extent = if let Some(override_extent) = extent_override {
+            override_extent
+        } else {
+            match self.typed.type_pool.array_extent(type_id) {
+                FixedArrayExtent::Literal(length) => terminal_psi::ArrayExtent::Literal(length),
+                FixedArrayExtent::ConstParameter { symbol_slot } => {
+                    let resolved_const = SymbolId::new(symbol_slot).and_then(|symbol| {
+                        self.extent_for_symbol(machine_id, symbol, spec_type_args)
                     });
-                if let Some(length) = resolved_expr {
-                    terminal_psi::ArrayExtent::Literal(length)
-                } else if let Some(handle) = self
-                    .dense_index
-                    .expressions
-                    .handle_at(expression_slot as usize)
-                    && let syntax_trees::expression::ExpressionNode::Call(call) =
-                        self.syntax.expressions.expression(handle)
-                    && call.arguments.is_empty()
-                    && let Some(callee_sym) = self
-                        .resolved
-                        .expression_symbol(self.dense_index, call.callee)
-                    && let Some(callee_machine) = self
-                        .selected_machine_id(callee_sym)
-                        .or_else(|| self.machine_for_symbol(callee_sym.raw()))
-                {
-                    let app_id =
-                        self.intern_evaluate_scalar_application(machine_id, callee_machine)?;
-                    terminal_psi::ArrayExtent::Application(app_id)
-                } else {
+                    terminal_psi::ArrayExtent::Literal(resolved_const.ok_or_else(|| {
+                        refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Type("unresolved const-parameter array extent"),
+                        )
+                    })?)
+                }
+                FixedArrayExtent::Expression {
+                    expression_slot, ..
+                } => {
+                    let resolved_expr = self
+                        .prepared
+                        .expression_const_value(expression_slot)
+                        .and_then(|value| match value {
+                            PreparedConstValue::Uint(length) => Some(length),
+                            PreparedConstValue::Int(length) => u64::try_from(length).ok(),
+                            _ => None,
+                        })
+                        .or_else(|| {
+                            let handle = self
+                                .dense_index
+                                .expressions
+                                .handle_at(expression_slot as usize)?;
+                            self.evaluate_extent_expression(
+                                handle,
+                                true,
+                                0,
+                                Some((machine_id, spec_type_args)),
+                            )
+                        });
+                    if let Some(length) = resolved_expr {
+                        terminal_psi::ArrayExtent::Literal(length)
+                    } else if let Some(handle) = self
+                        .dense_index
+                        .expressions
+                        .handle_at(expression_slot as usize)
+                        && let syntax_trees::expression::ExpressionNode::Call(call) =
+                            self.syntax.expressions.expression(handle)
+                        && call.arguments.is_empty()
+                        && let Some(callee_sym) = self
+                            .resolved
+                            .expression_symbol(self.dense_index, call.callee)
+                        && let Some(callee_machine) = self
+                            .selected_machine_id(callee_sym)
+                            .or_else(|| self.machine_for_symbol(callee_sym.raw()))
+                    {
+                        let app_id =
+                            self.intern_evaluate_scalar_application(machine_id, callee_machine)?;
+                        terminal_psi::ArrayExtent::Application(app_id)
+                    } else {
+                        return Err(refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Type("array extent missing or symbolic on side-table path"),
+                        ));
+                    }
+                }
+                _ => {
                     return Err(refuse(
                         machine_id,
                         Construct::Machine,
                         Unserved::Type("array extent missing or symbolic on side-table path"),
                     ));
                 }
-            }
-            _ => {
-                return Err(refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type("array extent missing or symbolic on side-table path"),
-                ));
             }
         };
         let element_value = match element_reference {

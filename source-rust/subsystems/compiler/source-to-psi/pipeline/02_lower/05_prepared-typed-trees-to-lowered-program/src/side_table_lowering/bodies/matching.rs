@@ -74,6 +74,32 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let Some(domain_def) = self.context.domain_definition_by_name(domain_name) else {
             return Ok(None);
         };
+        if let Some(ValueType::Record(record_id, _, _)) = subject.result {
+            let carrier_record = match self.context.records.get(record_id).map(|row| &row.shape) {
+                Some(StorageShape::Reference { referent, .. }) => *referent,
+                _ => record_id,
+            };
+            let subject_owner = self
+                .context
+                .record_metadata_for(carrier_record)
+                .and_then(|meta| meta.owner);
+            let domain_target = self
+                .context
+                .resolved
+                .type_symbol(self.context.dense_index, domain_def.target_type);
+            if let (Some(subject_owner), Some(domain_target)) = (subject_owner, domain_target)
+                && subject_owner != domain_target
+            {
+                let carrier_name = self
+                    .context
+                    .format_schema_type_reference(domain_def.target_type);
+                return Err(crate::reject(
+                    self.machine_id,
+                    source,
+                    format!("domain `{domain_name}` requires carrier `{carrier_name}`"),
+                ));
+            }
+        }
         if let Some(access_policy) = domain_def.access_policy.as_deref()
             && !self.access_policy_is_unrestricted(access_policy)
         {
@@ -331,13 +357,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         } else if let syntax_trees::expression::ExpressionNode::Name {
                             members, ..
                         } = *self.context.syntax.expressions.expression(pattern_expr)
-                            && let Some(domain_name) = self
-                                .context
-                                .syntax
-                                .expressions
-                                .identifier_path_members(members)
-                                .last()
-                                .map(|ident| ident.as_str(self.context.syntax).to_owned())
+                            && let Some(domain_name) = {
+                                let parts = self
+                                    .context
+                                    .syntax
+                                    .expressions
+                                    .identifier_path_members(members);
+                                (!parts.is_empty()).then(|| {
+                                    parts
+                                        .iter()
+                                        .map(|ident| ident.as_str(self.context.syntax))
+                                        .collect::<Vec<_>>()
+                                        .join("::")
+                                })
+                            }
                             && let Some(domain_pred) = self.lower_domain_membership_predicate(
                                 subject_expr.clone(),
                                 &domain_name,
@@ -1295,14 +1328,31 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Unserved::Transition("missing sum metadata for dispatch case"),
             )
         })?;
-        if let ExpressionNode::Name { members, .. } =
-            self.context.syntax.expressions.expression(pattern_expr)
+        if let ExpressionNode::Name {
+            members,
+            application,
+        } = self.context.syntax.expressions.expression(pattern_expr)
         {
             let path = self
                 .context
                 .syntax
                 .expressions
                 .identifier_path_members(*members);
+            let trailing_applied_name = application.as_ref().and_then(|applied| {
+                let mut next_member = applied.member;
+                let mut last_name = None;
+                while let Some(member) = self.context.syntax.expressions.static_member(next_member)
+                {
+                    if let Some(ident) = member.path.last() {
+                        last_name = Some(ident.as_str(self.context.syntax));
+                    }
+                    next_member = member
+                        .application
+                        .as_ref()
+                        .map_or(Handle::default(), |nested| nested.member);
+                }
+                last_name
+            });
             if let Some(last) = path.last() {
                 if let Some((owner, ordinal)) = self
                     .context
@@ -1323,6 +1373,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             "sum case pattern owner does not match subject carrier",
                         ),
                     ));
+                }
+                if let Some(applied_case) = trailing_applied_name
+                    && let Some(index) = metadata
+                        .case_names
+                        .iter()
+                        .position(|name| name == applied_case)
+                {
+                    return Ok(index);
                 }
                 if path.len() >= 2 {
                     return Err(refuse(
