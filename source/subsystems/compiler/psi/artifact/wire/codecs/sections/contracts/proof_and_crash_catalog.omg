@@ -356,7 +356,7 @@ public machine decode_proof_declarations_and_evidence(
     scratch: @mutable [|fields|::CanonicalStructuralSegment]
 ) -> ProofDeclarationsAndEvidenceResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
-    let declaration_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
+    let declaration_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 12u64);
     let declaration_status: u8 = match declaration_count.status != |codec|::CODEC_OK {
         true -> declaration_count.status,
         false -> decode_proposition_declarations_loop(@mutable reader, bytes, 0u64, declaration_count.value, 0u64)
@@ -372,7 +372,7 @@ public machine decode_proof_declarations_and_evidence(
             transition {
                 predicate_status != |codec|::CODEC_OK -> failed_proof_declarations_result(predicate_status, offset),
                 _ -> {
-                    let application_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
+                    let application_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 16u64);
                     let application_status: u8 = match application_count.status != |codec|::CODEC_OK {
                         true -> application_count.status,
                         false -> decode_proposition_applications_loop(@mutable reader, bytes, 0u64, application_count.value, 0u64)
@@ -380,7 +380,7 @@ public machine decode_proof_declarations_and_evidence(
                     transition {
                         application_status != |codec|::CODEC_OK -> failed_proof_declarations_result(application_status, offset),
                         _ -> {
-                            let evidence_term_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
+                            let evidence_term_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 16u64);
                             let evidence_term_status: u8 = match evidence_term_count.status != |codec|::CODEC_OK {
                                 true -> evidence_term_count.status,
                                 false -> decode_evidence_terms_loop(@mutable reader, bytes, 0u64, evidence_term_count.value, 0u64)

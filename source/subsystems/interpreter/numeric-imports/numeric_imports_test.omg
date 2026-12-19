@@ -497,4 +497,44 @@ public machine test_arithmetic_conversions_directed_rounding_and_fma(
     assert_true(|nim|::truncate_float_to_integer(one_f64, f64_fmt, |nim|::INT_CARRIER_I64, 99u8).status == |nim|::EFFECT_ERR_REJECTED);
     assert_true(|nim|::truncate_float_to_integer(one_f64, 99u8, |nim|::INT_CARRIER_I64, |nim|::TO_INT_EXACT).status == |nim|::EFFECT_ERR_REJECTED);
     assert_true(|nim|::truncate_float_to_integer(one_f32, f64_fmt, |nim|::INT_CARRIER_I64, |nim|::TO_INT_EXACT).status == |nim|::EFFECT_ERR_REJECTED);
+
+    // Fail-closed scalar argument admission (mirrors Rust #23085):
+    // reject HostAddress, Callable, Rejected, and out-of-range WideInteger; admit valid scalars.
+    let host_addr: |nim|::NumericScalar = |nim|::scalar_host_address(|nim|::INT_CARRIER_U64, 4096u64);
+    assert_true(!|nim|::scalar_argument_admitted(host_addr, |nim|::SCALAR_UNSIGNED_INT, |nim|::INT_CARRIER_U64));
+
+    let callable_val: |nim|::NumericScalar = |nim|::scalar_callable(1u64, 2u64);
+    assert_true(!|nim|::scalar_argument_admitted(callable_val, |nim|::SCALAR_BOOL, 0u8));
+    assert_true(!|nim|::scalar_argument_admitted(callable_val, |nim|::SCALAR_UNSIGNED_INT, |nim|::INT_CARRIER_U64));
+
+    let neg_wide_for_u64: |nim|::NumericScalar = |nim|::scalar_wide_int(|nim|::INT_CARRIER_U64, true, 18446744073709551615u64, 18446744073709551615u64);
+    assert_true(!|nim|::scalar_argument_admitted(neg_wide_for_u64, |nim|::SCALAR_UNSIGNED_INT, |nim|::INT_CARRIER_U64));
+
+    let hi_wide_for_u64: |nim|::NumericScalar = |nim|::scalar_wide_int(|nim|::INT_CARRIER_U64, false, 42u64, 1u64);
+    assert_true(!|nim|::scalar_argument_admitted(hi_wide_for_u64, |nim|::SCALAR_UNSIGNED_INT, |nim|::INT_CARRIER_U64));
+
+    let valid_wide_u64: |nim|::NumericScalar = |nim|::scalar_wide_int(|nim|::INT_CARRIER_U64, false, 42u64, 0u64);
+    assert_true(|nim|::scalar_argument_admitted(valid_wide_u64, |nim|::SCALAR_UNSIGNED_INT, |nim|::INT_CARRIER_U64));
+
+    let valid_u64: |nim|::NumericScalar = |nim|::scalar_unsigned(|nim|::INT_CARRIER_U64, 42u64);
+    assert_true(|nim|::scalar_argument_admitted(valid_u64, |nim|::SCALAR_UNSIGNED_INT, |nim|::INT_CARRIER_U64));
+
+    // evaluate_numeric_import(OP_FROM_INTEGER, u64) must reject HostAddress, Callable, and WideInteger.
+    let from_u64_op: |nim|::NumericRealization = |nim|::NumericRealization {
+        operation: |nim|::OP_FROM_INTEGER,
+        format: f64_fmt,
+        comparison: 0u8,
+        int_carrier: |nim|::INT_CARRIER_U64,
+        int_domain: 0u8,
+        rounding: 0u8,
+        binary_op: 0u8
+    };
+    bufs.args[0] = host_addr;
+    assert_true(|nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, from_u64_op, @bufs.args[0..1]).status == |nim|::EFFECT_ERR_REJECTED);
+    bufs.args[0] = callable_val;
+    assert_true(|nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, from_u64_op, @bufs.args[0..1]).status == |nim|::EFFECT_ERR_REJECTED);
+    bufs.args[0] = hi_wide_for_u64;
+    assert_true(|nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, from_u64_op, @bufs.args[0..1]).status == |nim|::EFFECT_ERR_REJECTED);
+    bufs.args[0] = valid_u64;
+    assert_true(|nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, from_u64_op, @bufs.args[0..1]).status == |nim|::EFFECT_OK_SCALAR);
 }

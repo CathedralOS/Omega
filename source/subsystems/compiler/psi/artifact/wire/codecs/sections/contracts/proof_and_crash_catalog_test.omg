@@ -1084,6 +1084,12 @@ public machine test_combined_nonempty_catalogs_and_suspension_validation()
             // Non-increasing arrival EdgeId fails canonical order.
             buffer[second_arrival_edge_offset] = 10u8;
             require_true(|catalog|::decode_scalar_block_invariants(@buffer[0..invariants_end], invariants_start, @mutable scratch[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+
+            // Length-bomb counts for proposition declarations / applications / evidence terms fail closed immediately.
+            let decl_bomb: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+            require_true(|catalog|::decode_proof_declarations_and_evidence(@decl_bomb[..], 0u64, @mutable scratch[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+            let huge_bomb: [u8; 4] = [255u8, 255u8, 255u8, 255u8];
+            require_true(|catalog|::decode_proof_declarations_and_evidence(@huge_bomb[..], 0u64, @mutable scratch[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
         },
         false -> {
             crash Trap;

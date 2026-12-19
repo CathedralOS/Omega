@@ -1326,17 +1326,37 @@ public machine scalar_to_numeric_scalar(
     scalar_value: ScalarVal
 ) -> |num_imp|::NumericScalar {
     match scalar_value.tag {
+        0u8 -> |num_imp|::scalar_rejected(),
         1u8 -> |num_imp|::scalar_bool(scalar_value.lo != 0u64),
         3u8 -> |num_imp|::scalar_f32((scalar_value.lo & 4294967295u64) as u32),
         4u8 -> |num_imp|::scalar_f64(scalar_value.lo),
-        2u8 -> {
-            let carrier: u8 = numeric_int_carrier(scalar_value.sign, scalar_value.width_bits);
-            match is_signed_int(scalar_value.sign) {
-                true -> |num_imp|::scalar_signed(carrier, scalar_to_i64(scalar_value)),
-                false -> |num_imp|::scalar_unsigned(carrier, scalar_value.lo)
-            }
-        },
-        _ -> |num_imp|::scalar_bool(false)
+        5u8 -> |num_imp|::scalar_callable(scalar_value.lo, scalar_value.hi),
+        2u8 ->
+            match scalar_value.sign {
+                3u8 -> |num_imp|::scalar_host_address(numeric_int_carrier(|places|::INT_WIRE_UNSIGNED, scalar_value.width_bits), scalar_value.lo),
+                1u8 -> {
+                    let carrier: u8 = numeric_int_carrier(scalar_value.sign, scalar_value.width_bits);
+                    let expected_hi: u64 = match (scalar_value.lo >> 63u64) != 0u64 {
+                        true -> 18446744073709551615u64,
+                        false -> 0u64
+                    };
+                    match scalar_value.hi == expected_hi {
+                        true -> |num_imp|::scalar_signed(carrier, scalar_to_i64(scalar_value)),
+                        false -> |num_imp|::scalar_wide_int(carrier, true, scalar_value.lo, scalar_value.hi)
+                    }
+                },
+                2u8 -> {
+                    let carrier: u8 = numeric_int_carrier(scalar_value.sign, scalar_value.width_bits);
+                    match scalar_value.hi == 0u64 {
+                        true -> |num_imp|::scalar_unsigned(carrier, scalar_value.lo),
+                        false -> |num_imp|::scalar_wide_int(carrier, false, scalar_value.lo, scalar_value.hi)
+                    }
+                },
+                4u8 -> |num_imp|::scalar_wide_int(255u8, true, scalar_value.lo, scalar_value.hi),
+                5u8 -> |num_imp|::scalar_wide_int(255u8, false, scalar_value.lo, scalar_value.hi),
+                _ -> |num_imp|::scalar_rejected()
+            },
+        _ -> |num_imp|::scalar_rejected()
     }
 }
 
