@@ -177,9 +177,24 @@ impl BoundDirectory {
                 "resolved host path escapes bound directory",
             ));
         }
-        // Reopen the canonical host path and compare OS file identities so a
-        // host-side rename after `bind()` cannot silently redirect the returned path.
-        let reopened = std::fs::File::open(&canonical)?;
+        // Reopen the canonical host path without following a raced symlink or
+        // blocking on a raced FIFO, verify it is still a regular file, and
+        // compare OS file identities so a host-side rename after `bind()`
+        // cannot silently redirect the returned path.
+        let mut reopen_options = std::fs::OpenOptions::new();
+        reopen_options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            reopen_options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let reopened = reopen_options.open(&canonical)?;
+        if !reopened.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Build directory reads require a regular file",
+            ));
+        }
         if crate::filesystem_handle_identity(&file)?
             != crate::filesystem_handle_identity(&reopened)?
         {
@@ -339,5 +354,30 @@ mod tests {
         assert!(sub.is_directory(b"").unwrap());
         let entries = sub.list_entries().unwrap();
         assert_eq!(entries, vec![("leaf.txt".to_owned(), false)]);
+    }
+
+    #[test]
+    fn resolve_regular_file_path_rejects_symlinks_and_fifos_without_blocking() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let temp =
+            crate::temporary_directory::TemporaryDirectory::create("bound-resolve-nofollow", false)
+                .unwrap();
+        let target = temp.path().join("real.txt");
+        fs::write(&target, b"real").unwrap();
+        symlink(&target, temp.path().join("link.txt")).unwrap();
+        let fifo = temp.path().join("pipe");
+        let c_fifo = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+
+        let bound = BoundDirectory::bind(temp.path()).unwrap();
+        assert!(bound.resolve_regular_file_path(b"link.txt").is_err());
+        assert!(bound.resolve_regular_file_path(b"pipe").is_err());
+        let (mut file, canonical) = bound.resolve_regular_file_path(b"real.txt").unwrap();
+        assert!(canonical.ends_with("real.txt"));
+        let mut content = String::new();
+        file.read_to_string(&mut content).unwrap();
+        assert_eq!(content, "real");
     }
 }

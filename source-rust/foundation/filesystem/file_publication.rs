@@ -1,15 +1,21 @@
 // Staging, ordered multi-file installation, and exact-byte replay of
 // replaceable output files for `filesystem`.
 
-use std::io::Read;
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const MAXIMUM_STAGE_ATTEMPTS: usize = 1024;
+static NEXT_STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 pub fn publish_exact_file_bytes(
     destination_path: &std::path::Path,
     bytes: &[u8],
 ) -> Result<(), String> {
-    let staged_path = stage_path_for(destination_path)?;
-    write_and_replay_staged(&staged_path, bytes, false)?;
-    install_staged(&staged_path, destination_path)?;
+    let staged_path = create_and_replay_staged(destination_path, bytes, false)?;
+    if let Err(error) = install_staged(&staged_path, destination_path) {
+        let _ = std::fs::remove_file(&staged_path);
+        return Err(error);
+    }
     if let Err(mut error) = verify_exact_file_contents(
         destination_path,
         bytes,
@@ -29,44 +35,56 @@ pub fn publish_exact_file_bytes(
 }
 
 pub struct StagedFile {
-    staged: std::path::PathBuf, // Sibling `.<name>.<pid>.tmp` path; process-scoped, so callers must serialize shared destinations.
+    staged: std::path::PathBuf, // Sibling `.<name>.<pid>.<seq>.tmp` path created exclusively without following symlinks.
     destination: std::path::PathBuf, // Final target path installed by rename.
     bytes: Vec<u8>,             // Owned for post-install replay after producer buffers drop.
 }
 
-fn format_pid_tmp_suffix(process_id: u32, buffer: &mut [u8; 20]) -> &str {
-    let mut digit_bytes = [0u8; 10];
+fn push_u64_decimal(buffer: &mut [u8], cursor: &mut usize, mut value: u64) {
+    let mut digit_bytes = [0u8; 20];
     let mut digit_count = 0usize;
-    let mut remaining = process_id;
     loop {
-        digit_bytes[digit_count] = b'0' + (remaining % 10) as u8;
+        digit_bytes[digit_count] = b'0' + (value % 10) as u8;
         digit_count += 1;
-        remaining /= 10;
-        if remaining == 0 {
+        value /= 10;
+        if value == 0 {
             break;
         }
     }
-    buffer[0] = b'.';
     for digit_index in 0..digit_count {
-        buffer[1 + digit_index] = digit_bytes[digit_count - 1 - digit_index];
+        buffer[*cursor] = digit_bytes[digit_count - 1 - digit_index];
+        *cursor += 1;
     }
-    let suffix_start = 1 + digit_count;
-    buffer[suffix_start..suffix_start + 4].copy_from_slice(b".tmp");
-    std::str::from_utf8(&buffer[..suffix_start + 4]).expect("ASCII decimal suffix is valid UTF-8")
+}
+
+fn format_pid_seq_tmp_suffix(process_id: u32, sequence: u64, buffer: &mut [u8; 40]) -> &str {
+    let mut cursor = 0usize;
+    buffer[cursor] = b'.';
+    cursor += 1;
+    push_u64_decimal(buffer, &mut cursor, u64::from(process_id));
+    buffer[cursor] = b'.';
+    cursor += 1;
+    push_u64_decimal(buffer, &mut cursor, sequence);
+    buffer[cursor..cursor + 4].copy_from_slice(b".tmp");
+    cursor += 4;
+    std::str::from_utf8(&buffer[..cursor]).expect("ASCII decimal suffix is valid UTF-8")
 }
 
 // Build the staging name directly in `OsString` so non-UTF-8 native filenames
 // (invalid bytes on Unix or lone UTF-16 surrogates on Windows) never collide
 // through lossy U+FFFD conversion.
-fn stage_path_for(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
+fn stage_path_for_sequence(
+    path: &std::path::Path,
+    sequence: u64,
+) -> Result<std::path::PathBuf, String> {
     let parent = path
         .parent()
         .ok_or_else(|| "native publication path has no parent directory".to_owned())?;
     let file_name = path
         .file_name()
         .ok_or_else(|| "native publication path has no file name".to_owned())?;
-    let mut suffix_buffer = [0u8; 20];
-    let suffix = format_pid_tmp_suffix(std::process::id(), &mut suffix_buffer);
+    let mut suffix_buffer = [0u8; 40];
+    let suffix = format_pid_seq_tmp_suffix(std::process::id(), sequence, &mut suffix_buffer);
     let mut staged_name = std::ffi::OsString::with_capacity(1 + file_name.len() + suffix.len());
     staged_name.push(".");
     staged_name.push(file_name);
@@ -74,17 +92,28 @@ fn stage_path_for(path: &std::path::Path) -> Result<std::path::PathBuf, String> 
     Ok(parent.join(staged_name))
 }
 
+fn open_for_exact_replay(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    options.open(path)
+}
+
 fn verify_exact_file_contents(
     path: &std::path::Path,
     expected_bytes: &[u8],
     mismatch_message: &str,
 ) -> Result<(), String> {
-    let mut file = std::fs::File::open(path)
+    let mut file = open_for_exact_replay(path)
         .map_err(|error| format!("failed to replay {}: {error}", path.display()))?;
     let metadata = file
         .metadata()
         .map_err(|error| format!("failed to replay {}: {error}", path.display()))?;
-    if metadata.len() != expected_bytes.len() as u64 {
+    if !metadata.is_file() || metadata.len() != expected_bytes.len() as u64 {
         return Err(mismatch_message.to_owned());
     }
     let mut replay_buffer = [0u8; 8192];
@@ -115,27 +144,81 @@ fn verify_exact_file_contents(
     Ok(())
 }
 
-fn write_and_replay_staged(
-    staged: &std::path::Path,
+fn create_new_staged_file(staged: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    options.open(staged)
+}
+
+#[cfg(unix)]
+fn make_open_file_executable(file: &std::fs::File, path: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    file.set_permissions(std::fs::Permissions::from_mode(0o755))
+        .map_err(|error| format!("failed to make {} executable: {error}", path.display()))
+}
+
+#[cfg(not(unix))]
+fn make_open_file_executable(_file: &std::fs::File, _path: &std::path::Path) -> Result<(), String> {
+    Ok(())
+}
+
+fn create_and_replay_staged(
+    destination_path: &std::path::Path,
     bytes: &[u8],
     executable: bool,
-) -> Result<(), String> {
-    let _ = std::fs::remove_file(staged);
-    std::fs::write(staged, bytes)
-        .map_err(|error| format!("failed to stage {}: {error}", staged.display()))?;
+) -> Result<std::path::PathBuf, String> {
+    let mut staged_and_file = None;
+    for _ in 0..MAXIMUM_STAGE_ATTEMPTS {
+        let sequence = NEXT_STAGE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let candidate = stage_path_for_sequence(destination_path, sequence)?;
+        match create_new_staged_file(&candidate) {
+            Ok(file) => {
+                staged_and_file = Some((candidate, file));
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(format!("failed to stage {}: {error}", candidate.display()));
+            }
+        }
+    }
+    let Some((staged, mut file)) = staged_and_file else {
+        return Err(format!(
+            "failed to stage {}: staging name space exhausted",
+            destination_path.display()
+        ));
+    };
+    let write_result = file
+        .write_all(bytes)
+        .and_then(|()| file.flush())
+        .map_err(|error| format!("failed to stage {}: {error}", staged.display()))
+        .and_then(|()| {
+            if executable {
+                make_open_file_executable(&file, &staged)
+            } else {
+                Ok(())
+            }
+        });
+    drop(file);
+    if let Err(error) = write_result {
+        let _ = std::fs::remove_file(&staged);
+        return Err(error);
+    }
     if let Err(error) = verify_exact_file_contents(
-        staged,
+        &staged,
         bytes,
         "staged native output bytes failed exact replay",
     ) {
-        let _ = std::fs::remove_file(staged);
+        let _ = std::fs::remove_file(&staged);
         return Err(error);
     }
-    if executable && let Err(error) = make_executable(staged) {
-        let _ = std::fs::remove_file(staged);
-        return Err(error);
-    }
-    Ok(())
+    Ok(staged)
 }
 
 pub fn stage_exact_bytes(
@@ -143,8 +226,7 @@ pub fn stage_exact_bytes(
     bytes: &[u8],
     executable: bool,
 ) -> Result<StagedFile, String> {
-    let staged = stage_path_for(path)?;
-    write_and_replay_staged(&staged, bytes, executable)?;
+    let staged = create_and_replay_staged(path, bytes, executable)?;
     Ok(StagedFile {
         staged,
         destination: path.to_path_buf(),
@@ -161,9 +243,10 @@ fn replay_installed_product(product: &StagedFile) -> Result<(), String> {
 }
 
 // Install every staged member in order and replay each installed file. If any
-// step fails, we unlink only the members already installed by this attempt so
-// new bytes never sit beside an older companion; untouched later destinations
-// stay intact, and overwritten destinations are not restored.
+// step fails, we unlink only the members already installed by this attempt and
+// clean up any remaining un-installed staged files so new bytes never sit beside
+// an older companion; untouched later destinations stay intact, and overwritten
+// destinations are not restored.
 pub fn install_staged_files(products: &[StagedFile]) -> Result<(), String> {
     let mut installed_count = 0;
     for product in products {
@@ -181,6 +264,9 @@ pub fn install_staged_files(products: &[StagedFile]) -> Result<(), String> {
                         installed_product.destination.display()
                     )),
                 }
+            }
+            for remaining_product in &products[installed_count..] {
+                let _ = std::fs::remove_file(&remaining_product.staged);
             }
             return Err(error);
         }
@@ -252,8 +338,8 @@ mod tests {
         let companion = directory.path().join("omega-output");
         let replacement = directory.path().join("\u{fffd}");
         assert_ne!(
-            stage_path_for(&binary).unwrap(),
-            stage_path_for(&replacement).unwrap()
+            stage_path_for_sequence(&binary, 0).unwrap(),
+            stage_path_for_sequence(&replacement, 0).unwrap()
         );
 
         // Probe the volume independently. APFS can reject the name before staging.
@@ -296,6 +382,7 @@ mod tests {
         assert!(error.contains("failed exact replay"), "{error}");
         assert!(!paths[0].try_exists().unwrap());
         assert!(!paths[1].try_exists().unwrap());
+        assert!(!products[2].staged.try_exists().unwrap());
         assert_eq!(std::fs::read(&paths[2]).unwrap(), b"old");
     }
 
@@ -309,5 +396,78 @@ mod tests {
         publish_exact_file_bytes(&output, &payload).unwrap();
         assert_eq!(std::fs::read(&output).unwrap(), payload);
         assert!(verify_exact_file_contents(&output, &payload[..19_999], "mismatch").is_err());
+    }
+
+    #[test]
+    fn repeated_staging_uses_distinct_paths_and_failed_publish_cleans_staged_file() {
+        let directory = TemporaryDirectory::create("distinct-staging", false).unwrap();
+        let destination = directory.path().join("artifact.bin");
+        let first = stage_exact_bytes(&destination, b"first", false).unwrap();
+        let second = stage_exact_bytes(&destination, b"second", false).unwrap();
+        assert_ne!(first.staged, second.staged);
+        assert_eq!(std::fs::read(&first.staged).unwrap(), b"first");
+        assert_eq!(std::fs::read(&second.staged).unwrap(), b"second");
+        std::fs::remove_file(&first.staged).unwrap();
+        std::fs::remove_file(&second.staged).unwrap();
+
+        let existing_dir = directory.path().join("occupied_dir");
+        std::fs::create_dir(&existing_dir).unwrap();
+        assert!(publish_exact_file_bytes(&existing_dir, b"payload").is_err());
+        let remaining: Vec<_> = std::fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(remaining, vec![OsString::from("occupied_dir")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_skips_preexisting_symlinks_and_replay_refuses_symlinks_and_fifos() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let directory = TemporaryDirectory::create("nofollow-staging", false).unwrap();
+        let victim = directory.path().join("victim.txt");
+        std::fs::write(&victim, b"untouched").unwrap();
+        let destination = directory.path().join("program");
+
+        // Plant symlinks on the next two staging sequence slots and verify staging
+        // never follows or overwrites `victim`.
+        let next_seq = NEXT_STAGE_SEQUENCE.load(Ordering::Relaxed);
+        let trap_a = stage_path_for_sequence(&destination, next_seq).unwrap();
+        let trap_b = stage_path_for_sequence(&destination, next_seq + 1).unwrap();
+        symlink(&victim, &trap_a).unwrap();
+        symlink(&victim, &trap_b).unwrap();
+        assert_eq!(
+            create_new_staged_file(&trap_a).unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+
+        let staged = stage_exact_bytes(&destination, b"binary", true).unwrap();
+        assert_ne!(staged.staged, trap_a);
+        assert_ne!(staged.staged, trap_b);
+        assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+        assert_eq!(
+            std::fs::symlink_metadata(&staged.staged)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755
+        );
+        install_staged_files(&[staged]).unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"binary");
+
+        // Replay must refuse symlinks without following them.
+        let link = directory.path().join("replay_link");
+        symlink(&victim, &link).unwrap();
+        assert!(verify_exact_file_contents(&link, b"untouched", "mismatch").is_err());
+
+        // Replay must reject FIFOs without blocking.
+        let fifo = directory.path().join("replay_fifo");
+        let c_fifo = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        assert!(verify_exact_file_contents(&fifo, b"", "mismatch").is_err());
     }
 }
