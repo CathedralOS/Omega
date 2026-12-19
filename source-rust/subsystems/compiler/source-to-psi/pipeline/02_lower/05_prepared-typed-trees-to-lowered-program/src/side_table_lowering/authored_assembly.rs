@@ -489,8 +489,47 @@ pub(super) fn lower_authored_assembly(
         }
     }
 
+    // A whole-body SYSRET graph receives the hardware arrival registers.
+    // Ordinary inline fragments must retain their enclosing calling convention.
+    let hardware_entry = if is_tail
+        && out.is_empty()
+        && lowered_blocks.iter().any(|block| {
+            block.statements.iter().any(|statement| {
+                matches!(
+                    statement, Statement::PrivilegeExit { kind, .. } if kind.is_system_return()
+                )
+            })
+        }) {
+        let syscall_parameters = formal_count == 0
+            || (formal_count == 3 && (0..formal_count).all(|slot| {
+                !lowerer.scope.is_borrowed(slot)
+                    && matches!(
+                        lowerer.scope.slot_type(slot).and_then(|value| value.scalar()),
+                        Some(ScalarType::Integer(integer)) if !integer.is_address()
+                            && integer.sign() == IntegerSign::Unsigned && integer.bits() == Some(64)
+                    )
+            }));
+        if !syscall_parameters
+            || lowerer.result_type.is_some()
+            || lowered_blocks.iter().any(|block| {
+                matches!(block.exit, AssemblyGraphExit::Return | AssemblyGraphExit::Fallthrough)
+                || block.statements.iter().any(|statement| matches!(
+                    statement, Statement::PrivilegeExit { kind, .. } if kind.is_interrupt_return()
+                ))
+            })
+        {
+            return Err(reject(
+                lowerer.machine_id,
+                asm_source,
+                "SYSCALL hardware entry requires zero or three u64 parameters, a unit result and only system returns",
+            ));
+        }
+        Some(language_core::inline_assembly::AssemblyHardwareEntry::Syscall)
+    } else {
+        None
+    };
     out.push(Statement::AssemblyGraph {
-        hardware_entry: None,
+        hardware_entry,
         scratch_slots,
         hardware_registers,
         scalar_clause_slots,

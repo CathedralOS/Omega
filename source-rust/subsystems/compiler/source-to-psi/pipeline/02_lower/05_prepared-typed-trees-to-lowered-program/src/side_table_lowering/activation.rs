@@ -353,7 +353,7 @@ fn stamp_publication(
         .sources
         .ok_or("missing source table for reply issuer")?;
     let mut reply_custody_entry: Option<Vec<u8>> = None;
-    let mut issuer_machines: Vec<(semantic_vocabulary::MachineId, &'static str)> = Vec::new();
+    let mut issuer_machines: Vec<(semantic_vocabulary::MachineId, &str)> = Vec::new();
     for plan in &context.machine_plans {
         let Some(decl) = context.machine_decl(plan.source) else {
             continue;
@@ -362,11 +362,31 @@ fn stamp_publication(
         if sources.bundled_core_file(source_id) != Some(BundledFile::CoreReply) {
             continue;
         }
-        let kind = match decl.name.as_str(context.syntax) {
-            "new_reply_pair" => "new_reply_pair",
-            "new_lease_pair" => "new_lease_pair",
+        // A pair issuer establishes both roles, but only for its closed
+        // application. Other instantiations share the declaration name.
+        if plan.state_index != 0 {
+            continue;
+        }
+        let kind = decl.name.as_str(context.syntax);
+        let matches_domain = match (kind, context.plan_type_args(plan)) {
+            ("new_reply_pair", [argument]) => {
+                let reply = identity_from_type_arg(context, module, identities, *argument)?;
+                publication_types("RequestRole", &reply, 0).2 == issued
+                    || publication_types("AnswerRole", &reply, 1).2 == issued
+            }
+            ("new_lease_pair", [mode, payload, reply]) => {
+                let mode = lease_mode_name(context, *mode).ok_or("unknown lease issuer mode")?;
+                let payload = identity_from_type_arg(context, module, identities, *payload)?;
+                let reply = identity_from_type_arg(context, module, identities, *reply)?;
+                lease_publication_types("LeaseRequestRole", mode, &payload, &reply, 0).2 == issued
+                    || lease_publication_types("LeaseAnswerRole", mode, &payload, &reply, 1).2
+                        == issued
+            }
             _ => continue,
         };
+        if !matches_domain {
+            continue;
+        }
         if reply_custody_entry.is_none()
             && let Some(file) = sources.get(source_id)
             && let Ok(entry) = source_admission::source_identity::canonical_source_entry(file)
