@@ -1,4 +1,14 @@
-// Unified package entrypoints for compiler build planning.
+// Package entry point for `build_planning` (`compiler/build/planning`).
+//
+// Directory map:
+// - `observations.omg`      — planning execution exit observations
+// - `package_job_queue.omg` — package planning job queue
+// - `registered_tests.omg`  — registered test planning
+// - `package-review/`       — package review subpackage
+// - `product/`              — product planning subpackage
+// - `registered-tests/`     — registered test observations subpackage
+// - `source/`               — source planning and recheck subpackage
+
 use observations.omg;
 use package_job_queue.omg;
 use registered_tests.omg;

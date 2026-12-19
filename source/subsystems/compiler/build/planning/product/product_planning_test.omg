@@ -2,7 +2,7 @@ use {backend_target}/target_profile.omg as catalog;
 use checked_product.omg;
 use observations.omg;
 use outgoing_operations.omg;
-use product_planning_entrypoints.omg as entrypoints;
+use product.omg as entrypoints;
 
 public trait BuildPlanningProductTests {
     machine run()

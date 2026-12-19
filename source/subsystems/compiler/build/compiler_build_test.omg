@@ -8,7 +8,7 @@ use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 // planning, package-review, provider-review, and registered-tests.
 
 use compiler_build.omg as root_build;
-use compiler_build_entrypoints.omg as entrypoints;
+use compiler_build.omg as entrypoints;
 use {compiler_project_build}/project_build.omg;
 use {compiler_build_model}/contracts.omg as model_contracts;
 use {product_publication}/output.omg as pub_output;

@@ -1,7 +1,19 @@
+// Package entry point for `product_publication` (`compiler/build/publication`).
+//
+// Directory map:
+// - `publication.omg`      — publication index formatting, shared-component agreement, companion collisions, and package facade
+// - `alpha.omg`            — Alpha tape staging checks
+// - `components_wasm.omg`  — Wasm component publication helpers
+// - `output.omg`           — product output kind mapping
+// - `output_directory.omg` — output directory owner record checks
+//
 // Flat native publication index formatting, shared-component agreement, and companion collision checks.
 // Mirrors `source-rust/subsystems/compiler/build/publication/publication.rs` 1:1.
 
+use alpha.omg;
 use components_wasm.omg as cw;
+use output.omg;
+use output_directory.omg;
 
 const U64_MAX: u64 = 18446744073709551615u64;
 
@@ -350,4 +362,32 @@ public machine check_companion_files(
             _ -> PUB_OK
         }
     }
+}
+
+public machine check_alpha_tape_staging(
+    tape_len: u64,
+    component_count: u64,
+    executable_mode: bool
+) -> u8 {
+    |alpha|::check_alpha_tape_staging(tape_len, component_count, executable_mode)
+}
+
+public machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    |cw|::bytes_eq(a, b)
+}
+
+public machine product_output_kind(
+    product_kind: u8
+) -> u8 {
+    |output|::product_output_kind(product_kind)
+}
+
+public machine check_owner_record(
+    contents: @[u8],
+    requested_root: @[u8]
+) -> |output_directory|::OwnerCheckResult {
+    |output_directory|::check_owner_record(contents, requested_root)
 }

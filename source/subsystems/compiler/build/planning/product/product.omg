@@ -1,4 +1,10 @@
-// Unified package entrypoints for compiler build product planning.
+// Package entry point for `compiler/build/planning/product`.
+//
+// Directory map:
+// - `checked_product.omg`     — checked product entry and target rules
+// - `observations.omg`        — product planning observations
+// - `outgoing_operations.omg` — outgoing build operations
+
 use checked_product.omg;
 use observations.omg;
 use outgoing_operations.omg;

@@ -8,7 +8,7 @@ use {compiler_foundation}/test-selection/selection.omg as roster;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution_inputs;
 use driver.omg as drv;
-use driver_entrypoints.omg as drvep;
+use driver.omg as drvep;
 use {backend_target}/target_profile.omg;
 use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use {compiler_build_settings}/settings_extract.omg;

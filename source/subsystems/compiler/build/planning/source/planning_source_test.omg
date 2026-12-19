@@ -1,5 +1,5 @@
 use build_recheck.omg;
-use planning_source_entrypoints.omg as entrypoints;
+use source.omg as entrypoints;
 use product_queries.omg;
 use source_and_successors.omg;
 

@@ -1,3 +1,17 @@
+// Package entry point for `compiler_build` (`source/subsystems/compiler/build`).
+//
+// Directory map:
+// - `compiler_build.omg`          — root build admission and package facade
+// - `compiler_build_envelope.omg` — build subsystem envelope and submodule wiring verification
+// - `build-time/`                 — build-time evaluation demands, receipts, scalars, and scopes
+// - `evaluation/`                 — build activation, admission, authority, host bindings, and results
+// - `inputs/`                     — build execution inputs, declarations, package, source, and trees
+// - `planning/`                   — build planning, package review, product, registered tests, and source
+// - `project-build/`              — project-build driver and orchestration
+// - `providers/`                  — build provider acceptance, models, and settled roster
+// - `publication/`                — native/Wasm product publication and output directory custody
+// - `settings/`                   — normalized build settings and optimization requests
+
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {source_admission}/custody.omg;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
@@ -19,7 +33,7 @@ use {build_time_evaluation}/scalars.omg as build_scalars;
 use {build_planning}/observations.omg as plan_obs;
 use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
 use {compiler_foundation}/foundation_wiring.omg;
-use {build_package_review}/package_review_entrypoints.omg as pkg_review;
+use {build_package_review}/package_review.omg as pkg_review;
 use {build_package_review}/declaration-review/declaration_and_contract_closure.omg as pkg_closure;
 use {build_planning_package_review_provider_review}/bindings/provider_closure_and_lifetimes.omg as prov_closure;
 use {compiler_foundation}/test-selection/selection.omg as roster;
@@ -28,6 +42,12 @@ use {compiler_build_manifest_planner}/manifest_planner.omg;
 use {build_registered_tests_observations}/file_observations.omg as test_files;
 use {compiler_project_build_driver}/test_results.omg as results;
 use {compiler_project_build_driver}/driver.omg as project_build_driver;
+use compiler_build_envelope.omg as build_envelope;
+use {build_host_native_bindings}/native_bindings.omg as host_native;
+use {build_host_native_bindings}/snapshot_reader.omg as host_snap;
+use {build_host_requests}/requests.omg as host_req;
+use {build_host_requests}/activation_handles.omg as host_handles;
+use {build_evaluation_host_results}/results.omg as host_res;
 
 public const ROOT_BUILD_READY: u8 = 0u8;
 public const ROOT_BUILD_ERR_MEASUREMENT: u8 = 1u8;
@@ -346,4 +366,69 @@ public machine compiler_build_foundation_par_chunk_count(
     chunk_size: u64
 ) -> u64 {
     |foundation_wiring|::foundation_par_chunk_count(slice_len, chunk_size)
+}
+
+public machine compiler_build_foundation_scalar_bin_valid(
+    bin: u8
+) -> bool {
+    compiler_build_foundation_scalar_bin_is_valid(bin)
+}
+
+public machine compiler_build_foundation_chunk_count(
+    total: u64,
+    chunk_size: u64
+) -> u64 {
+    compiler_build_foundation_par_chunk_count(total, chunk_size)
+}
+
+public machine compiler_build_envelope_is_ready(
+) -> bool {
+    |build_envelope|::compiler_build_envelope_ready()
+}
+
+public machine compiler_build_verify_submodules_wired(
+    allow_launch: bool,
+    tape_len: u64
+) -> u64 {
+    |build_envelope|::verify_all_compiler_build_submodules_wired(allow_launch, tape_len)
+}
+
+public machine compiler_build_review_validate_policy_activation(
+    package_matches: bool,
+    published_program_matches: bool,
+    target_profile_matches: bool,
+    native_target_matches: bool
+) -> bool {
+    |pkg_review|::review_validate_policy_activation_match(package_matches, published_program_matches, target_profile_matches, native_target_matches)
+}
+
+public machine compiler_build_host_snapshot_strictly_ordered(
+    cells: @[|host_snap|::SnapshotCell],
+    count: u64
+) -> bool {
+    |host_native|::snapshot_is_strictly_ordered(cells, count)
+}
+
+public machine compiler_build_host_activation_prefix(
+    handles: |host_handles|::ActivationHandles,
+    kind: u8
+) -> u64 {
+    |host_req|::host_req_activation_prefix(handles, kind)
+}
+
+public machine compiler_build_host_validate_datagram_send(
+    send_admitted: bool,
+    payload_bytes: u64,
+    max_datagram_bytes: u16
+) -> u8 {
+    |host_res|::hr_validate_datagram_send(send_admitted, payload_bytes, max_datagram_bytes)
+}
+
+public machine compiler_build_resolve_and_validate_settings(
+    requested_target_name: @[u8],
+    setting_field_name: @[u8],
+    explicit_elf_interpreter_path: @[u8],
+    request: @|project_build_driver|::SettingsPhaseRequest
+) -> |project_build_driver|::SettingsPhaseResult {
+    |project_build_driver|::resolve_and_validate_settings(requested_target_name, setting_field_name, explicit_elf_interpreter_path, request)
 }

@@ -4,7 +4,7 @@ use execution_scheduling.omg as es;
 use file_observations.omg as fo;
 use orchestration_contracts.omg as oc;
 use plan_and_wasm.omg as pw;
-use registered_tests_entrypoints.omg as rte;
+use registered_tests.omg as rte;
 use result_assessment.omg as ra;
 
 public trait FileObservationsTests {
