@@ -357,38 +357,38 @@ public machine test_line_cursor_lf_crlf_utf8_and_batch(
     // "ab\ncd\r\nef" ->
     // 0:'a'(1,1), 1:'b'(1,2), 2:'\n'(1,3), 3:'c'(2,1), 4:'d'(2,2),
     // 5:'\r'(2,3), 6:'\n'(2,4), 7:'e'(3,1), 8:'f'(3,2), 9:EOF(3,3)
-    let src: [u8; 9] = [97u8, 98u8, 10u8, 99u8, 100u8, 13u8, 10u8, 101u8, 102u8];
-    mutable cursor: |lc|::LineCursor = |lc|::line_cursor_new();
-    let p0: |st|::SourcePosition = |lc|::line_cursor_position(@cursor);
-    require_true(p0.line == 1u64 && p0.column == 1u64);
+    let source: [u8; 9] = [97u8, 98u8, 10u8, 99u8, 100u8, 13u8, 10u8, 101u8, 102u8];
+    mutable cursor: |st|::LineCursor = |st|::line_cursor_new();
+    let initial: |st|::SourcePosition = |st|::line_cursor_position(@cursor);
+    require_true(initial.line == 1u64 && initial.column == 1u64);
 
     // Monotonic batch advance across LF and CRLF.
     let offsets: [u64; 7] = [0u64, 2u64, 3u64, 5u64, 6u64, 7u64, 99u64];
-    mutable out_pos: [|st|::SourcePosition; 7];
-    |lc|::line_cursor_resolve_batch(@src[..], @offsets[..], 7u64, @mutable out_pos[..]);
-    require_true(out_pos[0].line == 1u64 && out_pos[0].column == 1u64);
-    require_true(out_pos[1].line == 1u64 && out_pos[1].column == 3u64);
-    require_true(out_pos[2].line == 2u64 && out_pos[2].column == 1u64);
-    require_true(out_pos[3].line == 2u64 && out_pos[3].column == 3u64);
+    mutable positions: [|st|::SourcePosition; 7];
+    |lc|::resolve_scalar_batch(@source[..], @offsets[..], 7u64, @mutable positions[..]);
+    require_true(positions[0].line == 1u64 && positions[0].column == 1u64);
+    require_true(positions[1].line == 1u64 && positions[1].column == 3u64);
+    require_true(positions[2].line == 2u64 && positions[2].column == 1u64);
+    require_true(positions[3].line == 2u64 && positions[3].column == 3u64);
     // The full scan counts CR until LF resets the column.
-    require_true(out_pos[4].line == 2u64 && out_pos[4].column == 4u64);
-    require_true(out_pos[5].line == 3u64 && out_pos[5].column == 1u64);
+    require_true(positions[4].line == 2u64 && positions[4].column == 4u64);
+    require_true(positions[5].line == 3u64 && positions[5].column == 1u64);
     // Past-EOF offset clamps to EOF (3, 3).
-    require_true(out_pos[6].line == 3u64 && out_pos[6].column == 3u64);
+    require_true(positions[6].line == 3u64 && positions[6].column == 3u64);
 
     // Out-of-order backward offset automatically resets and resolves accurately.
-    let p_fwd: |st|::SourcePosition = |lc|::line_cursor_advance_to(@mutable cursor, @src[..], 8u64);
-    require_true(p_fwd.line == 3u64 && p_fwd.column == 2u64);
-    let p_back: |st|::SourcePosition = |lc|::line_cursor_advance_to(@mutable cursor, @src[..], 4u64);
-    require_true(p_back.line == 2u64 && p_back.column == 2u64);
+    let forward: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, @source[..], 8u64);
+    require_true(forward.line == 3u64 && forward.column == 2u64);
+    let backward: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, @source[..], 4u64);
+    require_true(backward.line == 2u64 && backward.column == 2u64);
 
     // UTF-8 multi-byte scalar ("é" = 0xC3 0xA9, 2 bytes = 1 column): "aé\nb"
-    let utf8_src: [u8; 5] = [97u8, 0xC3u8, 0xA9u8, 10u8, 98u8];
-    |lc|::line_cursor_reset(@mutable cursor);
-    let pu1: |st|::SourcePosition = |lc|::line_cursor_advance_to(@mutable cursor, @utf8_src[..], 3u64);
-    require_true(pu1.line == 1u64 && pu1.column == 3u64);
-    let pu2: |st|::SourcePosition = |lc|::line_cursor_advance_to(@mutable cursor, @utf8_src[..], 4u64);
-    require_true(pu2.line == 2u64 && pu2.column == 1u64);
+    let accented_source: [u8; 5] = [97u8, 0xC3u8, 0xA9u8, 10u8, 98u8];
+    |st|::line_cursor_reset(@mutable cursor);
+    let after_accent: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, @accented_source[..], 3u64);
+    require_true(after_accent.line == 1u64 && after_accent.column == 3u64);
+    let after_newline: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, @accented_source[..], 4u64);
+    require_true(after_newline.line == 2u64 && after_newline.column == 1u64);
 }
 
 public machine test_unified_diagnostics_entrypoints(
@@ -403,9 +403,9 @@ public machine test_unified_diagnostics_entrypoints(
     require_true(err_d.severity != warn_d.severity);
 
     // line_cursor: newline advance moves to line 2 column 1.
-    mutable cur: |lc|::LineCursor = |entry|::line_cursor_new();
-    let pos: |st|::SourcePosition = |entry|::line_cursor_advance_to(@mutable cur, "ab\ncd", 3u64);
-    require_true(pos.line == 2u64 && pos.column == 1u64);
+    mutable cursor: |lc|::LineCursor = |entry|::line_cursor_new();
+    let position: |lc|::LineColumn = |entry|::line_cursor_advance_to(@mutable cursor, "ab\ncd", 3u64);
+    require_true(position.line == 2u32 && position.column == 1u32);
 
     // provision: known coverage resource vs unknown fail-closed COV_NONE.
     require_true(|entry|::coverage_form_from_resource("coverage_call_forms") == |prov|::COV_CALL_FORM);
@@ -534,119 +534,147 @@ public machine test_diagnostic_line_cursor_and_byte_line_cursor_parity(
     crashes? Trap
 {
     // 1. DiagnosticLineCursor switches sources and rewinds while preserving scalar columns.
-    mutable diag_cursor: |lc|::DiagnosticLineCursor = |entry|::diagnostic_line_cursor_new();
-    let src_a: [u8; 6] = [0xC3u8, 0xA9u8, 10u8, 97u8, 98u8, 99u8]; // "é\nabc"
-    let src_b: [u8; 6] = "abcdef";
-    let src_c: [u8; 4] = [0xC3u8, 0xA9u8, 13u8, 10u8]; // "é\r\n"
-    let p1: |st|::SourcePosition = |entry|::diagnostic_line_cursor_resolve(
-        @mutable diag_cursor,
+    mutable diagnostic_cursor: |lc|::DiagnosticLineCursor = |entry|::diagnostic_line_cursor_new();
+    let accented_lines: [u8; 6] = [0xC3u8, 0xA9u8, 10u8, 97u8, 98u8, 99u8]; // "é\nabc"
+    let ascii_source: [u8; 6] = "abcdef";
+    let accented_crlf: [u8; 4] = [0xC3u8, 0xA9u8, 13u8, 10u8]; // "é\r\n"
+    let second_line: |st|::SourcePosition = |entry|::diagnostic_line_cursor_resolve(
+        @mutable diagnostic_cursor,
         |st|::source_id_new(1u64),
-        @src_a[..],
+        @accented_lines[..],
         |st|::span_new(3u64, 3u64)
     );
-    let e1: |st|::SourcePosition = |st|::source_position_of(@src_a[..], 3u64);
-    require_true(p1.line == e1.line && p1.column == e1.column);
-    let p2: |st|::SourcePosition = |entry|::diagnostic_line_cursor_resolve(
-        @mutable diag_cursor,
+    let expected_second_line: |st|::SourcePosition = |st|::source_position_of(@accented_lines[..], 3u64);
+    require_true(second_line.line == expected_second_line.line && second_line.column == expected_second_line.column);
+    let advanced: |st|::SourcePosition = |entry|::diagnostic_line_cursor_resolve(
+        @mutable diagnostic_cursor,
         |st|::source_id_new(1u64),
-        @src_a[..],
+        @accented_lines[..],
         |st|::span_new(5u64, 5u64)
     );
-    let e2: |st|::SourcePosition = |st|::source_position_of(@src_a[..], 5u64);
-    require_true(p2.line == e2.line && p2.column == e2.column);
-    let p3: |st|::SourcePosition = |entry|::diagnostic_line_cursor_resolve(
-        @mutable diag_cursor,
+    let expected_advanced: |st|::SourcePosition = |st|::source_position_of(@accented_lines[..], 5u64);
+    require_true(advanced.line == expected_advanced.line && advanced.column == expected_advanced.column);
+    let switched: |st|::SourcePosition = |entry|::diagnostic_line_cursor_resolve(
+        @mutable diagnostic_cursor,
         |st|::source_id_new(2u64),
-        @src_b[..],
+        @ascii_source[..],
         |st|::span_new(5u64, 5u64)
     );
-    let e3: |st|::SourcePosition = |st|::source_position_of(@src_b[..], 5u64);
-    require_true(p3.line == e3.line && p3.column == e3.column);
-    let p4: |st|::SourcePosition = |entry|::diagnostic_line_cursor_resolve(
-        @mutable diag_cursor,
+    let expected_switched: |st|::SourcePosition = |st|::source_position_of(@ascii_source[..], 5u64);
+    require_true(switched.line == expected_switched.line && switched.column == expected_switched.column);
+    let backward: |st|::SourcePosition = |entry|::diagnostic_line_cursor_resolve(
+        @mutable diagnostic_cursor,
         |st|::source_id_new(2u64),
-        @src_b[..],
+        @ascii_source[..],
         |st|::span_new(2u64, 2u64)
     );
-    let e4: |st|::SourcePosition = |st|::source_position_of(@src_b[..], 2u64);
-    require_true(p4.line == e4.line && p4.column == e4.column);
-    let p5: |st|::SourcePosition = |entry|::diagnostic_line_cursor_resolve(
-        @mutable diag_cursor,
+    let expected_backward: |st|::SourcePosition = |st|::source_position_of(@ascii_source[..], 2u64);
+    require_true(backward.line == expected_backward.line && backward.column == expected_backward.column);
+    let inside_crlf: |st|::SourcePosition = |entry|::diagnostic_line_cursor_resolve(
+        @mutable diagnostic_cursor,
         |st|::source_id_new(3u64),
-        @src_c[..],
+        @accented_crlf[..],
         |st|::span_new(3u64, 3u64)
     );
-    let e5: |st|::SourcePosition = |st|::source_position_of(@src_c[..], 3u64);
-    require_true(p5.line == e5.line && p5.column == e5.column);
+    let expected_inside_crlf: |st|::SourcePosition = |st|::source_position_of(@accented_crlf[..], 3u64);
+    require_true(inside_crlf.line == expected_inside_crlf.line && inside_crlf.column == expected_inside_crlf.column);
 
-    // 2. ByteLineCursor LF & CRLF positions and current-line spans.
+    // Clamping to a shorter prefix rewinds the scalar cursor.
+    let prefix: |st|::SourcePosition = |entry|::diagnostic_line_cursor_resolve(
+        @mutable diagnostic_cursor,
+        |st|::source_id_new(1u64),
+        @accented_lines[..2],
+        |st|::span_new(5u64, 5u64)
+    );
+    require_true(prefix.line == 1u64 && prefix.column == 2u64);
+
+    // Reusing a source ID at the same offset with a different length
+    // must restart the scan for the new view.
+    let suffix: |st|::SourcePosition = |entry|::diagnostic_line_cursor_resolve(
+        @mutable diagnostic_cursor,
+        |st|::source_id_new(1u64),
+        @accented_lines[3..],
+        |st|::span_new(2u64, 2u64)
+    );
+    require_true(suffix.line == 1u64 && suffix.column == 3u64);
+
+    // A standalone carriage return at EOF remains part of the line.
+    let mixed: [u8; 6] = [195u8, 169u8, 13u8, 10u8, 120u8, 13u8];
+    mutable line_cursor: |lc|::LineCursor;
+    let after_accent: |lc|::LineColumn = |entry|::line_cursor_advance_to(@mutable line_cursor, @mixed[..], 2u64);
+    let at_newline: |lc|::LineColumn = |entry|::line_cursor_advance_to(@mutable line_cursor, @mixed[..], 3u64);
+    require_true(after_accent.line == 1u32 && after_accent.column == 3u32);
+    require_true(at_newline.line == 1u32 && at_newline.column == 3u32);
+    let first_span: |st|::Span = |entry|::line_cursor_current_line_span(@line_cursor, @mixed[..]);
+    require_true(first_span.start == 0u64 && first_span.end == 2u64);
+    let at_end: |lc|::LineColumn = |entry|::line_cursor_advance_to(@mutable line_cursor, @mixed[..], 18446744073709551615u64);
+    require_true(at_end.line == 2u32 && at_end.column == 3u32);
+    let last_span: |st|::Span = |entry|::line_cursor_current_line_span(@line_cursor, @mixed[..]);
+    require_true(last_span.start == 4u64 && last_span.end == 6u64);
+    let rewound: |lc|::LineColumn = |entry|::line_cursor_advance_to(@mutable line_cursor, @mixed[..], 1u64);
+    require_true(rewound.line == 1u32 && rewound.column == 2u32);
+    let rewound_span: |st|::Span = |entry|::line_cursor_current_line_span(@line_cursor, @mixed[..]);
+    require_true(rewound_span.start == 0u64 && rewound_span.end == 2u64);
+
+    // 2. LineCursor LF & CRLF positions and current-line spans.
     let lf: [u8; 16] = "alpha\nbeta\ngamma";
-    mutable lf_cur: |lc|::ByteLineCursor = |entry|::byte_line_cursor_new();
-    let lc0: |lc|::LineColumn = |entry|::byte_line_cursor_advance_to(@mutable lf_cur, @lf[..], 0u64);
-    require_true(lc0.line == 1u32 && lc0.column == 1u32);
-    let sp0: |st|::Span = |entry|::byte_line_cursor_current_line_span(@lf_cur, @lf[..]);
-    require_true(sp0.start == 0u64 && sp0.end == 5u64);
-    let lc5: |lc|::LineColumn = |entry|::byte_line_cursor_advance_to(@mutable lf_cur, @lf[..], 5u64);
-    require_true(lc5.line == 1u32 && lc5.column == 6u32);
-    let lc6: |lc|::LineColumn = |entry|::byte_line_cursor_advance_to(@mutable lf_cur, @lf[..], 6u64);
-    require_true(lc6.line == 2u32 && lc6.column == 1u32);
-    let sp6: |st|::Span = |entry|::byte_line_cursor_current_line_span(@lf_cur, @lf[..]);
-    require_true(sp6.start == 6u64 && sp6.end == 10u64);
-    let lc999: |lc|::LineColumn = |entry|::byte_line_cursor_advance_to(@mutable lf_cur, @lf[..], 999u64);
-    require_true(lc999.line == 3u32 && lc999.column == 6u32);
+    mutable lf_cursor: |lc|::LineCursor = |entry|::line_cursor_new();
+    let initial: |lc|::LineColumn = |entry|::line_cursor_advance_to(@mutable lf_cursor, @lf[..], 0u64);
+    require_true(initial.line == 1u32 && initial.column == 1u32);
+    let initial_span: |st|::Span = |entry|::line_cursor_current_line_span(@lf_cursor, @lf[..]);
+    require_true(initial_span.start == 0u64 && initial_span.end == 5u64);
+    let before_lf: |lc|::LineColumn = |entry|::line_cursor_advance_to(@mutable lf_cursor, @lf[..], 5u64);
+    require_true(before_lf.line == 1u32 && before_lf.column == 6u32);
+    let after_lf: |lc|::LineColumn = |entry|::line_cursor_advance_to(@mutable lf_cursor, @lf[..], 6u64);
+    require_true(after_lf.line == 2u32 && after_lf.column == 1u32);
+    let second_span: |st|::Span = |entry|::line_cursor_current_line_span(@lf_cursor, @lf[..]);
+    require_true(second_span.start == 6u64 && second_span.end == 10u64);
+    let past_end: |lc|::LineColumn = |entry|::line_cursor_advance_to(@mutable lf_cursor, @lf[..], 999u64);
+    require_true(past_end.line == 3u32 && past_end.column == 6u32);
 
     let crlf: [u8; 10] = "ab\r\ncd\r\nef";
-    mutable crlf_cur: |lc|::ByteLineCursor = |entry|::byte_line_cursor_new();
-    let cr0: |lc|::LineColumn = |entry|::byte_line_cursor_advance_to(@mutable crlf_cur, @crlf[..], 0u64);
-    require_true(cr0.line == 1u32 && cr0.column == 1u32);
-    let cr_sp0: |st|::Span = |entry|::byte_line_cursor_current_line_span(@crlf_cur, @crlf[..]);
-    require_true(cr_sp0.start == 0u64 && cr_sp0.end == 2u64);
-    let cr2: |lc|::LineColumn = |entry|::byte_line_cursor_advance_to(@mutable crlf_cur, @crlf[..], 2u64);
-    let cr3: |lc|::LineColumn = |entry|::byte_line_cursor_advance_to(@mutable crlf_cur, @crlf[..], 3u64);
-    let cr4: |lc|::LineColumn = |entry|::byte_line_cursor_advance_to(@mutable crlf_cur, @crlf[..], 4u64);
-    require_true(cr2.line == 1u32 && cr2.column == 3u32);
-    require_true(cr3.line == 1u32 && cr3.column == 3u32);
-    require_true(cr4.line == 2u32 && cr4.column == 1u32);
-    let cr_sp4: |st|::Span = |entry|::byte_line_cursor_current_line_span(@crlf_cur, @crlf[..]);
-    require_true(cr_sp4.start == 4u64 && cr_sp4.end == 6u64);
+    mutable crlf_cursor: |lc|::LineCursor = |entry|::line_cursor_new();
+    let crlf_start: |lc|::LineColumn = |entry|::line_cursor_advance_to(@mutable crlf_cursor, @crlf[..], 0u64);
+    require_true(crlf_start.line == 1u32 && crlf_start.column == 1u32);
+    let before_pair_span: |st|::Span = |entry|::line_cursor_current_line_span(@crlf_cursor, @crlf[..]);
+    require_true(before_pair_span.start == 0u64 && before_pair_span.end == 2u64);
+    let before_pair: |lc|::LineColumn = |entry|::line_cursor_advance_to(@mutable crlf_cursor, @crlf[..], 2u64);
+    let inside_pair: |lc|::LineColumn = |entry|::line_cursor_advance_to(@mutable crlf_cursor, @crlf[..], 3u64);
+    let after_pair: |lc|::LineColumn = |entry|::line_cursor_advance_to(@mutable crlf_cursor, @crlf[..], 4u64);
+    require_true(before_pair.line == 1u32 && before_pair.column == 3u32);
+    require_true(inside_pair.line == 1u32 && inside_pair.column == 3u32);
+    require_true(after_pair.line == 2u32 && after_pair.column == 1u32);
+    let after_pair_span: |st|::Span = |entry|::line_cursor_current_line_span(@crlf_cursor, @crlf[..]);
+    require_true(after_pair_span.start == 4u64 && after_pair_span.end == 6u64);
 
     // 3. Empty source, out-of-order batch rewind, and resolve_line_column parity.
-    mutable empty_cur: |lc|::ByteLineCursor = |entry|::byte_line_cursor_new();
-    let emp: |lc|::LineColumn = |entry|::byte_line_cursor_advance_to(@mutable empty_cur, "", 42u64);
-    let emp_sp: |st|::Span = |entry|::byte_line_cursor_current_line_span(@empty_cur, "");
-    require_true(emp.line == 1u32 && emp.column == 1u32 && emp_sp.start == 0u64 && emp_sp.end == 0u64);
+    mutable empty_cursor: |lc|::LineCursor = |entry|::line_cursor_new();
+    let empty_position: |lc|::LineColumn = |entry|::line_cursor_advance_to(@mutable empty_cursor, "", 42u64);
+    let empty_span: |st|::Span = |entry|::line_cursor_current_line_span(@empty_cursor, "");
+    require_true(empty_position.line == 1u32 && empty_position.column == 1u32 && empty_span.start == 0u64 && empty_span.end == 0u64);
 
     let batch_text: [u8; 30] = "line one\nline two\r\nline three\n";
     let offsets: [u64; 8] = [22u64, 5u64, 0u64, 19u64, 18u64, 17u64, 30u64, 9u64];
-    mutable batch_out: [|lc|::LineColumn; 8] = [
-        |lc|::LineColumn { line: 0u32, column: 0u32 },
-        |lc|::LineColumn { line: 0u32, column: 0u32 },
-        |lc|::LineColumn { line: 0u32, column: 0u32 },
-        |lc|::LineColumn { line: 0u32, column: 0u32 },
-        |lc|::LineColumn { line: 0u32, column: 0u32 },
-        |lc|::LineColumn { line: 0u32, column: 0u32 },
-        |lc|::LineColumn { line: 0u32, column: 0u32 },
-        |lc|::LineColumn { line: 0u32, column: 0u32 }
-    ];
-    |lc|::byte_line_cursor_resolve_batch(@batch_text[..], @offsets[..], 8u64, @mutable batch_out[..]);
-    verify_batch(@batch_text[..], @offsets[..], @batch_out[..], 0u64);
+    mutable batch_positions: [|lc|::LineColumn; 8];
+    |lc|::line_cursor_resolve_batch(@batch_text[..], @offsets[..], 8u64, @mutable batch_positions[..]);
+    verify_batch(@batch_text[..], @offsets[..], @batch_positions[..], 0u64);
     bufs.out[0u64] = 0u8;
 
     machine verify_batch(
         text: @[u8],
         offsets: @[u64],
         actual: @[|lc|::LineColumn],
-        idx: u64
+        query_index: u64
     )
-        requires idx <= offsets.length && offsets.length == actual.length
-        terminates by offsets.length - idx
+        requires query_index <= offsets.length && offsets.length == actual.length
+        terminates by offsets.length - query_index
         crashes? Trap
     {
-        transition idx < offsets.length {
+        transition query_index < offsets.length {
             true -> {
-                let expected: |lc|::LineColumn = |entry|::resolve_line_column(text, offsets[idx]);
-                require_true(actual[idx].line == expected.line && actual[idx].column == expected.column);
-                verify_batch(text, offsets, actual, idx + 1u64)
+                let expected: |lc|::LineColumn = |entry|::resolve_line_column(text, offsets[query_index]);
+                require_true(actual[query_index].line == expected.line && actual[query_index].column == expected.column);
+                verify_batch(text, offsets, actual, query_index + 1u64)
             },
             false -> {}
         }
