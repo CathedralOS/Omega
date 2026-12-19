@@ -179,11 +179,10 @@ impl ToolCommandChild {
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         #[cfg(windows)]
         {
-            let status = self.0.child.try_wait_primary()?;
-            if let Some(status) = status {
-                self.0.status = Some(status);
-            }
-            Ok(status)
+            // Do not latch `self.0.status` here: `wait()`/`try_wait()` must
+            // still poll the Windows Job completion port until
+            // `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO` arrives.
+            self.0.child.try_wait_primary()
         }
         #[cfg(not(windows))]
         self.0.try_wait()
@@ -306,6 +305,9 @@ impl BoundedProcessChild {
     }
 
     pub fn terminate(&mut self) -> io::Result<()> {
+        if self.container_closed {
+            return Ok(());
+        }
         match self.kill_native_container() {
             Ok(()) => {
                 self.container_closed = true;
@@ -350,12 +352,11 @@ impl BoundedProcessChild {
     pub fn try_wait_primary(&mut self) -> io::Result<Option<ExitStatus>> {
         #[cfg(windows)]
         {
+            // Do not latch `self.status` until `try_wait()` confirms
+            // `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO` and drains job limit events.
             let status = self.child.try_wait_primary()?;
-            if let Some(status) = status {
-                self.status = Some(status);
-                if self.observe_resources && self.resource_usage.is_none() {
-                    self.resource_usage = Some(self.child.resource_usage());
-                }
+            if status.is_some() && self.observe_resources && self.resource_usage.is_none() {
+                self.resource_usage = Some(self.child.resource_usage());
             }
             Ok(status)
         }
@@ -466,23 +467,40 @@ impl Drop for BoundedProcessChild {
         }
         #[cfg(target_os = "linux")]
         match &mut self.child {
-            LinuxContainer::Trampoline(child) => child.terminate_and_reap_on_drop(),
+            LinuxContainer::Trampoline(child) => {
+                child.terminate_and_reap_on_drop(!self.container_closed);
+            }
             LinuxContainer::DirectGroup(child) => {
-                let _ = child.kill_group();
-                let _ = child.wait();
+                if !self.container_closed {
+                    let _ = child.kill_group();
+                    self.container_closed = true;
+                }
+                if self.status.is_none() {
+                    let _ = child.wait();
+                }
             }
         }
         #[cfg(all(unix, not(target_os = "linux")))]
         {
-            let _ = self.child.kill_group();
-            let _ = self.child.wait();
+            if !self.container_closed {
+                let _ = self.terminate();
+            }
+            if self.status.is_none() {
+                let _ = self.child.wait();
+            }
         }
         #[cfg(windows)]
-        let _ = self.child.kill();
+        if !self.container_closed {
+            let _ = self.child.kill();
+        }
         #[cfg(not(any(unix, windows)))]
         {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            if !self.container_closed {
+                let _ = self.child.kill();
+            }
+            if self.status.is_none() {
+                let _ = self.child.wait();
+            }
         }
     }
 }
