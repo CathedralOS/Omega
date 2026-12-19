@@ -1572,16 +1572,15 @@ machine OmegaLexScan::validate_lexical(
 
 // Return the exclusive end of the last use keyword at any depth, or zero.
 // The bound is relative to this view and meaningful only on acceptance.
+// Single-pass UTF-8 + lexical admission: every byte accepted on the fast path
+// is strictly ASCII (< 128). Any byte >= 128, non-ASCII line comment, string or
+// block comment, or lexical refusal validates UTF-8 with whole-view priority.
 machine OmegaLexScan::validated_import_extent(
     @mutable self,
     source: @[u8]
 ) -> i32 {
     self.reset(0);
-    self.utf8.validate(source);
-    transition self.utf8.valid {
-        1 -> scan(0, 0)
-        _ -> invalid_utf8()
-    }
+    transition true { true -> scan(0, 0) }
 
     machine scan(cursor: i32, extent: i32) {
         transition cursor < source.len {
@@ -1594,45 +1593,110 @@ machine OmegaLexScan::validated_import_extent(
     // without constructing tokens. Only u can start use. Check a leading
     // r for a raw string before consuming it as an ordinary identifier.
     machine check_byte(cursor: i32, byte: i32, extent: i32) {
-        transition omega_is_whitespace(byte) {
-            1 -> scan(omega_whitespace_end(source, cursor + 1), extent)
+        transition byte == ' ' {
+            true -> spaces(cursor + 1, extent)
+            _ -> check_other_ws(cursor, byte, extent)
+        }
+    }
+    machine spaces(cursor: i32, extent: i32) {
+        transition (cursor + 4 <= source.len) && (source[cursor] == ' ') &&
+            (source[cursor + 1] == ' ') && (source[cursor + 2] == ' ') && (source[cursor + 3] == ' ') {
+            true -> spaces(cursor + 4, extent)
+            _ -> scan(cursor, extent)
+        }
+    }
+    machine check_other_ws(cursor: i32, byte: i32, extent: i32) {
+        transition (byte == '\n') || (byte == '\t') || (byte == '\r') {
+            true -> scan(cursor + 1, extent)
             _ -> check_identifier(cursor, byte, extent)
         }
     }
     machine check_identifier(cursor: i32, byte: i32, extent: i32) {
-        transition (omega_is_identifier_start(byte) == 1) &&
-            ((byte != 'r') || (self.raw_candidate_end(source, cursor) < 0)) {
-            true -> identifier(cursor, byte, omega_identifier_end(source, cursor + 1), extent)
+        transition ((byte >= 'a') && (byte <= 'z') && (byte != 'r') && (byte != 'u')) ||
+            ((byte >= 'A') && (byte <= 'Z')) || (byte == '_') {
+            true -> ident_scan(cursor + 1, extent)
             _ -> delimiter(cursor, byte, extent)
         }
     }
-    // Each byte in this set is valid punctuation by itself. Every longer
+    machine check_use(cursor: i32, extent: i32) {
+        transition (cursor + 3 <= source.len) && (source[cursor + 1] == 's') && (source[cursor + 2] == 'e') {
+            true -> check_use_end(cursor + 3, extent)
+            _ -> ident_scan(cursor + 1, extent)
+        }
+    }
+    machine check_use_end(after: i32, extent: i32) {
+        transition after < source.len {
+            true -> check_use_next(after, source[after], extent)
+            _ -> complete(after)
+        }
+    }
+    machine check_use_next(after: i32, byte: i32, extent: i32) {
+        transition ((byte >= 'a') && (byte <= 'z')) || (byte == '_') ||
+            ((byte >= 'A') && (byte <= 'Z')) || ((byte >= '0') && (byte <= '9')) {
+            true -> ident_scan(after + 1, extent)
+            _ -> check_byte(after, byte, after)
+        }
+    }
+    machine ident_scan(index: i32, extent: i32) {
+        transition index < source.len {
+            true -> ident_byte(index, source[index], extent)
+            _ -> complete(extent)
+        }
+    }
+    machine ident_byte(index: i32, byte: i32, extent: i32) {
+        transition ((byte >= 'a') && (byte <= 'z')) || (byte == '_') ||
+            ((byte >= 'A') && (byte <= 'Z')) || ((byte >= '0') && (byte <= '9')) {
+            true -> ident_scan(index + 1, extent)
+            _ -> check_byte(index, byte, extent)
+        }
+    }
+    machine check_raw(cursor: i32, extent: i32) {
+        transition self.raw_candidate_end(source, cursor) < 0 {
+            true -> ident_scan(cursor + 1, extent)
+            _ -> token(cursor, extent)
+        }
+    }
+    machine non_ascii_or_token(cursor: i32, byte: i32, extent: i32) {
+        transition byte < 128 {
+            true -> token(cursor, extent)
+            _ -> non_ascii_outside_comment(cursor, extent)
+        }
+    }
+    machine non_ascii_outside_comment(cursor: i32, extent: i32) {
+        self.utf8.validate(source);
+        transition self.utf8.valid {
+            1 -> token(cursor, extent)
+            _ -> invalid_utf8_at(self.utf8.error_offset)
+        }
+    }
+    // Each byte in this set is valid ASCII punctuation by itself. Every longer
     // token starting here consists only of bytes in the same set, so
     // validation can advance one byte without changing the next possible
     // import or error. Token queries still consume the longest spelling.
     // A slash may open a comment. A dot can start a number or a range.
     machine delimiter(cursor: i32, byte: i32, extent: i32) {
         transition byte {
-            ':' -> scan(cursor + 1, extent)
-            '.' -> dot(cursor, extent)
-            '=' -> scan(cursor + 1, extent)
-            '|' -> scan(cursor + 1, extent)
-            '>' -> scan(cursor + 1, extent)
-            '<' -> scan(cursor + 1, extent)
-            '-' -> scan(cursor + 1, extent)
+            ';' -> scan(cursor + 1, extent)
+            ',' -> scan(cursor + 1, extent)
             '(' -> scan(cursor + 1, extent)
             ')' -> scan(cursor + 1, extent)
-            ',' -> scan(cursor + 1, extent)
-            ';' -> scan(cursor + 1, extent)
+            ':' -> scan(cursor + 1, extent)
+            '=' -> scan(cursor + 1, extent)
             '{' -> scan(cursor + 1, extent)
             '}' -> scan(cursor + 1, extent)
+            '|' -> scan(cursor + 1, extent)
+            '/' -> slash(cursor, extent)
+            '.' -> dot(cursor, extent)
             '[' -> scan(cursor + 1, extent)
             ']' -> scan(cursor + 1, extent)
             '@' -> scan(cursor + 1, extent)
+            '-' -> scan(cursor + 1, extent)
             '+' -> scan(cursor + 1, extent)
-            '*' -> scan(cursor + 1, extent)
+            '<' -> scan(cursor + 1, extent)
+            '>' -> scan(cursor + 1, extent)
             '&' -> scan(cursor + 1, extent)
             '!' -> scan(cursor + 1, extent)
+            '*' -> scan(cursor + 1, extent)
             '%' -> scan(cursor + 1, extent)
             '?' -> scan(cursor + 1, extent)
             '^' -> scan(cursor + 1, extent)
@@ -1641,14 +1705,40 @@ machine OmegaLexScan::validated_import_extent(
             '#' -> scan(cursor + 1, extent)
             '\\' -> scan(cursor + 1, extent)
             '\x27' -> scan(cursor + 1, extent)
-            '/' -> slash(cursor, extent)
-            _ -> token(cursor, extent)
+            'u' -> check_use(cursor, extent)
+            'r' -> check_raw(cursor, extent)
+            _ -> non_ascii_or_token(cursor, byte, extent)
         }
     }
     machine slash(cursor: i32, extent: i32) {
         transition (source.len - cursor >= 2) && (source[cursor + 1] == '/') {
-            true -> scan(omega_line_comment_end(source, cursor + 2), extent)
+            true -> comment_scan(cursor, cursor + 2, extent)
             _ -> token(cursor, extent)
+        }
+    }
+    machine comment_scan(start: i32, index: i32, extent: i32) {
+        transition index < source.len {
+            true -> comment_byte(start, index, source[index], extent)
+            _ -> complete(extent)
+        }
+    }
+    machine comment_byte(start: i32, index: i32, byte: i32, extent: i32) {
+        transition (byte < 128) && (byte != '\n') {
+            true -> comment_scan(start, index + 1, extent)
+            _ -> comment_stop(start, index, byte, extent)
+        }
+    }
+    machine comment_stop(start: i32, index: i32, byte: i32, extent: i32) {
+        transition byte == '\n' {
+            true -> scan(index + 1, extent)
+            _ -> line_comment_utf8(start, omega_line_comment_end(source, index + 1), extent)
+        }
+    }
+    machine line_comment_utf8(cursor: i32, end: i32, extent: i32) {
+        self.utf8.validate(source[cursor..end]);
+        transition self.utf8.valid {
+            1 -> scan(end, extent)
+            _ -> invalid_utf8_at(cursor + self.utf8.error_offset)
         }
     }
     // Keep a range together so its second dot cannot start a fraction.
@@ -1664,38 +1754,65 @@ machine OmegaLexScan::validated_import_extent(
             _ -> scan(cursor + 1, extent)
         }
     }
-    machine identifier(cursor: i32, byte: i32, end: i32, extent: i32) {
-        transition (byte == 'u') && (self.span_equals(source, cursor, end, "use") == 1) {
-            true -> scan(end, end)
-            _ -> scan(end, extent)
-        }
-    }
 
     machine token(cursor: i32, extent: i32) {
         self.scan_preflighted_stage(source, cursor);
         transition self.accepted {
             1 -> check_progress(cursor, extent)
-            _ -> 0
+            _ -> token_failed()
         }
+    }
+
+    // Whole-view InvalidUtf8 takes precedence over any lexical refusal.
+    machine token_failed() {
+        self.utf8.validate(source);
+        transition self.utf8.valid {
+            1 -> 0
+            _ -> invalid_utf8_override(self.utf8.error_offset)
+        }
+    }
+
+    machine invalid_utf8_override(offset: i32) {
+        self.reset(0);
+        transition true { true -> invalid_utf8_at(offset) }
     }
 
     machine check_progress(cursor: i32, extent: i32) {
         transition (self.has_token == 1) && (self.next_cursor > cursor) {
-            true -> scan(self.next_cursor, extent)
+            true -> token_utf8_needed(cursor, extent)
             _ -> internal()
+        }
+    }
+
+    machine token_utf8_needed(cursor: i32, extent: i32) {
+        transition self.token_kind {
+            OmegaTokenKind::Integer -> scan(self.next_cursor, extent)
+            OmegaTokenKind::Float -> scan(self.next_cursor, extent)
+            OmegaTokenKind::Punctuation -> scan(self.next_cursor, extent)
+            _ -> token_utf8(cursor, extent)
+        }
+    }
+
+    machine token_utf8(cursor: i32, extent: i32) {
+        self.utf8.validate(source[cursor..self.next_cursor]);
+        transition self.utf8.valid {
+            1 -> scan(self.next_cursor, extent)
+            _ -> invalid_utf8_at(cursor + self.utf8.error_offset)
         }
     }
 
     machine complete(extent: i32) {
         self.reset(source.len);
+        self.utf8.valid = 1;
+        self.utf8.error_offset = 0;
         return extent;
     }
 
-    machine invalid_utf8() {
+    machine invalid_utf8_at(offset: i32) {
         self.reject(
             OmegaLexDiagnosticCode::InvalidUtf8,
-            self.utf8.error_offset,
-            self.utf8.error_offset + 1
+            offset,
+            offset + 1
         );
         return 0;
     }
@@ -1709,34 +1826,40 @@ machine OmegaLexScan::validated_import_extent(
 machine omega_identifier_end(source: @[u8], first: i32) -> i32 {
     transition (first >= 0) && (first <= source.len) { true -> scan(first) _ -> -1 }
     machine scan(index: i32) {
-        transition index < source.len { true -> classify(index) _ -> index }
+        transition index < source.len { true -> one(index, source[index]) _ -> index }
     }
-    machine classify(index: i32) {
-        let byte: i32 = source[index];
-        transition (byte >= 'a') && (byte <= 'z') {
+    machine one(index: i32, byte: i32) {
+        transition ((byte >= 'a') && (byte <= 'z')) || (byte == '_') ||
+            ((byte >= 'A') && (byte <= 'Z')) || ((byte >= '0') && (byte <= '9')) {
             true -> scan(index + 1)
-            _ -> other(index, byte)
+            _ -> index
         }
-    }
-    machine other(index: i32, byte: i32) {
-        transition omega_is_identifier_continue(byte) { 1 -> scan(index + 1) _ -> index }
     }
 }
 
 machine omega_whitespace_end(source: @[u8], first: i32) -> i32 {
     transition (first >= 0) && (first <= source.len) { true -> scan(first) _ -> -1 }
     machine scan(index: i32) {
-        transition index < source.len { true -> classify(index) _ -> index }
+        transition index < source.len { true -> one(index, source[index]) _ -> index }
     }
-    machine classify(index: i32) {
-        let byte: i32 = source[index];
+    machine one(index: i32, byte: i32) {
         transition byte == ' ' {
-            true -> scan(index + 1)
+            true -> spaces(index + 1)
             _ -> other(index, byte)
         }
     }
+    machine spaces(index: i32) {
+        transition (index + 4 <= source.len) && (source[index] == ' ') &&
+            (source[index + 1] == ' ') && (source[index + 2] == ' ') && (source[index + 3] == ' ') {
+            true -> spaces(index + 4)
+            _ -> scan(index)
+        }
+    }
     machine other(index: i32, byte: i32) {
-        transition omega_is_whitespace(byte) { 1 -> scan(index + 1) _ -> index }
+        transition (byte == '\n') || (byte == '\t') || (byte == '\r') {
+            true -> scan(index + 1)
+            _ -> index
+        }
     }
 }
 

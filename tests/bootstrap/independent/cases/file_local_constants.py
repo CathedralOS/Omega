@@ -119,6 +119,20 @@ def deferred_dependency_units(const_body, nested_requires):
     )[0]
 
 
+def preflight_utf8_units(dep_bytes):
+    main = (
+        b"use {dep}/dep.omg as dep;\n"
+        b"public machine main() -> u8 { |dep|::f() }\n" + b" " * 33000
+    )
+    return encode(
+        [("app", 0), ("dep", 0)],
+        [(0, 1, "dep")],
+        [(0, main), (1, dep_bytes)],
+        0, b"main",
+        paths=["main.omg", "dep.omg"],
+    )[0]
+
+
 if __name__ == "__main__":
     run_cases(__doc__, [("cross-file", (caller + constants(0), provider + constants(250)), 42),
                         ("linked-payload", payload_units(), 42),
@@ -135,6 +149,11 @@ if __name__ == "__main__":
                          deferred_dependency_units(
                              "20u8",
                              "requires a <= 100u8, b <= 100u8",
+                         ), 42),
+                        ("preflight-valid-utf8-comment",
+                         preflight_utf8_units(
+                             b"// em-dash \xe2\x80\x94 and emoji \xf0\x9f\x9a\x80\n"
+                             b"public machine f() -> u8 { let used: u8 = 42u8; used }\n"
                          ), 42)],
               [("cross-file-cycle", (caller, provider.replace("|main|::Seed", "|main|::Answer")), 1),
                ("named-const-sum-bound-unguarded",
@@ -161,4 +180,24 @@ if __name__ == "__main__":
                 deferred_dependency_units(
                     "20u8",
                     "",
-                ), 2)])
+                ), 2),
+               ("preflight-invalid-utf8-line-comment",
+                preflight_utf8_units(
+                    b"// bad utf8 \xff here\npublic machine f() -> u8 { 42u8 }\n"
+                ), 1),
+               ("preflight-invalid-utf8-block-comment",
+                preflight_utf8_units(
+                    b"/* bad utf8 \xfe here */\npublic machine f() -> u8 { 42u8 }\n"
+                ), 1),
+               ("preflight-invalid-utf8-in-string",
+                preflight_utf8_units(
+                    b'public machine f() -> u8 { let s = "hi\xff"; 42u8 }\n'
+                ), 1),
+               ("preflight-invalid-utf8-after-lex-error",
+                preflight_utf8_units(
+                    b'public machine f() -> u8 { let s = "unterminated\n// trailing \xff\n42u8 }\n'
+                ), 1),
+               ("preflight-invalid-utf8-outside",
+                preflight_utf8_units(
+                    b"public machine f() -> u8 { \x80 42u8 }\n"
+                ), 1)])

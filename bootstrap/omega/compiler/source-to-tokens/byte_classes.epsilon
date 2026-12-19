@@ -4,38 +4,12 @@ machine omega_is_whitespace(byte: i32) -> i32 {
 }
 
 machine omega_is_identifier_start(byte: i32) -> i32 {
-    transition byte == '_' {
-        true -> 1
-        _ -> upper()
-    }
-
-    machine upper() {
-        transition (byte >= 'A') && (byte <= 'Z') {
-            true -> 1
-            _ -> lower()
-        }
-    }
-
-    machine lower() {
-        transition (byte >= 'a') && (byte <= 'z') {
-            true -> 1
-            _ -> 0
-        }
-    }
+    return ((byte >= 'a') && (byte <= 'z')) || ((byte >= 'A') && (byte <= 'Z')) || (byte == '_');
 }
 
 machine omega_is_identifier_continue(byte: i32) -> i32 {
-    transition omega_is_identifier_start(byte) {
-        1 -> 1
-        _ -> digit()
-    }
-
-    machine digit() {
-        transition (byte >= '0') && (byte <= '9') {
-            true -> 1
-            _ -> 0
-        }
-    }
+    return ((byte >= 'a') && (byte <= 'z')) || (byte == '_') ||
+        ((byte >= 'A') && (byte <= 'Z')) || ((byte >= '0') && (byte <= '9'));
 }
 
 machine omega_hex_value(byte: i32) -> i32 {
