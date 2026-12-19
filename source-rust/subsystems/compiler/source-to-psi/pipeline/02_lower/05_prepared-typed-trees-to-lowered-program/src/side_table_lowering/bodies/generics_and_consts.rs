@@ -275,6 +275,65 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .callback_machine(*self.spec_type_args.get(ordinal)?, self.spec_type_args)
     }
 
+    pub(super) fn resolve_static_conformance_selection_call(
+        &self,
+        callee: ExpressionHandle,
+    ) -> Option<MachineId> {
+        if !callee.is_valid() {
+            return None;
+        }
+        let ExpressionNode::Name { members, .. } =
+            self.context.syntax.expressions.expression(callee)
+        else {
+            return None;
+        };
+        let path = self
+            .context
+            .syntax
+            .expressions
+            .identifier_path_members(*members);
+        if path.len() != 2 {
+            return None;
+        }
+        let param_name = path[0].as_str(self.context.syntax);
+        let method_name = path[1].as_str(self.context.syntax);
+        let ordinal = self
+            .effective_type_parameters()
+            .iter()
+            .position(|param| param.name.as_str(self.context.syntax) == param_name)?;
+        let raw_arg = *self.spec_type_args.get(ordinal)?;
+        let conf_symbol =
+            prepared_source::side_table::decode_spec_symbol(raw_arg).or_else(|| {
+                TypeId::new(raw_arg)
+                    .and_then(|ty| self.context.typed.type_pool.row(ty))
+                    .map(|row| row.data_first)
+            })?;
+        let item_handle = self.context.item_for_symbol(conf_symbol)?;
+        let syntax_trees::item::Item::Conformance(provider) =
+            self.context.syntax.items.item(item_handle)
+        else {
+            return None;
+        };
+        let members = self
+            .context
+            .syntax
+            .items
+            .conformance_members(provider.members);
+        for (member_ordinal, member) in members.iter().enumerate() {
+            if let syntax_trees::item::ConformanceMember::Selection { requirement, .. } = member
+                && requirement.as_str(self.context.syntax) == method_name
+            {
+                let selected = self
+                    .context
+                    .resolved
+                    .conformance_member_symbol(conf_symbol, member_ordinal)
+                    .and_then(|sym| self.context.resolved.selected_machine(sym))?;
+                return self.context.machine_for_symbol(selected.raw());
+            }
+        }
+        None
+    }
+
     pub(super) fn is_erased_field(
         &self,
         record_id: semantic_vocabulary::StructuralTypeId,

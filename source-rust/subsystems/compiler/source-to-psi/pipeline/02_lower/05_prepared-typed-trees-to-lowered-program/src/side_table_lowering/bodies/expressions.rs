@@ -50,11 +50,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         {
             // The stored schema owns the binder. Only the receiver can open it.
             None
-        } else if matches!(node, ExpressionNode::Call(_)) {
+        } else if matches!(node, ExpressionNode::Call(_) | ExpressionNode::Member(_)) {
             self.expression_value_type(handle).ok().flatten()
         } else if matches!(
             node,
-            ExpressionNode::Block(_) | ExpressionNode::StructLiteral(_)
+            ExpressionNode::Block(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::ArrayLiteral(_)
         ) {
             match self.expression_value_type(handle) {
                 Ok(ty) => ty.or(expected),
@@ -624,7 +626,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ExpressionNode::Match(match_expr) => {
                 self.lower_match_expression(match_expr, result_type, source)
             }
-            ExpressionNode::Name { members, .. } => {
+            ExpressionNode::Name {
+                members,
+                application,
+            } => {
                 if !self.evidence.held.is_empty()
                     && let [ident] = self
                         .context
@@ -752,13 +757,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         source,
                     });
                 }
-                if let Some(ValueType::Record(record_id, _, _)) = result_type
-                    && let Some(last_ident) = path.last()
+                let trailing_name = application
+                    .as_ref()
+                    .and_then(|applied| {
+                        let mut next_member = applied.member;
+                        let mut last_name = None;
+                        while let Some(member) =
+                            self.context.syntax.expressions.static_member(next_member)
+                        {
+                            if let Some(ident) = member.path.last() {
+                                last_name = Some(ident.as_str(self.context.syntax));
+                            }
+                            next_member = member
+                                .application
+                                .as_ref()
+                                .map_or(Handle::default(), |nested| nested.member);
+                        }
+                        last_name
+                    })
+                    .or_else(|| path.last().map(|ident| ident.as_str(self.context.syntax)));
+                let case_record_type = result_type.or(expected);
+                if let Some(ValueType::Record(record_id, _, _)) = case_record_type
+                    && let Some(last_name) = trailing_name
                     && let Some(metadata) = self.context.record_metadata_for(record_id)
                     && let Some(case_index) = metadata
                         .case_names
                         .iter()
-                        .position(|name| name == last_ident.as_str(self.context.syntax))
+                        .position(|name| name == last_name)
                 {
                     return Ok(Expression {
                         call_context: None,
@@ -768,7 +793,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             fields: Vec::new(),
                             erased: Vec::new(),
                         },
-                        result: result_type,
+                        result: case_record_type,
                         source,
                     });
                 }
@@ -2162,15 +2187,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Borrow(borrow) => {
-                if borrow.access != language_core::ReferenceAccess::Shared
-                    && self.is_constant_borrow_root(borrow.target)
-                {
-                    return Err(crate::reject(
-                        self.machine_id,
-                        source,
-                        "a constant has no writable storage",
-                    ));
-                }
                 let mut place = self.lower_expression(borrow.target)?;
                 if matches!(
                     place.kind,
@@ -2203,7 +2219,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } = &mut view.kind
                     {
                         if borrow.access != language_core::ReferenceAccess::Shared
-                            && !self.writable_window_backing(base)
+                            && (self.is_constant_borrow_root(borrow.target)
+                                || !self.writable_window_backing(base))
                         {
                             return Err(crate::reject(
                                 self.machine_id,
@@ -2237,6 +2254,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         });
                     }
                     return Ok(self.shared_borrow_place(borrow.target, place));
+                }
+                if borrow.access != language_core::ReferenceAccess::Shared
+                    && self.is_constant_borrow_root(borrow.target)
+                {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        "a constant has no writable storage",
+                    ));
                 }
                 if borrow.access == language_core::ReferenceAccess::Shared {
                     place = self.shared_borrow_place(borrow.target, place);
