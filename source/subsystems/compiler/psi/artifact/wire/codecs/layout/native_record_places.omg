@@ -1825,9 +1825,9 @@ public machine operand_field_path(
     }
 }
 
-// Resolve a record or one fixed element. No write may use an element
-// projection, and a bare array cannot stand in for its first element.
-// Resolve a copy by field identity. The returned first leaf is relative to the source.
+// Reading a member requires a live, readable owner. Only the selected
+// member has to be copyable. The caller checks its declared storage and
+// multiplicity. The returned first leaf is relative to the source.
 // Propagate an offset only within the field range of the current parent.
 public machine copy_member(
     locals: @Locals,
@@ -1835,10 +1835,14 @@ public machine copy_member(
     path: @|places|::StructuralPathList
 ) -> Member {
     transition {
-        source == 0 || source > locals.slots.length || !stable_record(locals, source) -> Member { .. },
+        source == 0 || source > locals.count || source > locals.slots.length || !locals.slots[source - 1].live -> Member { .. },
+        locals.open_reference != 0 || is_write_only(locals, source) || !readable_record(locals, source) -> Member { .. },
         _ -> {
             let home: Place = locals.slots[source - 1];
-            descend(locals, path, member_start(locals, home.first), home.first +| home.count, home.first, 0)
+            transition {
+                home.count == 0 || home.case_count != 0 || home.extent != 0 || home.referent != 0 || home.byte_view -> Member { .. },
+                _ -> descend(locals, path, member_start(locals, home.first), home.first +| home.count, home.first, 0)
+            }
         }
     }
 

@@ -762,6 +762,17 @@ public machine test_field_copy_cannot_escape_the_selected_member()
     require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
     path.len = 1;
     require_true(|homes|::copy_member(@locals, 1, @path).storage == 2);
+    // Copy permission belongs to the selected member. The containing
+    // record may be affine and accessible only through a loan.
+    locals.slots[0].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
+    locals.writable_parameters = |sets|::single(1);
+    require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
+    locals.readable_parameters = |sets|::single(1);
+    require_true(|homes|::copy_member(@locals, 1, @path).storage == 2);
+    locals.open_reference = 1;
+    require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
+    locals.open_reference = 0;
     locals.slots[0].live = false;
     require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
 }
@@ -4629,6 +4640,26 @@ public machine test_field_sources_follow_nested_inputs_at_copy_time()
     ops[2].constant = 1;
     let forwarded: |conditions|::Term = |sources|::source(@table, @caller, @args[..], @ops[..3], 4, 0, 0);
     require_true(|conditions|::same(forwarded, |conditions|::Term::Field { place: 1, slot: 1 }));
+    // A copy observes the source at the copy site. A store before
+    // that site replaces the input fact. A later store cannot supply the copy.
+    table.records.rows[0].access = |tags|::ACCESS_MUTABLE_BORROW;
+    require_true(|conditions|::same(|sources|::source(@table, @caller, @args[..], @ops[..3], 4, 0, 0), forwarded));
+    ops[3] = |body|::ScalarOperation {
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1,
+        constant: 1,
+        right: 17,
+        ..
+    };
+    // Without a disjointness proof a later store is a barrier.
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 4, 0, 0) in |conditions|::Term::Invalid);
+    let earlier: |body|::ScalarOperation = ops[1];
+    ops[1] = ops[3];
+    require_true(|conditions|::value_id(|sources|::source(@table, @caller, @args[..], @ops[..3], 4, 0, 0)) == 17);
+    ops[1] = earlier;
+    table.records.rows[0].access = |tags|::ACCESS_WRITE_ONLY_BORROW;
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..3], 4, 0, 0) in |conditions|::Term::Invalid);
+    table.records.rows[0].access = |tags|::ACCESS_MUTABLE_BORROW;
     ops[1].kind = |body|::UNIT_CALL;
     require_true(|sources|::source(@table, @caller, @args[..], @ops[..3], 4, 0, 0) in |conditions|::Term::Invalid);
 }

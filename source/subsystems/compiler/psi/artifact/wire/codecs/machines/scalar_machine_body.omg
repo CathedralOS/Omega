@@ -2330,7 +2330,7 @@ machine read_operands(
             transition {
                 source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || source_id == produced.prefix.slot_id -> false,
                 // A live slot alone can belong to a sibling branch.
-                !entry && !|local_records|::stable_record(locals, source_id) && !|local_records|::live_sum(locals, source_id) && !|local_records|::live_array(locals, source_id) ->
+                !field && !entry && !|local_records|::stable_record(locals, source_id) && !|local_records|::live_sum(locals, source_id) && !|local_records|::live_array(locals, source_id) ->
                     false,
                 _ -> {
                     locals.ordered = locals.ordered || !entry;
