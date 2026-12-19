@@ -1870,7 +1870,7 @@ impl<'a> Permissions<'_, 'a> {
             }
             if let Some(accesses) = operation.and_then(|op| {
                 self.closed_argument_accesses(op, call, scalar_type)
-                    .or_else(|| self.non_unsafe_read_only_boundary_accesses(op, call, scalar_type))
+                    .or_else(|| self.non_unsafe_boundary_accesses(op, call, scalar_type))
             }) {
                 argument_accesses.extend(accesses.into_iter().map(|actual| (*position, actual)));
                 sites.push((*position, call.owner));
