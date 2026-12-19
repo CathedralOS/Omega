@@ -79,19 +79,24 @@ pub fn windows_logical_processor_information(capacity: usize) -> Option<Vec<u8>>
             fn GetLogicalProcessorInformation(buffer: *mut u8, returned_length: *mut u32) -> i32;
         }
         let mut length = u32::try_from(capacity).ok()?;
-        let mut bytes = vec![0u8; capacity];
-        // SAFETY: `bytes` is a valid writable allocation of `length` bytes and
-        // `length` is a valid aligned `u32` in-out parameter.
-        let ok = unsafe { GetLogicalProcessorInformation(bytes.as_mut_ptr(), &mut length) };
+        let words = capacity.div_ceil(size_of::<u64>());
+        let mut aligned = vec![0u64; words];
+        // SAFETY: `aligned` is an 8-byte-aligned writable allocation of at least
+        // `capacity` bytes and `length` is a valid aligned `u32` in-out parameter.
+        let ok = unsafe {
+            GetLogicalProcessorInformation(aligned.as_mut_ptr().cast::<u8>(), &mut length)
+        };
         if ok == 0 {
             return None;
         }
         let returned_length = usize::try_from(length).ok()?;
-        if returned_length > bytes.len() {
+        if returned_length > capacity {
             return None;
         }
-        bytes.truncate(returned_length);
-        Some(bytes)
+        // SAFETY: `aligned` is initialized to zero and holds at least `returned_length` bytes.
+        let raw_bytes =
+            unsafe { std::slice::from_raw_parts(aligned.as_ptr().cast::<u8>(), returned_length) };
+        Some(raw_bytes.to_vec())
     }
     #[cfg(not(windows))]
     {

@@ -314,7 +314,7 @@ impl DarwinFilesystem {
             .guest_path
             .strip_suffix(b"/")
             .unwrap_or(&issued.guest_path);
-        if base.len() + name.len() + 1 >= libc::PATH_MAX as usize {
+        if base.len().saturating_add(name.len()).saturating_add(1) >= libc::PATH_MAX as usize {
             return Err(io::Error::from_raw_os_error(libc::ENAMETOOLONG));
         }
         let mut joined = Vec::with_capacity(base.len() + 1 + name.len());

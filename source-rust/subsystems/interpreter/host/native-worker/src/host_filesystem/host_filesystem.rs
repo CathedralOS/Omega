@@ -284,9 +284,14 @@ impl LinuxFilesystem {
     pub fn write(&self, descriptor: i32, bytes: &[u8]) -> io::Result<i64> {
         #[cfg(target_os = "linux")]
         {
-            let descriptor = self.descriptor(descriptor)?;
+            let native = self.descriptor(descriptor)?;
+            if let Some(mapped) = &self.mapped
+                && let Err(error) = mapped.write_allowed(descriptor)
+            {
+                return Ok(-mapped::errno(error));
+            }
             kernel_status(unsafe {
-                libc::syscall(libc::SYS_write, descriptor, bytes.as_ptr(), bytes.len())
+                libc::syscall(libc::SYS_write, native, bytes.as_ptr(), bytes.len())
             })
         }
         #[cfg(not(target_os = "linux"))]

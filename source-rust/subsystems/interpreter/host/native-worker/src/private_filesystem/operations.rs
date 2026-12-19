@@ -164,9 +164,15 @@ impl PrivateLinuxFilesystem {
         let Contents::File(bytes) = &mut entry.contents else {
             return Err(EINVAL);
         };
-        let grown = stored - bytes.len() + length;
+        if length > CAPACITY {
+            return Err(EFBIG);
+        }
+        let grown = stored
+            .checked_sub(bytes.len())
+            .and_then(|base| base.checked_add(length))
+            .ok_or(EFBIG)?;
         if grown > CAPACITY {
-            return Err(if length > CAPACITY { EFBIG } else { ENOSPC });
+            return Err(ENOSPC);
         }
         bytes.resize(length, 0);
         let now = now();
@@ -440,6 +446,9 @@ impl PrivateLinuxFilesystem {
     pub(super) fn symlinkat(&mut self, target: &[u8], at: i32, link: &[u8]) -> Result<(), i64> {
         if target.is_empty() {
             return Err(ENOENT);
+        }
+        if target.len() >= PATH_MAX {
+            return Err(ENAMETOOLONG);
         }
         let lookup = self.lookup(at, link, false)?;
         if lookup.node.is_some() {

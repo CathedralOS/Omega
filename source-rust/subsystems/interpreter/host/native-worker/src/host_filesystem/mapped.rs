@@ -153,7 +153,7 @@ impl LinuxFilesystem {
     }
 }
 
-fn errno(error: io::Error) -> i64 {
+pub(super) fn errno(error: io::Error) -> i64 {
     // `std::io::ErrorKind` is `#[non_exhaustive]`.
     #[allow(clippy::wildcard_enum_match_arm)]
     i64::from(error.raw_os_error().unwrap_or(match error.kind() {
@@ -257,7 +257,7 @@ impl Filesystem {
             .guest_path
             .strip_suffix(b"/")
             .unwrap_or(&issued.guest_path);
-        if base.len() + name.len() + 1 >= libc::PATH_MAX as usize {
+        if base.len().saturating_add(name.len()).saturating_add(1) >= libc::PATH_MAX as usize {
             return Err(io::Error::from_raw_os_error(libc::ENAMETOOLONG));
         }
         let mut joined = Vec::with_capacity(base.len() + 1 + name.len());
@@ -290,7 +290,7 @@ impl Filesystem {
             .or_else(|error| Ok(-errno(error)))
     }
 
-    fn write_allowed(&self, fd: i32) -> io::Result<()> {
+    pub(super) fn write_allowed(&self, fd: i32) -> io::Result<()> {
         match self.get_descriptor(fd).map(|issued| issued.access) {
             Some(DirectoryAccess::ReadWrite) => Ok(()),
             Some(DirectoryAccess::ReadOnly) => Err(io::ErrorKind::PermissionDenied.into()),

@@ -222,3 +222,68 @@ fn darwin_stat_and_getdirentries64_encode_lp64_layouts() {
     assert_eq!(next_pos, 3); // `.`, `..`, `hello.txt`
     assert_eq!(fs.close(dir_fd as i32), 0);
 }
+
+#[test]
+fn resize_symlink_and_directory_offset_bounds_reject_overflow_and_oversized_inputs() {
+    let mut fs = PrivateLinuxFilesystem::new();
+    let seed_fd = open(&mut fs, "/seed.txt", 0o101) as i32;
+    assert_eq!(fs.write(seed_fd, b"12345678"), 8);
+    assert_eq!(fs.close(seed_fd), 0);
+
+    let target_fd = open(&mut fs, "/target.txt", 0o101) as i32;
+    // Extreme ftruncate and pwrite64 lengths must return EFBIG without overflowing `stored`.
+    assert_eq!(
+        fs.call(
+            Op::Ftruncate,
+            &mut [K::Descriptor(target_fd), K::Value(i64::MAX)]
+        ),
+        -super::EFBIG
+    );
+    assert_eq!(
+        fs.call(
+            Op::Pwrite64,
+            &mut [
+                K::Descriptor(target_fd),
+                K::InputView(b"x"),
+                K::Value(i64::MAX - 1)
+            ]
+        ),
+        -super::EFBIG
+    );
+    assert_eq!(fs.close(target_fd), 0);
+
+    // Oversized symlink targets (>= PATH_MAX) must fail with ENAMETOOLONG.
+    let huge_target = CString::new(vec![b'a'; super::PATH_MAX]).unwrap();
+    let link_name = path("/too_long");
+    assert_eq!(
+        fs.call(
+            Op::Symlinkat,
+            &mut [
+                K::Path(&huge_target),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&link_name)
+            ]
+        ),
+        -super::ENAMETOOLONG
+    );
+
+    // Seeking a directory to `i64::MAX` must cleanly report EOF without overflowing position.
+    let dir_fd = open(&mut fs, "/", 0) as i32;
+    assert_eq!(
+        fs.call(
+            Op::Lseek,
+            &mut [K::Descriptor(dir_fd), K::Value(i64::MAX), K::Value(0)]
+        ),
+        i64::MAX
+    );
+    let mut entries = [0u8; 128];
+    assert_eq!(
+        fs.call(
+            Op::Getdents64,
+            &mut [K::Descriptor(dir_fd), K::OutputView(&mut entries)]
+        ),
+        0
+    );
+    assert_eq!(fs.getdirentries64(dir_fd, &mut entries), Ok((0, i64::MAX)));
+    assert_eq!(fs.close(dir_fd), 0);
+}
