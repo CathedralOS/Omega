@@ -2765,6 +2765,57 @@ impl<'a> SideTableContext<'a> {
             })
     }
 
+    pub(super) fn const_arg_for_symbol(
+        &self,
+        machine_id: MachineId,
+        symbol: SymbolId,
+        spec_type_args: &[u32],
+    ) -> Option<super::services_and_symbols::EvaluatedConstArg> {
+        use super::services_and_symbols::EvaluatedConstArg;
+        if let Some(value) = self.prepared.symbol_const_value(symbol.raw()) {
+            return match value {
+                PreparedConstValue::Uint(length) => Some(EvaluatedConstArg::U64(length)),
+                PreparedConstValue::Int(length) => {
+                    u64::try_from(length).ok().map(EvaluatedConstArg::U64)
+                }
+                PreparedConstValue::Bool(flag) => Some(EvaluatedConstArg::Bool(flag)),
+                _ => None,
+            };
+        }
+        let index = if let Some(signature) = self.boundary_method {
+            self.boundary_extent_index(signature, symbol, spec_type_args.len())?
+        } else {
+            let parameters = self.active_type_parameters.or_else(|| {
+                let plan = self
+                    .machine_plans
+                    .iter()
+                    .find(|plan| plan.machine_id == machine_id)?;
+                Some(self.effective_machine_type_parameters(
+                    Some(plan.source),
+                    self.machine_decl(plan.source)?,
+                ))
+            })?;
+            self.syntax
+                .items
+                .type_parameters(parameters)
+                .iter()
+                .position(|parameter| {
+                    self.resolved.parameter_symbol(parameter.name.source_span()) == Some(symbol)
+                })?
+        };
+        if let Some(&argument) = spec_type_args.get(index) {
+            if let Some(value) = self.resolve_raw_const_arg_u64(argument) {
+                return Some(EvaluatedConstArg::U64(value));
+            }
+            if let Some(flag) = self.resolve_raw_const_arg_bool(argument) {
+                return Some(EvaluatedConstArg::Bool(flag));
+            }
+        }
+        self.active_const_overrides
+            .iter()
+            .find_map(|&(slot, value)| (slot == index).then_some(EvaluatedConstArg::U64(value)))
+    }
+
     // A canonical array TypeId omits the element's authored arithmetic policy.
     // Keep that reference through extent specialization and out of the TypeId-only cache.
     pub(super) fn lower_fixed_array(

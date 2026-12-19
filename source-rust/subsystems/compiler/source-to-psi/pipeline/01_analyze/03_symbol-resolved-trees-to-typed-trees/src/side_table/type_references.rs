@@ -1445,6 +1445,11 @@ impl<'input> SideTableTyper<'input> {
                                 && let Some(value) = self.eval_const_u64(*expr, 0)
                             {
                                 self.typed.type_pool.intern_const_u64(value)
+                            } else if expected_ty == TypeId::BOOL
+                                && let ExpressionNode::Boolean(flag) =
+                                    self.ast.expressions.expression(*expr)
+                            {
+                                self.typed.type_pool.intern_const_bool(*flag)
                             } else if let Some(transfer) = self.integer_supplier_exit(*expr)
                                 && let syntax_trees::statement::TransitionExit::Crash(cause) =
                                     transfer.exit
@@ -1607,6 +1612,10 @@ impl<'input> SideTableTyper<'input> {
                 self.check_static_arithmetic(*expression);
                 if let Some(value) = self.eval_const_u64(*expression, 0) {
                     Some(self.typed.type_pool.intern_const_u64(value))
+                } else if let ExpressionNode::Boolean(flag) =
+                    self.ast.expressions.expression(*expression)
+                {
+                    Some(self.typed.type_pool.intern_const_bool(*flag))
                 } else if let Some(transfer) = self.integer_supplier_exit(*expression)
                     && let syntax_trees::statement::TransitionExit::Crash(cause) = transfer.exit
                 {

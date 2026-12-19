@@ -284,6 +284,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             && let Some(machine_id) = self.resolve_static_conformance_selection_call(call.callee)
         {
             CallTarget::Machine(machine_id)
+        } else if !local_callable
+            && let Some(boundary_id) = self.resolve_static_boundary_slot_call(call)
+        {
+            CallTarget::Boundary {
+                boundary: boundary_id,
+                installed_interrupt: None,
+            }
         } else if call.receiver.is_valid() && !call.target_is_static && !target_name.is_empty() {
             // Callable field call (`record.run(args)` where `run` has Callable type).
             let raw_recv = self.lower_expression(call.receiver)?;

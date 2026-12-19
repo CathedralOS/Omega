@@ -38,6 +38,23 @@ impl<'a> SideTableContext<'a> {
         {
             return Some(flag);
         }
+        if let Some(arg_ty) = TypeId::new(raw_arg)
+            && let Some(row) = self.typed.type_pool.row(arg_ty)
+        {
+            match row.kind {
+                TypeKind::ConstInteger if row.data_first == TypeId::BOOL.raw() => {
+                    return Some(row.data_second != 0);
+                }
+                TypeKind::Data => {
+                    if let Some(PreparedConstValue::Bool(flag)) =
+                        self.prepared.symbol_const_value(row.data_first)
+                    {
+                        return Some(flag);
+                    }
+                }
+                _ => {}
+            }
+        }
         None
     }
 
@@ -205,7 +222,8 @@ impl<'a> SideTableContext<'a> {
         let row = self.typed.type_pool.row(arg_ty)?;
         match row.kind {
             // `TypePool` packs 64-bit const integers across `data_second` (low 32) and `data_third` (high 32).
-            TypeKind::ConstInteger => {
+            // Exclude `bool` const arguments (`data_first == TypeId::BOOL`) so they canonicalize as `ConstBool`.
+            TypeKind::ConstInteger if row.data_first != TypeId::BOOL.raw() => {
                 Some(u64::from(row.data_second) | (u64::from(row.data_third) << 32))
             }
             TypeKind::Data => {
@@ -442,8 +460,7 @@ impl<'a> SideTableContext<'a> {
                     return Some(EvaluatedConstArg::U64(value));
                 }
                 let (machine, arguments) = specialization?;
-                self.extent_for_symbol(machine, symbol, arguments)
-                    .map(EvaluatedConstArg::U64)
+                self.const_arg_for_symbol(machine, symbol, arguments)
             }
             syntax_trees::expression::ExpressionNode::Binary(binary) => {
                 let lhs = self.evaluate_const_arg_in_env(
@@ -676,6 +693,15 @@ impl<'a> SideTableContext<'a> {
                                         param.name.as_str(self.syntax),
                                         EvaluatedConstArg::U64(value),
                                     ));
+                                } else if let Some((machine, arguments)) = specialization
+                                    && let Some(val) =
+                                        self.const_arg_for_symbol(machine, sym, arguments)
+                                {
+                                    callee_env.push((
+                                        Some(param_sym),
+                                        param.name.as_str(self.syntax),
+                                        val,
+                                    ));
                                 } else if let Some(bound_item) = self.item_for_symbol(sym.raw())
                                     && matches!(
                                         self.syntax.items.item(bound_item),
@@ -720,6 +746,25 @@ impl<'a> SideTableContext<'a> {
                                     Some(param_sym),
                                     param.name.as_str(self.syntax),
                                     EvaluatedConstArg::U64(value),
+                                ));
+                            } else if let Some((machine, arguments)) = specialization
+                                && let Some(active_span) = self.active_type_parameters
+                                && let Some(active_sym) = self
+                                    .syntax
+                                    .items
+                                    .type_parameters(active_span)
+                                    .iter()
+                                    .find(|p| p.name.as_str(self.syntax) == arg_name)
+                                    .and_then(|p| {
+                                        self.resolved.parameter_symbol(p.name.source_span())
+                                    })
+                                && let Some(val) =
+                                    self.const_arg_for_symbol(machine, active_sym, arguments)
+                            {
+                                callee_env.push((
+                                    Some(param_sym),
+                                    param.name.as_str(self.syntax),
+                                    val,
                                 ));
                             } else if let Some(sym) = self
                                 .syntax
@@ -892,10 +937,84 @@ impl<'a> SideTableContext<'a> {
             let Item::Trait(parent_def) = self.syntax.items.item(parent_item) else {
                 continue;
             };
-            if !parent_def.is_boundary || parent_def.name.as_str(self.syntax) == "Calling" {
+            if parent_def.name.as_str(self.syntax) == "Calling" {
                 continue;
             }
-            self.find_boundary_requirement_in_trait(parent_symbol, method, visited, found)?;
+            if parent_def.is_boundary {
+                self.find_boundary_requirement_in_trait(parent_symbol, method, visited, found)?;
+            } else {
+                self.find_inherited_ordinary_requirement_in_trait(
+                    owner,
+                    parent_symbol,
+                    method,
+                    visited,
+                    found,
+                )?;
+            }
+        }
+        Some(())
+    }
+
+    fn find_inherited_ordinary_requirement_in_trait(
+        &self,
+        boundary_owner: SymbolId,
+        current_trait: SymbolId,
+        method: &str,
+        visited: &mut Vec<SymbolId>,
+        found: &mut Option<super::super::BoundaryRequirement>,
+    ) -> Option<()> {
+        if visited.contains(&current_trait) {
+            return Some(());
+        }
+        visited.push(current_trait);
+        let item = self.item_for_symbol(current_trait.raw())?;
+        let Item::Trait(definition) = self.syntax.items.item(item) else {
+            return Some(());
+        };
+        for &handle in self.syntax.items.state_signatures(definition.machines) {
+            if self
+                .syntax
+                .items
+                .state_signature(handle)
+                .name
+                .as_str(self.syntax)
+                == method
+            {
+                let candidate = super::super::BoundaryRequirement {
+                    owner: boundary_owner,
+                    signature: handle,
+                };
+                match found {
+                    None => *found = Some(candidate),
+                    Some(existing) if existing.signature == candidate.signature => {}
+                    Some(_) => return None,
+                }
+            }
+        }
+        for &parent in self
+            .syntax
+            .type_references
+            .type_reference_handles(definition.parents)
+        {
+            let Some(parent_symbol) = self.resolved.type_symbol(self.dense_index, parent) else {
+                continue;
+            };
+            let Some(parent_item) = self.item_for_symbol(parent_symbol.raw()) else {
+                continue;
+            };
+            let Item::Trait(parent_def) = self.syntax.items.item(parent_item) else {
+                continue;
+            };
+            if parent_def.name.as_str(self.syntax) == "Calling" {
+                continue;
+            }
+            self.find_inherited_ordinary_requirement_in_trait(
+                boundary_owner,
+                parent_symbol,
+                method,
+                visited,
+                found,
+            )?;
         }
         Some(())
     }

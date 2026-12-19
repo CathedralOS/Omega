@@ -232,16 +232,21 @@ impl DeclaredBoundaryMethod {
             resolved,
             owner,
             definition,
+            owner,
+            definition,
             &mut visited,
             &mut methods,
         )?;
         Ok(methods)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn collect_with_parents(
         syntax: &SyntaxTrees,
         dense_index: &syntax_trees::DenseSyntaxIndex,
         resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+        slot_owner: SymbolId,
+        slot_definition: &syntax_trees::item::TraitDefinition,
         owner: SymbolId,
         definition: &syntax_trees::item::TraitDefinition,
         visited: &mut Vec<SymbolId>,
@@ -251,7 +256,20 @@ impl DeclaredBoundaryMethod {
             return Ok(());
         }
         visited.push(owner);
-        for method in Self::for_trait(syntax, owner, definition)? {
+        let effective_owner = if definition.is_boundary {
+            owner
+        } else {
+            slot_owner
+        };
+        let effective_owner_name = if definition.is_boundary {
+            definition.name.as_str(syntax)
+        } else {
+            slot_definition.name.as_str(syntax)
+        };
+        for mut method in Self::for_trait(syntax, effective_owner, definition)? {
+            if !definition.is_boundary {
+                method.requirement_owner = effective_owner_name.to_owned();
+            }
             if !methods
                 .iter()
                 .any(|existing| existing.requirement == method.requirement)
@@ -271,9 +289,7 @@ impl DeclaredBoundaryMethod {
                     return None;
                 }
                 match syntax.root_item(handle) {
-                    syntax_trees::item::Item::Trait(trait_def) if trait_def.is_boundary => {
-                        Some(trait_def)
-                    }
+                    syntax_trees::item::Item::Trait(trait_def) => Some(trait_def),
                     _ => None,
                 }
             }) else {
@@ -282,10 +298,17 @@ impl DeclaredBoundaryMethod {
             if parent_definition.name.as_str(syntax) == "Calling" {
                 continue;
             }
+            let (next_slot_owner, next_slot_def) = if parent_definition.is_boundary {
+                (parent_symbol, parent_definition)
+            } else {
+                (slot_owner, slot_definition)
+            };
             Self::collect_with_parents(
                 syntax,
                 dense_index,
                 resolved,
+                next_slot_owner,
+                next_slot_def,
                 parent_symbol,
                 parent_definition,
                 visited,

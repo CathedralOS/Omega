@@ -1764,6 +1764,46 @@ fn compile_product_for_extent_target(
     fallback_targets.sort_unstable();
     fallback_targets.dedup();
 
+    fn trait_is_or_inherits(
+        syntax: &syntax_trees::SyntaxTrees,
+        dense_index: &syntax_trees::DenseSyntaxIndex,
+        resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+        current: symbol_resolved_trees::SymbolId,
+        target: symbol_resolved_trees::SymbolId,
+    ) -> bool {
+        let mut stack = vec![current];
+        let mut visited = Vec::new();
+        while let Some(sym) = stack.pop() {
+            if sym == target {
+                return true;
+            }
+            if visited.contains(&sym) {
+                continue;
+            }
+            visited.push(sym);
+            let Some(trait_def) = syntax.root_item_handles().iter().find_map(|&handle| {
+                if resolved.item_symbol(dense_index, handle) != Some(sym) {
+                    return None;
+                }
+                match syntax.root_item(handle) {
+                    syntax_trees::item::Item::Trait(trait_def) => Some(trait_def),
+                    _ => None,
+                }
+            }) else {
+                continue;
+            };
+            for &parent in syntax
+                .type_references
+                .type_reference_handles(trait_def.parents)
+            {
+                if let Some(parent_sym) = resolved.type_symbol(dense_index, parent) {
+                    stack.push(parent_sym);
+                }
+            }
+        }
+        false
+    }
+
     let mut provider_conformance_symbols: Vec<(u32, bool)> = Vec::new();
     let mut calling_policy_specs: Vec<SideTableCallingPolicySpec> = Vec::new();
     let mut prepared_provider_selections: Vec<PreparedProviderSelection> = Vec::new();
@@ -1799,9 +1839,19 @@ fn compile_product_for_extent_target(
         }) else {
             continue;
         };
-        if typed.resolved.conformance_trait(selection.provider.symbol)
-            != Some(selection.subject.symbol)
-        {
+        let Some(provider_trait) = typed.resolved.conformance_trait(selection.provider.symbol)
+        else {
+            return Err(vec![Diagnostic::error(
+                "selected provider does not implement the resolved boundary service",
+            )]);
+        };
+        if !trait_is_or_inherits(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            provider_trait,
+            selection.subject.symbol,
+        ) {
             return Err(vec![Diagnostic::error(
                 "selected provider does not implement the resolved boundary service",
             )]);

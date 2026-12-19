@@ -1050,6 +1050,26 @@ impl TypePool {
         Some(u64::from(row.data_second) | (u64::from(row.data_third) << 32))
     }
 
+    /// Interns a `bool` const static argument.
+    #[inline]
+    pub fn intern_const_bool(&mut self, value: bool) -> TypeId {
+        self.intern_indexed(
+            TypeKind::ConstInteger,
+            TypeId::BOOL.raw(),
+            u32::from(value),
+            0,
+        )
+    }
+
+    /// Extracts the literal `bool` value from a `bool` [`TypeKind::ConstInteger`] row.
+    pub fn const_bool_value(&self, type_id: TypeId) -> Option<bool> {
+        let row = self.row(type_id)?;
+        if row.kind != TypeKind::ConstInteger || row.data_first != TypeId::BOOL.raw() {
+            return None;
+        }
+        Some(row.data_second != 0)
+    }
+
     /// Returns `true` when `type_id` is a fixed integer or untyped integer literal type.
     #[inline]
     pub fn is_integer(&self, type_id: TypeId) -> bool {

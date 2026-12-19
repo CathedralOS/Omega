@@ -1220,14 +1220,20 @@ fn attach_prepared_providers(
                     let has_specialized_boundary_members =
                         conformance_members.iter().any(|member| {
                             member.conformance_symbol_id == sel.conformance_symbol_id
-                                && member.requirement == Some(method.requirement)
+                                && member.requirement.is_some_and(|req| {
+                                    req == method.requirement
+                                        || req.signature == method.requirement.signature
+                                })
                                 && member.boundary_id.is_some()
                         });
                     conformance_members
                         .iter()
                         .filter(move |member| {
                             member.conformance_symbol_id == sel.conformance_symbol_id
-                                && member.requirement == Some(method.requirement)
+                                && member.requirement.is_some_and(|req| {
+                                    req == method.requirement
+                                        || req.signature == method.requirement.signature
+                                })
                                 && (!has_specialized_boundary_members
                                     || member.boundary_id.is_some())
                         })
@@ -4808,6 +4814,45 @@ fn lower_from_side_tables_internal(
         .interfaces
         .services
         .sort_unstable_by_key(|decl| decl.id);
+    // Close service parent lists transitively (`WallClock -> ExtendedClock -> BaseClock`)
+    // so Psi foundation validation sees the complete ancestor closure.
+    loop {
+        let mut changed = false;
+        let snapshot: Vec<(
+            semantic_vocabulary::ServiceId,
+            Vec<semantic_vocabulary::ServiceId>,
+        )> = elaboration
+            .module
+            .interfaces
+            .services
+            .iter()
+            .map(|decl| (decl.id, decl.parents.clone()))
+            .collect();
+        for decl in &mut elaboration.module.interfaces.services {
+            let mut added = Vec::new();
+            for &parent in &decl.parents {
+                if let Some((_, ancestors)) = snapshot.iter().find(|(id, _)| *id == parent) {
+                    for &ancestor in ancestors {
+                        if ancestor != decl.id
+                            && !decl.parents.contains(&ancestor)
+                            && !added.contains(&ancestor)
+                        {
+                            added.push(ancestor);
+                        }
+                    }
+                }
+            }
+            if !added.is_empty() {
+                decl.parents.extend(added);
+                decl.parents.sort_unstable();
+                decl.parents.dedup();
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
     // The callable identity includes the dispatch policy. Identify a primitive
     // by the original, authenticated declaration and its checked scalar types.
     let mut float_boundaries: Vec<(usize, numerics::intrinsics::NumericIntrinsic)> = Vec::new();
@@ -5267,6 +5312,7 @@ fn lower_from_side_tables_internal(
         sources,
     )?;
     // The callback template commits to the final contract, including the write frame inferred during storage planning.
+    attach_static_callback_conformance_questions(&callback_plans, &context, &mut elaboration);
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     attach_side_table_closed_reach_applications(
         callback_plans,
@@ -5274,6 +5320,11 @@ fn lower_from_side_tables_internal(
         &mut elaboration.module,
         &mut identities,
     )?;
+    attach_boundary_slot_specialization_identities(
+        &context,
+        &mut elaboration.module,
+        &mut identities,
+    );
     elaboration.module.identities = identities.build();
     roots.specializations = context.spec_to_machine;
     Ok((
@@ -8106,5 +8157,391 @@ fn core_marker_revision(
         | CoreVocabulary::InterruptEntryService
         | CoreVocabulary::RootMemoryAccessService => file.core_revision_digest(),
         _ => None,
+    }
+}
+
+fn attach_static_callback_conformance_questions(
+    callback_plans: &std::collections::VecDeque<CallbackPlan>,
+    context: &self::context::SideTableContext<'_>,
+    elaboration: &mut terminal_check_tables::program::Elaboration,
+) {
+    use syntax_trees::item::{Item, TypeParameterKind};
+    use syntax_trees::types::TypeReferenceNode;
+
+    for plan in callback_plans {
+        let Some(declaration) = context.machine_decl(plan.owner.source) else {
+            continue;
+        };
+        let type_params = context
+            .syntax
+            .items
+            .type_parameters(declaration.type_parameters);
+        for (index, maybe_callee) in plan.parameters.iter().enumerate() {
+            let Some(callee) = *maybe_callee else {
+                continue;
+            };
+            let Some(param) = type_params.get(index) else {
+                continue;
+            };
+            let TypeParameterKind::Const { type_reference } = param.kind else {
+                continue;
+            };
+            let Some(sig_handle) = (match context
+                .syntax
+                .type_references
+                .type_reference(type_reference)
+            {
+                TypeReferenceNode::Callable { signature } => Some(*signature),
+                TypeReferenceNode::Named(_) => context
+                    .resolved
+                    .type_symbol(context.dense_index, type_reference)
+                    .and_then(|sym| context.item_for_symbol(sym.raw()))
+                    .and_then(|item| match context.syntax.items.item(item) {
+                        Item::TypeAlias(alias) => {
+                            let target_ref = if alias.expansion.is_valid() {
+                                alias.expansion
+                            } else {
+                                alias.authored_expansion
+                            };
+                            match context.syntax.type_references.type_reference(target_ref) {
+                                TypeReferenceNode::Callable { signature } => Some(*signature),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    }),
+                _ => None,
+            }) else {
+                continue;
+            };
+            let state_sig = context.syntax.items.state_signature(sig_handle);
+            // Only emit when the binder's callable signature has no authored requires/ensures
+            // clauses so we never omit premises that the binder actually provides.
+            if !state_sig.contracts.is_empty() {
+                continue;
+            }
+            let Some(callee_machine) = elaboration.module.machine(callee) else {
+                continue;
+            };
+            if callee_machine.blocks.is_empty() || callee_machine.contract.requires.is_empty() {
+                continue;
+            }
+            let already_queued = elaboration.static_conformances.iter().any(|question| {
+                question.provider.is_none()
+                    && question.implementation
+                        == terminal_check_tables::contracts::StaticImplementation::Machine(callee)
+            });
+            if already_queued {
+                continue;
+            }
+            let service_reach = if state_sig.service_reach_keyword_source_spans.is_empty()
+                || !state_sig.service_reaches.is_empty()
+            {
+                terminal_check_tables::contracts::StaticServiceCeiling::Open
+            } else {
+                terminal_check_tables::contracts::StaticServiceCeiling::Closed(Vec::new())
+            };
+            let mut proof = callee_machine.contract.clone();
+            proof.requires.clear();
+            proof.source_checked_requires.clear();
+            proof.membership_requires.clear();
+            proof.ensures.clear();
+            proof.outcome_specific_ensures.clear();
+            proof.membership_ensures.clear();
+            let required = terminal_check_tables::contracts::CallableHeader {
+                parameter_order: callee_machine.parameter_order.clone(),
+                scalar_parameters: callee_machine.parameters.clone(),
+                structural_parameters: callee_machine.structural_parameters.clone(),
+                result: callee_machine.result.clone(),
+                proof,
+                crash_policy: semantic_vocabulary::CallableCrashPolicy::Closed,
+            };
+            let envelope = terminal_check_tables::contracts::StaticCallableEnvelope {
+                service_reach,
+                invocations: Vec::new(),
+                suspends: state_sig.suspends,
+                blocks: state_sig.blocks,
+                termination: if state_sig.terminates_guarantee {
+                    terminal_psi::TerminalCallableTermination::Terminates {
+                        premises: Vec::new(),
+                    }
+                } else {
+                    terminal_psi::TerminalCallableTermination::NotGuaranteed
+                },
+            };
+            let param_name = param.name.as_str(context.syntax);
+            let owner_name = declaration.name.as_str(context.syntax);
+            let decl_handle = symbols::SymbolHandle::from_parts(callee.get() as u32, 1);
+            let req_handle = symbols::SymbolHandle::from_parts((index as u32) + 1, 1);
+            elaboration.static_conformances.push(
+                terminal_check_tables::contracts::StaticConformanceQuestion {
+                    declaration: decl_handle,
+                    requirement: req_handle,
+                    application: format!("{owner_name}::{param_name}"),
+                    implementation: terminal_check_tables::contracts::StaticImplementation::Machine(
+                        callee,
+                    ),
+                    captured_scalars: Vec::new(),
+                    required,
+                    envelope,
+                    provider: None,
+                },
+            );
+        }
+    }
+}
+
+fn attach_boundary_slot_specialization_identities(
+    context: &self::context::SideTableContext<'_>,
+    module: &mut terminal_psi::TerminalModule,
+    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+) {
+    use semantic_vocabulary::ServiceId;
+    use syntax_trees::item::Item;
+    use terminal_psi::{
+        CheckedMachineSpecialization, ClosedReachApplication, ClosedReachParameter,
+        ContractDependency, NominalDeclarationIdentity,
+    };
+
+    for plan in &context.machine_plans {
+        if plan.state_index != 0 {
+            continue;
+        }
+        let Some(spec_id) = plan.spec_id else {
+            continue;
+        };
+        let spec_args = context.prepared.specialization_type_args(spec_id);
+        if spec_args.is_empty() {
+            continue;
+        }
+        let has_boundary_slot_arg = spec_args.iter().any(|&raw_arg| {
+            prepared_source::side_table::decode_spec_symbol(raw_arg)
+                .and_then(|sym| context.item_for_symbol(sym))
+                .is_some_and(|item| {
+                    matches!(
+                        context.syntax.items.item(item),
+                        Item::Trait(trait_def) if trait_def.is_boundary
+                    )
+                })
+        });
+        if !has_boundary_slot_arg {
+            continue;
+        }
+        let Some(machine_index) = module.machine_position(plan.machine_id) else {
+            continue;
+        };
+        if module.machines[machine_index]
+            .declaration
+            .as_ref()
+            .is_none_or(|decl| decl.specialization.is_some())
+            || module.machines[machine_index]
+                .closed_reach_application
+                .is_some()
+        {
+            continue;
+        }
+        let Some(machine_decl) = context.machine_decl(plan.source) else {
+            continue;
+        };
+        let template_name = machine_decl.name.as_str(context.syntax);
+        let template_identity = identities.intern(template_name);
+        let template_entry_id = identities.intern(&format!("{template_name}::entry"));
+
+        let machine = &module.machines[machine_index];
+        let Some(decl) = machine.declaration.as_ref() else {
+            continue;
+        };
+        let template_callable = decl.callable;
+        let Some(callable_text) = identities.text(template_callable).map(str::to_owned) else {
+            continue;
+        };
+
+        let type_params = context
+            .syntax
+            .items
+            .type_parameters(machine_decl.type_parameters);
+        let mut parameter_kinds = Vec::with_capacity(type_params.len());
+        let mut telescope: Vec<ClosedReachParameter> = Vec::with_capacity(type_params.len());
+        let Ok(mut app_commitment) =
+            application_identity::conformance_identity::MachineApplicationCommitment::new(
+                &callable_text,
+            )
+        else {
+            continue;
+        };
+        let mut built_ok = true;
+        for (param, &raw_arg) in type_params.iter().zip(spec_args.iter()) {
+            match param.kind {
+                syntax_trees::item::TypeParameterKind::Type => {
+                    let arg_text = if let Some(ty) = typed_trees::side_table::TypeId::new(raw_arg) {
+                        if let Some(name) = context.typed.type_pool.scalar_name(ty) {
+                            name.to_owned()
+                        } else if let Some(row) = context.typed.type_pool.row(ty)
+                            && row.kind == typed_trees::side_table::TypeKind::Data
+                            && let Some(item) = context.item_for_symbol(row.data_first)
+                            && let Item::Data(data_def) = context.syntax.items.item(item)
+                        {
+                            data_def.name.as_str(context.syntax).to_owned()
+                        } else {
+                            format!("type#{raw_arg}")
+                        }
+                    } else {
+                        format!("type#{raw_arg}")
+                    };
+                    if app_commitment.type_argument(&arg_text).is_err() {
+                        built_ok = false;
+                        break;
+                    }
+                    parameter_kinds.push(0u8);
+                    telescope.push(ClosedReachParameter::Type { argument: arg_text });
+                }
+                syntax_trees::item::TypeParameterKind::Const { .. } => {
+                    let arg_name = if let Some(sym) =
+                        prepared_source::side_table::decode_spec_symbol(raw_arg)
+                        && let Some(item) = context.item_for_symbol(sym)
+                        && let Item::Trait(trait_def) = context.syntax.items.item(item)
+                    {
+                        format!("boundary_trait::{}", trait_def.name.as_str(context.syntax))
+                    } else {
+                        format!("const#{raw_arg}")
+                    };
+                    let Some(const_value) =
+                        application_identity::const_value::CanonicalConstValue::from_decoded(
+                            &application_identity::const_value::DecodedCanonicalConstValue::Record {
+                                type_name: arg_name.clone(),
+                                fields: Vec::new(),
+                            },
+                            &arg_name,
+                        )
+                    else {
+                        built_ok = false;
+                        break;
+                    };
+                    if app_commitment.const_argument(&const_value).is_err() {
+                        built_ok = false;
+                        break;
+                    }
+                    parameter_kinds.push(1u8);
+                    telescope.push(ClosedReachParameter::Const {
+                        argument: const_value,
+                    });
+                }
+                _ => {
+                    built_ok = false;
+                    break;
+                }
+            }
+        }
+        if !built_ok || telescope.len() != type_params.len() {
+            continue;
+        }
+        let specialization_commitment = app_commitment.finish();
+
+        let mut base_hasher = wire::crypto::blake3::Hasher::new();
+        base_hasher.update(b"omega.boundary_slot_template.v1\0");
+        base_hasher.update(template_name.as_bytes());
+        let mut base_commitment: [u8; 32] = *base_hasher.finalize().as_bytes();
+        base_commitment[31] |= 0x01;
+
+        let published_may_suspend = decl.published_may_suspend;
+        let published_may_block = decl.published_may_block;
+        let published_crashes =
+            terminal_semantics::static_reach::crash_flags(&machine.crash_routes);
+        let published_may_diverge =
+            machine.contract.termination != semantic_vocabulary::Termination::Terminates;
+        let concrete_services = machine.published_service_ceiling.clone();
+        let suspension_dependency = ContractDependency {
+            concrete: published_may_suspend,
+            parameters: Vec::new(),
+        };
+        let blocking_dependency = ContractDependency {
+            concrete: published_may_block,
+            parameters: Vec::new(),
+        };
+        let crash_dependencies = [
+            ContractDependency {
+                concrete: published_crashes[0],
+                parameters: Vec::new(),
+            },
+            ContractDependency {
+                concrete: published_crashes[1],
+                parameters: Vec::new(),
+            },
+        ];
+        let termination_dependency = ContractDependency {
+            concrete: published_may_diverge,
+            parameters: Vec::new(),
+        };
+        let Ok(write_frame_dependency) =
+            terminal_semantics::closed_reach::body_write_dependency(module, machine, &[])
+        else {
+            continue;
+        };
+        let service_identities: Vec<(ServiceId, String)> = module
+            .interfaces
+            .services
+            .iter()
+            .filter_map(|svc| {
+                identities
+                    .text(svc.identity)
+                    .map(|text| (svc.id, text.to_owned()))
+            })
+            .collect();
+        let Ok(template_commitment) = terminal_psi::closed_reach_template_commitment(
+            base_commitment,
+            &telescope,
+            &suspension_dependency,
+            &blocking_dependency,
+            &crash_dependencies,
+            &termination_dependency,
+            &write_frame_dependency,
+            |svc_id| {
+                service_identities
+                    .iter()
+                    .find(|(id, _)| *id == svc_id)
+                    .map(|(_, text)| text.as_str())
+            },
+            |formal, fields| {
+                terminal_semantics::borrowed_storage::portable_write_path(
+                    module,
+                    &machine.contract,
+                    formal,
+                    fields,
+                )
+            },
+        ) else {
+            continue;
+        };
+
+        if let Some(decl_mut) = module.machines[machine_index].declaration.as_mut() {
+            decl_mut.specialization = Some(CheckedMachineSpecialization {
+                capture: None,
+                template: NominalDeclarationIdentity::new(template_identity),
+                template_entry: NominalDeclarationIdentity::new(template_entry_id),
+                template_callable,
+                template_semantic_declaration: template_identity,
+                commitment: specialization_commitment,
+            });
+        }
+        module.machines[machine_index].closed_reach_application = Some(ClosedReachApplication {
+            template_identity,
+            template_base_commitment: base_commitment,
+            template_commitment,
+            suspension_dependency,
+            blocking_dependency,
+            crash_dependencies,
+            termination_dependency,
+            write_frame_dependency,
+            specialization_commitment,
+            parameter_kinds,
+            telescope,
+            capture: None,
+            reach_dependency: ContractDependency {
+                concrete: concrete_services,
+                parameters: Vec::new(),
+            },
+            calls: Vec::new(),
+            forwarded_calls: Vec::new(),
+        });
     }
 }

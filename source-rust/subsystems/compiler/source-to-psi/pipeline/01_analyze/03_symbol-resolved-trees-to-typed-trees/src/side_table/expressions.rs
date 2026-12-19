@@ -956,8 +956,9 @@ impl<'input> SideTableTyper<'input> {
                     {
                         return Some(signature);
                     }
-                    if let Some(owner_name) = self.data_names.get(symbol.raw()).copied()
-                        && !selected.is_empty()
+                    if !selected.is_empty()
+                        && (self.data_names.contains_key(symbol.raw())
+                            || self.find_alias(symbol.raw()).is_some())
                     {
                         let mut lowered_args = Vec::new();
                         for arg in &app.arguments {
@@ -965,40 +966,60 @@ impl<'input> SideTableTyper<'input> {
                                 lowered_args.push(arg_ty.raw());
                             }
                         }
-                        let mut qualified = owner_name.to_owned();
-                        for &part in &selected {
-                            qualified.push_str("::");
-                            qualified.push_str(part.as_str(self.ast));
-                        }
-                        let mut nested_sym = self
-                            .lookup_data_symbol_by_name_in(&qualified, span.source_id)
-                            .or_else(|| self.lookup_data_symbol_by_name(&qualified));
-                        if nested_sym.is_none() && selected.len() >= 2 {
-                            let mut parent_qualified = owner_name.to_owned();
-                            for &part in &selected[..selected.len() - 1] {
-                                parent_qualified.push_str("::");
-                                parent_qualified.push_str(part.as_str(self.ast));
+                        if let Some(owner_name) = self.data_names.get(symbol.raw()).copied() {
+                            let mut qualified = owner_name.to_owned();
+                            for &part in &selected {
+                                qualified.push_str("::");
+                                qualified.push_str(part.as_str(self.ast));
                             }
-                            nested_sym = self
-                                .lookup_data_symbol_by_name_in(&parent_qualified, span.source_id)
-                                .or_else(|| self.lookup_data_symbol_by_name(&parent_qualified));
+                            let mut nested_sym = self
+                                .lookup_data_symbol_by_name_in(&qualified, span.source_id)
+                                .or_else(|| self.lookup_data_symbol_by_name(&qualified));
+                            if nested_sym.is_none() && selected.len() >= 2 {
+                                let mut parent_qualified = owner_name.to_owned();
+                                for &part in &selected[..selected.len() - 1] {
+                                    parent_qualified.push_str("::");
+                                    parent_qualified.push_str(part.as_str(self.ast));
+                                }
+                                nested_sym = self
+                                    .lookup_data_symbol_by_name_in(
+                                        &parent_qualified,
+                                        span.source_id,
+                                    )
+                                    .or_else(|| self.lookup_data_symbol_by_name(&parent_qualified));
+                            }
+                            if let Some(target_sym) = nested_sym {
+                                if self.find_alias(target_sym).is_some() {
+                                    return self.resolve_applied_alias_type(
+                                        target_sym,
+                                        &lowered_args,
+                                        span,
+                                    );
+                                }
+                                let ty = if lowered_args.is_empty() {
+                                    self.typed.type_pool.intern_data(target_sym)
+                                } else {
+                                    self.typed
+                                        .type_pool
+                                        .intern_generic_instance(target_sym, &lowered_args)
+                                };
+                                return Some(ty);
+                            }
                         }
-                        if let Some(target_sym) = nested_sym {
-                            if self.find_alias(target_sym).is_some() {
+                        if selected.len() == 1 && !lowered_args.is_empty() {
+                            // Applied nullary sum case on a generic alias or sum (`Bits::<u32>::Clear`, `Flag::<u32>::Clear`).
+                            if self.find_alias(symbol.raw()).is_some() {
                                 return self.resolve_applied_alias_type(
-                                    target_sym,
+                                    symbol.raw(),
                                     &lowered_args,
                                     span,
                                 );
                             }
-                            let ty = if lowered_args.is_empty() {
-                                self.typed.type_pool.intern_data(target_sym)
-                            } else {
+                            return Some(
                                 self.typed
                                     .type_pool
-                                    .intern_generic_instance(target_sym, &lowered_args)
-                            };
-                            return Some(ty);
+                                    .intern_generic_instance(symbol.raw(), &lowered_args),
+                            );
                         }
                     }
                 }

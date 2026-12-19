@@ -183,7 +183,10 @@ impl SideTableTyper<'_> {
                     format!("{name}<{}>", arguments.join(", "))
                 }
             }
-            TypeKind::ConstInteger => pool.const_u64_value(carrier)?.to_string(),
+            TypeKind::ConstInteger => pool
+                .const_u64_value(carrier)
+                .map(|value| value.to_string())
+                .or_else(|| pool.const_bool_value(carrier).map(|flag| flag.to_string()))?,
             TypeKind::GenericParam => self
                 .generic_params
                 .iter()
