@@ -635,7 +635,10 @@ pub(in crate::proofs::prove) struct BoundFacts {
     by_value: ValueFactCsr, // Order/equality facts mentioning each value, in ascending ordinal order.
     disjunctions_by_value: ValueFactCsr, // Disjunctions whose arms unanimously bound each value on the same side.
     all_disjunctions: Vec<usize>,        // All `Proposition::Disjunction` fact ordinals.
-    exact_cast_definitions: Vec<usize>,  // `Value == IntegerExactCast(..)` fact ordinals.
+    // Literal comparisons on compound expressions no longer mention the
+    // result value after normalization. Index them separately by bound side.
+    pub(in crate::proofs::prove) expression_orders: [Vec<usize>; 2],
+    exact_cast_definitions: Vec<usize>, // `Value == IntegerExactCast(..)` fact ordinals.
     ieee_float_facts: Vec<usize>, // IEEE comparison facts and implications whose premise is one.
     /// 1-byte packed IEEE-754 float domain fact bitmasks indexed by dense
     /// `ValueFamily` slot (`finite`, `non_nan`, `non_zero`, `non_negative`).
@@ -669,6 +672,7 @@ impl BoundFacts {
         let mut disjunction_pairs: Vec<(usize, usize)> = Vec::new();
         let mut disjunction_overflow: Vec<(ValueId, usize)> = Vec::new();
         let mut all_disjunctions: Vec<usize> = Vec::new();
+        let mut expression_orders = [Vec::new(), Vec::new()];
         let mut exact_cast_definitions: Vec<usize> = Vec::new();
         let mut ieee_float_facts: Vec<usize> = Vec::new();
         let mut float_accumulators: Vec<terminal_semantics::FloatFactAccumulator> = Vec::new();
@@ -806,13 +810,14 @@ impl BoundFacts {
             } else if matches!(fact.proposition(), Proposition::IntegerMathEqual(..)) {
                 math_equalities.push(index);
             }
-            if !has_scalar_order
-                && matches!(
-                    fact.proposition(),
-                    Proposition::LessOrEqual(..) | Proposition::LessThan(..)
-                )
-            {
+            if let Some((_, left, right)) = order(fact.proposition()) {
                 has_scalar_order = true;
+                if !is_bare_scalar(left) && right.integer_value().is_some() {
+                    expression_orders[Direction::Upper.index()].push(index);
+                }
+                if !is_bare_scalar(right) && left.integer_value().is_some() {
+                    expression_orders[Direction::Lower.index()].push(index);
+                }
             }
             if !has_integer_relation && is_integer_relation_proposition(fact.proposition()) {
                 has_integer_relation = true;
@@ -941,6 +946,7 @@ impl BoundFacts {
                 disjunction_overflow,
             ),
             all_disjunctions,
+            expression_orders,
             exact_cast_definitions,
             ieee_float_facts,
             float_fact_masks,
