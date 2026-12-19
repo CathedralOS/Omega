@@ -606,6 +606,21 @@ impl<'a> SideTableContext<'a> {
         )
     }
 
+    pub(in super::super) fn parent_service_key(
+        &self,
+        parent_ref: TypeReferenceHandle,
+        trait_param_names: &[&str],
+        parent_env: &[ServiceArgKey],
+    ) -> Option<(SymbolId, ServiceKey)> {
+        let parent_sym = self.resolved.type_symbol(self.dense_index, parent_ref)?;
+        let parent_args = self.applied_service_args(parent_ref, trait_param_names, parent_env);
+        let key = match parent_args {
+            Some(args) if !args.is_empty() => ServiceKey::Applied(parent_sym, args),
+            _ => ServiceKey::Declaration(parent_sym),
+        };
+        Some((parent_sym, key))
+    }
+
     pub(crate) fn lower_service_reaches_in_scope(
         &mut self,
         reaches: arena::HandleSpan<TypeReferenceHandle>,
@@ -662,16 +677,15 @@ impl<'a> SideTableContext<'a> {
                             .iter()
                             .map(|param| param.name.as_str(self.syntax))
                             .collect();
-                        let parent_env = sym_args.as_deref().unwrap_or(&canonical_env);
+                        let parent_env = sym_args.as_deref().unwrap_or(&[]);
                         for parent_ref in parent_refs {
-                            if let Some(parent_sym) =
-                                self.resolved.type_symbol(self.dense_index, parent_ref)
+                            if let Some((parent_sym, parent_key)) =
+                                self.parent_service_key(parent_ref, &trait_param_names, parent_env)
                             {
-                                let parent_args = self.applied_service_args(
-                                    parent_ref,
-                                    &trait_param_names,
-                                    parent_env,
-                                );
+                                let parent_args = match parent_key {
+                                    ServiceKey::Applied(_, args) => Some(args),
+                                    _ => None,
+                                };
                                 stack.push((parent_sym, parent_args));
                             }
                         }
