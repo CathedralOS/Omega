@@ -3142,7 +3142,9 @@ fn compile_product_for_extent_target(
             },
         )
     })?;
-    let advisories = accepted_advisories.get().to_vec();
+    let advisories = timings.record_result(stages::ADVISORIES, || {
+        Ok::<_, Vec<Diagnostic>>(accepted_advisories.get().to_vec())
+    })?;
 
     let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
         let mut prepared_pub =
@@ -3199,12 +3201,14 @@ fn compile_product_for_extent_target(
     .with_source_map(Arc::clone(&source.parsed.files))
     .with_dependency_calls(dependency_calls);
 
-    let native_supplies = complete_native_supplies(
-        &prepared_product.native_supplies,
-        &lowered_requirements,
-        &summary,
-        source.product.native_bindings.formations,
-    )?;
+    let native_supplies = timings.record_result(stages::CHECK_SELECTIONS, || {
+        complete_native_supplies(
+            &prepared_product.native_supplies,
+            &lowered_requirements,
+            &summary,
+            source.product.native_bindings.formations,
+        )
+    })?;
 
     let unsafe_services = summary.unsafe_services()?;
     stats.record_baseline(started.elapsed());

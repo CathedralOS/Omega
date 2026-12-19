@@ -1063,6 +1063,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             }
                         };
                         let target = self.lower_transition_target(arm.target)?;
+                        self.label_transition_arm(arm.source_span, &arm.patterns, arm.guard);
                         out.push(Statement::Arm {
                             guard,
                             target,
@@ -1394,15 +1395,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         return Ok(());
                     }
 
-                    // A folded type test selects one carrier. Do not emit the
-                    // other widths as additional returns in this specialization.
-                    let selected_arm = if !self.spec_type_args.is_empty()
-                        && let ExpressionKind::Boolean(value) = subject_expr.kind
-                    {
-                        constant_boolean_arm(self.context.syntax, &dispatch.arms, value)
-                    } else {
-                        None
-                    };
+                    // A folded type test or specialization constant condition selects
+                    // one branch. Do not emit the unselected alternatives in this specialization.
+                    let selected_arm = self
+                        .constant_specialization_boolean(subjects[0], &subject_expr)
+                        .and_then(|value| {
+                            constant_boolean_arm(self.context.syntax, &dispatch.arms, value)
+                        });
 
                     // Scalar dispatch: lower each arm as a guarded Statement::Arm, simplifying
                     // boolean literal patterns (`true` / `false`) and closing the final arm.
@@ -1508,6 +1507,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             }
                         };
                         self.saved_subjects.truncate(saved_subjects_len);
+                        self.label_transition_arm(arm.source_span, &arm.patterns, arm.guard);
                         out.push(Statement::Arm {
                             guard,
                             target,
@@ -1520,7 +1520,35 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 // per-subject patterns into a conjoined guard + payload bindings.
                 let mut lowered_subjects = Vec::with_capacity(subjects.len());
                 for subject_handle in subjects {
-                    lowered_subjects.push(self.lower_suspension_root(subject_handle)?);
+                    let mut subject_expr = self.lower_suspension_root(subject_handle)?;
+                    if !matches!(subject_expr.kind, ExpressionKind::Slot(_))
+                        && let Some(subject_type) = subject_expr.result
+                    {
+                        let temp_slot = self.scope.push_local(
+                            subject_type,
+                            None,
+                            format!("__dispatch_subject_{}", self.scope.slots.len()),
+                        );
+                        out.push(if is_place_expression(&subject_expr) {
+                            Statement::Observe {
+                                slot: temp_slot,
+                                value: subject_expr,
+                                home: None,
+                            }
+                        } else {
+                            Statement::Bind {
+                                slot: temp_slot,
+                                value: subject_expr,
+                            }
+                        });
+                        subject_expr = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Slot(temp_slot),
+                            result: Some(subject_type),
+                            source: SourceOrigin::of(dispatch.source_span),
+                        };
+                    }
+                    lowered_subjects.push(subject_expr);
                 }
                 let arm_count = dispatch.arms.len();
                 for (arm_index, arm) in dispatch.arms.iter().enumerate() {
@@ -1528,6 +1556,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let arm_origin = SourceOrigin::of(arm.source_span);
                     let saved_name_len = self.scope.name_slots.len();
                     let saved_sym_len = self.scope.symbol_slots.len();
+                    let saved_subjects_len = self.saved_subjects.len();
+                    for (subject_index, pat) in arm.patterns.iter().enumerate() {
+                        if pat.capture.is_valid()
+                            && let Some(subject_expr) = lowered_subjects.get(subject_index)
+                        {
+                            self.saved_subjects
+                                .push((pat.capture, subject_expr.clone()));
+                        }
+                    }
                     let mut arm_bindings = Vec::new();
                     let mut arm_cond: Option<Expression> = None;
 
@@ -1564,6 +1601,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             self.combine_optional_guards(arm_cond, guard_handle, arm_origin)?;
                     }
                     let raw_target = self.lower_transition_target(arm.target)?;
+                    self.saved_subjects.truncate(saved_subjects_len);
                     self.scope.name_slots.truncate(saved_name_len);
                     self.scope.symbol_slots.truncate(saved_sym_len);
                     let target = wrap_target_with_bindings(arm_bindings, raw_target, arm_origin);
@@ -1572,6 +1610,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         Some(cond_expr) => ArmGuard::When(cond_expr),
                         None => ArmGuard::Always,
                     };
+                    self.label_transition_arm(arm.source_span, &arm.patterns, arm.guard);
                     out.push(Statement::Arm {
                         guard,
                         target,

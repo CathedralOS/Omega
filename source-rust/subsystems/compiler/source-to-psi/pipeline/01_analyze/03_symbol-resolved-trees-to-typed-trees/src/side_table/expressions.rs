@@ -2128,6 +2128,9 @@ impl<'input> SideTableTyper<'input> {
                     self.domain_carrier_types.get(domain_sym.raw())
                 {
                     let actual_carrier = self.typed.type_pool.peel_references(actual_ty);
+                    let actual_carrier = self
+                        .unwrap_layout_storage_value_type(actual_carrier)
+                        .unwrap_or(actual_carrier);
                     if !self.is_generic_parameter_type(actual_carrier)
                         && self
                             .typed

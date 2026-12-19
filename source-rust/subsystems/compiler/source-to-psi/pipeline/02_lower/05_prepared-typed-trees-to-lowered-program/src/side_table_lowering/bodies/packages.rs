@@ -681,8 +681,13 @@ impl BodyLowerer<'_, '_> {
                 Unserved::Expression("package projection requires a stable opening"),
             )
         };
-        let ExpressionKind::Slot(slot) = base.kind else {
-            return Err(invalid());
+        let slot = match &base.kind {
+            ExpressionKind::Slot(slot) => *slot,
+            ExpressionKind::Referent(inner) => match inner.kind {
+                ExpressionKind::Slot(slot) => slot,
+                _ => return Err(invalid()),
+            },
+            _ => return Err(invalid()),
         };
         let opening = self.open_package(slot, &binders)?;
         let substitute = |formal| {

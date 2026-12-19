@@ -75,10 +75,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return Ok(None);
         };
         if let Some(ValueType::Record(record_id, _, _)) = subject.result {
-            let carrier_record = match self.context.records.get(record_id).map(|row| &row.shape) {
+            let mut carrier_record = match self.context.records.get(record_id).map(|row| &row.shape) {
                 Some(StorageShape::Reference { referent, .. }) => *referent,
                 _ => record_id,
             };
+            if let Some(layout_rec) = self
+                .context
+                .layout_storage_records
+                .iter()
+                .find(|entry| entry.record_id == carrier_record)
+            {
+                carrier_record = layout_rec.schema_record_id;
+            }
             let subject_owner = self
                 .context
                 .record_metadata_for(carrier_record)
@@ -100,64 +108,110 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ));
             }
         }
-        if let Some(access_policy) = domain_def.access_policy.as_deref()
-            && !self.access_policy_is_unrestricted(access_policy)
-        {
-            return Err(crate::reject(
+        let restricted_policy = domain_def
+            .access_policy
+            .as_deref()
+            .is_some_and(|access_policy| !self.access_policy_is_unrestricted(access_policy));
+        let domain_instance = if restricted_policy {
+            Some(super::super::access::instance(
+                self.context,
+                domain_def,
                 self.machine_id,
-                source,
-                "this executable membership test requires retained authorized provenance: the tested operand has no retained issuance on at least one incoming path",
-            ));
-        }
+            )?)
+        } else {
+            None
+        };
+        let subject_for_membership = restricted_policy.then(|| subject.clone());
         let syntax = self.context.syntax;
         let domain_facts = syntax.items.proof_facts(domain_def.facts);
-        if domain_facts.is_empty() {
+        let predicate = if domain_facts.is_empty() {
             if domain_def.access_policy.is_none() {
+                let nominal_match = if let Some(ValueType::Record(record_id, qualification, _)) =
+                    subject.result
+                    && let Some(domain_sym) =
+                        super::super::access::domain_symbol(self.context, domain_def)
+                            .and_then(symbol_resolved_trees::side_table::SymbolId::new)
+                    && let Some(nominal_domain) = self.context.nominal_instance(
+                        self.machine_id,
+                        record_id,
+                        domain_sym,
+                        arena::HandleSpan::empty(),
+                        self.spec_type_args,
+                    )?
+                {
+                    Some(qualification.domains.contains(nominal_domain))
+                } else {
+                    None
+                };
+                if let Some(is_member) = nominal_match {
+                    return Ok(Some(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Boolean(is_member),
+                        result: Some(ValueType::plain(ScalarType::Boolean)),
+                        source,
+                    }));
+                }
                 return Err(refuse(
                     self.machine_id,
                     Construct::Machine,
                     Unserved::Expression("nominal domain membership without lowered carrier facts"),
                 ));
             }
-            return Ok(Some(Expression {
+            Some(Expression {
                 call_context: None,
                 kind: ExpressionKind::Boolean(true),
                 result: Some(ValueType::plain(ScalarType::Boolean)),
                 source,
+            })
+        } else {
+            let name = domain_def.name.as_str(syntax);
+            if self.active_domains.contains(&name) || self.active_domains.len() >= 64 {
+                return Err(refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("recursive or excessive domain membership expansion"),
+                ));
+            }
+            self.active_domains.push(name);
+            let previous_self = self.self_substitution.replace(subject);
+            let lowered = domain_facts.iter().try_fold(None, |combined, fact| {
+                let predicate = match fact {
+                    syntax_trees::item::ProofFact::Expression(expression) => {
+                        self.lower_expression(*expression)?
+                    }
+                    syntax_trees::item::ProofFact::Membership(inner) => self.lower_membership(
+                        syntax
+                            .items
+                            .identifier_path_members(inner.domain)
+                            .last()
+                            .and_then(|member| self.context.proof_symbol(member.source_span())),
+                        inner.value,
+                        syntax.items.identifier_path_members(inner.domain),
+                        !inner.domain_arguments.is_empty(),
+                        source,
+                    )?,
+                };
+                Ok(conjoin_optional_expr(combined, Some(predicate), source))
+            });
+            self.self_substitution = previous_self;
+            self.active_domains.pop();
+            lowered?
+        };
+        if let (Some(domain), Some(tested_subject), Some(predicate)) =
+            (domain_instance, subject_for_membership, predicate.as_ref())
+        {
+            return Ok(Some(Expression {
+                call_context: None,
+                kind: ExpressionKind::TestMembership {
+                    subject: Box::new(tested_subject),
+                    domain,
+                    predicate: Box::new(predicate.clone()),
+                },
+                result: Some(ValueType::plain(ScalarType::Boolean)),
+                source,
             }));
         }
-        let name = domain_def.name.as_str(syntax);
-        if self.active_domains.contains(&name) || self.active_domains.len() >= 64 {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Expression("recursive or excessive domain membership expansion"),
-            ));
-        }
-        self.active_domains.push(name);
-        let previous_self = self.self_substitution.replace(subject);
-        let predicate = domain_facts.iter().try_fold(None, |combined, fact| {
-            let predicate = match fact {
-                syntax_trees::item::ProofFact::Expression(expression) => {
-                    self.lower_expression(*expression)?
-                }
-                syntax_trees::item::ProofFact::Membership(inner) => self.lower_membership(
-                    syntax
-                        .items
-                        .identifier_path_members(inner.domain)
-                        .last()
-                        .and_then(|member| self.context.proof_symbol(member.source_span())),
-                    inner.value,
-                    syntax.items.identifier_path_members(inner.domain),
-                    !inner.domain_arguments.is_empty(),
-                    source,
-                )?,
-            };
-            Ok(conjoin_optional_expr(combined, Some(predicate), source))
-        });
-        self.self_substitution = previous_self;
-        self.active_domains.pop();
-        predicate
+        Ok(predicate)
     }
 
     // Preserve the callee's declared result for termination checking. An
@@ -177,6 +231,115 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             Some(typed_trees::side_table::CoercionKind::NeverToExpected) => None,
             _ => Some(result),
         }
+    }
+
+    pub(super) fn format_pattern_label(&self, pattern: MatchPattern) -> String {
+        let syntax = self.context.syntax;
+        match pattern {
+            MatchPattern::Wildcard => String::from("_"),
+            MatchPattern::Value(expr) => format_pattern_expr_label(syntax, expr),
+            MatchPattern::Destructure(destructure) => {
+                if destructure.head.is_valid() {
+                    format_pattern_expr_label(syntax, destructure.head)
+                } else if destructure.subject_binding.is_valid() {
+                    format_pattern_expr_label(syntax, destructure.subject_binding)
+                } else {
+                    String::from("_")
+                }
+            }
+        }
+    }
+
+    pub(super) fn label_match_arm(
+        &mut self,
+        arm_value: &Expression,
+        patterns: &[MatchPattern],
+        guard: ExpressionHandle,
+    ) {
+        let SourceOrigin::Authored(span) = arm_value.source else {
+            return;
+        };
+        let parts: Vec<String> = patterns
+            .iter()
+            .map(|&pattern| self.format_pattern_label(pattern))
+            .collect();
+        let label = match parts.as_slice() {
+            [] if guard.is_valid() => format_pattern_expr_label(self.context.syntax, guard),
+            [] => String::from("_"),
+            [one] => one.clone(),
+            _ => format!("({})", parts.join(", ")),
+        };
+        self.names
+            .push_arm(span, &format!("the `{label}` arm of a match"));
+    }
+
+    pub(super) fn label_transition_arm(
+        &mut self,
+        arm_span: source_text::SourceSpan,
+        patterns: &[syntax_trees::statement::DispatchPattern],
+        guard: syntax_trees::statement::TransitionGuardNode,
+    ) {
+        let label = if patterns.is_empty() {
+            match guard {
+                syntax_trees::statement::TransitionGuardNode::Always => {
+                    String::from("the `_` arm of a transition")
+                }
+                syntax_trees::statement::TransitionGuardNode::When(expr) => {
+                    let rendered = format_pattern_expr_label(self.context.syntax, expr);
+                    format!("the `{rendered}` arm of a transition")
+                }
+            }
+        } else {
+            let parts: Vec<String> = patterns
+                .iter()
+                .map(|pat| self.format_pattern_label(pat.pattern))
+                .collect();
+            let rendered = match parts.as_slice() {
+                [one] => one.clone(),
+                _ => format!("({})", parts.join(", ")),
+            };
+            format!("the `{rendered}` arm of a transition")
+        };
+        self.names.push_arm(arm_span, &label);
+    }
+
+    pub(super) fn constant_specialization_boolean(
+        &self,
+        syntax_expr: ExpressionHandle,
+        lowered: &Expression,
+    ) -> Option<bool> {
+        if self.spec_type_args.is_empty() {
+            return None;
+        }
+        if let ExpressionKind::Boolean(value) = lowered.kind {
+            return Some(value);
+        }
+        if !self.syntax_expr_mentions_machine_generic(syntax_expr) {
+            return None;
+        }
+        eval_pure_constant_boolean(lowered)
+    }
+
+    fn syntax_expr_mentions_machine_generic(&self, handle: ExpressionHandle) -> bool {
+        if !handle.is_valid() {
+            return false;
+        }
+        let Some(machine_decl) = self.context.machine_decl(self.source) else {
+            return false;
+        };
+        let params = self
+            .context
+            .syntax
+            .items
+            .type_parameters(machine_decl.type_parameters);
+        if params.is_empty() {
+            return false;
+        }
+        let param_names: Vec<&str> = params
+            .iter()
+            .map(|p| p.name.as_str(self.context.syntax))
+            .collect();
+        expr_mentions_any_name(self.context.syntax, handle, &param_names)
     }
 
     pub(super) fn lower_match_arm(
@@ -284,6 +447,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             // Subjectless match: `{ cond1 -> v1, cond2 -> v2, _ -> fallback }`
             for arm in &arm_rows {
                 let arm_value = self.lower_match_arm(arm.value, &mut inferred_result)?;
+                self.label_match_arm(&arm_value, &[], arm.guard);
                 if arm.guard.is_valid() {
                     let guard_expr = self.lower_expression(arm.guard)?;
                     arms.push((Selector::Guard(guard_expr), arm_value));
@@ -323,16 +487,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             };
             for (arm_index, arm) in arm_rows.iter().enumerate() {
                 let arm_origin = SourceOrigin::of(arm.source_span);
-                let first_pattern = self
+                let row_patterns: Vec<MatchPattern> = self
                     .context
                     .syntax
                     .expressions
                     .match_patterns(arm.patterns)
-                    .first()
-                    .copied();
+                    .to_vec();
+                let first_pattern = row_patterns.first().copied();
                 match first_pattern {
                     None | Some(MatchPattern::Wildcard) => {
                         let arm_value = self.lower_match_arm(arm.value, &mut inferred_result)?;
+                        self.label_match_arm(&arm_value, &row_patterns, arm.guard);
                         if arm.guard.is_valid() {
                             let guard_expr = self.lower_expression(arm.guard)?;
                             arms.push((Selector::Guard(guard_expr), arm_value));
@@ -368,6 +533,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 })();
                             self.active_dispatch_case = prev_active_case;
                             let (condition, arm_value) = arm_result?;
+                            self.label_match_arm(&arm_value, &row_patterns, arm.guard);
                             arms.push((
                                 Selector::Case(CaseSelector {
                                     case: case_index,
@@ -415,10 +581,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             };
                             let arm_value =
                                 self.lower_match_arm(arm.value, &mut inferred_result)?;
+                            self.label_match_arm(&arm_value, &row_patterns, arm.guard);
                             arms.push((Selector::Guard(selector_guard), arm_value));
                         } else {
                             let arm_value =
                                 self.lower_match_arm(arm.value, &mut inferred_result)?;
+                            self.label_match_arm(&arm_value, &row_patterns, arm.guard);
                             let pattern_val = self.lower_expression(pattern_expr)?;
                             if arm.guard.is_valid() {
                                 let guard_expr = self.lower_expression(arm.guard)?;
@@ -488,6 +656,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         } else {
                             raw_arm_value
                         };
+                        self.label_match_arm(&arm_value, &row_patterns, arm.guard);
                         if let Some(guard_expr) = final_cond {
                             arms.push((Selector::Guard(guard_expr), arm_value));
                         } else {
@@ -558,6 +727,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     source: arm_origin,
                                 }
                             };
+                            self.label_match_arm(&arm_value, &row_patterns, arm.guard);
                             arms.push((
                                 Selector::Case(CaseSelector {
                                     case: case_index,
@@ -610,6 +780,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     source: arm_origin,
                                 }
                             };
+                            self.label_match_arm(&arm_value, &row_patterns, arm.guard);
                             if let Some(cond) = final_cond {
                                 arms.push((Selector::Guard(cond), arm_value));
                             } else if default.is_none() {
@@ -722,6 +893,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         source: arm_origin,
                     }
                 };
+                self.label_match_arm(&arm_value, &arm_patterns, arm.guard);
                 match arm_cond {
                     Some(cond_expr) => arms.push((Selector::Guard(cond_expr), arm_value)),
                     None => default = Some(Box::new(arm_value)),
@@ -729,39 +901,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
         }
 
-        if lowered_subjects.len() == 1
-            && arms.len() == 1
-            && default.is_some()
-            && matches!(
-                &arms[0].0,
-                Selector::Value(Expression {
-                    kind: ExpressionKind::Boolean(_),
-                    ..
-                })
-            )
-            && matches!(
-                lowered_subjects[0].value.kind,
-                ExpressionKind::ShortCircuit { .. }
-            )
-        {
-            let (selector, first_arm) = arms.remove(0);
-            let second_arm = *default.take().expect("exhaustive bool default");
-            let first_is_true = matches!(
-                selector,
-                Selector::Value(Expression {
-                    kind: ExpressionKind::Boolean(true),
-                    ..
-                })
-            );
-            let subject_value = lowered_subjects.remove(0).value;
-            if first_is_true {
-                arms.push((Selector::Guard(subject_value), first_arm));
-                default = Some(Box::new(second_arm));
-            } else {
-                arms.push((Selector::Guard(subject_value), second_arm));
-                default = Some(Box::new(first_arm));
-            }
-        }
         self.saved_subjects.truncate(saved_subjects_checkpoint);
         fn unwrap_slice_view_borrow(expr: Expression) -> Expression {
             if matches!(
@@ -1498,5 +1637,123 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             slot,
             value: subject_expr.clone(),
         }))
+    }
+}
+
+fn format_pattern_expr_label(
+    syntax: &syntax_trees::SyntaxTrees,
+    handle: ExpressionHandle,
+) -> String {
+    if !handle.is_valid() {
+        return String::from("_");
+    }
+    match syntax.expressions.expression(handle) {
+        ExpressionNode::Boolean(true) => String::from("true"),
+        ExpressionNode::Boolean(false) => String::from("false"),
+        ExpressionNode::Integer(literal) => {
+            if literal.is_negative() {
+                format!("-{}", literal.magnitude_u128().unwrap_or(0))
+            } else {
+                literal.magnitude_u128().unwrap_or(0).to_string()
+            }
+        }
+        ExpressionNode::Name { members, .. } => syntax
+            .expressions
+            .identifier_path_members(*members)
+            .iter()
+            .map(|ident| ident.as_str(syntax))
+            .collect::<Vec<_>>()
+            .join("::"),
+        ExpressionNode::Member(member) => {
+            let receiver = format_pattern_expr_label(syntax, member.receiver);
+            format!("{receiver}::{}", member.member.as_str(syntax))
+        }
+        _ => String::from("_"),
+    }
+}
+
+fn expr_mentions_any_name(
+    syntax: &syntax_trees::SyntaxTrees,
+    handle: ExpressionHandle,
+    names: &[&str],
+) -> bool {
+    if !handle.is_valid() {
+        return false;
+    }
+    match syntax.expressions.expression(handle) {
+        ExpressionNode::Name { members, .. } => {
+            let idents = syntax.expressions.identifier_path_members(*members);
+            idents.len() == 1 && names.contains(&idents[0].as_str(syntax))
+        }
+        ExpressionNode::Unary(unary) => expr_mentions_any_name(syntax, unary.operand, names),
+        ExpressionNode::Binary(binary) => {
+            expr_mentions_any_name(syntax, binary.left, names)
+                || expr_mentions_any_name(syntax, binary.right, names)
+        }
+        ExpressionNode::Cast(cast) => expr_mentions_any_name(syntax, cast.value, names),
+        _ => false,
+    }
+}
+
+fn eval_pure_constant_int(expr: &Expression) -> Option<i128> {
+    match &expr.kind {
+        ExpressionKind::Integer(IntegerValue::Unsigned(v)) => i128::try_from(*v).ok(),
+        ExpressionKind::Integer(IntegerValue::Signed(v)) => Some(*v),
+        _ => None,
+    }
+}
+
+fn eval_pure_constant_boolean(expr: &Expression) -> Option<bool> {
+    match &expr.kind {
+        ExpressionKind::Boolean(value) => Some(*value),
+        ExpressionKind::Not(inner) => eval_pure_constant_boolean(inner).map(|v| !v),
+        ExpressionKind::ShortCircuit {
+            conjunction,
+            left,
+            right,
+        } => {
+            let lhs = eval_pure_constant_boolean(left)?;
+            if *conjunction {
+                if !lhs {
+                    Some(false)
+                } else {
+                    eval_pure_constant_boolean(right)
+                }
+            } else if lhs {
+                Some(true)
+            } else {
+                eval_pure_constant_boolean(right)
+            }
+        }
+        ExpressionKind::Strict {
+            operation,
+            left,
+            right,
+            ..
+        } => {
+            if let (Some(l), Some(r)) = (eval_pure_constant_int(left), eval_pure_constant_int(right)) {
+                return match operation {
+                    Strict::Equal => Some(l == r),
+                    Strict::NotEqual => Some(l != r),
+                    Strict::Less => Some(l < r),
+                    Strict::LessOrEqual => Some(l <= r),
+                    Strict::Greater => Some(l > r),
+                    Strict::GreaterOrEqual => Some(l >= r),
+                    _ => None,
+                };
+            }
+            if let (Some(l), Some(r)) = (
+                eval_pure_constant_boolean(left),
+                eval_pure_constant_boolean(right),
+            ) {
+                return match operation {
+                    Strict::Equal => Some(l == r),
+                    Strict::NotEqual => Some(l != r),
+                    _ => None,
+                };
+            }
+            None
+        }
+        _ => None,
     }
 }

@@ -1544,7 +1544,9 @@ pub(crate) fn check_standalone_stage_via_side_tables(
         std::sync::Arc::clone(checked.program()),
         terminal_codec::TerminalPublication::Portable,
     );
-    crate::compile_product::admit_side_table_services(&summary, product)?;
+    timings.record_result(stages::CHECK_SELECTIONS, || {
+        crate::compile_product::admit_side_table_services(&summary, product)
+    })?;
 
     stats.record_baseline(started.elapsed());
     Ok(SideTableCheckedProgram {

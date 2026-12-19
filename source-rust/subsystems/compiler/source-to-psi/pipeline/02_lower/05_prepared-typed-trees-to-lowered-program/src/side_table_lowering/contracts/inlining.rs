@@ -1170,6 +1170,33 @@ pub(super) fn try_inline_proposition_call(
         check_inlined_machine_argument_domains(context, scope, machine, args)?;
         return lower_inlined_machine_proposition(context, scope, machine, args, call);
     }
+    if !call.receiver.is_valid()
+        && call.target.as_str(context.syntax) == "no_wrap"
+    {
+        let args = context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        if args.len() == 2 {
+            let (base_term, base_ty) = lower_scalar_term(context, scope, args[0], None)?;
+            let (len_term, len_ty) = lower_scalar_term(context, scope, args[1], None)?;
+            if let (ScalarType::Integer(base_int), ScalarType::Integer(_)) = (base_ty, len_ty)
+                && let (Some(base_math), Some(len_math)) = (
+                    IntegerMathTerm::embed(base_term),
+                    IntegerMathTerm::embed(len_term),
+                )
+            {
+                let address_bits = u32::from(base_int.bits().unwrap_or(64));
+                let bound = IntegerMathLiteral::from_integer_value(IntegerValue::Unsigned(
+                    1u128 << address_bits,
+                ));
+                return Ok(Some(Proposition::IntegerMathLessOrEqual(
+                    IntegerMathTerm::Add(Box::new(base_math), Box::new(len_math)),
+                    IntegerMathTerm::IntegerLiteral(bound),
+                )));
+            }
+        }
+    }
     Ok(None)
 }
 
