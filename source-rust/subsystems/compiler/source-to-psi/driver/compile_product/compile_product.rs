@@ -1489,6 +1489,15 @@ fn compile_product_for_extent_target(
     };
     let mut entry_specialization = entry_specialization;
     let review_all = review_declarations.is_some();
+    let root_purpose = if explicit_entry_machine.is_some()
+        || review_all
+        || (entry_specialization.is_none()
+            && prepared_product.policy.native_export_machines.is_empty())
+    {
+        terminal_check_tables::RootPurpose::Inspection
+    } else {
+        terminal_check_tables::RootPurpose::Execution
+    };
     if review_all
         || (entry_specialization.is_none()
             && prepared_product.policy.native_export_machines.is_empty())
@@ -2163,10 +2172,11 @@ fn compile_product_for_extent_target(
     }
 
     let compilation =
-        crate::driver::side_table_pipeline::SideTableLoweredCompilation::with_mathematics_and_forms(
+        crate::driver::side_table_pipeline::SideTableLoweredCompilation::with_mathematics_and_forms_and_purpose(
             elaboration,
             mathematics,
             declaration_forms,
+            root_purpose,
         );
     let (checked, accepted_advisories) = timings.record_scope(stages::JUDGE_SOURCE, |_| {
         lowered_program_to_checked_program::judge_publication(
