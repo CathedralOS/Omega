@@ -177,23 +177,43 @@ public machine purpose_uses_synthetic_argv0(
     }
 }
 
-machine syscall_in_allowlist_loop(
-    allowed: @[u32; 16],
+machine u32_in_slice_loop(
+    values: @[u32],
     remaining: u64,
-    nr: u32
+    needle: u32
 ) -> bool
-    requires remaining <= MAX_SYSCALLS
+    requires remaining <= values.length
     terminates by remaining
 {
     match remaining == 0u64 {
         true -> false,
         _ -> {
             let idx: u64 = remaining - 1u64;
-            match allowed[idx] == nr {
+            match values[idx] == needle {
                 true -> true,
-                _ -> syscall_in_allowlist_loop(allowed, idx, nr)
+                _ -> u32_in_slice_loop(values, idx, needle)
             }
         }
+    }
+}
+
+/// Evaluates the classic-BPF seccomp syscall allowlist over an arbitrarily sized
+/// slice (lifting the legacy `MAX_SYSCALLS = 16` ceiling so full Linux x86_64
+/// and aarch64 syscall profiles evaluate directly).
+public machine evaluate_seccomp_filter_slice(
+    expected_arch: u32,
+    actual_arch: u32,
+    allowed_nrs: @[u32],
+    syscall_nr: u32
+) -> u32 {
+    let arch_supported: bool = expected_arch == AUDIT_ARCH_X86_64 || expected_arch == AUDIT_ARCH_AARCH64;
+    match !arch_supported || actual_arch != expected_arch {
+        true -> SECCOMP_KILL_PROCESS,
+        _ ->
+            match u32_in_slice_loop(allowed_nrs, allowed_nrs.length, syscall_nr) {
+                true -> SECCOMP_ALLOW,
+                _ -> SECCOMP_ERRNO_ENOSYS
+            }
     }
 }
 
@@ -206,38 +226,24 @@ public machine evaluate_seccomp_filter(
 ) -> u32
     requires allowed_count <= MAX_SYSCALLS
 {
-    let arch_supported: bool = expected_arch == AUDIT_ARCH_X86_64 || expected_arch == AUDIT_ARCH_AARCH64;
-    match !arch_supported || actual_arch != expected_arch {
-        true -> SECCOMP_KILL_PROCESS,
-        _ ->
-            match syscall_in_allowlist_loop(allowed_nrs, allowed_count, syscall_nr) {
-                true -> SECCOMP_ALLOW,
-                _ -> SECCOMP_ERRNO_ENOSYS
-            }
-    }
+    evaluate_seccomp_filter_slice(expected_arch, actual_arch, @allowed_nrs[0u64..allowed_count], syscall_nr)
 }
 
 // ---------------------------------------------------------------------------
 // 3. Ambient descriptor CLOEXEC & explicit retention (`descriptors.rs`)
 // ---------------------------------------------------------------------------
 
-machine fd_in_list_loop(
-    fds: @[u32; 16],
-    remaining: u64,
-    fd: u32
-) -> bool
-    requires remaining <= MAX_FDS
-    terminates by remaining
-{
-    match remaining == 0u64 {
-        true -> false,
-        _ -> {
-            let idx: u64 = remaining - 1u64;
-            match fds[idx] == fd {
-                true -> true,
-                _ -> fd_in_list_loop(fds, idx, fd)
-            }
-        }
+/// Checks whether `fd` survives `exec` over an arbitrarily sized `retained`
+/// descriptor slice (lifting the legacy `MAX_FDS = 16` ceiling).
+public machine descriptor_survives_exec_slice(
+    fd: u32,
+    retained: @[u32]
+) -> bool {
+    // Standard streams 0..2 are inherited; descriptors >= 3 are marked CLOEXEC
+    // unless explicitly cleared by retain_descriptors().
+    match fd < 3u32 {
+        true -> true,
+        _ -> u32_in_slice_loop(retained, retained.length, fd)
     }
 }
 
@@ -248,12 +254,7 @@ public machine descriptor_survives_exec(
 ) -> bool
     requires retained_count <= MAX_FDS
 {
-    // Standard streams 0..2 are inherited; descriptors >= 3 are marked CLOEXEC
-    // unless explicitly cleared by retain_descriptors().
-    match fd < 3u32 {
-        true -> true,
-        _ -> fd_in_list_loop(retained, retained_count, fd)
-    }
+    descriptor_survives_exec_slice(fd, @retained[0u64..retained_count])
 }
 
 // ---------------------------------------------------------------------------

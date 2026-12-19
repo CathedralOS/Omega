@@ -269,3 +269,47 @@ public machine test_private_root_observations_validation_and_merge()
         }
     }
 }
+
+public machine test_seccomp_and_descriptors_unbounded_slices()
+    satisfies CaptureAndSyscallsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. 48-syscall allowlist (> legacy MAX_SYSCALLS = 16).
+    mutable syscalls_48: [u32; 48];
+    fill_step(@mutable syscalls_48[..], 0u64, 100u32, 3u32);
+    require_true(|cas|::evaluate_seccomp_filter_slice(|cas|::AUDIT_ARCH_AARCH64, |cas|::AUDIT_ARCH_AARCH64, @syscalls_48[..], 100u32) == |cas|::SECCOMP_ALLOW);
+    require_true(|cas|::evaluate_seccomp_filter_slice(|cas|::AUDIT_ARCH_AARCH64, |cas|::AUDIT_ARCH_AARCH64, @syscalls_48[..], 241u32) == |cas|::SECCOMP_ALLOW);
+    require_true(|cas|::evaluate_seccomp_filter_slice(|cas|::AUDIT_ARCH_AARCH64, |cas|::AUDIT_ARCH_AARCH64, @syscalls_48[..], 242u32) == |cas|::SECCOMP_ERRNO_ENOSYS);
+    require_true(|cas|::evaluate_seccomp_filter_slice(|cas|::AUDIT_ARCH_AARCH64, |cas|::AUDIT_ARCH_X86_64, @syscalls_48[..], 100u32) == |cas|::SECCOMP_KILL_PROCESS);
+
+    // 2. 24 retained FDs (> legacy MAX_FDS = 16).
+    mutable fds_24: [u32; 24];
+    fill_step(@mutable fds_24[..], 0u64, 10u32, 2u32);
+    require_true(|cas|::descriptor_survives_exec_slice(0u32, @fds_24[..]));
+    require_true(|cas|::descriptor_survives_exec_slice(2u32, @fds_24[..]));
+    require_true(|cas|::descriptor_survives_exec_slice(10u32, @fds_24[..]));
+    require_true(|cas|::descriptor_survives_exec_slice(56u32, @fds_24[..]));
+    require_true(!|cas|::descriptor_survives_exec_slice(3u32, @fds_24[..]));
+    require_true(!|cas|::descriptor_survives_exec_slice(57u32, @fds_24[..]));
+
+    machine fill_step(
+        out: @mutable [u32],
+        idx: u64,
+        base: u32,
+        stride: u32
+    )
+        requires idx <= out.length && out.length <= 64u64
+        requires base <= 1000u32 && stride <= 10u32
+        terminates by out.length - idx
+        reaches none
+    {
+        transition idx < out.length {
+            false -> {},
+            true -> {
+                out[idx] = base + (idx as u32) * stride;
+                fill_step(out, idx + 1u64, base, stride)
+            }
+        }
+    }
+}
