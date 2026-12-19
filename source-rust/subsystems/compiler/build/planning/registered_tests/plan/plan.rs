@@ -801,7 +801,10 @@ impl PlannedTest {
                 bindings,
             })
         };
-        let product = prepare();
+        let mut product = prepare();
+        if let Err(errors) = &mut product {
+            stage.product.attribute_diagnostics(errors);
+        }
         Self {
             roster_index,
             cohort_id: None,

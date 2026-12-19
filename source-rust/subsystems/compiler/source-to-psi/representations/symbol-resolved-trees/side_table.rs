@@ -773,6 +773,10 @@ pub struct ResolvedSideTable {
     pub imported_machine_summaries: Vec<ResolvedImportedMachine>,
     pub resolve_refusals: Vec<ResolveRefusal>,
 
+    /// Machine symbols whose bodies were deferred (e.g. disabled registered test groups) and never referenced.
+    #[record(skip)]
+    pub deferred_body_symbols: Vec<SymbolId>,
+
     // --- Derived lookup indices (omitted from wire encoding and `PartialEq`) ---
     #[record(skip)]
     call_route_index: SparseKeyIndex,
@@ -885,6 +889,7 @@ impl ResolvedSideTable {
             imported_symbol_bindings: Vec::new(),
             imported_machine_summaries: Vec::new(),
             resolve_refusals: Vec::new(),
+            deferred_body_symbols: Vec::new(),
             call_route_index: SparseKeyIndex::default(),
             constraint_domain_index: SparseKeyIndex::default(),
             static_descriptor_index: SparseKeyIndex::default(),

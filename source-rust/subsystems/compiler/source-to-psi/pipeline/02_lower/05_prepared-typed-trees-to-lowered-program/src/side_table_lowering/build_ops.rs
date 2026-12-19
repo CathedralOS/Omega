@@ -533,6 +533,13 @@ pub(super) fn try_lower_designated_build_expression(
                 Unserved::Call("invalid test registration receiver or arguments"),
             ));
         }
+        if !matches!(call.machine_arguments.len(), 1 | 2) {
+            return Err(crate::reject(
+                lowerer.machine_id,
+                crate::SourceOrigin::of(syntax.expressions.source_span(expr_handle)),
+                "test group registration requires one exact trait machine requirement and an optional adapter machine",
+            ));
+        }
         let expression = lower_targeted_selection(
             lowerer,
             expr_handle,

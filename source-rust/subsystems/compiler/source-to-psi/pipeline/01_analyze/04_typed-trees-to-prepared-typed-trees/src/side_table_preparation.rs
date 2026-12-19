@@ -336,6 +336,13 @@ pub fn prepare_syntax_side_table_with_adapters(
         }
     }
     for record in &index.machines {
+        if resolved
+            .deferred_body_symbols
+            .iter()
+            .any(|sym| sym.raw() == record.symbol_id)
+        {
+            continue;
+        }
         if !prepared.finite_callable_rows.is_empty()
             && record.generic_param_count == 1
             && !record.is_bodyless

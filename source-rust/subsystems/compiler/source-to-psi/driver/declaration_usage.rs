@@ -141,7 +141,7 @@ impl DeclarationUsageAdvisories {
                             in_scope && name == entry.unwrap_or("main")
                         }
                     };
-                    machine.is_public || is_entry || !in_scope
+                    machine.is_public || is_entry || !machine.satisfies.is_empty() || !in_scope
                 }
                 Item::Const(constant) => {
                     constant.is_public
