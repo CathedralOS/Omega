@@ -42,6 +42,9 @@ public data Branch [copy] {
     right_value: u32;
     left_collection: u32;
     right_collection: u32;
+    alt_valid: bool;
+    alt_left: Operand;
+    alt_right: Operand;
 }
 
 public machine carrier(
@@ -549,22 +552,139 @@ machine comparison(
                         variant: test.imm_u64,
                         ..
                     },
-                op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_GT || op == |ir|::OP_GE ->
+                op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_GT || op == |ir|::OP_GE -> {
+                    let left_op: Operand = operand(program, typed, verdict, test.arg_a);
+                    let right_op: Operand = operand(program, typed, verdict, test.arg_b);
+                    let alt: AltOperands = difference_alt(program, typed, verdict, test.arg_a, test.arg_b, left_op, right_op);
                     Branch {
                         positive: yes,
                         negative: no,
                         op: op,
-                        left: operand(program, typed, verdict, test.arg_a),
-                        right: operand(program, typed, verdict, test.arg_b),
+                        left: left_op,
+                        right: right_op,
                         left_value: test.arg_a,
                         right_value: test.arg_b,
                         left_collection: measured_collection(program, test.arg_a),
                         right_collection: measured_collection(program, test.arg_b),
+                        alt_valid: alt.valid,
+                        alt_left: alt.left,
+                        alt_right: alt.right,
                         ..
-                    },
+                    }
+                },
                 _ -> Branch { .. }
             }
         }
+    }
+}
+
+data AltOperands [copy] {
+    valid: bool;
+    left: Operand;
+    right: Operand;
+}
+
+machine unwrap_exact_sub(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    verdict: @|checks|::CheckedProgramVerdict,
+    id: u32,
+    depth: u64
+) -> u64
+    terminates by depth
+{
+    let index: u64 = id as u64;
+    transition depth == 0u64 || index == 0u64 || index >(program.inst_count as u64) || index > program.insts.length {
+        true -> 0u64,
+        false -> {
+            let slot: u64 = index - 1u64;
+            let inst: |ir|::LoweredInst = program.insts[slot];
+            transition {
+                inst.op == |ir|::OP_SUB && slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot] -> {
+                    let inst_ty: u32 = unwrap_integer_carrier(typed, inst.type_id);
+                    let a_idx: u64 = inst.arg_a as u64;
+                    let b_idx: u64 = inst.arg_b as u64;
+                    match inst_ty != |types|::TYPE_NONE && a_idx > 0u64 && a_idx <= (program.inst_count as u64) && a_idx <= program.insts.length
+                            && b_idx > 0u64 && b_idx <= (program.inst_count as u64) && b_idx <= program.insts.length && unwrap_integer_carrier(
+                            typed,
+                            program.insts[a_idx - 1u64].type_id
+                        ) == inst_ty && unwrap_integer_carrier(typed, program.insts[b_idx - 1u64].type_id) == inst_ty {
+                        true -> index,
+                        false -> 0u64
+                    }
+                },
+                inst.op == |ir|::OP_LOAD_LOCAL -> {
+                    let init: u32 = unique_immutable_init(program, id);
+                    match init != 0u32 && init != id {
+                        true -> unwrap_exact_sub(program, typed, verdict, init, depth - 1u64),
+                        false -> 0u64
+                    }
+                },
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+machine build_diff_alt(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    verdict: @|checks|::CheckedProgramVerdict,
+    sub_id: u32,
+    const_val: i128,
+    sub_on_left: bool
+) -> AltOperands {
+    let sub_index: u64 = unwrap_exact_sub(program, typed, verdict, sub_id, 4u64);
+    transition sub_index == 0u64 || sub_index > program.insts.length || const_val < -DELTA_LIMIT || const_val > DELTA_LIMIT {
+        true -> AltOperands { .. },
+        false -> {
+            let sub: |ir|::LoweredInst = program.insts[sub_index - 1u64];
+            let a_op: Operand = affine_operand(program, typed, verdict, sub.arg_a);
+            let b_op: Operand = affine_operand(program, typed, verdict, sub.arg_b);
+            transition a_op.float_kind != FLOAT_NONE || b_op.float_kind != FLOAT_NONE || !a_op.range.known || !b_op.range.known || b_op.local == 0u32
+                    || (a_op.local == 0u32 && !singleton(a_op)) || a_op.local == b_op.local || b_op.delta < -DELTA_LIMIT || b_op.delta > DELTA_LIMIT
+                    || b_op.range.minimum < -DELTA_LIMIT || b_op.range.minimum > DELTA_LIMIT || b_op.range.maximum < -DELTA_LIMIT || b_op.range.maximum > DELTA_LIMIT {
+                true -> AltOperands { .. },
+                false -> {
+                    let shifted_delta: i128 = b_op.delta + const_val;
+                    transition shifted_delta < -DELTA_LIMIT || shifted_delta > DELTA_LIMIT {
+                        true -> AltOperands { .. },
+                        false -> {
+                            let shifted_b: Operand = Operand {
+                                local: b_op.local,
+                                delta: shifted_delta,
+                                range: |checks|::Interval {
+                                    known: true,
+                                    minimum: b_op.range.minimum + const_val,
+                                    maximum: b_op.range.maximum + const_val
+                                },
+                                float_kind: FLOAT_NONE
+                            };
+                            match sub_on_left {
+                                true -> AltOperands { valid: true, left: a_op, right: shifted_b },
+                                false -> AltOperands { valid: true, left: shifted_b, right: a_op }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine difference_alt(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    verdict: @|checks|::CheckedProgramVerdict,
+    left_id: u32,
+    right_id: u32,
+    left_op: Operand,
+    right_op: Operand
+) -> AltOperands {
+    transition {
+        singleton(right_op) && right_op.float_kind == FLOAT_NONE -> build_diff_alt(program, typed, verdict, left_id, right_op.range.minimum, true),
+        singleton(left_op) && left_op.float_kind == FLOAT_NONE -> build_diff_alt(program, typed, verdict, right_id, left_op.range.minimum, false),
+        _ -> AltOperands { .. }
     }
 }
 
@@ -915,14 +1035,103 @@ public machine relative(
                     true -> {
                         let fwd: Order = match_branch_edge(branch.op, yes, true, branch.left, branch.right, left, right);
                         let rev: Order = match_branch_edge(branch.op, yes, false, branch.right, branch.left, left, right);
+                        let alt_fwd: Order = match branch.alt_valid {
+                            true -> match_branch_edge(branch.op, yes, true, branch.alt_left, branch.alt_right, left, right),
+                            false -> Order { less: true, equal: true, greater: true }
+                        };
+                        let alt_rev: Order = match branch.alt_valid {
+                            true -> match_branch_edge(branch.op, yes, false, branch.alt_right, branch.alt_left, left, right),
+                            false -> Order { less: true, equal: true, greater: true }
+                        };
                         Order {
-                            less: prior.less && fwd.less && rev.less,
-                            equal: prior.equal && fwd.equal && rev.equal,
-                            greater: prior.greater && fwd.greater && rev.greater
+                            less: prior.less && fwd.less && rev.less && alt_fwd.less && alt_rev.less,
+                            equal: prior.equal && fwd.equal && rev.equal && alt_fwd.equal && alt_rev.equal,
+                            greater: prior.greater && fwd.greater && rev.greater && alt_fwd.greater && alt_rev.greater
                         }
                     }
                 };
                 scan(branches, slot + 1, positive, negative, left, right, common)
+            }
+        }
+    }
+}
+
+public machine branch_difference_bound_upper(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    verdict: @|checks|::CheckedProgramVerdict,
+    carrier: u32,
+    branches: @[Branch],
+    positive: @BlockSet,
+    a_val: u32,
+    b_val: u32
+) -> u32 {
+    let carrier_ty: u32 = unwrap_integer_carrier(typed, carrier);
+    let a_op: Operand = affine_operand(program, typed, verdict, a_val);
+    let b_op: Operand = affine_operand(program, typed, verdict, b_val);
+    transition carrier_ty == |types|::TYPE_NONE || a_op.float_kind != FLOAT_NONE || b_op.float_kind != FLOAT_NONE || a_op.delta != 0i128 || b_op.delta != 0i128
+            || (a_op.local == 0u32 && !singleton(a_op)) || (b_op.local == 0u32 && !singleton(b_op)) {
+        true -> 0u32,
+        false -> scan_diff(program, typed, verdict, carrier_ty, branches, positive, a_op, b_op, positive.limit)
+    }
+
+    machine scan_diff(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        verdict: @|checks|::CheckedProgramVerdict,
+        carrier_ty: u32,
+        branches: @[Branch],
+        positive: @BlockSet,
+        a_op: Operand,
+        b_op: Operand,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> 0u32,
+            false -> {
+                let slot: u64 = remaining - 1u64;
+                transition slot < branches.length && has_block(positive, slot) {
+                    false -> scan_diff(program, typed, verdict, carrier_ty, branches, positive, a_op, b_op, slot),
+                    true -> {
+                        let edge: Branch = branches[slot];
+                        let sub_id: u32 = match {
+                            edge.op == |ir|::OP_LE || edge.op == |ir|::OP_LT -> edge.right_value,
+                            edge.op == |ir|::OP_GE || edge.op == |ir|::OP_GT -> edge.left_value,
+                            _ -> 0u32
+                        };
+                        let cmp_id: u32 = match {
+                            edge.op == |ir|::OP_LE || edge.op == |ir|::OP_LT -> edge.left_value,
+                            edge.op == |ir|::OP_GE || edge.op == |ir|::OP_GT -> edge.right_value,
+                            _ -> 0u32
+                        };
+                        let sub_idx: u64 = unwrap_exact_sub(program, typed, verdict, sub_id, 4u64);
+                        let matched_upper: u32 = match sub_idx > 0u64 && sub_idx <= program.insts.length {
+                            false -> 0u32,
+                            true -> {
+                                let sub: |ir|::LoweredInst = program.insts[sub_idx - 1u64];
+                                match unwrap_integer_carrier(typed, sub.type_id) == carrier_ty {
+                                    false -> 0u32,
+                                    true -> {
+                                        let u_op: Operand = affine_operand(program, typed, verdict, sub.arg_a);
+                                        let x_op: Operand = affine_operand(program, typed, verdict, sub.arg_b);
+                                        let y_op: Operand = affine_operand(program, typed, verdict, cmp_id);
+                                        match u_op.local != 0u32 && u_op.delta == 0i128 && x_op.delta == 0i128 && y_op.delta == 0i128 && ((same(x_op, a_op)
+                                                && same(y_op, b_op)) || (same(x_op, b_op) && same(y_op, a_op))) {
+                                            true -> u_op.local,
+                                            false -> 0u32
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        transition matched_upper != 0u32 {
+                            true -> matched_upper,
+                            false -> scan_diff(program, typed, verdict, carrier_ty, branches, positive, a_op, b_op, slot)
+                        }
+                    }
+                }
             }
         }
     }
@@ -941,8 +1150,51 @@ public machine narrow(
     let right: bool = (branch.right.local as u64) == local && branch.right.delta == 0i128;
     let positive: bool = destination == branch.positive;
     match positive || destination == branch.negative {
-        true -> narrow_operand(branch, positive, left, right, prior),
+        true -> {
+            let direct: |checks|::Interval = narrow_operand(branch, positive, left, right, prior);
+            narrow_alt(branch, positive, local, direct)
+        },
         false -> prior
+    }
+}
+
+machine narrow_alt(
+    branch: Branch,
+    positive: bool,
+    local: u64,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    let alt_left: bool = branch.alt_valid && (branch.alt_left.local as u64) == local;
+    let alt_right: bool = branch.alt_valid && (branch.alt_right.local as u64) == local;
+    let bound_limit: i128 = 2000000000000000000000000i128;
+    let self_op: Operand = match alt_left {
+        true -> branch.alt_left,
+        false -> branch.alt_right
+    };
+    let other_op: Operand = match alt_left {
+        true -> branch.alt_right,
+        false -> branch.alt_left
+    };
+    transition {
+        !branch.alt_valid || alt_left == alt_right || !self_op.range.known || !other_op.range.known -> prior,
+        self_op.delta < -DELTA_LIMIT || self_op.delta > DELTA_LIMIT -> prior,
+        self_op.range.minimum < -bound_limit || self_op.range.minimum > bound_limit || self_op.range.maximum < -bound_limit || self_op.range.maximum > bound_limit ->
+            prior,
+        other_op.range.minimum < -bound_limit || other_op.range.minimum > bound_limit || other_op.range.maximum < -bound_limit || other_op.range.maximum > bound_limit ->
+            prior,
+        _ -> {
+            let self_base: |checks|::Interval = |checks|::Interval {
+                known: true,
+                minimum: self_op.range.minimum - self_op.delta,
+                maximum: self_op.range.maximum - self_op.delta
+            };
+            let other_shifted: |checks|::Interval = |checks|::Interval {
+                known: true,
+                minimum: other_op.range.minimum - self_op.delta,
+                maximum: other_op.range.maximum - self_op.delta
+            };
+            narrow_ordered_intervals(branch.op, positive, alt_left, self_base, other_shifted, prior)
+        }
     }
 }
 

@@ -7810,3 +7810,255 @@ public machine test_affine_offset_length_guard_discharges_windowed_reads_and_wri
         };
     }
 }
+
+public machine test_difference_form_branch_bounds_and_peer_slice_windows()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    // 1. `pos <= buf.length` then `buf.length - pos >= 4` (and `false` edge of `< 4`):
+    //    proves `pos + 3` fits in u64 and `buf[pos + 3]` is in bounds; `buf[pos + 4]` fails closed.
+    check_diff_guard(false, 3u64, true);
+    check_diff_guard(true, 3u64, true);
+    check_diff_guard(false, 4u64, false);
+
+    // 2. `pos <= out.length` then `src.length <= out.length - pos`:
+    //    proves `pos + src.length` fits in u64 and `out[pos..pos + src.length]` is in bounds;
+    //    omitting the second guard fails closed.
+    check_branch_sum_window(true);
+    check_branch_sum_window(false);
+
+    // 3. `requires dst.length == src.length`, `idx <= src.length`, `src.length - idx >= 8`:
+    //    proves `dst[idx..idx + 8]` via equal-length peer; omitting equality fails closed.
+    check_peer_length_window(true);
+    check_peer_length_window(false);
+
+    machine check_diff_guard(
+        invert_lt: bool,
+        stride_offset: u64,
+        expect_admitted: bool
+    )
+        crashes? Trap
+    {
+        mutable typed: |tside|::TypedSyntaxSideTable;
+        |tside|::init_typed_side_table(@mutable typed);
+        let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+        let view_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+        mutable program: |lpir|::LoweredProgram;
+        |lpir|::init_lowered_program(@mutable program);
+        let buf_local: u32 = |lpir|::append_local(@mutable program, 2u32, view_ty, true, false);
+        let pos_local: u32 = |lpir|::append_local(@mutable program, 3u32, |tside|::TYPE_U64, true, false);
+        let rem_local: u32 = |lpir|::append_local(@mutable program, 4u32, |tside|::TYPE_U64, false, false);
+        let entry: u32 = |lpir|::append_block(@mutable program);
+        let check_rem: u32 = |lpir|::append_block(@mutable program);
+        let body: u32 = |lpir|::append_block(@mutable program);
+        let fallback: u32 = |lpir|::append_block(@mutable program);
+
+        // entry: branch `pos <= buf.length`
+        let p0: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, pos_local, 0u32, 0u64);
+        let b0: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, view_ty, buf_local, 0u32, 0u64);
+        let len0: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_COLLECTION_LENGTH, |tside|::TYPE_U64, b0, 0u32, 0u64);
+        let le0: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LE, |tside|::TYPE_BOOL, p0, len0, 0u64);
+        |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_BRANCH, le0, 0u32, check_rem, fallback);
+
+        // check_rem: `let rem = buf.length - pos; branch rem >= 4` (or `!(rem < 4)`)
+        |lpir|::begin_block_insts(@mutable program, check_rem);
+        let b1: u32 = |lpir|::append_inst(@mutable program, check_rem, |lpir|::OP_LOAD_LOCAL, view_ty, buf_local, 0u32, 0u64);
+        let len1: u32 = |lpir|::append_inst(@mutable program, check_rem, |lpir|::OP_COLLECTION_LENGTH, |tside|::TYPE_U64, b1, 0u32, 0u64);
+        let p1: u32 = |lpir|::append_inst(@mutable program, check_rem, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, pos_local, 0u32, 0u64);
+        let diff: u32 = |lpir|::append_inst(@mutable program, check_rem, |lpir|::OP_SUB, |tside|::TYPE_U64, len1, p1, 0u64);
+        _ = |lpir|::append_inst(@mutable program, check_rem, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_U64, rem_local, diff, 0u64);
+        let rem_val: u32 = |lpir|::append_inst(@mutable program, check_rem, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, rem_local, 0u32, 0u64);
+        let c4: u32 = |lpir|::append_inst(@mutable program, check_rem, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 4u64);
+        match invert_lt {
+            false -> {
+                let cmp: u32 = |lpir|::append_inst(@mutable program, check_rem, |lpir|::OP_GE, |tside|::TYPE_BOOL, rem_val, c4, 0u64);
+                |lpir|::set_block_terminator(@mutable program, check_rem, |lpir|::TERM_BRANCH, cmp, 0u32, body, fallback);
+            },
+            true -> {
+                let cmp: u32 = |lpir|::append_inst(@mutable program, check_rem, |lpir|::OP_LT, |tside|::TYPE_BOOL, rem_val, c4, 0u64);
+                |lpir|::set_block_terminator(@mutable program, check_rem, |lpir|::TERM_BRANCH, cmp, 0u32, fallback, body);
+            }
+        };
+
+        // body: `buf[pos + stride_offset]`
+        |lpir|::begin_block_insts(@mutable program, body);
+        let b2: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_LOAD_LOCAL, view_ty, buf_local, 0u32, 0u64);
+        let p2: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, pos_local, 0u32, 0u64);
+        let ck: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, stride_offset);
+        let idx: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_ADD, |tside|::TYPE_U64, p2, ck, 0u64);
+        let val: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_INDEX_READ, |tside|::TYPE_U8, b2, idx, 0u64);
+        |lpir|::set_block_terminator(@mutable program, body, |lpir|::TERM_RETURN, val, 0u32, 0u32, 0u32);
+
+        |lpir|::begin_block_insts(@mutable program, fallback);
+        let z: u32 = |lpir|::append_inst(@mutable program, fallback, |lpir|::OP_CONST_UINT, |tside|::TYPE_U8, 0u32, 0u32, 0u64);
+        |lpir|::set_block_terminator(@mutable program, fallback, |lpir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+
+        program.machines[0u64] = |lpir|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 1u32,
+            param_count: 2u32,
+            return_type: |tside|::TYPE_U8,
+            entry_block: entry,
+            block_count: 4u32,
+            local_count: 3u32,
+            ..
+        };
+        program.machine_count = 1u32;
+
+        mutable verdict: |cverdict|::CheckedProgramVerdict;
+        |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+        require_ok(|checker|::is_admitted(@verdict) == expect_admitted);
+    }
+
+    machine check_branch_sum_window(
+        with_guard: bool
+    )
+        crashes? Trap
+    {
+        mutable typed: |tside|::TypedSyntaxSideTable;
+        |tside|::init_typed_side_table(@mutable typed);
+        let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+        let shared_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+        mutable program: |lpir|::LoweredProgram;
+        |lpir|::init_lowered_program(@mutable program);
+        let out_local: u32 = |lpir|::append_local(@mutable program, 2u32, shared_ty, true, false);
+        let pos_local: u32 = |lpir|::append_local(@mutable program, 3u32, |tside|::TYPE_U64, true, false);
+        let src_local: u32 = |lpir|::append_local(@mutable program, 4u32, shared_ty, true, false);
+        let entry: u32 = |lpir|::append_block(@mutable program);
+        let check_src: u32 = |lpir|::append_block(@mutable program);
+        let body: u32 = |lpir|::append_block(@mutable program);
+        let fallback: u32 = |lpir|::append_block(@mutable program);
+
+        let p0: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, pos_local, 0u32, 0u64);
+        let o0: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, shared_ty, out_local, 0u32, 0u64);
+        let olen0: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_COLLECTION_LENGTH, |tside|::TYPE_U64, o0, 0u32, 0u64);
+        let le0: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LE, |tside|::TYPE_BOOL, p0, olen0, 0u64);
+        |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_BRANCH, le0, 0u32, check_src, fallback);
+
+        |lpir|::begin_block_insts(@mutable program, check_src);
+        let s0: u32 = |lpir|::append_inst(@mutable program, check_src, |lpir|::OP_LOAD_LOCAL, shared_ty, src_local, 0u32, 0u64);
+        let slen0: u32 = |lpir|::append_inst(@mutable program, check_src, |lpir|::OP_COLLECTION_LENGTH, |tside|::TYPE_U64, s0, 0u32, 0u64);
+        let o1: u32 = |lpir|::append_inst(@mutable program, check_src, |lpir|::OP_LOAD_LOCAL, shared_ty, out_local, 0u32, 0u64);
+        let olen1: u32 = |lpir|::append_inst(@mutable program, check_src, |lpir|::OP_COLLECTION_LENGTH, |tside|::TYPE_U64, o1, 0u32, 0u64);
+        let p1: u32 = |lpir|::append_inst(@mutable program, check_src, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, pos_local, 0u32, 0u64);
+        let rem: u32 = |lpir|::append_inst(@mutable program, check_src, |lpir|::OP_SUB, |tside|::TYPE_U64, olen1, p1, 0u64);
+        match with_guard {
+            true -> {
+                let le1: u32 = |lpir|::append_inst(@mutable program, check_src, |lpir|::OP_LE, |tside|::TYPE_BOOL, slen0, rem, 0u64);
+                |lpir|::set_block_terminator(@mutable program, check_src, |lpir|::TERM_BRANCH, le1, 0u32, body, fallback);
+            },
+            false -> {
+                |lpir|::set_block_terminator(@mutable program, check_src, |lpir|::TERM_JUMP, 0u32, 0u32, body, 0u32);
+            }
+        };
+
+        |lpir|::begin_block_insts(@mutable program, body);
+        let o2: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_LOAD_LOCAL, shared_ty, out_local, 0u32, 0u64);
+        let p2: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, pos_local, 0u32, 0u64);
+        let s1: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_LOAD_LOCAL, shared_ty, src_local, 0u32, 0u64);
+        let slen1: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_COLLECTION_LENGTH, |tside|::TYPE_U64, s1, 0u32, 0u64);
+        let end_pos: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_ADD, |tside|::TYPE_U64, p2, slen1, 0u64);
+        let win: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_COLLECTION_WINDOW, shared_ty, o2, p2, end_pos as u64);
+        let wlen: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_COLLECTION_LENGTH, |tside|::TYPE_U64, win, 0u32, 0u64);
+        |lpir|::set_block_terminator(@mutable program, body, |lpir|::TERM_RETURN, wlen, 0u32, 0u32, 0u32);
+
+        |lpir|::begin_block_insts(@mutable program, fallback);
+        let z: u32 = |lpir|::append_inst(@mutable program, fallback, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 0u64);
+        |lpir|::set_block_terminator(@mutable program, fallback, |lpir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+
+        program.machines[0u64] = |lpir|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 1u32,
+            param_count: 3u32,
+            return_type: |tside|::TYPE_U64,
+            entry_block: entry,
+            block_count: 4u32,
+            local_count: 3u32,
+            ..
+        };
+        program.machine_count = 1u32;
+
+        mutable verdict: |cverdict|::CheckedProgramVerdict;
+        |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+        require_ok(|checker|::is_admitted(@verdict) == with_guard);
+    }
+
+    machine check_peer_length_window(
+        with_equal_lengths: bool
+    )
+        crashes? Trap
+    {
+        mutable typed: |tside|::TypedSyntaxSideTable;
+        |tside|::init_typed_side_table(@mutable typed);
+        let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+        let shared_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+        mutable program: |lpir|::LoweredProgram;
+        |lpir|::init_lowered_program(@mutable program);
+        let dst_local: u32 = |lpir|::append_local(@mutable program, 2u32, shared_ty, true, false);
+        let src_local: u32 = |lpir|::append_local(@mutable program, 3u32, shared_ty, true, false);
+        let idx_local: u32 = |lpir|::append_local(@mutable program, 4u32, |tside|::TYPE_U64, true, false);
+        match with_equal_lengths {
+            true -> {
+                program.comparisons[0u64] = |lpir|::ParameterComparison {
+                    owner: 0u64,
+                    carrier: |tside|::TYPE_U64,
+                    left: dst_local,
+                    right: src_local,
+                    left_length: true,
+                    right_length: true,
+                    relation: |lpir|::ParameterRelation::Equal
+                };
+                program.comparison_count = 1u64;
+            },
+            false -> {}
+        };
+        let entry: u32 = |lpir|::append_block(@mutable program);
+        let check_rem: u32 = |lpir|::append_block(@mutable program);
+        let body: u32 = |lpir|::append_block(@mutable program);
+        let fallback: u32 = |lpir|::append_block(@mutable program);
+
+        let i0: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, idx_local, 0u32, 0u64);
+        let s0: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, shared_ty, src_local, 0u32, 0u64);
+        let slen0: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_COLLECTION_LENGTH, |tside|::TYPE_U64, s0, 0u32, 0u64);
+        let le0: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LE, |tside|::TYPE_BOOL, i0, slen0, 0u64);
+        |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_BRANCH, le0, 0u32, check_rem, fallback);
+
+        |lpir|::begin_block_insts(@mutable program, check_rem);
+        let s1: u32 = |lpir|::append_inst(@mutable program, check_rem, |lpir|::OP_LOAD_LOCAL, shared_ty, src_local, 0u32, 0u64);
+        let slen1: u32 = |lpir|::append_inst(@mutable program, check_rem, |lpir|::OP_COLLECTION_LENGTH, |tside|::TYPE_U64, s1, 0u32, 0u64);
+        let i1: u32 = |lpir|::append_inst(@mutable program, check_rem, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, idx_local, 0u32, 0u64);
+        let rem: u32 = |lpir|::append_inst(@mutable program, check_rem, |lpir|::OP_SUB, |tside|::TYPE_U64, slen1, i1, 0u64);
+        let c8: u32 = |lpir|::append_inst(@mutable program, check_rem, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 8u64);
+        let ge8: u32 = |lpir|::append_inst(@mutable program, check_rem, |lpir|::OP_GE, |tside|::TYPE_BOOL, rem, c8, 0u64);
+        |lpir|::set_block_terminator(@mutable program, check_rem, |lpir|::TERM_BRANCH, ge8, 0u32, body, fallback);
+
+        |lpir|::begin_block_insts(@mutable program, body);
+        let d0: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_LOAD_LOCAL, shared_ty, dst_local, 0u32, 0u64);
+        let i2: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, idx_local, 0u32, 0u64);
+        let c8b: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 8u64);
+        let end_idx: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_ADD, |tside|::TYPE_U64, i2, c8b, 0u64);
+        let win: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_COLLECTION_WINDOW, shared_ty, d0, i2, end_idx as u64);
+        let wlen: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_COLLECTION_LENGTH, |tside|::TYPE_U64, win, 0u32, 0u64);
+        |lpir|::set_block_terminator(@mutable program, body, |lpir|::TERM_RETURN, wlen, 0u32, 0u32, 0u32);
+
+        |lpir|::begin_block_insts(@mutable program, fallback);
+        let z: u32 = |lpir|::append_inst(@mutable program, fallback, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 0u64);
+        |lpir|::set_block_terminator(@mutable program, fallback, |lpir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+
+        program.machines[0u64] = |lpir|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 1u32,
+            param_count: 3u32,
+            return_type: |tside|::TYPE_U64,
+            entry_block: entry,
+            block_count: 4u32,
+            local_count: 3u32,
+            ..
+        };
+        program.machine_count = 1u32;
+
+        mutable verdict: |cverdict|::CheckedProgramVerdict;
+        |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+        require_ok(|checker|::is_admitted(@verdict) == with_equal_lengths);
+    }
+}

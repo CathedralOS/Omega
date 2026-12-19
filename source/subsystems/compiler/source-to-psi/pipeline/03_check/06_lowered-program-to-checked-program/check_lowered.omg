@@ -1606,7 +1606,7 @@ machine merge_predecessor_local_states(
                             false -> |s6_reach|::reached_unestablished()
                         };
                         let pred_branch: |branch_bounds|::Branch = workspace.branches[pred_slot];
-                        let has_branch_local: bool = pred_branch.left.local != 0u32 || pred_branch.right.local != 0u32;
+                        let has_branch_local: bool = pred_branch.left.local != 0u32 || pred_branch.right.local != 0u32 || pred_branch.alt_valid;
                         let narrow_local: u64 = match workspace.exit_init[cell_slot] && has_branch_local && !program.locals[global_slot].is_mutable
                                 && !program.locals[global_slot].is_param {
                             true -> |branch_bounds|::canonical_local(program, (global_slot + 1u64) as u32) as u64,
@@ -8061,7 +8061,16 @@ machine check_instruction(
                                 inst.arg_b,
                                 @workspace.branches[..],
                                 @workspace.dominators[block_local_slot].positive
-                            )));
+                            ) || |branch_bounds|::branch_difference_bound_upper(
+                                program,
+                                typed,
+                                verdict,
+                                inst.type_id,
+                                @workspace.branches[..],
+                                @workspace.dominators[block_local_slot].positive,
+                                inst.arg_a,
+                                inst.arg_b
+                            ) != 0u32));
                             let result: |cverdict|::Interval = match sum {
                                 true -> {
                                     |cverdict|::set_value_range(verdict, inst.arg_a, a);
