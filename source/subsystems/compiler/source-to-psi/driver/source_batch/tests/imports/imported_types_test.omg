@@ -854,13 +854,15 @@ public machine test_policy_operators_select_a_unique_declared_signature()
         owner: 7,
         spelling: |semantics|::OP_MULTIPLY,
         left: true,
-        right: false
+        right: false,
+        ..
     };
     typed.policy_operators[11] = |types|::PolicyOperator {
         owner: 7,
         spelling: |semantics|::OP_ADD,
         left: true,
-        right: true
+        right: true,
+        ..
     };
     check(|policy_operators|::select(multiply, tagged, |types|::TYPE_U64, 0, @mutable typed) == tagged && typed.call_targets[0] == 11);
     check(|policy_operators|::select(add, tagged, tagged, 1, @mutable typed) == tagged && typed.call_targets[1] == 12);
