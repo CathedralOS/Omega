@@ -173,7 +173,40 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
     } else {
         None
     };
-    let reaches = Ceiling::Authored(context.lower_service_reaches(reaches_span));
+    let mut param_names: Vec<&str> = Vec::new();
+    if let Some(trait_def) = context.syntax.root_item_handles().iter().find_map(|&item| {
+        let Item::Trait(trait_def) = context.syntax.items.item(item) else {
+            return None;
+        };
+        context
+            .syntax
+            .items
+            .state_signatures(trait_def.machines)
+            .contains(&sig_handle)
+            .then_some(trait_def)
+    }) {
+        param_names.extend(
+            context
+                .syntax
+                .items
+                .type_parameters(trait_def.type_parameters)
+                .iter()
+                .map(|param| param.name.as_str(context.syntax)),
+        );
+    }
+    param_names.extend(
+        context
+            .syntax
+            .items
+            .type_parameters(state_sig.type_parameters)
+            .iter()
+            .map(|param| param.name.as_str(context.syntax)),
+    );
+    let reaches = Ceiling::Authored(context.lower_service_reaches_in_scope(
+        reaches_span,
+        &param_names,
+        type_args,
+    ));
     let entries = context.authored_invocations(invokes_span, state_sig.parameters)?;
     let invokes = Ceiling::Authored(entries.services);
     let mut signature = Signature {
@@ -1181,8 +1214,26 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     owner,
                     signature: sig_handle,
                 };
-                let service = context
-                    .intern_service_key(super::super::context::ServiceKey::Declaration(owner));
+                let trait_param_count = context
+                    .item_for_symbol(owner.raw())
+                    .and_then(|item| match context.syntax.items.item(item) {
+                        Item::Trait(trait_def) => Some(trait_def.type_parameters.len()),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                let service_key = if trait_param_count > 0
+                    && type_args.len() >= trait_param_count
+                    && type_args[..trait_param_count].iter().all(|&arg| arg != 0)
+                {
+                    let canonical_args = type_args[..trait_param_count]
+                        .iter()
+                        .map(|&arg| context.canonical_service_arg_from_type_id(arg, 0))
+                        .collect();
+                    super::super::context::ServiceKey::Applied(owner, canonical_args)
+                } else {
+                    super::super::context::ServiceKey::Declaration(owner)
+                };
+                let service = context.intern_service_key(service_key);
                 context
                     .lowered_requirements
                     .push(super::super::LoweredRequirement {

@@ -482,6 +482,140 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         reaches: arena::HandleSpan<TypeReferenceHandle>,
     ) -> Vec<semantic_vocabulary::ServiceId> {
+        self.lower_service_reaches_in_scope(reaches, &[], &[])
+    }
+
+    pub(in super::super) fn canonical_service_arg_from_type_id(
+        &self,
+        ty_raw: u32,
+        depth: u32,
+    ) -> ServiceArgKey {
+        if depth > 16 {
+            return ServiceArgKey::Type(ty_raw);
+        }
+        let Some(ty) = TypeId::new(ty_raw) else {
+            return ServiceArgKey::Type(ty_raw);
+        };
+        let Some(row) = self.typed.type_pool.row(ty) else {
+            return ServiceArgKey::Type(ty_raw);
+        };
+        match row.kind {
+            typed_trees::side_table::TypeKind::Data => SymbolId::new(row.data_first)
+                .map(ServiceArgKey::Symbol)
+                .unwrap_or(ServiceArgKey::Type(ty_raw)),
+            typed_trees::side_table::TypeKind::GenericInstance => {
+                let Some(sym) = SymbolId::new(row.data_first) else {
+                    return ServiceArgKey::Type(ty_raw);
+                };
+                let args: Vec<ServiceArgKey> = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_second, row.data_third)
+                    .iter()
+                    .map(|&arg| self.canonical_service_arg_from_type_id(arg, depth + 1))
+                    .collect();
+                if args.is_empty() {
+                    ServiceArgKey::Symbol(sym)
+                } else {
+                    ServiceArgKey::Applied(sym, args)
+                }
+            }
+            _ => ServiceArgKey::Type(ty_raw),
+        }
+    }
+
+    fn type_reference_arg_handles(&self, handle: TypeReferenceHandle) -> Vec<TypeReferenceHandle> {
+        match self.syntax.type_references.type_reference(handle) {
+            syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } => self
+                .syntax
+                .type_references
+                .type_reference_handles(*arguments)
+                .to_vec(),
+            syntax_trees::types::TypeReferenceNode::StaticSelection(selection)
+            | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(selection) => selection
+                .application
+                .as_ref()
+                .map(|app| {
+                    app.arguments
+                        .iter()
+                        .filter(|arg| arg.type_reference.is_valid())
+                        .map(|arg| arg.type_reference)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn canonical_service_arg_from_ref(
+        &self,
+        arg_ref: TypeReferenceHandle,
+        param_names: &[&str],
+        type_args: &[ServiceArgKey],
+        depth: u32,
+    ) -> ServiceArgKey {
+        if depth > 16 {
+            return ServiceArgKey::Unresolved(arg_ref);
+        }
+        if let syntax_trees::types::TypeReferenceNode::Named(ident) =
+            self.syntax.type_references.type_reference(arg_ref)
+        {
+            let name = ident.as_str(self.syntax);
+            if let Some(position) = param_names.iter().position(|&param| param == name)
+                && let Some(bound) = type_args.get(position)
+            {
+                return bound.clone();
+            }
+        }
+        if let Some(sym) = self.resolved.type_symbol(self.dense_index, arg_ref) {
+            let nested = self.type_reference_arg_handles(arg_ref);
+            if nested.is_empty() {
+                return ServiceArgKey::Symbol(sym);
+            }
+            let args = nested
+                .into_iter()
+                .map(|child| {
+                    self.canonical_service_arg_from_ref(child, param_names, type_args, depth + 1)
+                })
+                .collect();
+            return ServiceArgKey::Applied(sym, args);
+        }
+        if let Some(raw_ty) = self.type_reference_type(arg_ref) {
+            return self.canonical_service_arg_from_type_id(raw_ty.raw(), depth + 1);
+        }
+        ServiceArgKey::Unresolved(arg_ref)
+    }
+
+    fn applied_service_args(
+        &self,
+        handle: TypeReferenceHandle,
+        param_names: &[&str],
+        type_args: &[ServiceArgKey],
+    ) -> Option<Vec<ServiceArgKey>> {
+        let arg_handles = self.type_reference_arg_handles(handle);
+        if arg_handles.is_empty() {
+            return None;
+        }
+        Some(
+            arg_handles
+                .into_iter()
+                .map(|arg_ref| {
+                    self.canonical_service_arg_from_ref(arg_ref, param_names, type_args, 0)
+                })
+                .collect(),
+        )
+    }
+
+    pub(crate) fn lower_service_reaches_in_scope(
+        &mut self,
+        reaches: arena::HandleSpan<TypeReferenceHandle>,
+        param_names: &[&str],
+        type_args: &[u32],
+    ) -> Vec<semantic_vocabulary::ServiceId> {
+        let canonical_env: Vec<ServiceArgKey> = type_args
+            .iter()
+            .map(|&arg| self.canonical_service_arg_from_type_id(arg, 0))
+            .collect();
         let handles: Vec<TypeReferenceHandle> = self
             .syntax
             .type_references
@@ -499,13 +633,18 @@ impl<'a> SideTableContext<'a> {
                     )));
                     continue;
                 }
-                let mut stack = vec![owner];
+                let applied_args = self.applied_service_args(handle, param_names, &canonical_env);
+                let mut stack = vec![(owner, applied_args)];
                 let mut depth = 0usize;
-                while let Some(sym) = stack.pop()
+                while let Some((sym, sym_args)) = stack.pop()
                     && depth < 16
                 {
                     depth += 1;
-                    services.push(self.intern_service_key(ServiceKey::Declaration(sym)));
+                    let key = match sym_args.as_ref() {
+                        Some(args) if !args.is_empty() => ServiceKey::Applied(sym, args.clone()),
+                        _ => ServiceKey::Declaration(sym),
+                    };
+                    services.push(self.intern_service_key(key));
                     if let Some(item) = self.item_for_symbol(sym.raw())
                         && let syntax_trees::item::Item::Trait(trait_def) =
                             self.syntax.items.item(item)
@@ -516,11 +655,24 @@ impl<'a> SideTableContext<'a> {
                             .type_references
                             .type_reference_handles(trait_def.parents)
                             .to_vec();
+                        let trait_param_names: Vec<&str> = self
+                            .syntax
+                            .items
+                            .type_parameters(trait_def.type_parameters)
+                            .iter()
+                            .map(|param| param.name.as_str(self.syntax))
+                            .collect();
+                        let parent_env = sym_args.as_deref().unwrap_or(&canonical_env);
                         for parent_ref in parent_refs {
                             if let Some(parent_sym) =
                                 self.resolved.type_symbol(self.dense_index, parent_ref)
                             {
-                                stack.push(parent_sym);
+                                let parent_args = self.applied_service_args(
+                                    parent_ref,
+                                    &trait_param_names,
+                                    parent_env,
+                                );
+                                stack.push((parent_sym, parent_args));
                             }
                         }
                     }

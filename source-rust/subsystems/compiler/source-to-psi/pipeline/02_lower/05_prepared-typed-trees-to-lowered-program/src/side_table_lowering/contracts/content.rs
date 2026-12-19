@@ -33,9 +33,9 @@ fn natural(
     subject: &str,
     value: ExpressionHandle,
     depth: u32,
-) -> Option<Scalar> {
+) -> Result<Scalar, &'static str> {
     if depth > 64 {
-        return None;
+        return Err("unresolved content projection body");
     }
     let syntax = context.syntax;
     let expressions = &syntax.expressions;
@@ -44,17 +44,19 @@ fn natural(
         ExpressionNode::Name { .. }
             if intrinsic_expression(context, value) == Some(IntrinsicDeclaration::NaturalZero) =>
         {
-            Some(Scalar::Natural("0".to_owned()))
+            Ok(Scalar::Natural("0".to_owned()))
         }
         ExpressionNode::StructLiteral(literal)
             if intrinsic_expression(context, value)
                 == Some(IntrinsicDeclaration::NaturalSuccessor) =>
         {
             let [previous] = expressions.struct_fields(literal.fields) else {
-                return None;
+                return Err("unresolved content projection body");
             };
-            (previous.name.as_str(syntax) == "prev")
-                .then(|| nested(previous.value).map(Box::new).map(Scalar::Successor))?
+            if previous.name.as_str(syntax) != "prev" {
+                return Err("unresolved content projection body");
+            }
+            Ok(Scalar::Successor(Box::new(nested(previous.value)?)))
         }
         ExpressionNode::Cast(cast)
             if context
@@ -69,32 +71,58 @@ fn natural(
             if intrinsic_expression(context, value) == Some(IntrinsicDeclaration::Embed) =>
         {
             let [argument] = expressions.expression_handles(call.arguments) else {
-                return None;
+                return Err("content projection embed requires a subject field");
             };
             let ExpressionNode::Member(field) = expressions.expression(*argument) else {
-                return None;
+                return Err("content projection embed requires a subject field");
             };
             let ExpressionNode::Name { members, .. } = expressions.expression(field.receiver)
             else {
-                return None;
+                return Err("content projection embed requires a subject field");
             };
             let [root] = expressions.identifier_path_members(*members) else {
-                return None;
+                return Err("content projection embed requires a subject field");
             };
             if root.as_str(syntax) != subject {
-                return None;
+                return Err("content projection embed requires a subject field");
             }
-            Some(Scalar::RuntimeScalarEmbedding(vec![
+            Ok(Scalar::RuntimeScalarEmbedding(vec![
                 field.member.as_str(syntax).to_owned(),
             ]))
         }
         ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::Add => {
-            Some(Scalar::Add(
+            Ok(Scalar::Add(
                 Box::new(nested(binary.left)?),
                 Box::new(nested(binary.right)?),
             ))
         }
-        _ => None,
+        _ => Err("unresolved content projection body"),
+    }
+}
+
+fn type_reference_lifetimes(
+    syntax: &syntax_trees::SyntaxTrees,
+    handle: syntax_trees::types::TypeReferenceHandle,
+) -> Vec<&str> {
+    match syntax.type_references.type_reference(handle) {
+        syntax_trees::types::TypeReferenceNode::Generic {
+            lifetime_arguments, ..
+        } => lifetime_arguments
+            .iter()
+            .map(|ident| ident.as_str(syntax))
+            .collect(),
+        syntax_trees::types::TypeReferenceNode::StaticSelection(selection)
+        | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(selection) => selection
+            .application
+            .as_ref()
+            .map(|app| {
+                app.lifetime_arguments
+                    .iter()
+                    .map(|ident| ident.as_str(syntax))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
     }
 }
 
@@ -134,97 +162,133 @@ fn read_projection(
     context: &SideTableContext<'_>,
     machine: &Machine,
     domain: &DomainDefinition,
-) -> Option<Definition> {
+) -> Result<Definition, &'static str> {
     let syntax = context.syntax;
     let items = &syntax.items;
     let [state] = items.state_handles(machine.states) else {
-        return None;
+        return Err("content projection signature must match its declaring carrier");
     };
     let state = items.state(*state);
     let [parameter] = items.state_parameters(state.parameters) else {
-        return None;
+        return Err("content projection signature must match its declaring carrier");
     };
     let parameter = items.state_parameter(*parameter);
+    let syntax_trees::types::TypeReferenceNode::Reference {
+        access: language_core::ReferenceAccess::Shared,
+        referee: subject_inner,
+        ..
+    } = syntax
+        .type_references
+        .type_reference(parameter.type_reference)
+    else {
+        return Err("content projection signature must match its declaring carrier");
+    };
     if !machine.contracts.is_empty()
         || !state.contracts.is_empty()
         || !machine.type_parameters.is_empty()
-        || !matches!(
-            syntax
-                .type_references
-                .type_reference(parameter.type_reference),
-            syntax_trees::types::TypeReferenceNode::Reference {
-                access: language_core::ReferenceAccess::Shared,
-                ..
-            }
-        )
-        || carrier_name_for_type_reference(context, parameter.type_reference)?
-            != carrier_name_for_type_reference(context, domain.target_type)?
+        || carrier_name_for_type_reference(context, parameter.type_reference)
+            .ok_or("content projection signature must match its declaring carrier")?
+            != carrier_name_for_type_reference(context, domain.target_type)
+                .ok_or("content projection signature must match its declaring carrier")?
     {
-        return None;
+        return Err("content projection signature must match its declaring carrier");
     }
+    let [clause] = items.satisfies_clauses(machine.satisfies) else {
+        return Err("content projection signature must match its declaring carrier");
+    };
+    let [carrier, output] = syntax
+        .type_references
+        .type_reference_handles(clause.arguments)
+    else {
+        return Err("content projection signature must match its declaring carrier");
+    };
+    if !carrier_types_match(context, *carrier, domain.target_type)
+        || context.type_reference_type(*output) != context.type_reference_type(state.return_type)
+    {
+        return Err("content projection signature must match its declaring carrier");
+    }
+    if let Some(target_sym) = context
+        .resolved
+        .type_symbol(context.dense_index, domain.target_type)
+        && let Some(target_item) = context.item_for_symbol(target_sym.raw())
+        && let syntax_trees::item::Item::Data(data_def) = items.item(target_item)
+    {
+        let expected_lifetimes = data_def.lifetime_parameters.len();
+        let subject_lifetimes = type_reference_lifetimes(syntax, *subject_inner);
+        let clause_lifetimes = type_reference_lifetimes(syntax, *carrier);
+        let declared_machine_lifetimes: Vec<&str> = machine
+            .lifetime_parameters
+            .iter()
+            .map(|ident| ident.as_str(syntax))
+            .collect();
+        let all_distinct = (0..subject_lifetimes.len())
+            .all(|i| !subject_lifetimes[i + 1..].contains(&subject_lifetimes[i]));
+        let all_declared = subject_lifetimes
+            .iter()
+            .all(|life| declared_machine_lifetimes.contains(life));
+        if subject_lifetimes.len() != expected_lifetimes
+            || clause_lifetimes != subject_lifetimes
+            || !all_distinct
+            || !all_declared
+        {
+            return Err("content projection signature must match its declaring carrier");
+        }
+    }
+    let symbol = context
+        .resolved
+        .type_symbol(context.dense_index, state.return_type)
+        .ok_or("core Content requires IntervalSet<Space> or CountedQuantity<Unit>")?;
+    let constructor = context
+        .resolved
+        .intrinsic(symbol.raw())
+        .filter(|intrinsic| {
+            matches!(
+                intrinsic,
+                IntrinsicDeclaration::CountedQuantity | IntrinsicDeclaration::IntervalSet
+            )
+        })
+        .ok_or("core Content requires IntervalSet<Space> or CountedQuantity<Unit>")?;
+    let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
+        syntax.type_references.type_reference(state.return_type)
+    else {
+        return Err("core Content requires IntervalSet<Space> or CountedQuantity<Unit>");
+    };
+    let [unit] = syntax.type_references.type_reference_handles(*arguments) else {
+        return Err("core Content requires IntervalSet<Space> or CountedQuantity<Unit>");
+    };
+    let algebra_parameter = carrier_name_for_type_reference(context, *unit)
+        .ok_or("core Content requires IntervalSet<Space> or CountedQuantity<Unit>")?;
     let [statement] = items.statements(state.statements) else {
-        return None;
+        return Err("unresolved content projection body");
     };
     let value = match syntax.statements.statement(*statement) {
         StatementNode::Expression(value) => *value,
         StatementNode::Transition(transition) => {
             match syntax.statements.transition_target(transition.target) {
                 TransitionTargetNode::Value(value) => *value,
-                _ => return None,
+                _ => return Err("unresolved content projection body"),
             }
         }
-        _ => return None,
+        _ => return Err("unresolved content projection body"),
     };
     let ExpressionNode::StructLiteral(literal) = syntax.expressions.expression(value) else {
-        return None;
+        return Err("unresolved content projection body");
     };
     let fields = syntax.expressions.struct_fields(literal.fields);
     let field = |name| {
-        natural(
-            context,
-            parameter.name.as_str(syntax),
-            fields
-                .iter()
-                .find(|field| field.name.as_str(syntax) == name)?
-                .value,
-            0,
-        )
+        let entry = fields
+            .iter()
+            .find(|field| field.name.as_str(syntax) == name)
+            .ok_or("unresolved content projection body")?;
+        natural(context, parameter.name.as_str(syntax), entry.value, 0)
     };
-    let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
-        syntax.type_references.type_reference(state.return_type)
-    else {
-        return None;
-    };
-    let [unit] = syntax.type_references.type_reference_handles(*arguments) else {
-        return None;
-    };
-    let parameter = carrier_name_for_type_reference(context, *unit)?;
-    let symbol = context
-        .resolved
-        .type_symbol(context.dense_index, state.return_type)?;
-    let constructor = context.resolved.intrinsic(symbol.raw())?;
     if context
         .resolved
         .expression_symbol(context.dense_index, value)
         != Some(symbol)
         || literal.zero_omitted_fields
     {
-        return None;
-    }
-    let [clause] = items.satisfies_clauses(machine.satisfies) else {
-        return None;
-    };
-    let [carrier, output] = syntax
-        .type_references
-        .type_reference_handles(clause.arguments)
-    else {
-        return None;
-    };
-    if !carrier_types_match(context, *carrier, domain.target_type)
-        || context.type_reference_type(*output)?
-            != context.type_reference_type(state.return_type)?
-    {
-        return None;
+        return Err("unresolved content projection body");
     }
     let (kind, expression) = match constructor {
         IntrinsicDeclaration::CountedQuantity if fields.len() == 1 => (
@@ -244,9 +308,15 @@ fn read_projection(
                 }),
             )
         }
-        _ => return None,
+        _ => return Err("unresolved content projection body"),
     };
-    Some((ContentAlgebra { kind, parameter }, expression))
+    Ok((
+        ContentAlgebra {
+            kind,
+            parameter: algebra_parameter,
+        },
+        expression,
+    ))
 }
 
 pub(crate) fn is_projection(context: &SideTableContext<'_>, machine: &Machine) -> bool {
@@ -296,12 +366,8 @@ pub(crate) fn projection(
         if result.is_some() {
             return Err(super::super::access::unsupported(machine_id));
         }
-        result = Some(read_projection(context, machine, domain).ok_or_else(|| {
-            refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Contract("unresolved content projection body"),
-            )
+        result = Some(read_projection(context, machine, domain).map_err(|reason| {
+            refuse(machine_id, Construct::Machine, Unserved::Contract(reason))
         })?);
     }
     Ok(result)

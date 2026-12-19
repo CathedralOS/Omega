@@ -76,23 +76,61 @@ pub(super) fn plan_machine_states(
                 &mut signature.crashes,
                 crate::SourceOrigin::of(machine_decl.name.source_span()),
             )?;
-            if let Some(reaches_span) =
-                boundary_trait_method_reaches(context, conformance_item, &machine_name)
-                && !reaches_span.is_empty()
+            if let Some(requirement) = context.boundary_requirement(conformance_item, &machine_name)
             {
-                let mut services = context.lower_service_reaches(reaches_span);
-                match &mut signature.reaches {
-                    Ceiling::Authored(existing) => {
-                        for service in services {
-                            if !existing.contains(&service) {
-                                existing.push(service);
+                let state_sig = context.syntax.items.state_signature(requirement.signature);
+                let reaches_span = state_sig.service_reaches;
+                if !reaches_span.is_empty() {
+                    let mut trait_param_names: Vec<&str> = Vec::new();
+                    if let Some(trait_item) = context.item_for_symbol(requirement.owner.raw())
+                        && let Item::Trait(trait_def) = context.syntax.items.item(trait_item)
+                    {
+                        trait_param_names.extend(
+                            context
+                                .syntax
+                                .items
+                                .type_parameters(trait_def.type_parameters)
+                                .iter()
+                                .map(|param| param.name.as_str(context.syntax)),
+                        );
+                    }
+                    trait_param_names.extend(
+                        context
+                            .syntax
+                            .items
+                            .type_parameters(state_sig.type_parameters)
+                            .iter()
+                            .map(|param| param.name.as_str(context.syntax)),
+                    );
+                    let spec_type_args: Vec<u32> = if let Some(id) = spec_id {
+                        context.prepared.specialization_type_args(id).to_vec()
+                    } else if let Some(idx) = synthetic_spec {
+                        context
+                            .synthetic_conformance_specs
+                            .get(idx)
+                            .map(|spec| spec.type_args.clone())
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+                    let mut services = context.lower_service_reaches_in_scope(
+                        reaches_span,
+                        &trait_param_names,
+                        &spec_type_args,
+                    );
+                    match &mut signature.reaches {
+                        Ceiling::Authored(existing) => {
+                            for service in services {
+                                if !existing.contains(&service) {
+                                    existing.push(service);
+                                }
                             }
                         }
-                    }
-                    Ceiling::Inferred => {
-                        services.sort_unstable();
-                        services.dedup();
-                        signature.reaches = Ceiling::Authored(services);
+                        Ceiling::Inferred => {
+                            services.sort_unstable();
+                            services.dedup();
+                            signature.reaches = Ceiling::Authored(services);
+                        }
                     }
                 }
             }
@@ -797,7 +835,32 @@ pub(super) fn lower_machine_signature_with_args(
     // An exported body publishes the reach inferred from its calls. Only an
     // explicit `reaches none` or a closed public declaration fixes an empty row.
     let reaches = if !machine_decl.service_reaches.is_empty() {
-        Ceiling::Authored(context.lower_service_reaches(machine_decl.service_reaches))
+        let mut param_names: Vec<&str> = Vec::new();
+        if let Some(conformance_item) = plan.and_then(|p| p.source.conformance())
+            && let Item::Conformance(conformance_def) = context.syntax.items.item(conformance_item)
+        {
+            param_names.extend(
+                context
+                    .syntax
+                    .items
+                    .type_parameters(conformance_def.type_parameters)
+                    .iter()
+                    .map(|param| param.name.as_str(context.syntax)),
+            );
+        }
+        param_names.extend(
+            context
+                .syntax
+                .items
+                .type_parameters(machine_decl.type_parameters)
+                .iter()
+                .map(|param| param.name.as_str(context.syntax)),
+        );
+        Ceiling::Authored(context.lower_service_reaches_in_scope(
+            machine_decl.service_reaches,
+            &param_names,
+            &spec_type_args,
+        ))
     } else if !machine_decl.service_reach_keyword_source_spans.is_empty()
         || (machine_decl.is_public && (machine_decl.bodyless || machine_decl.boundary))
     {

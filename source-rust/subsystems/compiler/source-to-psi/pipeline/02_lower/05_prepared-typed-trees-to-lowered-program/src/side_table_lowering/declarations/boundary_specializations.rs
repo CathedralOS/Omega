@@ -966,7 +966,8 @@ pub(super) fn service_display_name_in_context(
         .service_keys
         .get((service_id.get() as usize).saturating_sub(1))
         .and_then(|key| match key {
-            super::super::context::ServiceKey::Declaration(owner) => {
+            super::super::context::ServiceKey::Declaration(owner)
+            | super::super::context::ServiceKey::Applied(owner, _) => {
                 let item = context.item_for_symbol(owner.raw())?;
                 match context.syntax.items.item(item) {
                     syntax_trees::item::Item::Trait(definition) => {

@@ -163,8 +163,35 @@ pub(crate) enum MachineSource {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ServiceArgKey {
+    Symbol(SymbolId),
+    Type(u32),
+    Applied(SymbolId, Vec<ServiceArgKey>),
+    Unresolved(TypeReferenceHandle),
+}
+
+impl ServiceArgKey {
+    pub(super) fn identity_fragment(&self) -> String {
+        match self {
+            Self::Symbol(sym) => format!("s{}", sym.raw()),
+            Self::Type(ty) => format!("t{ty}"),
+            Self::Applied(sym, args) => {
+                let inner = args
+                    .iter()
+                    .map(Self::identity_fragment)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("s{}<{inner}>", sym.raw())
+            }
+            Self::Unresolved(handle) => format!("u{handle:?}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ServiceKey {
     Declaration(SymbolId),
+    Applied(SymbolId, Vec<ServiceArgKey>),
     Intrinsic(IntrinsicService),
     Unresolved(TypeReferenceHandle),
 }
