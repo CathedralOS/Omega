@@ -13,6 +13,7 @@ pub(crate) enum AdvisoryRoots<'a> {
     Build(source_text::SourceId),
     Product {
         entry: Option<&'a str>,
+        bindings: &'a [crate::compile_product::SideTableRootBinding],
         subject: Option<PackageKeyIdentity>,
     },
 }
@@ -137,8 +138,14 @@ impl DeclarationUsageAdvisories {
                                     || crate::BuildStageSource::named_profile(name, span.span)
                                         .is_some())
                         }
-                        AdvisoryRoots::Product { entry, .. } => {
-                            in_scope && name == entry.unwrap_or("main")
+                        AdvisoryRoots::Product {
+                            entry, bindings, ..
+                        } => {
+                            in_scope
+                                && (name == entry.unwrap_or("main")
+                                    || bindings.iter().any(|binding| {
+                                        binding.implementation_symbol.raw() == item_sym
+                                    }))
                         }
                     };
                     machine.is_public || is_entry || !in_scope
@@ -652,6 +659,7 @@ mod tests {
         assert!(
             warnings(AdvisoryRoots::Product {
                 entry: None,
+                bindings: &[],
                 subject: None
             })
             .is_empty()
@@ -738,6 +746,7 @@ machine main() -> u64 {
             &sources,
             AdvisoryRoots::Product {
                 entry: Some("main"),
+                bindings: &[],
                 subject: None,
             },
         );

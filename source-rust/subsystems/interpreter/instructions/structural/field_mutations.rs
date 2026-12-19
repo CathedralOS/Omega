@@ -334,11 +334,13 @@ impl TerminalExecution<'_> {
         if !self.structural_byte_descriptors.is_empty()
             && !identity_cells(&self.structural_byte_descriptors, identity).all(
                 |(home, binding)| {
+                    use crate::storage::byte_sequences::binding::ByteSequenceBinding;
                     let recorded = match binding {
-                        crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
-                            bytes,
-                        ) => bytes.descriptor_home(),
-                        other => other.descriptor_home(),
+                        ByteSequenceBinding::Immutable(bytes) => bytes.descriptor_home(),
+                        ByteSequenceBinding::Representation(_)
+                        | ByteSequenceBinding::MutableArray { .. }
+                        | ByteSequenceBinding::MutableField { .. }
+                        | ByteSequenceBinding::MutableOwner { .. } => binding.descriptor_home(),
                     };
                     recorded.is_some_and(|recorded| {
                         recorded.opaque_identity == home.opaque_identity

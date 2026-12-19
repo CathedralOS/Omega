@@ -930,6 +930,7 @@ impl<'a> Storage<'a> {
             | "writable reference view cannot preserve the source's validity"
             | "reference view requires target validity not established by its source bits"
             | "shared storage view contains bytes not initialized in every case"
+            | "exclusive storage view without establishment and handback evidence"
             | "byte view lacks complete readable bit coverage in the fragmented record"
             | "byte window cannot establish the requested size and alignment" => {
                 crate::refusal(RefusalReason::Violation, self.machine, concerns, reason)

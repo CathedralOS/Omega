@@ -585,7 +585,11 @@ fn check_view_layouts(
                     && geometry.fragmented_record_bytes_are_initialized(tip.id) == Some(false)
                 {
                     return Err(
-                        "byte view lacks complete readable bit coverage in the fragmented record",
+                        if *access == terminal_psi::StructuralAccess::MutableBorrow {
+                            "exclusive storage view without establishment and handback evidence"
+                        } else {
+                            "byte view lacks complete readable bit coverage in the fragmented record"
+                        },
                     );
                 }
             }

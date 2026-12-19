@@ -3,6 +3,8 @@
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct PlanLaidSchemaField {
+    /// Declared scalar bits for fragment validation, independent of byte padding.
+    pub representation_bits: Option<u64>,
     pub schema_field: symbols::SymbolHandle,
     pub key: u64,
     pub declaration_position: u32,

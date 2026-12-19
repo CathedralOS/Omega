@@ -1484,6 +1484,7 @@ fn compile_product_for_extent_target(
             &source.parsed.files,
             crate::driver::declaration_usage::AdvisoryRoots::Product {
                 entry: entry_machine_name.as_deref(),
+                bindings: &prepared_product.root_bindings,
                 subject: source.product.subject,
             },
         );
@@ -2524,11 +2525,11 @@ fn compile_product_for_extent_target(
 
     let mut selection_declarations: Vec<
         semantic_vocabulary::source_selections::SelectionDeclaration,
-    > = prepared_entry_contracts
+    > = entry_contract_inputs
         .iter()
         .map(
             |entry| semantic_vocabulary::source_selections::SelectionDeclaration {
-                identity: entry.boundary_schema.to_owned(),
+                identity: entry.schema_identity(),
                 callable_identity: None,
                 name: entry.boundary_schema.to_owned(),
                 custody: entry.custody,

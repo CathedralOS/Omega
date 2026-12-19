@@ -99,6 +99,27 @@ pub struct SideTableEntryContractInput<'a> {
     pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody, // Package or toolchain custody for proof-scope attribution.
 }
 
+impl SideTableEntryContractInput<'_> {
+    /// Keep the authenticated declaration distinct from its source-facing application.
+    pub fn schema_identity(&self) -> String {
+        use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
+        match self.custody {
+            DeclarationCustody::ToolchainContract => {
+                format!("toolchain-contract::{}", self.boundary_schema)
+            }
+            DeclarationCustody::Package(owner) => {
+                application_identity::type_identity::package_declaration_identity(
+                    owner,
+                    self.boundary_schema,
+                )
+            }
+            DeclarationCustody::Toolchain
+            | DeclarationCustody::UnownedUser
+            | DeclarationCustody::Missing => self.boundary_schema.to_owned(),
+        }
+    }
+}
+
 fn ensure_side_table_structural_scalar(
     module: &mut terminal_psi::TerminalModule,
     identities: &mut terminal_psi::TerminalIdentityTableBuilder,
@@ -930,7 +951,7 @@ pub fn attach_side_table_program_entry_contracts(
                 .filter(|&name| name != entry.semantic_arrival_requirement)
                 .map(|name| (name, entry.physical_parameters, entry.physical_result)),
         );
-        let declaration_id = identities.intern(entry.boundary_schema);
+        let declaration_id = identities.intern(&entry.schema_identity());
         let application_id = identities.intern(entry.boundary_schema);
         if !elaboration
             .module
