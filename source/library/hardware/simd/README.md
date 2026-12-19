@@ -11,4 +11,4 @@ under `{hardware}/simd/`. Lane zero corresponds to the first element in memory.
 - For specialized operations, follow [bit manipulation](bit_manipulation.omg),
   [CRC32C](crc32c.omg), [AES](aes.omg) or [SHA-256](sha256.omg).
 
-[System package](../README.md) · [SIMD specification](../../../../wiki/spec/language/simd.md)
+[Hardware package](../README.md) · [SIMD specification](../../../../wiki/spec/language/simd.md)

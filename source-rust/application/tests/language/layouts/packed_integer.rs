@@ -3269,17 +3269,6 @@ use {hardware}/aarch64/neon.omg as arm_neon;
 use {omega}/language/core/hardware/x86_64.omg as cpu;
 
 public machine main() crashes? Trap {
-    transition |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
-        true -> exercise(),
-        false -> unavailable()
-    }
-    machine unavailable() {}
-}
-
-machine exercise()
-    requires |cpu|::cpu_supports(|cpu|::Feature::Ssse3)
-    crashes? Trap
-{
     // 1. Portable i16x8::mul_high (vpmulhw) & i16x8::mul_high_round_scale (vpmulhrsw / sqrdmulh)
     // Includes positive, negative, rounding ties, and the (-32768, -32768) saturation edge case.
     let a: |simd|::Lanes<i16, 8> = |i16x8|::load(@[
@@ -3331,23 +3320,44 @@ machine exercise()
     let ahi: |arm|::Int16x8 = |arm_neon|::vmulhq_s16(@aa, @ab);
     let ahrs: |arm|::Int16x8 = |arm_neon|::vqrdmulhq_s16(@aa, @ab);
 
-    let xa: |x86|::M128i = |x86|::mm_set1_epi16(16384i16);
-    let xb: |x86|::M128i = |x86|::mm_set1_epi16(16384i16);
-    let xhi: |x86|::M128i = |x86_sse2|::mm_mulhi_epi16(@xa, @xb);
-    let xhrs: |x86|::M128i = |x86_ssse3|::mm_mulhrs_epi16(@xa, @xb);
-
     let ok_arch: bool =
         ahi.lanes[0] == 4096i16
         && ahi.lanes[1] == 16384i16
         && ahrs.lanes[0] == 8192i16
         && ahrs.lanes[1] == 32767i16
-        && ahrs.lanes[2] == 14020i16
-        && xhi.bytes[0] == 0u8
+        && ahrs.lanes[2] == 14020i16;
+
+    let ok: bool = ok_hi && ok_hrs && ok_chain && ok_arch;
+    check_x86();
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+
+machine check_x86() crashes? Trap {
+    transition |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
+        true -> exercise(),
+        false -> unavailable()
+    }
+    machine unavailable() {}
+}
+
+machine exercise()
+    requires |cpu|::cpu_supports(|cpu|::Feature::Ssse3)
+    crashes? Trap
+{
+    let xa: |x86|::M128i = |x86|::mm_set1_epi16(16384i16);
+    let xb: |x86|::M128i = |x86|::mm_set1_epi16(16384i16);
+    let xhi: |x86|::M128i = |x86_sse2|::mm_mulhi_epi16(@xa, @xb);
+    let xhrs: |x86|::M128i = |x86_ssse3|::mm_mulhrs_epi16(@xa, @xb);
+    let ok: bool =
+        xhi.bytes[0] == 0u8
         && xhi.bytes[1] == 16u8
         && xhrs.bytes[0] == 0u8
         && xhrs.bytes[1] == 32u8;
-
-    let ok: bool = ok_hi && ok_hrs && ok_chain && ok_arch;
     transition ok {
         true -> done(),
         false -> wrong()
@@ -3920,17 +3930,6 @@ use {hardware}/aarch64/neon.omg as arm_neon;
 use {omega}/language/core/hardware/x86_64.omg as cpu;
 
 public machine main() crashes? Trap {
-    transition |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) {
-        true -> exercise(),
-        false -> unavailable()
-    }
-    machine unavailable() {}
-}
-
-machine exercise()
-    requires |cpu|::cpu_supports(|cpu|::Feature::Sse4_1)
-    crashes? Trap
-{
     // 1. i8x16 signed min/max (vpminsb / vpmaxsb) + chained reg promotion
     let i8a: |simd|::Lanes<i8, 16> = |i8x16|::load(@[
         -128i8, 127i8, -1i8, 0i8, 50i8, -50i8, 10i8, -10i8,
@@ -3992,23 +3991,6 @@ machine exercise()
         && u32_hi.values[2] == 2147483648u32 && u32_hi.values[3] == 3000000000u32;
 
     // 5. Per-architecture x86_64 SSE4.1 and aarch64 NEON min/max wrappers
-    let xb_a: |x86|::M128i = |x86|::mm_set1_epi8(-10i8);
-    let xb_b: |x86|::M128i = |x86|::mm_set1_epi8(5i8);
-    let x_min_i8: |x86|::M128i = |x86_sse4_1|::mm_min_epi8(@xb_a, @xb_b);
-    let x_max_i8: |x86|::M128i = |x86_sse4_1|::mm_max_epi8(@xb_a, @xb_b);
-
-    let xw_a: |x86|::M128i = |x86|::mm_set1_epi16(-1i16); // 65535u16
-    let xw_b: |x86|::M128i = |x86|::mm_set1_epi16(100i16);
-    let x_min_u16: |x86|::M128i = |x86_sse4_1|::mm_min_epu16(@xw_a, @xw_b);
-    let x_max_u16: |x86|::M128i = |x86_sse4_1|::mm_max_epu16(@xw_a, @xw_b);
-
-    let xd_a: |x86|::M128i = |x86|::mm_set1_epi32(-1i32); // 0xFFFF_FFFFu32
-    let xd_b: |x86|::M128i = |x86|::mm_set1_epi32(7i32);
-    let x_min_i32: |x86|::M128i = |x86_sse4_1|::mm_min_epi32(@xd_a, @xd_b);
-    let x_max_i32: |x86|::M128i = |x86_sse4_1|::mm_max_epi32(@xd_a, @xd_b);
-    let x_min_u32: |x86|::M128i = |x86_sse4_1|::mm_min_epu32(@xd_a, @xd_b);
-    let x_max_u32: |x86|::M128i = |x86_sse4_1|::mm_max_epu32(@xd_a, @xd_b);
-
     let as8a: |arm|::Int8x16 = |arm|::vdupq_n_s8(-10i8);
     let as8b: |arm|::Int8x16 = |arm|::vdupq_n_s8(5i8);
     let a_min_s8: |arm|::Int8x16 = |arm_neon|::vminq_s8(@as8a, @as8b);
@@ -4030,17 +4012,55 @@ machine exercise()
     let a_max_u32: |arm|::Uint32x4 = |arm_neon|::vmaxq_u32(@au32a, @au32b);
 
     let ok_arch: bool =
-        x_min_i8.bytes[0] == 246u8 && x_max_i8.bytes[0] == 5u8
-        && x_min_u16.bytes[0] == 100u8 && x_min_u16.bytes[1] == 0u8
-        && x_max_u16.bytes[0] == 255u8 && x_max_u16.bytes[1] == 255u8
-        && x_min_i32.bytes[0] == 255u8 && x_max_i32.bytes[0] == 7u8
-        && x_min_u32.bytes[0] == 7u8 && x_max_u32.bytes[0] == 255u8
-        && a_min_s8.lanes[0] == -10i8 && a_max_s8.lanes[0] == 5i8
+        a_min_s8.lanes[0] == -10i8 && a_max_s8.lanes[0] == 5i8
         && a_min_u16.lanes[0] == 100u16 && a_max_u16.lanes[0] == 65535u16
         && a_min_s32.lanes[0] == -1i32 && a_max_s32.lanes[0] == 7i32
         && a_min_u32.lanes[0] == 7u32 && a_max_u32.lanes[0] == 4294967295u32;
 
     let ok: bool = ok_i8 && ok_u16 && ok_i32 && ok_u32 && ok_arch;
+    check_x86();
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+
+machine check_x86() crashes? Trap {
+    transition |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) {
+        true -> exercise(),
+        false -> unavailable()
+    }
+    machine unavailable() {}
+}
+
+machine exercise()
+    requires |cpu|::cpu_supports(|cpu|::Feature::Sse4_1)
+    crashes? Trap
+{
+    let xb_a: |x86|::M128i = |x86|::mm_set1_epi8(-10i8);
+    let xb_b: |x86|::M128i = |x86|::mm_set1_epi8(5i8);
+    let x_min_i8: |x86|::M128i = |x86_sse4_1|::mm_min_epi8(@xb_a, @xb_b);
+    let x_max_i8: |x86|::M128i = |x86_sse4_1|::mm_max_epi8(@xb_a, @xb_b);
+
+    let xw_a: |x86|::M128i = |x86|::mm_set1_epi16(-1i16); // 65535u16
+    let xw_b: |x86|::M128i = |x86|::mm_set1_epi16(100i16);
+    let x_min_u16: |x86|::M128i = |x86_sse4_1|::mm_min_epu16(@xw_a, @xw_b);
+    let x_max_u16: |x86|::M128i = |x86_sse4_1|::mm_max_epu16(@xw_a, @xw_b);
+
+    let xd_a: |x86|::M128i = |x86|::mm_set1_epi32(-1i32); // 0xFFFF_FFFFu32
+    let xd_b: |x86|::M128i = |x86|::mm_set1_epi32(7i32);
+    let x_min_i32: |x86|::M128i = |x86_sse4_1|::mm_min_epi32(@xd_a, @xd_b);
+    let x_max_i32: |x86|::M128i = |x86_sse4_1|::mm_max_epi32(@xd_a, @xd_b);
+    let x_min_u32: |x86|::M128i = |x86_sse4_1|::mm_min_epu32(@xd_a, @xd_b);
+    let x_max_u32: |x86|::M128i = |x86_sse4_1|::mm_max_epu32(@xd_a, @xd_b);
+    let ok: bool =
+        x_min_i8.bytes[0] == 246u8 && x_max_i8.bytes[0] == 5u8
+        && x_min_u16.bytes[0] == 100u8 && x_min_u16.bytes[1] == 0u8
+        && x_max_u16.bytes[0] == 255u8 && x_max_u16.bytes[1] == 255u8
+        && x_min_i32.bytes[0] == 255u8 && x_max_i32.bytes[0] == 7u8
+        && x_min_u32.bytes[0] == 7u8 && x_max_u32.bytes[0] == 255u8;
     transition ok {
         true -> done(),
         false -> wrong()
@@ -4093,19 +4113,6 @@ use {hardware}/aarch64/neon.omg as arm_neon;
 use {omega}/language/core/hardware/x86_64.omg as cpu;
 
 public machine main() crashes? Trap {
-    transition |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) &&
-        |cpu|::cpu_supports(|cpu|::Feature::Sse4_2) {
-        true -> exercise(),
-        false -> unavailable()
-    }
-    machine unavailable() {}
-}
-
-machine exercise()
-    requires |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) &&
-        |cpu|::cpu_supports(|cpu|::Feature::Sse4_2)
-    crashes? Trap
-{
     // 1. u8x16::avg (vpavgb / urhadd.16b) including 255+255=255 and odd sums rounding up
     let u8a: |simd|::Lanes<u8, 16> = |u8x16|::load(@[
         0u8, 1u8, 255u8, 254u8, 100u8, 10u8, 128u8, 127u8,
@@ -4189,21 +4196,6 @@ machine exercise()
         && |mask|::to_bitmask_u64x2(@i64_eq) == 3u64;
 
     // 5. Per-architecture x86_64 and aarch64 wrappers
-    let xb1: |x86|::M128i = |x86|::mm_set1_epi8(10i8);
-    let xb2: |x86|::M128i = |x86|::mm_set1_epi8(11i8);
-    let x_avg8: |x86|::M128i = |x86_sse2|::mm_avg_epu8(@xb1, @xb2);
-
-    let xw1: |x86|::M128i = |x86|::mm_set1_epi16(1000i16);
-    let xw2: |x86|::M128i = |x86|::mm_set1_epi16(2001i16);
-    let x_avg16: |x86|::M128i = |x86_sse2|::mm_avg_epu16(@xw1, @xw2);
-    let x_mulhu: |x86|::M128i = |x86_sse2|::mm_mulhi_epu16(@xw1, @xw2);
-    let x_madd: |x86|::M128i = |x86_sse2|::mm_madd_epi16(@xw1, @xw2);
-
-    let xq1: |x86|::M128i = |x86|::mm_set1_epi64x(-1i64);
-    let xq2: |x86|::M128i = |x86|::mm_set1_epi64x(0i64);
-    let x_eq64: |x86|::M128i = |x86_sse4_1|::mm_cmpeq_epi64(@xq1, @xq1);
-    let x_gt64: |x86|::M128i = |x86_sse4_2|::mm_cmpgt_epi64(@xq2, @xq1);
-
     let au8a: |arm|::Uint8x16 = |arm|::vdupq_n_u8(10u8);
     let au8b: |arm|::Uint8x16 = |arm|::vdupq_n_u8(11u8);
     let a_avg8: |arm|::Uint8x16 = |arm_neon|::vrhaddq_u8(@au8a, @au8b);
@@ -4224,17 +4216,55 @@ machine exercise()
 
     // 1000*2001 = 2001000 >> 16 = 30; madd = 4002000 = 0x003D_10D0 (le bytes 0xD0=208, 0x10=16)
     let ok_arch: bool =
-        x_avg8.bytes[0] == 11u8
-        && x_avg16.bytes[0] == 221u8 && x_avg16.bytes[1] == 5u8 // 1501 = 0x05DD
-        && x_mulhu.bytes[0] == 30u8 && x_mulhu.bytes[1] == 0u8
-        && x_madd.bytes[0] == 208u8 && x_madd.bytes[1] == 16u8
-        && x_eq64.bytes[0] == 255u8 && x_gt64.bytes[0] == 255u8
-        && a_avg8.lanes[0] == 11u8 && a_avg16.lanes[0] == 45000u16
+        a_avg8.lanes[0] == 11u8 && a_avg16.lanes[0] == 45000u16
         && a_mulhu.lanes[0] == 30517u16 && a_madd.lanes[0] == 600i32
         && a_eq64.lanes[0] == 18446744073709551615u64
         && a_gt64.lanes[0] == 18446744073709551615u64;
 
     let ok: bool = ok_u8 && ok_u16 && ok_madd && ok_64 && ok_arch;
+    check_x86();
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+
+machine check_x86() crashes? Trap {
+    transition |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Sse4_2) {
+        true -> exercise(),
+        false -> unavailable()
+    }
+    machine unavailable() {}
+}
+
+machine exercise()
+    requires |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Sse4_2)
+    crashes? Trap
+{
+    let xb1: |x86|::M128i = |x86|::mm_set1_epi8(10i8);
+    let xb2: |x86|::M128i = |x86|::mm_set1_epi8(11i8);
+    let x_avg8: |x86|::M128i = |x86_sse2|::mm_avg_epu8(@xb1, @xb2);
+
+    let xw1: |x86|::M128i = |x86|::mm_set1_epi16(1000i16);
+    let xw2: |x86|::M128i = |x86|::mm_set1_epi16(2001i16);
+    let x_avg16: |x86|::M128i = |x86_sse2|::mm_avg_epu16(@xw1, @xw2);
+    let x_mulhu: |x86|::M128i = |x86_sse2|::mm_mulhi_epu16(@xw1, @xw2);
+    let x_madd: |x86|::M128i = |x86_sse2|::mm_madd_epi16(@xw1, @xw2);
+
+    let xq1: |x86|::M128i = |x86|::mm_set1_epi64x(-1i64);
+    let xq2: |x86|::M128i = |x86|::mm_set1_epi64x(0i64);
+    let x_eq64: |x86|::M128i = |x86_sse4_1|::mm_cmpeq_epi64(@xq1, @xq1);
+    let x_gt64: |x86|::M128i = |x86_sse4_2|::mm_cmpgt_epi64(@xq2, @xq1);
+    let ok: bool =
+        x_avg8.bytes[0] == 11u8
+        && x_avg16.bytes[0] == 221u8 && x_avg16.bytes[1] == 5u8 // 1501 = 0x05DD
+        && x_mulhu.bytes[0] == 30u8 && x_mulhu.bytes[1] == 0u8
+        && x_madd.bytes[0] == 208u8 && x_madd.bytes[1] == 16u8
+        && x_eq64.bytes[0] == 255u8 && x_gt64.bytes[0] == 255u8;
     transition ok {
         true -> done(),
         false -> wrong()
@@ -4792,19 +4822,6 @@ use {hardware}/simd/simd.omg as simd;
 use {omega}/language/core/hardware/x86_64.omg as cpu;
 
 public machine main() crashes? Trap {
-    transition |cpu|::cpu_supports(|cpu|::Feature::Fma) &&
-        |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
-        true -> exercise(),
-        false -> unavailable()
-    }
-    machine unavailable() {}
-}
-
-machine exercise()
-    requires |cpu|::cpu_supports(|cpu|::Feature::Fma) &&
-        |cpu|::cpu_supports(|cpu|::Feature::Ssse3)
-    crashes? Trap
-{
     // 1. Single-rounding f64 FMA proof:
     // (1 + 2^-52) * (1 - 2^-52) + (-1.0) = -2^-104 (0xb970_0000_0000_0000),
     // whereas unfused (a * b) + (-1.0) rounds a*b to 1.0 and yields 0.0.
@@ -4876,17 +4893,6 @@ machine exercise()
         && ad_add.values[3] == 43i32;
 
     // 4. Per-architecture x86_64 & aarch64 wrappers
-    let xd_a: |x86|::M128d = |x86|::mm_setr_pd(one_plus_eps, 2.5f64);
-    let xd_b: |x86|::M128d = |x86|::mm_setr_pd(one_minus_eps, 4.0f64);
-    let xd_c: |x86|::M128d = |x86|::mm_setr_pd(-1.0f64, 3.0f64);
-    let xd_fma: |x86|::M128d = |x86_fma|::mm_fmadd_pd(@xd_a, @xd_b, @xd_c);
-    let xb_in: |x86|::M128i = |x86|::M128i {
-        bytes: [128u8, 129u8, 255u8, 0u8, 1u8, 127u8, 214u8, 42u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 249u8]
-    };
-    let xb_abs: |x86|::M128i = |x86_ssse3|::mm_abs_epi8(@xb_in);
-    let xi32_in: |x86|::M128i = |x86|::mm_setr_epi32(-2147483648i32, -99i32, 0i32, 17i32);
-    let xi32_abs: |x86|::M128i = |x86_ssse3|::mm_abs_epi32(@xi32_in);
-
     let af_a: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [one_plus_eps, 2.5f64] };
     let af_b: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [one_minus_eps, 4.0f64] };
     let af_acc: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [-1.0f64, 3.0f64] };
@@ -4899,17 +4905,7 @@ machine exercise()
     let ai32_abs: |arm|::Int32x4 = |arm_neon|::vabsq_s32(@ai32_in);
 
     let ok_arch: bool =
-        |flt|::to_bits(xd_fma.lanes[0]) == neg_2_m104_bits
-        && xd_fma.lanes[1] == 13.0f64
-        && xb_abs.bytes[0] == 128u8
-        && xb_abs.bytes[1] == 127u8
-        && xb_abs.bytes[2] == 1u8
-        && xb_abs.bytes[6] == 42u8
-        && xb_abs.bytes[15] == 7u8
-        && xi32_abs.bytes[3] == 128u8
-        && xi32_abs.bytes[4] == 99u8
-        && xi32_abs.bytes[12] == 17u8
-        && |flt|::to_bits(af_fma.lanes[0]) == neg_2_m104_bits
+        |flt|::to_bits(af_fma.lanes[0]) == neg_2_m104_bits
         && af_fma.lanes[1] == 13.0f64
         && ai8_abs.lanes[0] == -128i8
         && ai8_abs.lanes[1] == 127i8
@@ -4919,7 +4915,51 @@ machine exercise()
         && ai32_abs.lanes[1] == 99i32
         && ai32_abs.lanes[3] == 17i32;
 
+    check_x86(one_plus_eps, one_minus_eps, neg_2_m104_bits);
     transition ok_fma && ok_absb && ok_absd && ok_arch {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+
+machine check_x86(one_plus_eps: f64, one_minus_eps: f64, neg_2_m104_bits: u64) crashes? Trap {
+    transition |cpu|::cpu_supports(|cpu|::Feature::Fma) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
+        true -> exercise(one_plus_eps, one_minus_eps, neg_2_m104_bits),
+        false -> unavailable()
+    }
+    machine unavailable() {}
+}
+
+machine exercise(one_plus_eps: f64, one_minus_eps: f64, neg_2_m104_bits: u64)
+    requires |cpu|::cpu_supports(|cpu|::Feature::Fma) &&
+        |cpu|::cpu_supports(|cpu|::Feature::Ssse3)
+    crashes? Trap
+{
+    let xd_a: |x86|::M128d = |x86|::mm_setr_pd(one_plus_eps, 2.5f64);
+    let xd_b: |x86|::M128d = |x86|::mm_setr_pd(one_minus_eps, 4.0f64);
+    let xd_c: |x86|::M128d = |x86|::mm_setr_pd(-1.0f64, 3.0f64);
+    let xd_fma: |x86|::M128d = |x86_fma|::mm_fmadd_pd(@xd_a, @xd_b, @xd_c);
+    let xb_in: |x86|::M128i = |x86|::M128i {
+        bytes: [128u8, 129u8, 255u8, 0u8, 1u8, 127u8, 214u8, 42u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 249u8]
+    };
+    let xb_abs: |x86|::M128i = |x86_ssse3|::mm_abs_epi8(@xb_in);
+    let xi32_in: |x86|::M128i = |x86|::mm_setr_epi32(-2147483648i32, -99i32, 0i32, 17i32);
+    let xi32_abs: |x86|::M128i = |x86_ssse3|::mm_abs_epi32(@xi32_in);
+    let ok: bool =
+        |flt|::to_bits(xd_fma.lanes[0]) == neg_2_m104_bits
+        && xd_fma.lanes[1] == 13.0f64
+        && xb_abs.bytes[0] == 128u8
+        && xb_abs.bytes[1] == 127u8
+        && xb_abs.bytes[2] == 1u8
+        && xb_abs.bytes[6] == 42u8
+        && xb_abs.bytes[15] == 7u8
+        && xi32_abs.bytes[3] == 128u8
+        && xi32_abs.bytes[4] == 99u8
+        && xi32_abs.bytes[12] == 17u8;
+    transition ok {
         true -> done(),
         false -> wrong()
     }
@@ -5896,17 +5936,6 @@ use {hardware}/simd/u8x16.omg as u8x16;
 use {omega}/language/core/hardware/x86_64.omg as cpu;
 
 public machine main() crashes? Trap {
-    transition |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
-        true -> exercise(),
-        false -> unavailable()
-    }
-    machine unavailable() {}
-}
-
-machine exercise()
-    requires |cpu|::cpu_supports(|cpu|::Feature::Ssse3)
-    crashes? Trap
-{
     let lo_arr: [u8; 16] = [
         0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8,
         8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8
@@ -5947,10 +5976,6 @@ machine exercise()
     let s_rr: |simd|::Lanes<i8, 16> = |i8x16|::rotate_elements_right_const::<2u64>(@s_lo);
 
     // Per-arch wrappers: Intel mm_alignr_epi8(high, low) vs Arm vextq_u8(low, high).
-    let x_hi: |x86_64|::M128i = |x86_64|::M128i { bytes: hi_arr };
-    let x_lo: |x86_64|::M128i = |x86_64|::M128i { bytes: lo_arr };
-    let x_res: |x86_64|::M128i = |x86_64_ssse3|::mm_alignr_epi8::<4u64>(@x_hi, @x_lo);
-
     let arm_lo: |aarch64|::Uint8x16 = |aarch64|::Uint8x16 { lanes: lo_arr };
     let arm_hi: |aarch64|::Uint8x16 = |aarch64|::Uint8x16 { lanes: hi_arr };
     let arm_res: |aarch64|::Uint8x16 = |aarch64_neon|::vextq_u8::<4u64>(@arm_lo, @arm_hi);
@@ -5971,10 +5996,35 @@ machine exercise()
         && s_al.values[0] == -3i8 && s_al.values[10] == 7i8 && s_al.values[11] == 10i8 && s_al.values[15] == 14i8
         && s_rl.values[0] == -6i8 && s_rl.values[14] == -8i8 && s_rl.values[15] == -7i8
         && s_rr.values[0] == 6i8 && s_rr.values[1] == 7i8 && s_rr.values[2] == -8i8
-        && x_res.bytes[0] == 4u8 && x_res.bytes[12] == 16u8 && x_res.bytes[15] == 19u8
         && arm_res.lanes[0] == 4u8 && arm_res.lanes[12] == 16u8 && arm_res.lanes[15] == 19u8
         && arm_sres.lanes[0] == -3i8 && arm_sres.lanes[11] == 10i8 && arm_sres.lanes[15] == 14i8;
 
+    check_x86(hi_arr, lo_arr);
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+
+machine check_x86(hi_arr: [u8; 16], lo_arr: [u8; 16]) crashes? Trap {
+    transition |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
+        true -> exercise(hi_arr, lo_arr),
+        false -> unavailable()
+    }
+    machine unavailable() {}
+}
+
+machine exercise(hi_arr: [u8; 16], lo_arr: [u8; 16])
+    requires |cpu|::cpu_supports(|cpu|::Feature::Ssse3)
+    crashes? Trap
+{
+    let x_hi: |x86_64|::M128i = |x86_64|::M128i { bytes: hi_arr };
+    let x_lo: |x86_64|::M128i = |x86_64|::M128i { bytes: lo_arr };
+    let x_res: |x86_64|::M128i = |x86_64_ssse3|::mm_alignr_epi8::<4u64>(@x_hi, @x_lo);
+    let ok: bool =
+        x_res.bytes[0] == 4u8 && x_res.bytes[12] == 16u8 && x_res.bytes[15] == 19u8;
     transition ok {
         true -> done(),
         false -> wrong()

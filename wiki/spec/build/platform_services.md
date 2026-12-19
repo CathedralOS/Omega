@@ -222,5 +222,5 @@ WebAssembly targets follow the same three-layer service model—portable traits,
 
 Target admission on WebAssembly profiles admits portable concurrency and vector operations while refusing raw machine hardware:
 
-- **Admitted portable features:** `WaitWake` / `AtomicWaitWake` (`memory.atomic.wait32`, `memory.atomic.wait64`, `memory.atomic.notify` when shared linear memory is enabled, or an explicit unsupported refusal when disabled) and portable `v128` SIMD (`source/library/system/simd`) lower through the WebAssembly backend without raw inline assembly.
+- **Admitted portable features:** `WaitWake` / `AtomicWaitWake` (`memory.atomic.wait32`, `memory.atomic.wait64`, `memory.atomic.notify` when shared linear memory is enabled, or an explicit unsupported refusal when disabled) and portable `v128` SIMD (`source/library/hardware/simd`) lower through the WebAssembly backend without raw inline assembly.
 - **Refused machine authority:** Wrong-target `asm` (such as x86-64 or AArch64 assembly) and all privileged hardware/interrupt services (`InterruptControl`, `InterruptEntry`, `PortIo`, `RootMemoryAccess`, `MachineControl`) reject at target admission on every WebAssembly profile.

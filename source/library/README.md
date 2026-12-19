@@ -145,13 +145,13 @@ executes on each host.
 
 ## Fixed-width SIMD
 
-The `hardware` package exposes [x86-64](hardware/x86_64/README.md) and
+The [hardware package](hardware/README.md) exposes [x86-64](hardware/x86_64/README.md) and
 [AArch64](hardware/aarch64/README.md) instruction wrappers without a dependency
 on `system`. For portable vector arithmetic, it provides fixed-width lanes under
 `{hardware}/simd/simd.omg` and a four-by-four transpose under
 `{hardware}/simd/transpose.omg`.
-Its loads and stores take borrows of fixed arrays. The element type and count
-determine exactly how much memory each operation accesses.
+Loads and stores borrow arrays or slices. For a slice, prove that the full
+lane range fits at the requested offset.
 [Fixed-width SIMD values](../../wiki/spec/language/simd.md)
 
 ## Interning byte keys and indexing dense rows

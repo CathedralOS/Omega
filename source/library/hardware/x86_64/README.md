@@ -2,11 +2,7 @@
 
 Safe, 1-to-1 per-architecture SIMD wrappers over Omega's checked Layer 0 x86-64 `asm` instruction catalog, organized by ISA extension with zero `Unsafe`.
 
-Select the bundled `hardware` package in `build.omg`:
-
-```omega
-let arch: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "hardware" });
-```
+[Add the hardware package](../README.md) to `build.omg`.
 
 ## Module layout
 
