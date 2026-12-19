@@ -1,5 +1,5 @@
 use selection.omg as sel;
-use acquisition_entrypoints.omg as ae;
+use source_acquisition.omg as ae;
 
 public trait SourceSelectionTests {
     machine run()

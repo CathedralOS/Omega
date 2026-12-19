@@ -1,5 +1,5 @@
 use local_lineage_and_digests.omg as loc;
-use local_entrypoints.omg as le;
+use local.omg as le;
 
 public trait SourceAcquisitionLocalTests {
     machine run()

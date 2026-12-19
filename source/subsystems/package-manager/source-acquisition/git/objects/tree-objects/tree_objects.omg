@@ -1,5 +1,8 @@
-// Unified package facade for `git/objects/tree-objects`, wiring all
-// path validation, unique-path-set, ingest, and subtree projection slice APIs.
+// Package entry point for `package-manager/source-acquisition/git/objects/tree-objects`.
+//
+// Directory map:
+// - `git_tree_parser_and_paths.omg` — git tree object parsing, path validation, and unique path sets
+// - `git_tree_projection.omg`       — git tree ingest and subtree projection
 
 use git_tree_parser_and_paths.omg as gp;
 use git_tree_projection.omg as pr;

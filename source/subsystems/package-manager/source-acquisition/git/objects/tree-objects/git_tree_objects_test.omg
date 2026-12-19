@@ -1,6 +1,6 @@
 use git_tree_parser_and_paths.omg as gp;
 use git_tree_projection.omg as pr;
-use tree_objects_entrypoints.omg as ep;
+use tree_objects.omg as ep;
 
 public trait GitTreeObjectsTests {
     machine run()

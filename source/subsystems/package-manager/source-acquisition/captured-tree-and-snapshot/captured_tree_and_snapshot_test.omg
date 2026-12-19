@@ -1,6 +1,6 @@
 use captured_source_tree.omg as ct;
 use snapshot_metadata_and_custody.omg as sm;
-use captured_tree_and_snapshot_entrypoints.omg as ep;
+use captured_tree_and_snapshot.omg as ep;
 
 public trait CapturedTreeAndSnapshotTests {
     machine run()

@@ -1,3 +1,9 @@
+// Package entry point for `package-manager/source-acquisition/captured-tree-and-snapshot`.
+//
+// Directory map:
+// - `captured_source_tree.omg`          — captured source tree validation and UTF-8 checks
+// - `snapshot_metadata_and_custody.omg` — snapshot metadata and custody verification
+
 use captured_source_tree.omg as ct;
 use snapshot_metadata_and_custody.omg as sm;
 

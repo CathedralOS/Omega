@@ -1,3 +1,10 @@
+// Package entry point for `package-manager/source-acquisition/local/capture-policy-and-identity`.
+//
+// Directory map:
+// - `local_capture_policy_and_identity.omg` — root control-file and capture policy rules
+// - `tree_identity.omg`                     — deterministic local tree identity hashing
+// - `tree_inventory.omg`                    — captured tree inventory records
+
 use local_capture_policy_and_identity.omg as lc;
 use tree_identity.omg as tree;
 use tree_inventory.omg as inv;

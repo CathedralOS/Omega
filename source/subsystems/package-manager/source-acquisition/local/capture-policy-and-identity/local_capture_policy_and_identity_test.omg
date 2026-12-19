@@ -3,7 +3,7 @@ use {wire}/record_views.omg as views;
 use local_capture_policy_and_identity.omg as lc;
 use tree_identity.omg as tree;
 use tree_inventory.omg as inv;
-use capture_policy_and_identity_entrypoints.omg as ep;
+use capture_policy_and_identity.omg as ep;
 
 public trait LocalCapturePolicyAndIdentityTests {
     machine run()
