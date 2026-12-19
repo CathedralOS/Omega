@@ -172,8 +172,14 @@ pub(in crate::planning::package_review) fn reviewed_build_services(
     let mut reviewed = Vec::with_capacity(build_module.interfaces.services.len());
     for service in &build_module.interfaces.services {
         let incomplete = || unavailable("a checked Build service declaration");
-        if !service.parents.is_empty() {
-            return Err(unavailable("service inheritance in Build package review"));
+        if service.parents.iter().any(|parent_id| {
+            !build_module
+                .interfaces
+                .services
+                .iter()
+                .any(|candidate| candidate.id == *parent_id)
+        }) {
+            return Err(incomplete());
         }
         let service_name = build_module
             .identities
