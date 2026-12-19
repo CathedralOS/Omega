@@ -89,6 +89,69 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
     |fixture|::check(selected.count == 0);
 }
 
+public machine test_local_application_admits_authenticated_native_bindings_and_refuses_package_role(
+    storage: @mutable |buffers|::Buffers
+)
+    satisfies LocalCaptureTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable selected: |local|::SelectedRoots;
+    mutable policy: |providers|::Targeted;
+    |binding|::pair(@mutable storage.companion.roots);
+    |binding|::stage(@mutable storage.session.host, @mutable storage.vm);
+    storage.session.last_activation = storage.session.host.registrations.owner.activation_id;
+    |binding|::prepare(@mutable storage.session.host, @mutable storage.vm);
+    |fixture|::check(|adapter|::response(@mutable storage.session.host, "", @storage.vm) in |requests|::Response::Unit);
+    let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 41 };
+    |fixture|::check(|adapter|::complete(@mutable storage.session.host, returned).event in |engine|::RunEvent::CompleteUnit);
+    let package_result: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        receiver_type: 12,
+        root_id: 41,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_PACKAGE, length: 4 },
+        tests_disabled: true
+    };
+    // Negative twin: a Package product role is never admitted as an executable Application.
+    |fixture|::check(|local|::admit(
+        package_result,
+        @storage.session,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::NotApplication);
+    let app_result: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        receiver_type: 12,
+        root_id: 41,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
+        tests_disabled: true
+    };
+    // Positive: an authenticated native binding with an accounted ticket is admitted.
+    |fixture|::check(storage.session.host.roots.issued == 1 && storage.session.host.roots.consumed == 1);
+    storage.session.host.roots.issued = 2;
+    storage.session.host.roots.consumed = 2;
+    storage.session.host.roots.native_count = 1;
+    storage.session.native.count = 1;
+    storage.session.native.owner = storage.session.host.roots.owner;
+    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
+    // Negative twin: count mismatch between host.roots.native_count and session.native.count refuses fail-closed.
+    storage.session.native.count = 0;
+    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::UnsupportedRequests);
+    storage.session.native.count = 1;
+    // Negative twin: native bindings from another activation refuse fail-closed.
+    |fixture|::check(storage.session.host.roots.owner.invocation != 999);
+    storage.session.native.owner.invocation = 999;
+    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::WrongOwner);
+    storage.session.native.owner = storage.session.host.roots.owner;
+    // Negative twin: unaccounted consumed tickets refuse fail-closed.
+    storage.session.host.roots.issued = 3;
+    storage.session.host.roots.consumed = 3;
+    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::UnaccountedTickets);
+}
+
 machine register_path(
     host: @mutable |adapter|::Host
 )

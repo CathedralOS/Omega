@@ -2950,6 +2950,7 @@ machine continue_build(
 // need no program entry. A named Application gets no implicit main binding.
 machine check_named_product(
     project: @mutable Project,
+    check_only: bool,
     verbose: bool,
     inventory: @|capture|::Inventory
 ) -> bool
@@ -3001,7 +3002,11 @@ machine check_named_product(
                             let problem: @[u8] = source_check_error(outcome);
                             transition {
                                 problem.length != 0 -> report_check_failure(check, path, owner, @project.product.checked, problem),
-                                project.product.plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE -> true,
+                                check_only && project.product.plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE -> true,
+                                project.product.plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE -> {
+                                    source_error(command, "", path, "", ": ", "a package Product has no executable entry");
+                                    false
+                                },
                                 _ -> {
                                     source_error(
                                         command,
@@ -3389,8 +3394,19 @@ public machine prepare_application(
                             }
                         }
                     };
-                    let ready: bool = match stage.is_successor {
-                        true ->
+                    let prior_natives: u64 = child.selections.native_count;
+                    let prior_text: u64 = child.selections.used;
+                    let natives_ok: bool = |child_selections|::capture_root_natives(
+                        author.package_identity,
+                        target,
+                        inputs,
+                        @parsed.roots,
+                        @execution.dependencies.native,
+                        @mutable child.selections
+                    );
+                    let ready: bool = match {
+                        !natives_ok -> fail_child(command, root_display, "invalid native binding declaration"),
+                        stage.is_successor ->
                             blocks? finish_application(
                                 command,
                                 logical_path,
@@ -3407,7 +3423,7 @@ public machine prepare_application(
                                 origin,
                                 product
                             ),
-                        false ->
+                        _ ->
                             blocks? finish_application(
                                 command,
                                 root_display,
@@ -3425,6 +3441,8 @@ public machine prepare_application(
                                 product
                             )
                     };
+                    child.selections.native_count = prior_natives;
+                    child.selections.used = prior_text;
                     let used: u64 = product.files.used;
                     transition {
                         !ready -> false,
@@ -4271,7 +4289,13 @@ public machine plan_target(
                 _ -> false
             };
             transition {
-                selected -> project.product.absent || blocks? check_named_product(project, request.verbose, inventory),
+                selected ->
+                    (plan_request.check_only && project.product.absent) || blocks? check_named_product(
+                        project,
+                        plan_request.check_only,
+                        request.verbose,
+                        inventory
+                    ),
                 outcome in BuildInputResult::SuccessorRefused -> {
                     |children|::reset(@mutable project.child.candidates);
                     report_build_input_error(
