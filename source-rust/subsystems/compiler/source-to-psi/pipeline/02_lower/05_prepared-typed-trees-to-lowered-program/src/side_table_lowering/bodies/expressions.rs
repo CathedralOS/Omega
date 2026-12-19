@@ -2022,12 +2022,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                                         )
                                                 });
                                         if !satisfies_target {
-                                            return Err(refuse(
+                                            return Err(crate::reject(
                                                 self.machine_id,
-                                                Construct::Machine,
-                                                Unserved::Expression(
-                                                    "machine does not satisfy target trait requirement",
-                                                ),
+                                                self.origin_for_expression(field.value),
+                                                "a named callable type requires a selection bound to that exact requirement",
                                             ));
                                         }
                                     }

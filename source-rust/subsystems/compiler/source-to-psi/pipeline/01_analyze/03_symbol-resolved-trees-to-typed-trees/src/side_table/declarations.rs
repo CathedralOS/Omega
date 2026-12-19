@@ -234,6 +234,10 @@ impl<'input> SideTableTyper<'input> {
                 self.type_conformance_declaration(conformance, symbol);
             }
         }
+        let pending = std::mem::take(&mut self.pending_operational_refinement_checks);
+        for (supplied, required, span) in pending {
+            self.check_operational_refinements(supplied, required, span);
+        }
         self.check_boundary_retained_custody();
     }
 
@@ -1487,10 +1491,22 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
                 member_ids.sort_by(|a, b| a.0.cmp(&b.0));
+                let type_param_symbols: Vec<u32> = self
+                    .ast
+                    .items
+                    .type_parameters(conformance.type_parameters)
+                    .iter()
+                    .map(|param| {
+                        self.resolved
+                            .parameter_symbol(param.name.source_span())
+                            .map_or(0, SymbolId::raw)
+                    })
+                    .collect();
                 self.conformance_identities.insert(
                     alias_sym.raw(),
                     ConformanceValueIdentity {
                         trait_symbol,
+                        type_param_symbols,
                         argument_types: lowered_trait_args.clone(),
                         members: member_ids,
                     },
@@ -1561,11 +1577,11 @@ impl<'input> SideTableTyper<'input> {
                         ),
                     );
                 } else {
-                    self.check_operational_refinements(
+                    self.pending_operational_refinement_checks.push((
                         supplied,
                         required,
                         conformance.trait_name.source_span(),
-                    );
+                    ));
                 }
             }
             if !conformance.trait_lifetime_arguments.is_empty()
@@ -1723,6 +1739,10 @@ impl<'input> SideTableTyper<'input> {
                             requirement.source_span(),
                             name,
                         );
+                        let mut selected_effects = MethodEffects {
+                            blocks: OperationalModality::Never,
+                            suspends: OperationalModality::Never,
+                        };
                         if let Some(target) = self.resolved.selected_machine(member)
                             && let Some(selected) =
                                 self.ast.root_item_handles().iter().copied().find(|&item| {
@@ -1732,12 +1752,25 @@ impl<'input> SideTableTyper<'input> {
                             && let Item::Machine(machine) = self.ast.items.item(selected)
                         {
                             self.check_termination_promise(signature_handle, machine);
+                            selected_effects = MethodEffects {
+                                blocks: machine.block_modality,
+                                suspends: machine.suspend_modality,
+                            };
                         }
                         let signature = substitute_type(
                             &mut self.typed.type_pool,
                             original_signature,
                             &trait_bindings,
                         );
+                        if alias_symbol.is_some() {
+                            self.conformance_member_types.push(ConformanceMethod {
+                                conformance_symbol: conf_sym,
+                                inherited: None,
+                                name: name.to_owned(),
+                                signature,
+                                effects: selected_effects,
+                            });
+                        }
                         self.typed.bind_projected_method(member.raw(), method_id);
                         self.bind_symbol_type(member, signature);
                     } else {
@@ -1760,12 +1793,14 @@ impl<'input> SideTableTyper<'input> {
                 .items
                 .conformance_members(conformance.members)
                 .len();
-            let mut registered_names: Vec<String> = self
+            let explicitly_provided_names: Vec<String> = self
                 .conformance_member_types
                 .iter()
                 .filter(|m| m.conformance_symbol == conf_sym)
                 .map(|m| m.name.clone())
                 .collect();
+            let mut registered_names: Vec<String> = explicitly_provided_names.clone();
+            let mut inherited_default_owners: Vec<(String, u32)> = Vec::new();
             for (signature_index, declared) in schema.methods.iter().enumerate() {
                 if !provided_methods.contains(&declared.id) {
                     if declared.has_default {
@@ -1775,24 +1810,35 @@ impl<'input> SideTableTyper<'input> {
                                 declared.signature_type,
                                 &trait_bindings,
                             );
+                            let application = self.typed.type_pool.intern_generic_instance(
+                                schema.symbol_id,
+                                &lowered_trait_args
+                                    .iter()
+                                    .map(|ty| ty.raw())
+                                    .collect::<Vec<_>>(),
+                            );
+                            let member_index = (next_member_index + signature_index) as u32;
                             self.conformance_member_types.push(ConformanceMethod {
                                 conformance_symbol: conf_sym,
                                 inherited: Some(InheritedMethod {
-                                    application: self.typed.type_pool.intern_generic_instance(
-                                        schema.symbol_id,
-                                        &lowered_trait_args
-                                            .iter()
-                                            .map(|ty| ty.raw())
-                                            .collect::<Vec<_>>(),
-                                    ),
+                                    application,
                                     signature_index: signature_index as u32,
-                                    member_index: (next_member_index + signature_index) as u32,
+                                    member_index,
                                     method_owner: declared.method_generic_owner,
                                 }),
                                 name: declared.name.clone(),
                                 signature: substituted,
                                 effects: declared.effects,
                             });
+                            self.typed.inherited_conformance_defaults.push(
+                                typed_trees::side_table::TraitDefaultCall {
+                                    expression_slot: u32::MAX,
+                                    conformance_symbol: conf_sym,
+                                    trait_application: application,
+                                    signature_index: signature_index as u32,
+                                    member_index,
+                                },
+                            );
                             registered_names.push(declared.name.clone());
                         }
                     } else {
@@ -1885,32 +1931,63 @@ impl<'input> SideTableTyper<'input> {
                             for (sig_idx, declared) in parent_schema.methods.iter().enumerate() {
                                 if declared.has_default
                                     && !provided_methods.contains(&declared.id)
-                                    && !registered_names.contains(&declared.name)
+                                    && !explicitly_provided_names.contains(&declared.name)
                                 {
-                                    let substituted = substitute_type(
-                                        &mut self.typed.type_pool,
-                                        declared.signature_type,
-                                        &parent_bindings,
-                                    );
-                                    self.conformance_member_types.push(ConformanceMethod {
-                                        conformance_symbol: conf_sym,
-                                        inherited: Some(InheritedMethod {
-                                            application: self
-                                                .typed
-                                                .type_pool
-                                                .intern_generic_instance(
-                                                    parent_schema.symbol_id,
-                                                    &parent_raw,
+                                    if let Some(&(_, first_owner)) = inherited_default_owners
+                                        .iter()
+                                        .find(|(n, _)| n == &declared.name)
+                                    {
+                                        if first_owner != parent_schema.symbol_id {
+                                            self.record_diagnostic(
+                                                TypeRefusalKind::ContractMismatch,
+                                                conformance.trait_name.source_span(),
+                                                None,
+                                                None,
+                                                format!(
+                                                    "conflicting inherited defaults for `{}` from multiple parent traits",
+                                                    declared.name
                                                 ),
-                                            signature_index: sig_idx as u32,
-                                            member_index: (next_member_index + sig_idx) as u32,
-                                            method_owner: declared.method_generic_owner,
-                                        }),
-                                        name: declared.name.clone(),
-                                        signature: substituted,
-                                        effects: declared.effects,
-                                    });
-                                    registered_names.push(declared.name.clone());
+                                            );
+                                        }
+                                        continue;
+                                    }
+                                    if !registered_names.contains(&declared.name) {
+                                        let substituted = substitute_type(
+                                            &mut self.typed.type_pool,
+                                            declared.signature_type,
+                                            &parent_bindings,
+                                        );
+                                        let application =
+                                            self.typed.type_pool.intern_generic_instance(
+                                                parent_schema.symbol_id,
+                                                &parent_raw,
+                                            );
+                                        let member_index = (next_member_index + sig_idx) as u32;
+                                        self.conformance_member_types.push(ConformanceMethod {
+                                            conformance_symbol: conf_sym,
+                                            inherited: Some(InheritedMethod {
+                                                application,
+                                                signature_index: sig_idx as u32,
+                                                member_index,
+                                                method_owner: declared.method_generic_owner,
+                                            }),
+                                            name: declared.name.clone(),
+                                            signature: substituted,
+                                            effects: declared.effects,
+                                        });
+                                        self.typed.inherited_conformance_defaults.push(
+                                            typed_trees::side_table::TraitDefaultCall {
+                                                expression_slot: u32::MAX,
+                                                conformance_symbol: conf_sym,
+                                                trait_application: application,
+                                                signature_index: sig_idx as u32,
+                                                member_index,
+                                            },
+                                        );
+                                        registered_names.push(declared.name.clone());
+                                        inherited_default_owners
+                                            .push((declared.name.clone(), parent_schema.symbol_id));
+                                    }
                                 }
                             }
                             next_member_index += parent_schema.methods.len();

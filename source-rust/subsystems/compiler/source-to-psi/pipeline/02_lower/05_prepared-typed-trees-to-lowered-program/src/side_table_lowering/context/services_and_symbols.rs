@@ -100,6 +100,106 @@ impl<'a> SideTableContext<'a> {
         self.resolve_const_type_arg_u64(arg_ty)
     }
 
+    fn canonicalize_conformance_value(
+        &self,
+        owner_symbol: u32,
+        conformance_args: &[u32],
+        depth: u8,
+    ) -> Option<CanonicalGenericArg> {
+        use syntax_trees::item::ConformanceMember;
+        let item_handle = self.item_for_symbol(owner_symbol)?;
+        let Item::Conformance(conformance) = self.syntax.items.item(item_handle) else {
+            return None;
+        };
+        let conf_sym = SymbolId::new(owner_symbol)?;
+        let trait_symbol = self.resolved.conformance_trait(conf_sym)?.raw();
+        let conf_tparams = self
+            .syntax
+            .items
+            .type_parameters(conformance.type_parameters);
+        let conf_tparam_syms: Vec<u32> = conf_tparams
+            .iter()
+            .map(|p| {
+                self.resolved
+                    .parameter_symbol(p.name.source_span())
+                    .map_or(0, SymbolId::raw)
+            })
+            .collect();
+        let mut trait_args = Vec::new();
+        for &arg_ref in self
+            .syntax
+            .type_references
+            .type_reference_handles(conformance.trait_arguments)
+        {
+            if let Some(arg_ty) = self.type_reference_type(arg_ref) {
+                let resolved_raw = if let Some(row) = self.typed.type_pool.row(arg_ty)
+                    && row.kind == TypeKind::GenericParam
+                {
+                    conf_tparam_syms
+                        .iter()
+                        .position(|&sym| sym != 0 && sym == row.data_first)
+                        .and_then(|pos| conformance_args.get(pos).copied())
+                        .or_else(|| conformance_args.get(row.data_second as usize).copied())
+                        .unwrap_or(arg_ty.raw())
+                } else {
+                    arg_ty.raw()
+                };
+                let (canonical, _) =
+                    self.canonicalize_generic_arg(resolved_raw, conformance_args, depth + 1);
+                trait_args.push(canonical);
+            }
+        }
+        let mut members = Vec::new();
+        for (ordinal, member) in self
+            .syntax
+            .items
+            .conformance_members(conformance.members)
+            .iter()
+            .enumerate()
+        {
+            match member {
+                ConformanceMember::Selection { requirement, .. } => {
+                    let req_name = requirement.as_str(self.syntax).to_owned();
+                    let id = self
+                        .resolved
+                        .conformance_member_symbol(owner_symbol, ordinal)
+                        .and_then(|m| self.resolved.selected_machine(m))
+                        .map(|s| super::CanonicalConformanceMember::Selected(s.raw()))
+                        .unwrap_or(super::CanonicalConformanceMember::OwnMember(
+                            owner_symbol,
+                            ordinal,
+                        ));
+                    members.push((req_name, id));
+                }
+                ConformanceMember::TraitDefault {
+                    declaring_trait,
+                    requirement_ordinal,
+                    machine,
+                } => {
+                    members.push((
+                        machine.name.as_str(self.syntax).to_owned(),
+                        super::CanonicalConformanceMember::TraitDefault {
+                            declaring_trait: declaring_trait.as_str(self.syntax).to_owned(),
+                            requirement_ordinal: *requirement_ordinal,
+                        },
+                    ));
+                }
+                ConformanceMember::Machine(machine) | ConformanceMember::Synthesized(machine) => {
+                    members.push((
+                        machine.name.as_str(self.syntax).to_owned(),
+                        super::CanonicalConformanceMember::OwnMember(owner_symbol, ordinal),
+                    ));
+                }
+            }
+        }
+        members.sort_by(|a, b| a.0.cmp(&b.0));
+        Some(CanonicalGenericArg::ConformanceValue {
+            trait_symbol,
+            trait_args,
+            members,
+        })
+    }
+
     pub(in super::super) fn canonicalize_generic_arg(
         &self,
         raw_arg: u32,
@@ -123,6 +223,11 @@ impl<'a> SideTableContext<'a> {
         {
             return (CanonicalGenericArg::Raw(encoded), false);
         }
+        if let Some(sym_id) = prepared_source::side_table::decode_spec_symbol(raw_arg)
+            && let Some(conf_val) = self.canonicalize_conformance_value(sym_id, &[], depth)
+        {
+            return (conf_val, false);
+        }
         if let Some(arg_type) = TypeId::new(raw_arg)
             && let Some(arg_row) = self.typed.type_pool.row(arg_type)
         {
@@ -141,6 +246,13 @@ impl<'a> SideTableContext<'a> {
                         return (CanonicalGenericArg::Raw(encoded), false);
                     }
                 }
+                TypeKind::Data => {
+                    if let Some(conf_val) =
+                        self.canonicalize_conformance_value(arg_row.data_first, &[], depth)
+                    {
+                        return (conf_val, false);
+                    }
+                }
                 TypeKind::GenericParam => {
                     if let Some(&concrete_raw) = spec_type_args.get(arg_row.data_second as usize)
                         && concrete_raw != raw_arg
@@ -156,13 +268,33 @@ impl<'a> SideTableContext<'a> {
                         .typed
                         .type_pool
                         .arguments_slice(arg_row.data_second, arg_row.data_third);
+                    let mut concrete_nested_raw = Vec::with_capacity(nested_raw.len());
                     let mut nested_args = Vec::with_capacity(nested_raw.len());
                     let mut substituted_any = false;
                     for &nested_arg in nested_raw {
+                        let resolved_nested = if let Some(nt) = TypeId::new(nested_arg)
+                            && let Some(nrow) = self.typed.type_pool.row(nt)
+                            && nrow.kind == TypeKind::GenericParam
+                            && let Some(&concrete_raw) =
+                                spec_type_args.get(nrow.data_second as usize)
+                        {
+                            substituted_any = true;
+                            concrete_raw
+                        } else {
+                            nested_arg
+                        };
+                        concrete_nested_raw.push(resolved_nested);
                         let (canonical, substituted) =
                             self.canonicalize_generic_arg(nested_arg, spec_type_args, depth + 1);
                         nested_args.push(canonical);
                         substituted_any |= substituted;
+                    }
+                    if let Some(conf_val) = self.canonicalize_conformance_value(
+                        owner_symbol,
+                        &concrete_nested_raw,
+                        depth,
+                    ) {
+                        return (conf_val, substituted_any);
                     }
                     return (
                         CanonicalGenericArg::GenericInstance {

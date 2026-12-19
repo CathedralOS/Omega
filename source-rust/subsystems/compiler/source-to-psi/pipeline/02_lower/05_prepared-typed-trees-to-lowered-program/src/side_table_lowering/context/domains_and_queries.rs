@@ -86,6 +86,7 @@ impl<'a> SideTableContext<'a> {
             }
             CanonicalGenericArg::ConstU64(_)
             | CanonicalGenericArg::ValueIndex
+            | CanonicalGenericArg::ConformanceValue { .. }
             | CanonicalGenericArg::Reference { .. }
             | CanonicalGenericArg::ConstBool(_)
             | CanonicalGenericArg::Slice(_) => return None,
@@ -1231,9 +1232,115 @@ impl<'a> SideTableContext<'a> {
             {
                 return Some(machine_id);
             }
-            return self
+            if let Some(machine_id) = self
                 .selected_machine_id(symbol)
-                .or_else(|| self.state_machine_for(current_source, active_spec, symbol));
+                .or_else(|| self.state_machine_for(current_source, active_spec, symbol))
+            {
+                return Some(machine_id);
+            }
+        }
+        // Inside an instantiated trait default or conformance member, a bare sibling
+        // requirement call (e.g. `base()` inside `Metric::doubled`) resolves against the
+        // enclosing conformance's member selection or sibling member.
+        let enclosing_conformance = match current_source {
+            MachineSource::ConformanceMember {
+                conformance_item, ..
+            }
+            | MachineSource::TraitDefault {
+                conformance_item, ..
+            } => Some(conformance_item),
+            MachineSource::Item(_) => None,
+        };
+        if let Some(conformance_item) = enclosing_conformance
+            && let syntax_trees::expression::ExpressionNode::Call(call) =
+                self.syntax.expressions.expression(call_expression)
+            && !call.receiver.is_valid()
+            && let Item::Conformance(conformance) = self.syntax.items.item(conformance_item)
+            && let Some(conf_sym) = self
+                .resolved
+                .item_symbol(self.dense_index, conformance_item)
+        {
+            let target_name = if !call.target.as_str(self.syntax).is_empty() {
+                Some(call.target.as_str(self.syntax))
+            } else if callee_expression.is_valid()
+                && let syntax_trees::expression::ExpressionNode::Name { members, .. } =
+                    self.syntax.expressions.expression(callee_expression)
+                && let [single] = self.syntax.expressions.identifier_path_members(*members)
+            {
+                Some(single.as_str(self.syntax))
+            } else {
+                None
+            };
+            if let Some(target_name) = target_name {
+                for (member_index, member) in self
+                    .syntax
+                    .items
+                    .conformance_members(conformance.members)
+                    .iter()
+                    .enumerate()
+                {
+                    match member {
+                        syntax_trees::item::ConformanceMember::Selection {
+                            requirement, ..
+                        } if requirement.as_str(self.syntax) == target_name => {
+                            if let Some(selected) = self
+                                .resolved
+                                .conformance_member_symbol(conf_sym.raw(), member_index)
+                                .and_then(|ms| self.resolved.selected_machine(ms))
+                                && let Some(machine_id) = self.machine_for_symbol(selected.raw())
+                            {
+                                return Some(machine_id);
+                            }
+                        }
+                        syntax_trees::item::ConformanceMember::Machine(m)
+                        | syntax_trees::item::ConformanceMember::TraitDefault {
+                            machine: m, ..
+                        }
+                        | syntax_trees::item::ConformanceMember::Synthesized(m)
+                            if m.name.as_str(self.syntax) == target_name =>
+                        {
+                            if let Some(plan) = self.machine_plans.iter().find(|plan| {
+                                plan.state_index == 0
+                                    && match plan.source {
+                                        MachineSource::ConformanceMember {
+                                            conformance_item: ci,
+                                            member_index: mi,
+                                        } => ci == conformance_item && mi == member_index,
+                                        MachineSource::TraitDefault {
+                                            conformance_item: ci,
+                                            index,
+                                        } => {
+                                            ci == conformance_item
+                                                && self.defaults.get(index).is_some_and(|entry| {
+                                                    entry.machine.name.as_str(self.syntax)
+                                                        == target_name
+                                                })
+                                        }
+                                        MachineSource::Item(_) => false,
+                                    }
+                            }) {
+                                return Some(plan.machine_id);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(plan) = self.machine_plans.iter().find(|plan| {
+                    plan.state_index == 0
+                        && matches!(
+                            plan.source,
+                            MachineSource::TraitDefault {
+                                conformance_item: ci,
+                                index,
+                            } if ci == conformance_item
+                                && self.defaults.get(index).is_some_and(|entry| {
+                                    entry.machine.name.as_str(self.syntax) == target_name
+                                })
+                        )
+                }) {
+                    return Some(plan.machine_id);
+                }
+            }
         }
         None
     }

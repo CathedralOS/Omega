@@ -150,7 +150,7 @@ impl<'input> SideTableTyper<'input> {
                     None,
                     None,
                     format!(
-                        "`{supplied_leaf}` implements `{implemented_name}`, which neither is nor inherits `{required_name}`"
+                        "`{supplied_leaf}` implements `{implemented_name}`, which neither is nor inherits `{required_name}` (ConformanceMismatch)"
                     ),
                 );
                 continue;

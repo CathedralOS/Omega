@@ -352,6 +352,52 @@ pub(super) fn collect_reachable_machine_sources(
                 );
             }
         }
+        // Inside an instantiated trait default or conformance member, bare sibling
+        // calls (e.g. `base()` inside `Metric::doubled`) target the enclosing
+        // conformance's selected machines and sibling members.
+        if let MachineSource::ConformanceMember {
+            conformance_item, ..
+        }
+        | MachineSource::TraitDefault {
+            conformance_item, ..
+        } = source
+            && let Item::Conformance(conformance) = context.syntax.items.item(conformance_item)
+            && let Some(conf_sym) = context
+                .resolved
+                .item_symbol(context.dense_index, conformance_item)
+        {
+            for (member_index, member) in context
+                .syntax
+                .items
+                .conformance_members(conformance.members)
+                .iter()
+                .enumerate()
+            {
+                if let syntax_trees::item::ConformanceMember::Selection { .. } = member
+                    && let Some(selected) = context
+                        .resolved
+                        .conformance_member_symbol(conf_sym.raw(), member_index)
+                        .and_then(|member_sym| context.resolved.selected_machine(member_sym))
+                    && let Some(target) = context.machine_source_for_symbol(selected.raw())
+                {
+                    enqueue(target, &mut reachable, &mut worklist);
+                }
+            }
+            for &(_, candidate) in all_sources {
+                if matches!(
+                    candidate,
+                    MachineSource::ConformanceMember {
+                        conformance_item: ci,
+                        ..
+                    } | MachineSource::TraitDefault {
+                        conformance_item: ci,
+                        ..
+                    } if ci == conformance_item
+                ) {
+                    enqueue(candidate, &mut reachable, &mut worklist);
+                }
+            }
+        }
         referenced_symbols.clear();
 
         for state in (0..).map_while(|index| context.machine_state(source, index)) {

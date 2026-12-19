@@ -79,6 +79,51 @@ impl<'input> SideTableTyper<'input> {
         self.apply_at_destination(expression, expected, actual, Destination::Value)
     }
 
+    pub(super) fn instantiate_conformance_identity(
+        &self,
+        type_id: TypeId,
+    ) -> Option<(u32, Vec<TypeId>, &[(String, ConformanceMemberIdentity)])> {
+        let pool = &self.typed.type_pool;
+        let row = pool.row(type_id)?;
+        if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) {
+            return None;
+        }
+        let identity = self.conformance_identities.get(row.data_first)?;
+        let raw_args: &[u32] = if row.kind == TypeKind::GenericInstance {
+            pool.arguments_slice(row.data_second, row.data_third)
+        } else {
+            &[]
+        };
+        let resolve_arg = |arg: TypeId| -> TypeId {
+            let Some(arg_row) = pool.row(arg) else {
+                return arg;
+            };
+            if arg_row.kind == TypeKind::GenericParam {
+                if let Some(pos) = identity
+                    .type_param_symbols
+                    .iter()
+                    .position(|&sym| sym != 0 && sym == arg_row.data_first)
+                    && let Some(&raw) = raw_args.get(pos)
+                    && let Some(ty) = TypeId::new(raw)
+                {
+                    return ty;
+                }
+                if let Some(&raw) = raw_args.get(arg_row.data_second as usize)
+                    && let Some(ty) = TypeId::new(raw)
+                {
+                    return ty;
+                }
+            }
+            arg
+        };
+        let substituted_args: Vec<TypeId> = identity
+            .argument_types
+            .iter()
+            .map(|&arg| resolve_arg(arg))
+            .collect();
+        Some((identity.trait_symbol, substituted_args, &identity.members))
+    }
+
     // Dependent integer expressions may still need preparation. A selected
     // implementation is already a nominal identity, including its arguments.
     pub(super) fn const_arguments_compatible(&self, expected: TypeId, actual: TypeId) -> bool {
@@ -89,16 +134,10 @@ impl<'input> SideTableTyper<'input> {
             _ if self.implementation_argument(expected) || self.implementation_argument(actual) => {
                 if expected == actual {
                     true
-                } else if let (Some(exp_row), Some(act_row)) =
-                    (pool.row(expected), pool.row(actual))
-                    && exp_row.kind == TypeKind::Data
-                    && act_row.kind == TypeKind::Data
-                    && exp_row.data_first != act_row.data_first
-                    && let (Some(exp_id), Some(act_id)) = (
-                        self.conformance_identities.get(exp_row.data_first),
-                        self.conformance_identities.get(act_row.data_first),
-                    )
-                {
+                } else if let (Some(exp_id), Some(act_id)) = (
+                    self.instantiate_conformance_identity(expected),
+                    self.instantiate_conformance_identity(actual),
+                ) {
                     exp_id == act_id
                 } else {
                     false
@@ -2169,7 +2208,64 @@ impl<'input> SideTableTyper<'input> {
             }
             ExpressionNode::RequirementBinding(binding) => {
                 if binding.machine.is_valid() {
-                    self.type_expression(binding.machine, None)
+                    let machine_ty = self.type_expression(binding.machine, None);
+                    let machine_symbol = self
+                        .resolved
+                        .expression_symbol(self.dense_index, binding.machine);
+                    let is_local = matches!(
+                        self.ast.expressions.expression(binding.machine),
+                        ExpressionNode::Name { members, .. }
+                            if self
+                                .ast
+                                .expressions
+                                .identifier_path_members(*members)
+                                .len()
+                                == 1
+                                && self
+                                    .lookup_local(
+                                        machine_symbol,
+                                        self.ast
+                                            .expressions
+                                            .identifier_path_members(*members)[0]
+                                            .as_str(self.ast),
+                                    )
+                                    .is_some()
+                    );
+                    let is_plain_machine = !is_local
+                        && machine_symbol.is_some_and(|sym| {
+                            self.top_level_machine_by_symbol.contains_key(sym.raw())
+                        });
+                    if !is_plain_machine {
+                        self.record_diagnostic(
+                            TypeRefusalKind::ContractMismatch,
+                            span,
+                            None,
+                            None,
+                            "only a plain machine can be bound to a trait requirement".to_owned(),
+                        );
+                    } else if let Some(sym) = machine_symbol
+                        && self
+                            .machine_satisfies
+                            .iter()
+                            .any(|(machine, _, _, _, _)| *machine == sym)
+                    {
+                        let machine_name = self
+                            .top_level_machine_by_symbol
+                            .get(sym.raw())
+                            .and_then(|&index| self.top_level_machines.get(index))
+                            .map(|(_, name, _, _)| *name)
+                            .unwrap_or("machine");
+                        self.record_diagnostic(
+                            TypeRefusalKind::ContractMismatch,
+                            span,
+                            None,
+                            None,
+                            format!(
+                                "cannot bind declared conformer `{machine_name}`: it is already bound to its requirement and cannot be rebound"
+                            ),
+                        );
+                    }
+                    machine_ty
                 } else {
                     let owner = self.resolved.expression_symbol(self.dense_index, handle)?;
                     let req_name = binding.requirement.as_str(self.ast).to_owned();

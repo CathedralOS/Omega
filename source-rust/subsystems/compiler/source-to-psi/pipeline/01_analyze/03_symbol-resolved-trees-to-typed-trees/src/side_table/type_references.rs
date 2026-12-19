@@ -1529,6 +1529,11 @@ impl<'input> SideTableTyper<'input> {
                         &arg_handles,
                         base_name.source_span(),
                     );
+                    self.validate_data_const_trait_bounds(
+                        owner_symbol_id,
+                        &lowered_arguments,
+                        base_name.source_span(),
+                    );
                 }
                 if matches!(base_spelling, "u" | "i") && lowered_arguments.len() == 1 {
                     // Preserve the width binder until substitution. Reading it as an
@@ -2234,6 +2239,109 @@ impl<'input> SideTableTyper<'input> {
                 fallback_span,
                 depth + 1,
             );
+        }
+    }
+
+    fn validate_data_const_trait_bounds(
+        &mut self,
+        owner_symbol_id: u32,
+        lowered_arguments: &[u32],
+        fallback_span: SourceSpan,
+    ) {
+        let Some(param_specs) = self.ast.roots.items.iter().find_map(|&item_handle| {
+            if self
+                .resolved
+                .item_symbol(self.dense_index, item_handle)
+                .map(SymbolId::raw)
+                != Some(owner_symbol_id)
+            {
+                return None;
+            }
+            let Item::Data(data) = self.ast.items.item(item_handle) else {
+                return None;
+            };
+            let specs: Vec<(usize, TypeReferenceHandle)> = self
+                .ast
+                .items
+                .type_parameters(data.type_parameters)
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, param)| match param.kind {
+                    TypeParameterKind::Const { type_reference } if type_reference.is_valid() => {
+                        Some((idx, type_reference))
+                    }
+                    TypeParameterKind::Const { .. }
+                    | TypeParameterKind::Type
+                    | TypeParameterKind::Implementation
+                    | TypeParameterKind::Value { .. }
+                    | TypeParameterKind::Proof { .. }
+                    | TypeParameterKind::Machine { .. }
+                    | TypeParameterKind::Proposition { .. }
+                    | TypeParameterKind::SomeType => None,
+                })
+                .collect();
+            Some(specs)
+        }) else {
+            return;
+        };
+        if param_specs.is_empty() {
+            return;
+        }
+        let bindings =
+            generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_arguments);
+        for (param_idx, bound_ref) in param_specs {
+            let Some(&arg_raw) = lowered_arguments.get(param_idx) else {
+                continue;
+            };
+            let Some(arg_ty) = TypeId::new(arg_raw) else {
+                continue;
+            };
+            let Some((impl_trait_sym, impl_trait_args)) = self
+                .instantiate_conformance_identity(arg_ty)
+                .map(|(t, a, _)| (t, a))
+            else {
+                continue;
+            };
+            let Some(bound_ty) = self
+                .dense_index
+                .type_reference_slot(bound_ref)
+                .and_then(|slot| self.typed.type_reference_type(slot))
+            else {
+                continue;
+            };
+            let expected_bound_ty = substitute_type(&mut self.typed.type_pool, bound_ty, &bindings);
+            let Some(bound_row) = self.typed.type_pool.row(expected_bound_ty) else {
+                continue;
+            };
+            if bound_row.kind == TypeKind::GenericInstance && bound_row.data_first == impl_trait_sym
+            {
+                let expected_args: Vec<TypeId> = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(bound_row.data_second, bound_row.data_third)
+                    .iter()
+                    .filter_map(|&raw| TypeId::new(raw))
+                    .collect();
+                if expected_args.len() == impl_trait_args.len()
+                    && expected_args
+                        .iter()
+                        .zip(impl_trait_args.iter())
+                        .any(|(&e, &a)| {
+                            self.typed.type_pool.kind(e) != Some(TypeKind::GenericParam)
+                                && self.typed.type_pool.kind(a) != Some(TypeKind::GenericParam)
+                                && e != a
+                        })
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        fallback_span,
+                        Some(expected_bound_ty),
+                        Some(arg_ty),
+                        "conformance argument does not satisfy the required trait application"
+                            .to_owned(),
+                    );
+                }
+            }
         }
     }
 }

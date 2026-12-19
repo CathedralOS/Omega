@@ -225,7 +225,11 @@ impl DeclarationIndex {
         index
             .trait_items
             .sort_unstable_by_key(|&(symbol_id, _)| symbol_id);
-        for call in &typed.trait_default_calls {
+        for call in typed
+            .trait_default_calls
+            .iter()
+            .chain(&typed.inherited_conformance_defaults)
+        {
             let symbol_id = synthesized_conformance_method_symbol(
                 call.conformance_symbol,
                 call.member_index as usize,
@@ -287,6 +291,27 @@ impl DeclarationIndex {
                 enclosing_type_params_start: 0,
                 enclosing_type_params_len: 0,
             });
+            if let Some(&conformance_item) = syntax.roots.items.iter().find(|&&item| {
+                resolved
+                    .item_symbol(dense_index, item)
+                    .is_some_and(|sym| sym.raw() == call.conformance_symbol)
+            }) && let Item::Conformance(conformance) = syntax.items.item(conformance_item)
+            {
+                let receiver_type_id = syntax
+                    .type_references
+                    .type_reference_handles(conformance.trait_arguments)
+                    .first()
+                    .and_then(|&type_ref| dense_index.type_reference_slot(type_ref))
+                    .and_then(|slot| typed.type_reference_type(slot))
+                    .map_or(NONE_SENTINEL, |type_id| type_id.raw());
+                index.conformance_methods.push(ConformanceMethodRecord {
+                    method_symbol_id: symbol_id,
+                    conformance_symbol_id: call.conformance_symbol,
+                    receiver_type_id,
+                    conformance_item,
+                    member_index: call.member_index as usize,
+                });
+            }
             if !body.nested_machines.is_empty() {
                 let mut enclosing = Vec::with_capacity(trait_params.len() + method_params.len());
                 enclosing.extend_from_slice(trait_params);
@@ -516,6 +541,25 @@ impl DeclarationIndex {
         Some(self.machines[position])
     }
 
+    fn conformance_method_name<'a>(
+        &self,
+        syntax: &'a SyntaxTrees,
+        record: &ConformanceMethodRecord,
+    ) -> Option<&'a str> {
+        if let Some(machine) =
+            conformance_member_machine(syntax, record.conformance_item, record.member_index)
+        {
+            return Some(machine.name.as_str(syntax));
+        }
+        let template = self.machine_by_symbol(record.method_symbol_id)?;
+        match template.body_source {
+            MachineBodySource::TraitDefault { signature, .. } => {
+                Some(syntax.items.state_signature(signature).name.as_str(syntax))
+            }
+            MachineBodySource::RootItem(_) | MachineBodySource::ConformanceMember { .. } => None,
+        }
+    }
+
     pub(super) fn find_conformance_method(
         &self,
         syntax: &SyntaxTrees,
@@ -532,10 +576,7 @@ impl DeclarationIndex {
             .conformance_methods
             .partition_point(|record| record.receiver_type_id <= receiver_type_id);
         for record in &self.conformance_methods[start..end] {
-            if let Some(machine) =
-                conformance_member_machine(syntax, record.conformance_item, record.member_index)
-                && machine.name.as_str(syntax) == method_name
-            {
+            if self.conformance_method_name(syntax, record) == Some(method_name) {
                 return self.machine_by_symbol(record.method_symbol_id);
             }
         }
@@ -560,9 +601,7 @@ impl DeclarationIndex {
                 .as_ref()
                 .is_some_and(|alias| alias.as_str(syntax) == conformance_name);
             if alias_matches
-                && let Some(machine) =
-                    conformance_member_machine(syntax, record.conformance_item, record.member_index)
-                && machine.name.as_str(syntax) == method_name
+                && self.conformance_method_name(syntax, record) == Some(method_name)
                 && let Some(template) = self.machine_by_symbol(record.method_symbol_id)
             {
                 return Some((template, record.conformance_item));
@@ -584,12 +623,7 @@ impl DeclarationIndex {
         {
             let member = self.conformance_methods.iter().find(|record| {
                 record.conformance_symbol_id == descriptor.data_first
-                    && conformance_member_machine(
-                        syntax,
-                        record.conformance_item,
-                        record.member_index,
-                    )
-                    .is_some_and(|machine| machine.name.as_str(syntax) == method_name)
+                    && self.conformance_method_name(syntax, record) == Some(method_name)
             })?;
             return Some((
                 self.machine_by_symbol(member.method_symbol_id)?,
@@ -599,8 +633,7 @@ impl DeclarationIndex {
         let selected = prepared_source::side_table::decode_spec_symbol(raw_tag)?;
         let mut members = self.conformance_methods.iter().filter(|record| {
             record.conformance_symbol_id == selected
-                && conformance_member_machine(syntax, record.conformance_item, record.member_index)
-                    .is_some_and(|machine| machine.name.as_str(syntax) == method_name)
+                && self.conformance_method_name(syntax, record) == Some(method_name)
         });
         let member = members.next()?;
         if members.next().is_some() {
