@@ -546,12 +546,19 @@ public machine decode_suspension_catalogs(
 }
 
 // Decodes `scalar_block_invariants` (`scalar_block_invariant_wire::Invariant`).
+// Rows are strictly ordered by (machine, header), so the invariant
+// table for an owner is one contiguous slice of the original bytes.
+public data InvariantSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
 public machine decode_scalar_block_invariants(
     bytes: @[u8],
     offset: u64,
     scratch: @mutable [|fields|::CanonicalStructuralSegment]
 ) -> ScalarBlockInvariantsResult {
-    mutable discard: [u64; 0];
+    mutable discard: [InvariantSpan; 0];
     index_invariants(bytes, offset, scratch, @mutable discard[..])
 }
 
@@ -559,7 +566,7 @@ machine index_invariants(
     bytes: @[u8],
     offset: u64,
     scratch: @mutable [|fields|::CanonicalStructuralSegment],
-    offsets: @mutable [u64]
+    spans: @mutable [InvariantSpan]
 ) -> ScalarBlockInvariantsResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let invariant_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
@@ -575,7 +582,7 @@ machine index_invariants(
                 @mutable reader,
                 bytes,
                 scratch,
-                offsets,
+                spans,
                 0u64,
                 invariant_count.value,
                 0u64,
@@ -643,17 +650,15 @@ public machine decode_proof_and_crash_catalogs(
     offset: u64,
     scratch: @mutable [|fields|::CanonicalStructuralSegment]
 ) -> ProofAndCrashCatalogsResult {
-    mutable discard: [u64; 0];
+    mutable discard: [InvariantSpan; 0];
     index_proof_and_crash_catalogs(bytes, offset, scratch, @mutable discard[..])
 }
 
-// The scalar reader can discharge a single header per machine. A second
-// header makes this machine ineligible without affecting general decoding.
 public machine index_proof_and_crash_catalogs(
     bytes: @[u8],
     offset: u64,
     scratch: @mutable [|fields|::CanonicalStructuralSegment],
-    offsets: @mutable [u64]
+    spans: @mutable [InvariantSpan]
 ) -> ProofAndCrashCatalogsResult {
     let float_result: FloatMeaningCatalogResult = decode_float_meaning_catalogs(bytes, offset);
     transition {
@@ -686,7 +691,7 @@ public machine index_proof_and_crash_catalogs(
                                                         bytes,
                                                         suspension_result.next_offset,
                                                         scratch,
-                                                        offsets
+                                                        spans
                                                     );
                                                     transition {
                                                         invariant_result.status != |codec|::CODEC_OK -> failed_combined_result(invariant_result.status, offset),
@@ -4023,7 +4028,7 @@ machine decode_scalar_block_invariants_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     scratch: @mutable [|fields|::CanonicalStructuralSegment],
-    offsets: @mutable [u64],
+    spans: @mutable [InvariantSpan],
     invariant_index: u64,
     invariant_count: u64,
     previous_machine: u64,
@@ -4062,12 +4067,13 @@ machine decode_scalar_block_invariants_loop(
                                         true -> |wire|::ReadU64Result { status: arrivals_status, value: 0u64 },
                                         false -> {
                                             let owner: u64 = machine_id.value;
-                                            match owner > 0 && owner <= offsets.length {
+                                            match owner > 0 && owner <= spans.length {
                                                 true -> {
-                                                    offsets[owner - 1] = match previous_machine == owner {
-                                                        true -> U64_MAX_VALUE,
+                                                    let first: u64 = match previous_machine == owner {
+                                                        true -> spans[owner - 1].start,
                                                         false -> start
                                                     };
+                                                    spans[owner - 1] = InvariantSpan { start: first, end: reader.offset };
                                                 },
                                                 false -> {}
                                             };
@@ -4075,7 +4081,7 @@ machine decode_scalar_block_invariants_loop(
                                                 reader,
                                                 bytes,
                                                 scratch,
-                                                offsets,
+                                                spans,
                                                 invariant_index + 1u64,
                                                 invariant_count,
                                                 machine_id.value,

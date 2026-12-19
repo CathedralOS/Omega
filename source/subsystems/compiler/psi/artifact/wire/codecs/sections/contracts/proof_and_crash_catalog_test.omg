@@ -1001,9 +1001,9 @@ public machine test_combined_nonempty_catalogs_and_suspension_validation()
     require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], false) == |codec|::CODEC_OK);
     let suspension_end: u64 = writer.offset;
 
-    // Section 8: 1 scalar_block_invariant with 2 strictly increasing arrivals
+    // Section 8: two headers for machine 1 and a separate row for machine 2
     let invariants_start: u64 = writer.offset;
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
+    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32) == |codec|::CODEC_OK);
     require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64) == |codec|::CODEC_OK);
     require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64) == |codec|::CODEC_OK);
     write_truth_proposition(@mutable writer, @mutable buffer[..]);
@@ -1013,6 +1013,15 @@ public machine test_combined_nonempty_catalogs_and_suspension_validation()
     let second_arrival_edge_offset: u64 = writer.offset;
     require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 11u64) == |codec|::CODEC_OK);
     require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 101u64) == |codec|::CODEC_OK);
+    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64) == |codec|::CODEC_OK);
+    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 3u64) == |codec|::CODEC_OK);
+    write_truth_proposition(@mutable writer, @mutable buffer[..]);
+    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
+    let second_start: u64 = writer.offset;
+    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64) == |codec|::CODEC_OK);
+    require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64) == |codec|::CODEC_OK);
+    write_truth_proposition(@mutable writer, @mutable buffer[..]);
+    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
     let invariants_end: u64 = writer.offset;
 
     // Section 9: 1 operation_crash_contract (Trap -> [Truth], continuations = [])
@@ -1032,17 +1041,22 @@ public machine test_combined_nonempty_catalogs_and_suspension_validation()
             mutable scratch: [|fields|::CanonicalStructuralSegment; 4];
 
             // Verify combined sequential decode across all 15 sections!
-            let combined: |catalog|::ProofAndCrashCatalogsResult = |catalog|::decode_proof_and_crash_catalogs(
+            mutable spans: [|catalog|::InvariantSpan; 3];
+            let combined: |catalog|::ProofAndCrashCatalogsResult = |catalog|::index_proof_and_crash_catalogs(
                 @buffer[0..total_length],
                 0u64,
-                @mutable scratch[..]
+                @mutable scratch[..],
+                @mutable spans[..]
             );
+            require_true(spans[0].start == invariants_start +| 4 && spans[0].end == second_start);
+            require_true(spans[1].start == second_start && spans[1].end == invariants_end);
+            require_true(spans[2].start == 0 && spans[2].end == 0);
             require_true(combined.status == |codec|::CODEC_OK && combined.next_offset == total_length);
             require_true(combined.float_meaning_projection_count == 1u64 && combined.float_meaning_equality_count == 1u64);
             require_true(combined.proof_output_call_count == 1u64 && combined.proof_recursive_component_count == 1u64);
             require_true(combined.closed_conformance_count == 1u64);
             require_true(combined.suspension_call_plan_declared_count == 1u32 && combined.suspension_call_site_count == 1u64 && combined.suspension_call_plan_count == 1u64);
-            require_true(combined.scalar_block_invariant_count == 1u64 && combined.operation_crash_contract_count == 1u64);
+            require_true(combined.scalar_block_invariant_count == 3u64 && combined.operation_crash_contract_count == 1u64);
 
             // Verify individual section sub-slices and targeted rejections.
             let single_output_calls: |catalog|::ProofOutputCallsResult = |catalog|::decode_proof_output_calls(@buffer[0..output_calls_end], output_calls_start);
@@ -1058,13 +1072,13 @@ public machine test_combined_nonempty_catalogs_and_suspension_validation()
             require_true(single_suspension.status == |codec|::CODEC_OK && single_suspension.call_site_count == 1u64 && single_suspension.call_plan_count == 1u64
                 && single_suspension.next_offset == suspension_end);
 
-            let single_invariants: |catalog|::ScalarBlockInvariantsResult = |catalog|::decode_scalar_block_invariants(
+            let decoded_invariants: |catalog|::ScalarBlockInvariantsResult = |catalog|::decode_scalar_block_invariants(
                 @buffer[0..invariants_end],
                 invariants_start,
                 @mutable scratch[..]
             );
-            require_true(single_invariants.status == |codec|::CODEC_OK && single_invariants.invariant_count == 1u64 && single_invariants.total_arrival_count == 2u64
-                && single_invariants.next_offset == invariants_end);
+            require_true(decoded_invariants.status == |codec|::CODEC_OK && decoded_invariants.invariant_count == 3u64 && decoded_invariants.total_arrival_count == 2u64
+                && decoded_invariants.next_offset == invariants_end);
 
             // Non-dense output_position fails canonical order.
             buffer[output_position_offset] = 1u8;

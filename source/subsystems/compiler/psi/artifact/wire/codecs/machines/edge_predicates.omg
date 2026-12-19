@@ -1,6 +1,7 @@
-// Fold the canonical proposition stack for one normal edge. The term
-// decoder owns row references and arities. Each live handle has one
-// truth value, derived only from the branch and the returned constructor.
+// Evaluate a canonical proposition on one edge. The term decoder owns
+// row references and arities. Each live handle has one truth value.
+use codecs/machines/scalar_requirements.omg as conditions;
+use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/layout/native_record_places.omg as homes;
 use codecs/proofs/proposition_table.omg as proposition;
 use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as terms;
@@ -12,6 +13,10 @@ public data Witness [copy] {
     source: u64;
     parameter: u64;
     expected: bool;
+    // A literal on a jump binds the destination parameter. A return
+    // instead supplies a constructor and an optional Boolean selector.
+    actual: |conditions|::Term;
+    carrier: |scalar|::ScalarType;
 }
 
 public machine proves(
@@ -62,10 +67,11 @@ public machine proves(
 
 // With no return place or parameter, only literal truth values
 // and their logical connectives can contribute to the result.
-public machine closed(
+public machine predicate(
     bytes: @[u8],
     locals: @|homes|::Locals,
-    pos: @mutable |cursor|::Cursor
+    pos: @mutable |cursor|::Cursor,
+    edge: Witness
 ) -> bool {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
     let begin: |terms|::TermTableBeginResult = |terms|::term_table_begin(@mutable reader, bytes, 1);
@@ -73,7 +79,7 @@ public machine closed(
     mutable values: [bool; 256];
     transition {
         begin.status != |err|::CODEC_OK || begin.stack.row_count == 0 -> false,
-        !rows(bytes, @mutable reader, locals, Witness { .. }, @mutable values[..], @mutable stack, begin.stack.row_count) -> false,
+        !rows(bytes, @mutable reader, locals, edge, @mutable values[..], @mutable stack, begin.stack.row_count) -> false,
         _ -> {
             pos.offset = reader.offset;
             true
@@ -102,7 +108,7 @@ machine rows(
         _ -> {
             let base: u64 = stack.len;
             let tag: u8 = bytes[start];
-            let valid: bool = reduce(bytes, start, tag, operands, locals, edge, values, base, live);
+            let valid: bool = reduce(bytes, start, reader.offset, tag, operands, locals, edge, values, base, live);
             transition valid && |terms|::term_table_push_row(stack) == |err|::CODEC_OK {
                 false -> false,
                 true -> rows(bytes, reader, locals, edge, values, stack, remaining - 1)
@@ -114,6 +120,7 @@ machine rows(
 machine reduce(
     bytes: @[u8],
     start: u64,
+    end: u64,
     tag: u8,
     operands: |proposition|::Operands,
     locals: @|homes|::Locals,
@@ -148,6 +155,29 @@ machine reduce(
             let key: u64 = |wire|::read_id(@mutable subject, bytes).value;
             values[base] = home.selected_case == key;
             depth == 0 && |homes|::local_id(locals, root) == locals.result_place && |homes|::case_fields(locals, home, key, home.case_count).bit != 0
+        },
+        edge.actual in |conditions|::Term::Constant && tag >= |proposition|::EQUAL && tag <= |proposition|::LESS_OR_EQUAL -> {
+            let row: |proposition|::Statement = |
+            proposition|::Statement {
+                status: |err|::CODEC_OK, start: start, end: end, tag: tag, operands: operands, rows: 1,..
+            }
+            ;
+            mutable goal: |conditions|::Comparison = |conditions|::comparison(bytes, locals, 0, row);
+            // A malformed binding cannot become a false antecedent.
+            transition {
+                edge.parameter == 0 || !|scalar|::same_type(edge.carrier, goal.ty) -> false,
+                |conditions|::value_id(goal.left) == edge.parameter && goal.right in |conditions|::Term::Constant -> {
+                    goal.left = edge.actual;
+                    values[base] = |conditions|::closed_comparison(goal);
+                    true
+                },
+                |conditions|::value_id(goal.right) == edge.parameter && goal.left in |conditions|::Term::Constant -> {
+                    goal.right = edge.actual;
+                    values[base] = |conditions|::closed_comparison(goal);
+                    true
+                },
+                _ -> false
+            }
         },
         tag == |proposition|::EQUAL && edge.parameter != 0 -> {
             mutable left: |wire|::WireReader = |wire|::WireReader { offset: operands.left };

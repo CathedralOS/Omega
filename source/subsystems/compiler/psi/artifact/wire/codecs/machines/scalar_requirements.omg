@@ -1,4 +1,4 @@
-use codecs/machines/structural_guarantees.omg as guarantees;
+use codecs/machines/edge_predicates.omg as guarantees;
 use codecs/layout/place_set.omg as sets;
 // Decode a machine's ordered predicates once. Caller substitution operates
 // on typed operands and never has to reopen a wire span.
@@ -670,7 +670,7 @@ public machine read_entry(
     let first: u64 = pos.offset +| 4;
     transition {
         first < bytes.length && (bytes[first] == |proposition|::TRUTH || bytes[first] == |proposition|::FALSEHOOD) ->
-            match |guarantees|::closed(bytes, locals, pos) {
+            match |guarantees|::predicate(bytes, locals, pos, |guarantees|::Witness { .. }) {
                 true -> Comparison {
                         relation: |proposition|::TRUTH,
                         ty: |scalar|::boolean_type(),
@@ -818,27 +818,40 @@ public machine same(
     }
 }
 
-public machine proved(
-    caller: @Conditions,
+// Both terms have already been checked against the comparison carrier.
+public machine closed_comparison(
     goal: Comparison
 ) -> bool {
     let flip: u64 = match goal.ty.signed {
         true -> 9223372036854775808u64,
         false -> 0
     };
+    transition goal.left {
+        Term::Constant { bits } ->
+            match goal.right {
+                Term::Constant { bits as other } ->
+                    match goal.relation {
+                        |proposition|::EQUAL -> bits == other,
+                        |proposition|::LESS -> (bits ^ flip) < (other ^ flip),
+                        |proposition|::LESS_OR_EQUAL -> (bits ^ flip) <= (other ^ flip),
+                        _ -> false
+                    },
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
+public machine proved(
+    caller: @Conditions,
+    goal: Comparison
+) -> bool {
     transition {
         goal.relation == |proposition|::TRUTH -> true,
         goal.left in Term::Invalid || goal.right in Term::Invalid || goal.relation == 0 -> false,
+        goal.left in Term::Constant && goal.right in Term::Constant -> closed_comparison(goal),
         same(goal.left, goal.right) -> goal.relation != |proposition|::LESS,
-        _ ->
-            match goal.left {
-                Term::Constant { bits } ->
-                    match goal.right {
-                        Term::Constant { bits as other } -> goal.relation != |proposition|::EQUAL && (bits ^ flip) < (other ^ flip),
-                        _ -> implied(caller, caller.count, goal)
-                    },
-                _ -> implied(caller, caller.count, goal)
-            }
+        _ -> implied(caller, caller.count, goal)
     }
 
     machine implied(
