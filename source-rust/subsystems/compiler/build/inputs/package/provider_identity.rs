@@ -463,7 +463,34 @@ fn kind_tag(kind: SymbolKind) -> u8 {
         SymbolKind::Operator => 4,
         SymbolKind::State => 5,
         SymbolKind::Const => 6,
-        _ => unreachable!("provider selection anchors are admitted declaration roles"),
+        SymbolKind::Unknown
+        | SymbolKind::Root
+        | SymbolKind::Module
+        | SymbolKind::BuiltinType
+        | SymbolKind::BuiltinFunction
+        | SymbolKind::Domain
+        | SymbolKind::Field
+        | SymbolKind::Variant
+        | SymbolKind::Measure
+        | SymbolKind::Proposition
+        | SymbolKind::MathematicalDefinition
+        | SymbolKind::ConformanceParameter
+        | SymbolKind::WireSchema
+        | SymbolKind::Parameter
+        | SymbolKind::TypeParameter
+        | SymbolKind::MachineParameter
+        | SymbolKind::CallableContract
+        | SymbolKind::PropositionParameter
+        | SymbolKind::PropositionMachineParameter
+        | SymbolKind::Local
+        | SymbolKind::HostCapability
+        | SymbolKind::Object
+        | SymbolKind::Function
+        | SymbolKind::Section
+        | SymbolKind::Import
+        | SymbolKind::TypeAlias => {
+            unreachable!("provider selection anchors are admitted declaration roles")
+        }
     }
 }
 fn source_owner(source: &SourceFile, output: &mut Vec<u8>) {

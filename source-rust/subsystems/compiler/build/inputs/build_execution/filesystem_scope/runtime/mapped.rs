@@ -66,6 +66,8 @@ impl BuildFilesystemRuntime {
         error: std::io::Error,
     ) -> std::io::ErrorKind {
         let kind = error.kind();
+        // std::io::ErrorKind is #[non_exhaustive]; map known POSIX errnos and fall back to raw_os_error/EIO.
+        #[allow(clippy::wildcard_enum_match_arm)]
         let errno = match kind {
             std::io::ErrorKind::NotFound => 2,
             std::io::ErrorKind::PermissionDenied => 13,

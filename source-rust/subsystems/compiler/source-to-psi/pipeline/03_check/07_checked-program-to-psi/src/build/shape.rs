@@ -104,7 +104,16 @@ pub(crate) fn collect_shape(
                     {
                         Arc::new(TerminalBuildValueShape::Bytes)
                     }
-                    _ => return Err(refused("a Build record has unsupported field storage")),
+                    StructuralFieldType::Atomic(_)
+                    | StructuralFieldType::AtomicBoundedInteger(_)
+                    | StructuralFieldType::BoundedInteger(_)
+                    | StructuralFieldType::RefinedScalar(_)
+                    | StructuralFieldType::IeeeFloat(_)
+                    | StructuralFieldType::ByteSequence(_)
+                    | StructuralFieldType::PredicateByteSequence { .. }
+                    | StructuralFieldType::Erased { .. } => {
+                        return Err(refused("a Build record has unsupported field storage"));
+                    }
                 };
                 retained.push(TerminalBuildValueField {
                     id: field.id,
@@ -143,7 +152,14 @@ pub(crate) fn collect_shape(
                                     StructuralFieldType::Structural(child) => {
                                         collect_shape(module, child, shapes)?
                                     }
-                                    _ => {
+                                    StructuralFieldType::Atomic(_)
+                                    | StructuralFieldType::AtomicBoundedInteger(_)
+                                    | StructuralFieldType::BoundedInteger(_)
+                                    | StructuralFieldType::RefinedScalar(_)
+                                    | StructuralFieldType::IeeeFloat(_)
+                                    | StructuralFieldType::ByteSequence(_)
+                                    | StructuralFieldType::PredicateByteSequence { .. }
+                                    | StructuralFieldType::Erased { .. } => {
                                         return Err(invalid_locator(
                                             "native locator field is not an owned scalar or structural value",
                                         ));
@@ -160,7 +176,15 @@ pub(crate) fn collect_shape(
                 })
                 .collect::<Result<_, Diagnostic>>()?,
         },
-        _ => {
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => {
             return Err(invalid_locator(
                 "native locator cannot retain references, views or opaque storage",
             ));

@@ -92,7 +92,7 @@ impl BuildDirectory {
     pub(super) fn provider(&self) -> FilesystemObservationProvider {
         match self.0 {
             Backing::Captured { .. } => FilesystemObservationProvider::Captured,
-            _ => FilesystemObservationProvider::RealScoped,
+            Backing::Live(_) | Backing::Staging { .. } => FilesystemObservationProvider::RealScoped,
         }
     }
 
@@ -160,7 +160,9 @@ fn snapshot_error(error: SourceSnapshotError) -> io::Error {
         SourceSnapshotError::NotDirectory => ErrorKind::NotADirectory,
         SourceSnapshotError::NotFile => ErrorKind::IsADirectory,
         SourceSnapshotError::SymlinkTraversal => ErrorKind::PermissionDenied,
-        _ => ErrorKind::InvalidInput,
+        SourceSnapshotError::InvalidPath
+        | SourceSnapshotError::NotSymlink
+        | SourceSnapshotError::InvalidRange => ErrorKind::InvalidInput,
     }
     .into()
 }

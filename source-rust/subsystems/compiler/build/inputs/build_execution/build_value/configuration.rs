@@ -80,7 +80,16 @@ pub fn extract_build_settings(
             },
             other => return Err(format!("unknown Subsystem case `{other}`")),
         },
-        other => {
+        other @ BuildTimeValue::Unit
+        | other @ BuildTimeValue::LayoutTarget(_)
+        | other @ BuildTimeValue::Int(_)
+        | other @ BuildTimeValue::Bool(_)
+        | other @ BuildTimeValue::Float(_)
+        | other @ BuildTimeValue::UndeterminedNaN(_)
+        | other @ BuildTimeValue::Text(_)
+        | other @ BuildTimeValue::Struct { .. }
+        | other @ BuildTimeValue::Array(_)
+        | other @ BuildTimeValue::StaticCallable { .. } => {
             return Err(format!(
                 "Build.subsystem must be a Subsystem variant, got {other:?}"
             ));

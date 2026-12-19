@@ -165,7 +165,22 @@ fn extract_build_companions(
                                 BuildOperation::ParameterDescription => Query::Parameter,
                                 BuildOperation::FieldDescription => Query::Field,
                                 BuildOperation::CaseDescription => Query::Case,
-                                _ => {
+                                BuildOperation::ProviderReadiness
+                                | BuildOperation::ProviderSelection
+                                | BuildOperation::RepresentationSelection
+                                | BuildOperation::ServiceExclusion
+                                | BuildOperation::ServiceAudit
+                                | BuildOperation::OptimizationSelection
+                                | BuildOperation::OptimizationReportRequest
+                                | BuildOperation::BoundaryAcceptance
+                                | BuildOperation::WireCompatibilityRequest
+                                | BuildOperation::LogWriteLine
+                                | BuildOperation::NativeBinding
+                                | BuildOperation::NativeExport
+                                | BuildOperation::TestGroupRegistration
+                                | BuildOperation::ServiceDescription
+                                | BuildOperation::EnableUnsafe
+                                | BuildOperation::ProviderExport => {
                                     return Err(refuse(
                                         "invalid Build description operation".into(),
                                     ));

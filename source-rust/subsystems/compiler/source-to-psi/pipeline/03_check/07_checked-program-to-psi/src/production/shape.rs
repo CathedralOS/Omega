@@ -71,9 +71,31 @@ pub(super) fn declaration_query_shape(
                 StructuralTypeShape::ByteSequence(view) if view.is_shared_readable_view() => {
                     Shape::Bytes
                 }
-                _ => return Err(refused("unsupported Build description field storage")),
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => {
+                    return Err(refused("unsupported Build description field storage"));
+                }
             },
-            _ => return Err(refused("unsupported Build description field storage")),
+            StructuralFieldType::Atomic(_)
+            | StructuralFieldType::AtomicBoundedInteger(_)
+            | StructuralFieldType::BoundedInteger(_)
+            | StructuralFieldType::RefinedScalar(_)
+            | StructuralFieldType::IeeeFloat(_)
+            | StructuralFieldType::ByteSequence(_)
+            | StructuralFieldType::PredicateByteSequence { .. }
+            | StructuralFieldType::Erased { .. } => {
+                return Err(refused("unsupported Build description field storage"));
+            }
         };
         retained.push(TerminalBuildValueField {
             id: field.id,

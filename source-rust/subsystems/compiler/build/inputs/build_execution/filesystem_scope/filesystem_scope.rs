@@ -134,7 +134,9 @@ fn overlap_key(path: &Path) -> PathBuf {
                     return absolute;
                 }
             }
-            other => folded.push(other.as_os_str()),
+            other @ std::path::Component::Prefix(_)
+            | other @ std::path::Component::RootDir
+            | other @ std::path::Component::Normal(_) => folded.push(other.as_os_str()),
         }
     }
     let mut base = folded.as_path();

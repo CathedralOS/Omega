@@ -209,7 +209,19 @@ fn original_build_bindings_retain_their_real_toolchain_requirement_calls() {
             source_compiler::publication::TerminalBuildBindingOperation::Bind => {
                 "BuildBindingOperations::bind"
             }
-            _ => panic!("entry request published on a foreign Build operation"),
+            source_compiler::publication::TerminalBuildBindingOperation::AwaitProvider
+            | source_compiler::publication::TerminalBuildBindingOperation::DescribeService
+            | source_compiler::publication::TerminalBuildBindingOperation::EnableUnsafe
+            | source_compiler::publication::TerminalBuildBindingOperation::PrepareTests
+            | source_compiler::publication::TerminalBuildBindingOperation::BindNative
+            | source_compiler::publication::TerminalBuildBindingOperation::ExportNative
+            | source_compiler::publication::TerminalBuildBindingOperation::Select
+            | source_compiler::publication::TerminalBuildBindingOperation::SelectProvider
+            | source_compiler::publication::TerminalBuildBindingOperation::SelectProviderOption
+            | source_compiler::publication::TerminalBuildBindingOperation::RegisterTestGroup
+            | source_compiler::publication::TerminalBuildBindingOperation::Exclude => {
+                panic!("entry request published on a foreign Build operation")
+            }
         };
         assert_eq!(module.identities.text(requirement.identity), Some(expected));
         let authored = sources

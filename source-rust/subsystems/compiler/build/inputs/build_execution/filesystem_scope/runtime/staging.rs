@@ -12,7 +12,24 @@ fn staging_create_error(
         FilesystemSponsorError::EntryAlreadyExists(_) => Ok((17, ErrorKind::AlreadyExists)),
         FilesystemSponsorError::ParentEntryMissing(_) => Ok((2, ErrorKind::NotFound)),
         FilesystemSponsorError::ParentIsNotDirectory(_) => Ok((20, ErrorKind::InvalidInput)),
-        other => Err(other.to_string()),
+        other @ FilesystemSponsorError::PathMustBeAbsolute(_)
+        | other @ FilesystemSponsorError::PathEscapesFilesystemRoot(_)
+        | other @ FilesystemSponsorError::PathOutsideSessionRoot(_)
+        | other @ FilesystemSponsorError::SessionRootIsNotAnEntry
+        | other @ FilesystemSponsorError::CrossAccountOperation
+        | other @ FilesystemSponsorError::EntryIsNotRegularObject(_)
+        | other @ FilesystemSponsorError::UnsupportedStagingOperation(_)
+        | other @ FilesystemSponsorError::BackingStore(_)
+        | other @ FilesystemSponsorError::OpenDescriptorNotFound
+        | other @ FilesystemSponsorError::TransactionAlreadyPrepared
+        | other @ FilesystemSponsorError::TransactionNoLongerCurrent
+        | other @ FilesystemSponsorError::EntryLimitExceeded { .. }
+        | other @ FilesystemSponsorError::TotalLogicalBytesLimitExceeded { .. }
+        | other @ FilesystemSponsorError::ObjectExtentLimitExceeded { .. }
+        | other @ FilesystemSponsorError::PartialWriteExceedsPrepared { .. }
+        | other @ FilesystemSponsorError::ArithmeticOverflow
+        | other @ FilesystemSponsorError::AccountIdentityExhausted
+        | other @ FilesystemSponsorError::AccountPoisoned => Err(other.to_string()),
     }
 }
 
