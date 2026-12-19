@@ -1034,6 +1034,31 @@ machine compile_extracted_subject_to_alpha(
     }
 }
 
+machine staging_refusal(
+    observed: u64,
+    response_output: @mutable [u8]
+) -> StandaloneDispatchOutcome
+    ensures result.response_length <= response_output.length
+    reaches none {
+    // A truncated prefix establishes at least one byte beyond the staging limit.
+    let requested: u64 = match observed > |standalone|::OCREQ_STAGING_LIMIT_BYTES {
+        true -> |standalone|::clamp_public_u64(observed),
+        false -> ALPHA_REQUEST_STAGING_CAPACITY
+    };
+    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+        response_output,
+        |standalone|::HALT_INCOMPLETE,
+        |standalone|::SPACE_REQUEST,
+        26u32,
+        |standalone|::OCREQ_STAGING_LIMIT_BYTES,
+        0u32,
+        0u32,
+        |standalone|::OCREQ_STAGING_LIMIT_BYTES,
+        requested
+    );
+    dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+}
+
 public machine handle_standalone_request_with_workspace(
     request_bytes: @[u8],
     truncated: bool,
@@ -1045,25 +1070,7 @@ public machine handle_standalone_request_with_workspace(
     reaches none
     crashes? Trap {
     transition truncated || request_bytes.length > |standalone|::OCREQ_STAGING_LIMIT_BYTES {
-        true -> {
-            // The stream stops at the first excess byte. A supplied slice can expose more.
-            let observed: u64 = match request_bytes.length > |standalone|::OCREQ_STAGING_LIMIT_BYTES {
-                true -> |standalone|::clamp_public_u64(request_bytes.length),
-                false -> ALPHA_REQUEST_STAGING_CAPACITY
-            };
-            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                response_output,
-                |standalone|::HALT_INCOMPLETE,
-                |standalone|::SPACE_REQUEST,
-                26u32,
-                |standalone|::OCREQ_STAGING_LIMIT_BYTES,
-                0u32,
-                0u32,
-                |standalone|::OCREQ_STAGING_LIMIT_BYTES,
-                observed
-            );
-            dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
-        },
+        true -> staging_refusal(request_bytes.length, response_output),
         false -> {
             let structure: |standalone|::RequestStructureResult = |standalone|::check_ocreq_structure(request_bytes);
             transition structure.complete {
@@ -1271,6 +1278,28 @@ machine read_request_stream(
     }
 }
 
+// A refused request no longer needs its prefix. Reuse the same storage
+// until EOF so the public amount includes every observed byte.
+machine drain_oversized_request(
+    buffer: @mutable [u8],
+    observed: u64
+) -> RequestReadOutcome
+    reaches |process|::StandardInput
+    blocks?
+    terminates? {
+    let step: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(buffer);
+    match step {
+        |fs|::IoResult::Error { kind as _ } -> RequestReadOutcome { ok: false, truncated: true, bytes_read: observed },
+        |fs|::IoResult::Ok { count } -> {
+            transition {
+                count == 0u64 -> RequestReadOutcome { ok: true, truncated: true, bytes_read: observed },
+                count > buffer.length -> RequestReadOutcome { ok: false, truncated: true, bytes_read: observed },
+                _ -> blocks? drain_oversized_request(buffer, |standalone|::saturating_public_sum(observed, count))
+            }
+        }
+    }
+}
+
 machine write_response_and_exit(
     response: @[u8],
     exit_code: i32
@@ -1294,7 +1323,11 @@ public machine run()
     mutable request_buffer: [u8; ALPHA_REQUEST_STAGING_CAPACITY];
     mutable response_buffer: [u8; ALPHA_RESPONSE_CAPACITY];
     mutable compile_workspace: AlphaCompileWorkspace;
-    let read_outcome: RequestReadOutcome = blocks? read_request_stream(@mutable request_buffer[..], 0u64, ALPHA_REQUEST_STAGING_CAPACITY);
+    let staged: RequestReadOutcome = blocks? read_request_stream(@mutable request_buffer[..], 0u64, ALPHA_REQUEST_STAGING_CAPACITY);
+    let read_outcome: RequestReadOutcome = match staged.truncated {
+        true -> blocks? drain_oversized_request(@mutable request_buffer[..], staged.bytes_read),
+        false -> staged
+    };
     transition read_outcome.ok {
         false -> {
             let fallback: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
@@ -1314,12 +1347,16 @@ public machine run()
             }
         },
         true -> {
-            let dispatch: StandaloneDispatchOutcome = handle_standalone_request_with_workspace(
-                @request_buffer[..read_outcome.bytes_read],
-                read_outcome.truncated,
-                @mutable compile_workspace,
-                @mutable response_buffer[..]
-            );
+            let dispatch: StandaloneDispatchOutcome = match read_outcome.truncated {
+                true -> staging_refusal(read_outcome.bytes_read, @mutable response_buffer[..]),
+                false ->
+                    handle_standalone_request_with_workspace(
+                        @request_buffer[..staged.bytes_read],
+                        false,
+                        @mutable compile_workspace,
+                        @mutable response_buffer[..]
+                    )
+            };
             transition dispatch.encoded {
                 true -> write_response_and_exit(@response_buffer[..dispatch.response_length], dispatch.exit_code),
                 false -> write_response_and_exit(@response_buffer[..0u64], ALPHA_EXIT_INTERNAL_FAILURE)
