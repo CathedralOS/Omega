@@ -311,8 +311,11 @@ pub(super) fn promote_loop_scalar_fields(
 
     let mut total_changed = false;
     let mut promoted_headers: Vec<SelectedBlockId> = Vec::new();
+    let mut promoted_field_regs = StampSet::new();
 
     for _pass in 0..8 {
+        let is_multi_def_cur =
+            |vreg: VirtualRegisterId| is_multi_def(vreg) || promoted_field_regs.contains(vreg.0);
         let cur_num_blocks = function.blocks.len();
         let blocks_sorted = function.blocks.iter().is_sorted_by_key(|block| block.id);
         let mut block_index_by_id: StampMap<usize> = if blocks_sorted {
@@ -380,7 +383,7 @@ pub(super) fn promote_loop_scalar_fields(
 
         let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
         let view_places = collect_borrowed_view_places(function);
-        let ptr_info: PtrOriginInfo = build_pointer_origins(function, is_multi_def);
+        let ptr_info: PtrOriginInfo = build_pointer_origins(function, is_multi_def_cur);
         let mut obligation_read_insts = StampSet::new();
         let mut access_by_inst: StampMap<(PlaceId, SelectedMemoryAccessRole)> = StampMap::new();
         for access in &function.memory_accesses {
@@ -458,6 +461,7 @@ pub(super) fn promote_loop_scalar_fields(
                     SelectedTerminator::InvokeNoNormal { .. }
                         | SelectedTerminator::OperationInvokeNoNormal { .. }
                         | SelectedTerminator::OperationTrap { .. }
+                        | SelectedTerminator::PrivilegeExit { .. }
                 ) {
                     has_unsupported_call = true;
                     break;
@@ -515,6 +519,8 @@ pub(super) fn promote_loop_scalar_fields(
             }
 
             let mut invariant_header_params: StampMap<VirtualRegisterId> = StampMap::new();
+            let mut invariant_header_param_list: Vec<(VirtualRegisterId, VirtualRegisterId)> =
+                Vec::new();
             if let SelectedTerminator::Jump { successor, .. } =
                 &function.blocks[preheader].terminator
             {
@@ -555,16 +561,25 @@ pub(super) fn promote_loop_scalar_fields(
                         }
                         if all_backedges_preserve
                             && !loop_defs.contains(argument.0)
-                            && !is_multi_def(argument)
+                            && !is_multi_def_cur(argument)
                         {
                             invariant_header_params.insert(parameter.0, argument);
+                            invariant_header_param_list.push((parameter, argument));
                         }
                     }
                 }
             }
 
-            // Propagate invariant header parameters into pointer origins for this loop.
+            // Propagate invariant header parameters into pointer origins for this loop
+            // to a fixed point so multi-hop CopyI64 / AddressOffset chains stay tracked.
             let mut loop_ptr_origins: VregStampMap<(LicmPtrRoot, u32)> = ptr_info.origins.clone();
+            for &(param, outside) in &invariant_header_param_list {
+                if let Some(&origin) = ptr_info.origins.get(&outside) {
+                    loop_ptr_origins.insert(param, origin);
+                }
+            }
+            let mut loop_ptr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, Option<u32>)> =
+                Vec::new();
             for &block_idx in &ordered_loop_blocks {
                 for inst in &function.blocks[block_idx].instructions {
                     if matches!(inst.kind, SelectedInstructionKind::CopyI64)
@@ -574,10 +589,8 @@ pub(super) fn promote_loop_scalar_fields(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        if let Some(&origin) = loop_ptr_origins.get(&src)
-                            && !is_multi_def(dst)
-                        {
-                            loop_ptr_origins.insert(dst, origin);
+                        if !is_multi_def_cur(dst) {
+                            loop_ptr_edges.push((src, dst, None));
                         }
                     } else if let SelectedInstructionKind::AddressOffset { byte_offset } = inst.kind
                         && inst.operands.len() == 2
@@ -586,12 +599,33 @@ pub(super) fn promote_loop_scalar_fields(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        if let Some(&(root, base_off)) = loop_ptr_origins.get(&src)
-                            && let Some(total_off) = base_off.checked_add(byte_offset)
-                            && !is_multi_def(dst)
-                        {
-                            loop_ptr_origins.insert(dst, (root, total_off));
+                        if !is_multi_def_cur(dst) {
+                            loop_ptr_edges.push((src, dst, Some(byte_offset)));
                         }
+                    }
+                }
+            }
+            if !loop_ptr_edges.is_empty() {
+                for _ in 0..loop_ptr_edges.len() {
+                    let prev_len = loop_ptr_origins.len();
+                    for &(src, dst, maybe_offset) in &loop_ptr_edges {
+                        match maybe_offset {
+                            None => {
+                                if let Some(&origin) = loop_ptr_origins.get(&src) {
+                                    loop_ptr_origins.insert(dst, origin);
+                                }
+                            }
+                            Some(byte_offset) => {
+                                if let Some(&(root, base_off)) = loop_ptr_origins.get(&src)
+                                    && let Some(total_off) = base_off.checked_add(byte_offset)
+                                {
+                                    loop_ptr_origins.insert(dst, (root, total_off));
+                                }
+                            }
+                        }
+                    }
+                    if loop_ptr_origins.len() == prev_len {
+                        break;
                     }
                 }
             }
@@ -630,11 +664,18 @@ pub(super) fn promote_loop_scalar_fields(
                             break;
                         }
                         if !is_jump {
+                            let has_structural_binding = edge.structural_bindings.iter().any(|b| {
+                                !matches!(
+                                    b.transport,
+                                    selected_instructions::SelectedStructuralTransport::Unused
+                                )
+                            });
                             let target_settled = has_settlements
                                 && settled_blocks.contains(function.blocks[target_idx].id.0);
                             let can_prepend = preds.neighbors(target_idx).len() == 1
                                 && target_idx != entry_idx
                                 && !target_settled
+                                && !has_structural_binding
                                 && matches!(
                                     function.blocks[target_idx].origin,
                                     SelectedBlockOrigin::Source(_)
@@ -796,9 +837,15 @@ pub(super) fn promote_loop_scalar_fields(
                             RegisterOperandAccess::Def
                         };
                         if inst.operands[0].access != RegisterOperandAccess::Use
+                            || inst.operands[0].fixed_view.is_some()
+                            || inst.operands[0].tied_to.is_some()
                             || value_op.access != expected_value_access
                             || value_op.fixed_view.is_some()
                             || value_op.tied_to.is_some()
+                            || !inst.implicit_uses.is_empty()
+                            || !inst.implicit_defs.is_empty()
+                            || !inst.clobbers.is_empty()
+                            || !inst.provenance.obligations.is_empty()
                             || !gpr_vregs.contains_key(value_op.virtual_register.0)
                         {
                             disqualified_roots.insert(root);
@@ -953,11 +1000,21 @@ pub(super) fn promote_loop_scalar_fields(
                 let load_row_ok = cand
                     .load_constraint
                     .and_then(|key| environment.constraint(key))
-                    .is_some_and(|row| row.operands.len() == 2 && row.clobbers.is_empty());
+                    .is_some_and(|row| {
+                        row.operands.len() == 2
+                            && row.implicit_uses.is_empty()
+                            && row.implicit_defs.is_empty()
+                            && row.clobbers.is_empty()
+                    });
                 let store_row_ok = cand
                     .store_constraint
                     .and_then(|key| environment.constraint(key))
-                    .is_some_and(|row| row.operands.len() == 2 && row.clobbers.is_empty());
+                    .is_some_and(|row| {
+                        row.operands.len() == 2
+                            && row.implicit_uses.is_empty()
+                            && row.implicit_defs.is_empty()
+                            && row.clobbers.is_empty()
+                    });
                 if !load_row_ok || !store_row_ok {
                     continue;
                 }
@@ -1295,26 +1352,32 @@ pub(super) fn promote_loop_scalar_fields(
                     | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
                     | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
                     | SelectedTerminator::ConditionalBranchU64GreaterThan { .. } => {
-                        let succ_ids: Vec<SelectedBlockId> =
+                        let succ_info: Vec<(Option<usize>, bool)> =
                             terminator_successors(&function.blocks[block_idx].terminator)
                                 .iter()
-                                .map(|edge| edge.block)
-                                .collect();
-                        let succ_indices: Vec<Option<usize>> = succ_ids
-                            .iter()
-                            .map(|&target_id| {
-                                lookup_block_pos(
-                                    &function.blocks,
-                                    blocks_sorted,
-                                    &block_index_by_id,
-                                    target_id,
+                                .map(|edge| {
+                                    let target_opt = lookup_block_pos(
+                                        &function.blocks,
+                                        blocks_sorted,
+                                        &block_index_by_id,
+                                        edge.block,
+                                    );
+                                    let has_structural_binding =
+                                        edge.structural_bindings.iter().any(|b| {
+                                            !matches!(
+                                    b.transport,
+                                    selected_instructions::SelectedStructuralTransport::Unused
                                 )
-                            })
-                            .collect();
+                                        });
+                                    (target_opt, has_structural_binding)
+                                })
+                                .collect();
                         let mut prepend_targets: Vec<usize> = Vec::new();
                         let mut split_edges: Vec<(usize, usize)> = Vec::new();
-                        for (edge_ord, target_opt) in succ_indices.iter().enumerate() {
-                            if let Some(target_idx) = *target_opt
+                        for (edge_ord, &(target_opt, has_structural_binding)) in
+                            succ_info.iter().enumerate()
+                        {
+                            if let Some(target_idx) = target_opt
                                 && !in_loop[target_idx]
                             {
                                 let target_settled = has_settlements
@@ -1322,6 +1385,7 @@ pub(super) fn promote_loop_scalar_fields(
                                 if preds.neighbors(target_idx).len() == 1
                                     && target_idx != entry_idx
                                     && !target_settled
+                                    && !has_structural_binding
                                     && matches!(
                                         function.blocks[target_idx].origin,
                                         SelectedBlockOrigin::Source(_)
@@ -1417,6 +1481,9 @@ pub(super) fn promote_loop_scalar_fields(
                 function.memory_accesses.extend(new_mem_accesses);
             }
 
+            for &field_reg in &field_regs {
+                promoted_field_regs.insert(field_reg.0);
+            }
             promoted_headers.push(function.blocks[header].id);
             total_changed = true;
             promoted_one_this_pass = true;
