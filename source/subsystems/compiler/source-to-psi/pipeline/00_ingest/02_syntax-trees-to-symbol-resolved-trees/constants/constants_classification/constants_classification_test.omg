@@ -1,6 +1,6 @@
 use initializer_evaluation_and_dependencies.omg;
 use scalar_and_literal_classification.omg;
-use constants_classification_entrypoints.omg as entrypoints;
+use constants_classification.omg as entrypoints;
 
 public trait Stage02ConstantsClassificationTests {
     machine run()

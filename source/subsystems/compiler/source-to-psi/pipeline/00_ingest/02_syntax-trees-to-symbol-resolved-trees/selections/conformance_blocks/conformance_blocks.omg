@@ -1,4 +1,12 @@
-// Unified package entrypoints for stage02 conformance blocks.
+// Package entry point for Stage 02 `selections/conformance_blocks`.
+//
+// Directory map:
+// - `conformance_blocks.omg`: package entry point wiring conformance normalization, routing, and symbol maps.
+// - `conformance_normalization.omg`: conformance block normalization.
+// - `conformance_routing.omg`: conformance target routing.
+// - `flat_symbol_map.omg`: flat symbol lookup table for conformance blocks.
+// - `conformance_blocks_test.omg`: Psi + native verification suite.
+
 use conformance_normalization.omg;
 use conformance_routing.omg;
 use flat_symbol_map.omg;

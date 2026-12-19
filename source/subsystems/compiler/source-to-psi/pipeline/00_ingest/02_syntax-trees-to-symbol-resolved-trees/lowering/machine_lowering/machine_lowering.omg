@@ -1,6 +1,10 @@
-// Stage 02 machine lowering: interface exposure, nested-machine validation,
-// supply-mode classification, compiler-derived selection partition assignment,
-// termination plan summary, assembly target intersection, and body status.
+// Package entry point for Stage 02 `lowering/machine_lowering`.
+// Machine-body state scoping, assembly target applicability, and state lowering.
+//
+// Directory map:
+// - `machine_lowering.omg`: package entry point for machine-body lowering and asm applicability.
+// - `state_lowering.omg`: machine state signature exposure and ensures contract validation.
+// - `machine_lowering_test.omg`: Psi + native verification suite.
 
 public const EXPOSURE_PRIVATE: u8 = 0u8;
 public const EXPOSURE_PUBLIC: u8 = 1u8;

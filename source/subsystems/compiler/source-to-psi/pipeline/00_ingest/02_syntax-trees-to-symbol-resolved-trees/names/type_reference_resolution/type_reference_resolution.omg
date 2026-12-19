@@ -1,6 +1,12 @@
-// Unified entrypoints for all 4 `stage02_type_reference_resolution` modules:
-// `trait_slot_classification`, `type_reference_queries`,
-// `value_expression_and_slot_binding`, and `wrapper_peeling_and_const_slots`.
+// Package entry point for Stage 02 `names/type_reference_resolution`.
+//
+// Directory map:
+// - `type_reference_resolution.omg`: package entry point wiring type reference, slot, and wrapper resolution.
+// - `trait_slot_classification.omg`: trait slot classification.
+// - `type_reference_queries.omg`: type reference resolution queries.
+// - `value_expression_and_slot_binding.omg`: value expression and slot binding resolution.
+// - `wrapper_peeling_and_const_slots.omg`: type wrapper peeling and const slot handling.
+// - `type_reference_resolution_test.omg`: Psi + native verification suite.
 
 use trait_slot_classification.omg as tsc;
 use type_reference_queries.omg as trq;

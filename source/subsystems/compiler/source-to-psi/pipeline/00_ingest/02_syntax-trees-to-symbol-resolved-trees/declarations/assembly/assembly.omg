@@ -1,6 +1,12 @@
-// Unified entrypoints for all 4 `stage02_assembly` modules:
-// `clobbers`, `control_flow_and_exits`, `flags_and_scratch`, and
-// `instruction_contracts`.
+// Package entry point for Stage 02 `declarations/assembly`.
+//
+// Directory map:
+// - `assembly.omg`: package entry point wiring inline assembly clobbers, exits, flags, and instruction contracts.
+// - `clobbers.omg`: register and memory clobber resolution.
+// - `control_flow_and_exits.omg`: assembly control-flow and exit label resolution.
+// - `flags_and_scratch.omg`: condition flag and scratch register validation.
+// - `instruction_contracts.omg`: inline assembly instruction contract resolution.
+// - `clobbers_test.omg`: Psi + native verification suite.
 
 use clobbers.omg as cs;
 use control_flow_and_exits.omg as cf;

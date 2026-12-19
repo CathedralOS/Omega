@@ -1,4 +1,4 @@
-use body_lowering_entrypoints.omg as entrypoints;
+use body_lowering.omg as entrypoints;
 use expression_lowering.omg as el;
 use guard_hoisting.omg as gh;
 use operand_hoisting_and_capture.omg as ohc;

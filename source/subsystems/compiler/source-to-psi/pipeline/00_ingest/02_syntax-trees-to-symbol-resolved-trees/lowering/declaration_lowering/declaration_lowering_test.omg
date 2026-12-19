@@ -2,7 +2,7 @@ use auxiliary_declarations.omg as ad;
 use data_lowering.omg as dl;
 use domain_and_trait_lowering.omg as dtl;
 use item_lowering.omg as il;
-use declaration_lowering_entrypoints.omg as dle;
+use declaration_lowering.omg as dle;
 
 public trait Stage02DeclarationLoweringTests {
     machine run()

@@ -1,5 +1,10 @@
-// Canonical package entrypoint facade for constants/constants_classification.
-// Wires initializer_evaluation_and_dependencies and scalar_and_literal_classification through one package boundary.
+// Package entry point for Stage 02 `constants/constants_classification`.
+//
+// Directory map:
+// - `constants_classification.omg`: package entry point wiring constant initializer and scalar classification.
+// - `initializer_evaluation_and_dependencies.omg`: constant initializer evaluation and dependency checks.
+// - `scalar_and_literal_classification.omg`: scalar and literal constant classification.
+// - `constants_classification_test.omg`: Psi + native verification suite.
 
 use initializer_evaluation_and_dependencies.omg as init_eval;
 use scalar_and_literal_classification.omg as scalar_lit;
