@@ -7,7 +7,7 @@ use signature.omg as sig;
 use selection.omg as sel;
 use direct.omg as dir;
 use admission.omg as adm;
-use numeric_intrinsics_entrypoints.omg as nie;
+use numeric_intrinsics.omg as nie;
 
 public data Trap [copy] {}
 

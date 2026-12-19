@@ -1,5 +1,8 @@
-// Canonical package entrypoint facade for runtime-publication.
-// Wires publication and runtime_provisions through one package boundary.
+// Runtime publication verification entry point (`runtime_publication`).
+//
+// Directory map:
+// - `runtime_publication.omg`: entry facade
+// - `publication.omg`, `runtime_provisions.omg`: publication digest and runtime provision checks
 
 use publication.omg;
 use runtime_provisions.omg;

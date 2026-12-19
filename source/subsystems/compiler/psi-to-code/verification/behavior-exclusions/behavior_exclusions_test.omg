@@ -6,7 +6,7 @@ use exclusions.omg as ex;
 use physical.omg as phys;
 use closure.omg as clo;
 use receipt.omg as rcpt;
-use behavior_exclusions_entrypoints.omg as entry;
+use behavior_exclusions.omg as entry;
 
 public data Trap [copy] {}
 

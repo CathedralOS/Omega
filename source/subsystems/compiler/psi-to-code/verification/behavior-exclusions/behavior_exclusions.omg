@@ -1,5 +1,8 @@
-// Canonical facade entrypoints for the backend behavior-exclusions verification package.
-// Wires all 4 sibling modules (closure, exclusions, physical, receipt).
+// Behavior exclusions verification entry point (`behavior_exclusions`).
+//
+// Directory map:
+// - `behavior_exclusions.omg`: entry facade
+// - `closure.omg`, `exclusions.omg`, `physical.omg`, `receipt.omg`: exclusion closure, physical checks, and receipts
 
 use {wire}/hashes/digest_encoder.omg as dde;
 use closure.omg as clo;

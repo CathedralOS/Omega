@@ -1,5 +1,8 @@
-// Unified entrypoints for all 4 `native_bindings` modules:
-// `bindings`, `function_field`, `function_field_provenance`, and `provenance`.
+// Native bindings verification entry point (`native_bindings`).
+//
+// Directory map:
+// - `native_bindings.omg`: entry facade
+// - `bindings.omg`, `function_field.omg`, `function_field_provenance.omg`, `provenance.omg`: binding and provenance verification
 
 use bindings.omg as bd;
 use function_field.omg as ff;

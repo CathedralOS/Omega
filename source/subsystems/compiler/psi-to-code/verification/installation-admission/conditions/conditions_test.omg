@@ -12,7 +12,7 @@ use {wire}/codec_bytes.omg as cb;
 use environment.omg as env;
 use interrupt_stack.omg as ist;
 use review.omg as rev;
-use conditions_entrypoints.omg as entry;
+use conditions.omg as entry;
 
 public data ConditionsTestBufs {
     writer: |rw|::RecordWriter;

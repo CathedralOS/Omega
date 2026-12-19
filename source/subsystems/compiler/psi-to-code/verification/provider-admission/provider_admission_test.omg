@@ -28,7 +28,7 @@ use {provider_admission_task_activations}/task_activations.omg as e_ta;
 use admission_and_handles.omg as ah;
 use installation_and_bindings.omg as ib;
 use task_stack_and_entries.omg as tse;
-use provider_admission_entrypoints.omg as entry;
+use provider_admission.omg as entry;
 
 public data PaTestBufs {
     handles_out: [|ah|::HandleEntry; 8];

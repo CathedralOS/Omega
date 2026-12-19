@@ -1,7 +1,7 @@
 use schemas.omg as sch;
 use bindings.omg as bnd;
 use scoped_selection.omg as sc;
-use direct_boundaries_entrypoints.omg as dbe;
+use direct_boundaries.omg as dbe;
 
 public data Trap [copy] {}
 
