@@ -89,6 +89,21 @@ impl Location {
         Self::allocation(Allocation::SharedInput(place))
     }
 
+    pub(in super::super) fn project_fields(&self, path: &[Segment]) -> Option<Self> {
+        if path.is_empty() {
+            return Some(self.clone());
+        }
+        if !path
+            .iter()
+            .all(|segment| matches!(segment, Segment::Field(_)))
+        {
+            return None;
+        }
+        let mut projected = self.clone();
+        projected.path.extend_from_slice(path);
+        Some(projected)
+    }
+
     pub(in super::super) fn includes_shared(&self) -> bool {
         match &self.root {
             Root::Allocation(home) => matches!(home, Allocation::SharedInput(_)),

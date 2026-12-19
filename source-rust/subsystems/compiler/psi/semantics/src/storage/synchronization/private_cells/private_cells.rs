@@ -667,6 +667,30 @@ fn advance<'m>(
                 continue;
             };
             let apply_wait = |wait: &super::spin::SpinWait, memory: &mut Storage| {
+                if wait.all_subjects_shared(|param_idx| {
+                    structural_arguments.get(param_idx).is_some_and(|arg| {
+                        arg.access != terminal_psi::StructuralAccess::Owned
+                            && !arg.path.iter().any(|seg| {
+                                matches!(seg, terminal_psi::StructuralPathSegment::Referent)
+                            })
+                            && (frame
+                                .is_place_async_shared(arg.place, &memory.async_shared_allocations)
+                                || memory
+                                    .locate(&frame.bindings, arg.place, &arg.path)
+                                    .is_some_and(|loc| {
+                                        loc.is_async_shared(&memory.async_shared_allocations)
+                                    }))
+                    })
+                }) {
+                    for arg in structural_arguments {
+                        if arg.access != terminal_psi::StructuralAccess::Owned
+                            && let Some(loc) = memory.locate(&frame.bindings, arg.place, &arg.path)
+                        {
+                            memory.set(&loc, storage::Stored::Unknown);
+                        }
+                    }
+                    return Ok(());
+                }
                 wait::apply(
                     wait,
                     &frame.bindings,
@@ -691,7 +715,12 @@ fn advance<'m>(
                             structural_arguments,
                         )?;
                         let return_to = Destination::of(op);
-                        let child = Frame::enter(callee, args, return_to)?;
+                        let mut child = Frame::enter(callee, args, return_to)?;
+                        child.propagate_call_sharing(
+                            frame,
+                            structural_arguments,
+                            &memory.async_shared_allocations,
+                        );
                         // Only callees proved to terminate may recurse here; 256 caps
                         // symbolic unrolling so deep recursion falls back to suffix checking.
                         let allow_bounded_recursion = callee.contract.termination
@@ -764,14 +793,7 @@ fn advance<'m>(
                             if let Some(arg) = call.structural_arguments.get(idx) {
                                 let located = memory
                                     .locate(&frame.bindings, arg.place, &arg.path)
-                                    .or_else(|| {
-                                        arg.path
-                                            .is_empty()
-                                            .then(|| {
-                                                frame.forgotten_places.get(&arg.place).cloned()
-                                            })
-                                            .flatten()
-                                    });
+                                    .or_else(|| frame.locate_forgotten(arg));
                                 if let Some(loc) = located {
                                     memory.mark_async_shared(&loc);
                                     marked_async = true;
@@ -915,7 +937,12 @@ fn advance<'m>(
                 ScalarArguments::Values(call.arguments),
                 call.structural_arguments,
             )?;
-            let child = Frame::enter(callee, arguments, Destination::NoReturn)?;
+            let mut child = Frame::enter(callee, arguments, Destination::NoReturn)?;
+            child.propagate_call_sharing(
+                frame,
+                call.structural_arguments,
+                &memory.async_shared_allocations,
+            );
             let allow_bounded_recursion = callee.contract.termination
                 == semantic_vocabulary::Termination::Terminates
                 && stack.len() < 256;
@@ -957,10 +984,16 @@ fn advance<'m>(
                     ScalarArguments::Values(&[]),
                     std::slice::from_ref(&invocation.subject),
                 )?;
+                let mut child = Frame::enter(callee, args, Destination::Unit)?;
+                child.propagate_call_sharing(
+                    frame,
+                    std::slice::from_ref(&invocation.subject),
+                    &memory.async_shared_allocations,
+                );
                 if stack.iter().any(|active| active.machine.id == callee.id) {
                     return None;
                 }
-                stack.push(Rc::new(Frame::enter(callee, args, Destination::Unit)?));
+                stack.push(Rc::new(child));
             }
             continue;
         }

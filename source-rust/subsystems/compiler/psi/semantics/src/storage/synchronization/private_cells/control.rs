@@ -222,6 +222,7 @@ impl Execution<'_> {
                 .retain(|p| incoming.async_shared_places.contains(p));
             if let (Some(captured), Some(other)) = (&mut frame.arrival, &incoming.arrival) {
                 captured.bindings.join(&other.bindings, &mut arrivals);
+                captured.join_sharing(other);
             }
         }
         self.memory.join(&other.memory, arrivals);
