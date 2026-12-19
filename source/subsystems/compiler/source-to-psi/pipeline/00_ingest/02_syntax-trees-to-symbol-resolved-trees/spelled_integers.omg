@@ -1,8 +1,8 @@
-// names/spelled_integers.rs. Discover additional builtin types on the
-// frozen syntax page, before declaration indexing. Value names alone
+// Discover integer and Boolean carriers on the frozen syntax page
+// before declaration indexing. Value names alone
 // never request a type. The root namespace deduplicates across pages.
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
-use {compiler_foundation}/declaration-identity/builtin.omg as identity;
+use {psi_tokens}/keywords.omg;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {syntax_trees_text}/expressions/values.omg;
@@ -32,10 +32,17 @@ machine record(
     spelling: @[u8],
     resolved: @mutable |side|::ResolvedSyntaxSideTable
 ) {
-    let parsed: |carrier|::OptFixedInteger = |carrier|::fixed_int_from_decimal_spelling(spelling);
-    let width: u64 = parsed.carrier.width;
-    // The fixed root roster is present on every page.
-    transition parsed.some && width != 8 && width != 16 && width != 32 && width != 64 {
+    // The fixed integer root roster is present on every page. Boolean
+    // widths have no fixed slots, including those used by the roster.
+    let additional: bool = match spelling.length > 4 && |keywords|::lexeme_equals(@spelling[..4], "bool") {
+        true -> |carrier|::positive_decimal_width(@spelling[4..]) != 0,
+        false -> {
+            let parsed: |carrier|::OptFixedInteger = |carrier|::fixed_int_from_decimal_spelling(spelling);
+            let width: u64 = parsed.carrier.width;
+            parsed.some && width != 8 && width != 16 && width != 32 && width != 64
+        }
+    };
+    transition additional {
         true -> {
             _ = builtin(spelling, resolved);
         },
@@ -158,8 +165,8 @@ public machine install(
     }
 }
 
-// declarations/integer_widths.rs. Bind a literal-width application to the
-// decimal builtin itself. The parsed page remains immutable. A name or an
+// Bind a literal-width application to the decimal builtin itself.
+// The parsed page remains immutable. A name or an
 // expression is not a literal and still needs ordinary lexical resolution.
 public machine literal_application(
     source: @[u8],
@@ -179,22 +186,23 @@ public machine literal_application(
             let start: u64 = head.source_span.span.start;
             let end: u64 = head.source_span.span.end;
             transition {
-                head.kind != |ids|::IDENT_KIND_SOURCE_BACKED || start >= end || end > source.length || end - start != 1 -> 0,
-                source[start] != 117 && source[start] != 105 -> 0,
+                head.kind != |ids|::IDENT_KIND_SOURCE_BACKED || start >= end || end > source.length -> 0,
                 _ -> {
+                    let family: @[u8] = @source[start..end];
+                    let integer: bool = family.length == 1 && (family[0] == 117 || family[0] == 105);
                     let argument: |rel|::PageHandle = tables.type_references.arguments[at - 1];
                     let width: u64 = literal_width(tables, argument);
                     transition {
-                        width == 0 -> 0,
-                        width >(|scalars|::MAX_CLOSED_FIXED_WIDTH as u64) -> {
+                        width == 0 || (!integer && !|keywords|::lexeme_equals(family, "bool")) -> 0,
+                        integer && width >(|scalars|::MAX_CLOSED_FIXED_WIDTH as u64) -> {
                             |side|::record_refusal(resolved, |side|::REFUSAL_CAPACITY, start, end, 0, 0);
                             0
                         },
                         _ -> {
-                            let integer: |identity|::FixedInteger = |identity|::FixedInteger { signed: source[start] == 105, width: width as u16 };
-                            mutable text: [u8; 6];
-                            let size: u64 = |identity|::fixed_int_format_spelling(integer, @mutable text[..]);
-                            transition size > 1 && size <= text.length {
+                            // Four bytes for "bool" plus at most twenty decimal digits.
+                            mutable text: [u8; 24];
+                            let size: u64 = |carrier|::format_width_spelling(family, width, @mutable text[..]);
+                            transition size > 0 && size <= text.length {
                                 true -> builtin(@text[..size], resolved),
                                 false -> 0
                             }

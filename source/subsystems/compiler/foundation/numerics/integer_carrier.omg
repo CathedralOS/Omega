@@ -64,52 +64,37 @@ public machine fixed_int_from_decimal_digits(
     sign: u8,
     digits: @[u8]
 ) -> OptFixedInteger {
-    match digits.length == 0u64 || digits.length > 20u64 {
-        true -> OptFixedInteger {
-                some: false,
-                carrier: FixedInteger { sign: SIGN_UNSIGNED, width: 0u64 }
-            },
-        _ ->
-            match digits[0u64] == 48u8 {
-                true -> OptFixedInteger {
-                        some: false,
-                        carrier: FixedInteger { sign: SIGN_UNSIGNED, width: 0u64 }
-                    },
-                _ -> parse_loop(sign, digits, 0u64, 0u64)
-            }
+    fixed_int_new(sign, positive_decimal_width(digits))
+}
+
+// A zero result means the digits cannot spell a positive u64 width.
+// Integer and Boolean shorthand use the same canonical decimal grammar.
+public machine positive_decimal_width(
+    digits: @[u8]
+) -> u64 {
+    transition {
+        digits.length == 0 || digits.length > 20 || digits[0] == 48u8 -> 0,
+        _ -> parse(digits, 0, 0)
     }
 
-    machine parse_loop(
-        sign: u8,
+    machine parse(
         digits: @[u8],
-        digit_index: u64,
-        acc: u64
-    ) -> OptFixedInteger
-        requires digit_index <= digits.length
-        terminates by digits.length - digit_index
+        index: u64,
+        width: u64
+    ) -> u64
+        requires index <= digits.length
+        terminates by digits.length - index
     {
-        transition digit_index < digits.length {
-            true -> {
-                let b: u8 = digits[digit_index];
-                match b >= 48u8 && b <= 57u8 {
-                    true -> {
-                        let d: u64 = (b - 48u8) as u64;
-                        // Max u64 is 18446744073709551615; guard acc * 10 + d <= u64::MAX.
-                        match acc <= 1844674407370955160u64 || (acc == 1844674407370955161u64 && d <= 5u64) {
-                            true -> parse_loop(sign, digits, digit_index + 1u64, acc * 10u64 + d),
-                            _ -> OptFixedInteger {
-                                    some: false,
-                                    carrier: FixedInteger { sign: SIGN_UNSIGNED, width: 0u64 }
-                                }
-                        }
-                    },
-                    _ -> OptFixedInteger {
-                            some: false,
-                            carrier: FixedInteger { sign: SIGN_UNSIGNED, width: 0u64 }
-                        }
+        transition {
+            index == digits.length -> width,
+            digits[index] < 48u8 || digits[index] > 57u8 -> 0,
+            _ -> {
+                let digit: u64 = (digits[index] - 48u8) as u64;
+                transition width < 1844674407370955161u64 || (width == 1844674407370955161u64 && digit <= 5) {
+                    true -> parse(digits, index + 1, width * 10 + digit),
+                    false -> 0
                 }
-            },
-            _ -> fixed_int_new(sign, acc)
+            }
         }
     }
 }
@@ -257,17 +242,37 @@ public machine fixed_int_format(
     carrier: FixedInteger,
     out: @mutable [u8]
 ) -> |cb|::WriteResult {
-    let prefix: u8 = match carrier.sign == SIGN_SIGNED {
-        true -> 105u8,
-        _ -> 117u8
-    };
-    let r0: |cb|::WriteResult = |cb|::write_byte(out, 0u64, prefix);
-    match !r0.ok {
-        true -> r0,
-        _ -> {
-            mutable tmp: [u8; 20];
-            let n: u64 = format_dec_rev(carrier.width, @mutable tmp[..], 0u64);
-            emit_rev(out, r0.next_pos, @tmp[..], n)
+    match carrier.sign == SIGN_SIGNED {
+        true -> write_spelling("i", carrier.width, out),
+        false -> write_spelling("u", carrier.width, out)
+    }
+}
+
+// The caller has selected a builtin family. Never intern a partial spelling.
+public machine format_width_spelling(
+    family: @[u8],
+    width: u64,
+    out: @mutable [u8]
+) -> u64 {
+    let written: |cb|::WriteResult = write_spelling(family, width, out);
+    match written.ok {
+        true -> written.next_pos,
+        false -> 0
+    }
+}
+
+machine write_spelling(
+    family: @[u8],
+    width: u64,
+    out: @mutable [u8]
+) -> |cb|::WriteResult {
+    let prefix: |cb|::WriteResult = |cb|::write_bytes(out, 0, family);
+    match prefix.ok {
+        false -> prefix,
+        true -> {
+            mutable digits: [u8; 20];
+            let count: u64 = format_dec_rev(width, @mutable digits[..], 0);
+            emit_rev(out, prefix.next_pos, @digits[..], count)
         }
     }
 
