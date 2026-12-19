@@ -5997,6 +5997,37 @@ fn publish_inline_with_bundled_library(
 }
 
 #[test]
+fn overloaded_byte_domain_checks_the_owned_literal() {
+    for (array, view, valid, invalid) in [
+        ("valid_utf8", "no_nul", r"!\x00", r"\xff!"),
+        ("no_nul", "valid_utf8", r"\xff!", r"!\x00"),
+    ] {
+        let publish = |literal: &str| {
+            let program = format!(
+                r#"
+use {{omega}}/language/core/collections/byte_observation.omg as obs;
+domain [u8]::Text requires |obs|::{view}(@self[..]);
+domain [u8; 2]::Text requires |obs|::{array}(@self[..]);
+public machine main() -> u64 {{
+    let a: [u8; 2] in Text = "{literal}" as +Text;
+    0u64
+}}
+"#
+            );
+            publish_inline_with_bundled_library("overloaded_byte_domain", &program)
+        };
+        publish(valid).unwrap();
+        let errors = publish(invalid).expect_err("cast used the other carrier's observation");
+        assert!(
+            errors.iter().any(|error| error
+                .message
+                .contains("a byte literal's contents do not establish")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn byte_literal_establishes_the_declared_whole_view_predicate() {
     let view = include_str!("../../tests/fixtures/domains/run/whole_byte_view/main.omg");
     let array = view

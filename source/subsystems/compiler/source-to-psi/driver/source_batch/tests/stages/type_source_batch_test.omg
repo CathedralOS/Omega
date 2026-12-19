@@ -1154,6 +1154,39 @@ public machine test_quoted_views_check_field_and_borrow_destinations()
     }
 }
 
+public machine test_domain_cast_uses_the_destination_of_a_byte_literal()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect(
+        "domain [u8]::Utf8; domain [u8; 2]::Utf8; data State { text: [u8; 2] in Utf8; } machine write(state: @mutable State) { state.text = \"25\" as +Utf8; }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "domain [u8; 2]::Pair; domain [u8; 4]::Pair; machine main() { let a: [u8; 2] in Pair = \"ab\" as +Pair; mutable b: [u8; 4] in Pair; b = \"abcd\" as +Pair; }",
+        true,
+        @mutable workspace
+    );
+    expect("domain [u8; 2]::Pair; machine main() { let a: [u8; 2] in Pair = \"abc\" as +Pair; }", false, @mutable workspace);
+    expect("domain [u8; 2]::Pair; machine main(view: @[u8]) { let a: [u8; 2] in Pair = view as +Pair; }", false, @mutable workspace);
+
+    machine expect(
+        source: @[u8],
+        valid: bool,
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        transition valid {
+            true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
+            false -> check(result in |envelope|::ParseResolveAndTypeResult::TypeRefused)
+        }
+    }
+}
+
 public machine test_owned_byte_literals_use_the_decoded_width_at_the_destination()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
