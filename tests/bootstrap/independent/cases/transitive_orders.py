@@ -40650,6 +40650,333 @@ public machine main() -> u8 {
     )
 
 
+
+
+def arith_neg_demorgan_bool_res_slice_peer_and_extent_pr182_cases():
+    # 1. Signed i64 add-not-min + zero-minus-nonneg (word_bounds.epsilon::signed_not_i64_min).
+    pos_signed_not_min = b"""
+public machine to_bits(signed_value: i64) -> u64 {
+    match signed_value >= 0i64 {
+        true -> signed_value as u64,
+        _ -> {
+            let shifted_negative: i64 = signed_value + 1i64;
+            let negated_magnitude: i64 = 0i64 - shifted_negative;
+            let unsigned_magnitude: u64 = negated_magnitude as u64;
+            unsigned_magnitude ^ 18446744073709551615u64
+        }
+    }
+}
+public machine min_for_pos(raw_max: u64) -> i64 {
+    match raw_max <= 9223372036854775807u64 {
+        true -> {
+            let max_pos: i64 = raw_max as i64;
+            (0i64 - max_pos) - 1i64
+        },
+        false -> 0i64
+    }
+}
+public machine main() -> u8 {
+    let a: u64 = to_bits(-1i64);
+    let b: i64 = min_for_pos(127u64);
+    match a == 18446744073709551615u64 && b == -128i64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_signed_add_zero_negate = b"""
+public machine bad_neg(signed_value: i64) -> i64 {
+    match signed_value >= 0i64 {
+        true -> signed_value,
+        _ -> {
+            let shifted: i64 = signed_value + 0i64;
+            0i64 - shifted
+        }
+    }
+}
+public machine main() -> u8 {
+    match bad_neg(-1i64) == 1i64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 2. De Morgan modus ponens u32 narrowing cast (word_bounds.epsilon::prove_place_demorgan_word_ceiling).
+    pos_demorgan_cast = b"""
+public const NO_SLOT: u64 = 18446744073709551615u64;
+public machine encode_parent(count: u64, block: u64, common: u64) -> u32
+    requires count <= 1000000u64 && block < count
+{
+    let position: u64 = block + 1u64;
+    match common != NO_SLOT && common >= position {
+        true -> 0u32,
+        false ->
+            match common == NO_SLOT {
+                true -> 0u32,
+                false -> common as u32
+            }
+    }
+}
+public machine main() -> u8 {
+    match encode_parent(100u64, 50u64, 42u64) == 42u32 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_demorgan_missing_ne = b"""
+public const NO_SLOT: u64 = 18446744073709551615u64;
+public machine bad_encode(count: u64, block: u64, common: u64) -> u32
+    requires count <= 1000000u64 && block < count
+{
+    let position: u64 = block + 1u64;
+    match common != NO_SLOT && common >= position {
+        true -> 0u32,
+        false -> common as u32
+    }
+}
+public machine main() -> u8 {
+    match bad_encode(100u64, 50u64, 42u64) == 42u32 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 3. 2-variable boolean resolution for merge-loop indexing & subtraction.
+    pos_bool_res_merge = b"""
+public machine merge_pick(lhs: @[u8], lhs_bound: u64, rem_l: u64, rem_r: u64) -> u8
+    requires lhs_bound <= lhs.length && rem_l <= lhs_bound
+{
+    let has_l: bool = rem_l > 0u64;
+    let has_r: bool = rem_r > 0u64;
+    match !has_l && !has_r {
+        true -> 0u8,
+        false ->
+            match has_l && !has_r {
+                true -> 1u8,
+                false ->
+                    match !has_l && has_r {
+                        true -> 2u8,
+                        false -> {
+                            let val: u8 = lhs[lhs_bound - rem_l];
+                            let next_l: u64 = rem_l - 1u64;
+                            match next_l == 0u64 { true -> val, _ -> 3u8 }
+                        }
+                    }
+            }
+    }
+}
+public machine main() -> u8 {
+    mutable arr: [u8; 2] = [10u8, 42u8];
+    merge_pick(@arr[..], 2u64, 1u64, 1u64)
+}
+"""
+    neg_bool_res_missing_arm = b"""
+public machine bad_merge_pick(lhs: @[u8], lhs_bound: u64, rem_l: u64, rem_r: u64) -> u8
+    requires lhs_bound <= lhs.length && rem_l <= lhs_bound
+{
+    let has_l: bool = rem_l > 0u64;
+    let has_r: bool = rem_r > 0u64;
+    match !has_l && !has_r {
+        true -> 0u8,
+        false ->
+            match has_l && !has_r {
+                true -> 1u8,
+                false -> lhs[lhs_bound - rem_l]
+            }
+    }
+}
+public machine main() -> u8 {
+    mutable arr: [u8; 2] = [10u8, 42u8];
+    bad_merge_pick(@arr[..], 2u64, 1u64, 1u64)
+}
+"""
+
+    # 4. 1-hop slice-length equality peer bridge (shared_slices.epsilon::prove_index_via_slice_peer).
+    pos_slice_peer = b"""
+machine find_ord(selected: @[u64], idx: u64, target: u64) -> u64
+    requires idx <= selected.length
+    ensures result <= selected.length
+    terminates by selected.length - idx
+{
+    match idx == selected.length {
+        true -> selected.length,
+        false ->
+            match selected[idx] == target {
+                true -> idx,
+                false -> find_ord(selected, idx + 1u64, target)
+            }
+    }
+}
+public machine read_matched(selected: @[u64], matched: @[u8], target: u64) -> u8
+    requires selected.length == matched.length
+{
+    let ord: u64 = find_ord(selected, 0u64, target);
+    match ord == selected.length {
+        true -> 0u8,
+        false -> matched[ord]
+    }
+}
+public machine main() -> u8 {
+    mutable sel: [u64; 2] = [7u64, 9u64];
+    mutable mat: [u8; 2] = [1u8, 42u8];
+    read_matched(@sel[..], @mat[..], 9u64)
+}
+"""
+    neg_slice_peer_missing_eq = b"""
+machine find_ord(selected: @[u64], idx: u64, target: u64) -> u64
+    requires idx <= selected.length
+    ensures result <= selected.length
+    terminates by selected.length - idx
+{
+    match idx == selected.length {
+        true -> selected.length,
+        false ->
+            match selected[idx] == target {
+                true -> idx,
+                false -> find_ord(selected, idx + 1u64, target)
+            }
+    }
+}
+public machine bad_read_matched(selected: @[u64], matched: @[u8], target: u64) -> u8 {
+    let ord: u64 = find_ord(selected, 0u64, target);
+    match ord == selected.length {
+        true -> 0u8,
+        false -> matched[ord]
+    }
+}
+public machine main() -> u8 {
+    mutable sel: [u64; 2] = [7u64, 9u64];
+    mutable mat: [u8; 2] = [1u8, 42u8];
+    bad_read_matched(@sel[..], @mat[..], 9u64)
+}
+"""
+
+    # 5. Non-empty slice witness via guard witness + scaled SliceExtent.
+    pos_nonempty_witness = b"""
+public const SENTINEL: u64 = 18446744073709551615u64;
+machine find_node(nodes: @[u64], idx: u64, target: u64) -> u64
+    requires idx <= nodes.length
+    ensures result == SENTINEL || result < nodes.length
+    terminates by nodes.length - idx
+{
+    match idx < nodes.length {
+        false -> SENTINEL,
+        true ->
+            match nodes[idx] == target {
+                true -> idx,
+                false -> find_node(nodes, idx + 1u64, target)
+            }
+    }
+}
+public machine push_root(nodes: @[u64], queue: @mutable [u64], stack: @mutable [u8], entry_pos: u64) -> u8
+    requires nodes.length <= queue.length && stack.length >= nodes.length * 4u64
+{
+    let entry_idx: u64 = find_node(nodes, 0u64, 99u64);
+    match entry_idx != SENTINEL && entry_pos < nodes.length {
+        true -> {
+            queue[0u64] = entry_idx;
+            stack[0u64] = 42u8;
+            stack[0u64]
+        },
+        false -> 1u8
+    }
+}
+public machine main() -> u8 {
+    mutable nodes: [u64; 1] = [99u64];
+    mutable queue: [u64; 1] = [0u64];
+    mutable stack: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    push_root(@nodes[..], @mutable queue[..], @mutable stack[..], 0u64)
+}
+"""
+    neg_nonempty_missing_guard = b"""
+public machine bad_push(nodes: @[u64], stack: @mutable [u8]) -> u8
+    requires stack.length >= nodes.length * 4u64
+{
+    stack[0u64] = 42u8;
+    stack[0u64]
+}
+public machine main() -> u8 {
+    mutable nodes: [u64; 1] = [99u64];
+    mutable stack: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    bad_push(@nodes[..], @mutable stack[..])
+}
+"""
+
+    # 6. Sum-equation offset subtraction + OffsetOrder/SliceExtent chaining.
+    pos_sum_eq_and_offset_extent = b"""
+public machine read_spill(spill: @[u8], clamped: u64, total: u64, word_index: u64) -> u8
+    requires clamped <= spill.length && total == 4u64 + clamped && word_index < total
+{
+    match word_index < 4u64 {
+        true -> 0u8,
+        false -> spill[word_index - 4u64]
+    }
+}
+public machine read_stack_top(count: u64, stack: @[u8], sp: u64) -> u8
+    requires count <= 1000u64 && count + 1u64 <= stack.length && sp <= count + 1u64
+{
+    match sp == 0u64 {
+        true -> 0u8,
+        false -> {
+            let top: u64 = sp - 1u64;
+            stack[top]
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable spill: [u8; 2] = [20u8, 22u8];
+    mutable stack: [u8; 3] = [1u8, 2u8, 22u8];
+    let a: u8 = read_spill(@spill[..], 2u64, 6u64, 4u64);
+    let b: u8 = read_stack_top(2u64, @stack[..], 3u64);
+    match a == 20u8 && b == 22u8 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_offset_extent_exceeds = b"""
+public machine bad_stack_top(count: u64, stack: @[u8], sp: u64) -> u8
+    requires count <= 1000u64 && count + 1u64 <= stack.length && sp <= count + 2u64
+{
+    match sp == 0u64 {
+        true -> 0u8,
+        false -> {
+            let top: u64 = sp - 1u64;
+            stack[top]
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable stack: [u8; 3] = [1u8, 2u8, 42u8];
+    bad_stack_top(2u64, @stack[..], 3u64)
+}
+"""
+
+    def pack(src):
+        return encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+
+    p1, _, _, _ = pack(pos_signed_not_min)
+    p2, _, _, _ = pack(pos_demorgan_cast)
+    p3, _, _, _ = pack(pos_bool_res_merge)
+    p4, _, _, _ = pack(pos_slice_peer)
+    p5, _, _, _ = pack(pos_nonempty_witness)
+    p6, _, _, _ = pack(pos_sum_eq_and_offset_extent)
+
+    n1, _, _, n1r = pack(neg_signed_add_zero_negate)
+    n2, _, _, n2r = pack(neg_demorgan_missing_ne)
+    n3, _, _, n3r = pack(neg_bool_res_missing_arm)
+    n4, _, _, n4r = pack(neg_slice_peer_missing_eq)
+    n5, _, _, n5r = pack(neg_nonempty_missing_guard)
+    n6, _, _, n6r = pack(neg_offset_extent_exceeds)
+
+    return (
+        [
+            ("signed-add-and-zero-sub-not-min-pr182", p1, 42),
+            ("demorgan-modus-ponens-u32-cast-pr182", p2, 42),
+            ("bool-resolution-merge-step-pr182", p3, 42),
+            ("slice-len-peer-bridge-pr182", p4, 42),
+            ("nonempty-guard-and-scaled-extent-pr182", p5, 42),
+            ("sum-eq-sub-offset-and-offset-extent-pr182", p6, 42),
+        ],
+        [
+            ("signed-add-zero-negate-refused-pr182", n1, (2, n1r[0][1] + neg_signed_add_zero_negate.index(b"- shifted"))),
+            ("demorgan-missing-ne-sentinel-refused-pr182", n2, (2, n2r[0][1] + neg_demorgan_missing_ne.index(b"common as u32"))),
+            ("bool-resolution-missing-arm-refused-pr182", n3, (2, n3r[0][1] + neg_bool_res_missing_arm.index(b"lhs[lhs_bound - rem_l]"))),
+            ("slice-len-peer-missing-eq-refused-pr182", n4, (2, n4r[0][1] + neg_slice_peer_missing_eq.index(b"matched[ord]"))),
+            ("nonempty-missing-entry-guard-refused-pr182", n5, (2, n5r[0][1] + neg_nonempty_missing_guard.index(b"stack[0u64]"))),
+            ("offset-extent-exceeds-limit-refused-pr182", n6, (2, n6r[0][1] + neg_offset_extent_exceeds.index(b"stack[top]"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -41208,6 +41535,9 @@ if __name__ == "__main__":
     w6a_pr176_pos, w6a_pr176_neg = wave6_bucket_a_ensures_guards_and_slice_bounds_pr176_cases()
     programs.extend(w6a_pr176_pos)
     refusals.extend(w6a_pr176_neg)
+    dp_pr182_pos, dp_pr182_neg = arith_neg_demorgan_bool_res_slice_peer_and_extent_pr182_cases()
+    programs.extend(dp_pr182_pos)
+    refusals.extend(dp_pr182_neg)
     run_cases(__doc__, programs, refusals)
 
 

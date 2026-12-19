@@ -4018,10 +4018,16 @@ machine OmegaScalarCompiler::subtract_const_expr_fits(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     left: i32, right: i32, guard: i32, truth: i32
 ) -> i32 {
-    let cap: i32 = self.fold_small_const_u64(left, 8);
-    transition cap >= 0 {
-        true -> self.prove_word_ceiling(source, state_index, before, right, cap, 0, guard, truth)
-        _ -> 0
+    transition (self.interval_literal(right) == 1) &&
+        (self.prove_positive_via_bool_resolution(state_index, before, left, guard, truth) == 1) {
+        true -> 1
+        _ -> const_cap(self.fold_small_const_u64(left, 8))
+    }
+    machine const_cap(cap: i32) {
+        transition cap >= 0 {
+            true -> self.prove_word_ceiling(source, state_index, before, right, cap, 0, guard, truth)
+            _ -> 0
+        }
     }
 }
 
