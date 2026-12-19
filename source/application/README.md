@@ -20,6 +20,7 @@ and selects a handler or prints [usage](arguments/usage.omg).
 
 | Command | Read the request | Handle it | Next decision |
 | --- | --- | --- | --- |
+| `build --list-profiles` | [compile](arguments/commands/compile.omg) | [list_profiles](commands/compile/compile.omg) | [List parsed names](commands/compile/profiles.omg) using [free declarations](project_build/entry/profiles.omg) |
 | `build` and bare inputs | [compile](arguments/commands/compile.omg) | [run_build](commands/compile/compile.omg) | [Prepare the project](project_build/project_build.omg) or [load saved Psi](commands/compile/saved_psi.omg) |
 | `run` | [run](arguments/commands/run.omg) | [Source or artifact](commands/run/run.omg) | [Execution limits](execution/policy.omg) and the [interpreter](../subsystems/interpreter/engine.omg) |
 | `psi inspect` | [inspect](arguments/commands/inspect.omg) | [Source or artifact](commands/inspect/inspect.omg) | [Read or compile the artifact](saved_program/input.omg) and [report errors](commands/inspect/inspection_error.omg) |
@@ -110,10 +111,12 @@ and source bytes before planning the entry.
 Emitting a Linux CLI executable or a saved CLI entry still requires
 a process entry contract in the output artifact.
 
-[Source parsing](commands/source.omg) reads through EOF, validates UTF-8
+[Source parsing](commands/source.omg) and [profile listing](commands/compile/profiles.omg)
+share [one file reader and syntax page](parsed_file.omg). It reads through EOF, validates UTF-8
 and calls the [single-file parser](../subsystems/compiler/source-to-psi/source-syntax/source_syntax.omg).
 For malformed input, follow [source diagnostics](project_build/source_diagnostics.omg)
-for project builds or the command's own error handling for a single parse.
+for project builds or [single-file diagnostics](parsed_file.omg). Profile listing stops at the parsed
+root declarations. It never resolves imports or runs the Build.
 
 Saved compilation and inspection use [snapshot](saved_program/input.omg).
 They read at most 64 KiB at a time and retain one contiguous page allocation

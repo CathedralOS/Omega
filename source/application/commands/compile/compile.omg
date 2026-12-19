@@ -1,3 +1,5 @@
+use parsed_file.omg as parsed;
+use commands/compile/profiles.omg;
 use {application_source_to_native}/selected_sources.omg;
 use commands/compile/report.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
@@ -39,106 +41,16 @@ public machine list_profiles(
     crashes? Trap
     crashes? Abort
 {
-    transition |argv|::ProcessArgumentReader::read_argument(root_arg_index, argument) {
-        |argv|::ArgumentRead::Ok { length } -> {
-            transition length > 0 && length <= argument.length {
-                false -> {
-                    |err|::ErrorConsole::write_line("omega: cannot read profile source path");
-                    false
-                },
-                true -> {
-                    let path: @[u8] = @argument[..length];
-                    transition blocks? |pages|::read(path) {
-                        |pages|::Result::Loaded { buffer, length as file_len } -> {
-                            let bytes: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
-                            |out|::Console::write_line("default");
-                            match file_len <= bytes.length {
-                                true -> emit_named_profiles(@bytes[..file_len], 0u64),
-                                false -> {}
-                            };
-                            |pages|::release(move buffer);
-                            true
-                        },
-                        _ -> {
-                            |err|::ErrorConsole::write("cannot read ");
-                            |err|::ErrorConsole::write_line(path);
-                            false
-                        }
-                    }
-                }
-            }
-        },
-        _ -> {
+    let end: u64 = match |argv|::ProcessArgumentReader::read_argument(root_arg_index, argument) {
+        |argv|::ArgumentRead::Ok { length } -> blocks? |profiles|::select_file(argument, length),
+        _ -> 0
+    };
+    transition end > 0 && end <= argument.length {
+        false -> {
             |err|::ErrorConsole::write_line("omega: cannot read profile source path");
             false
-        }
-    }
-}
-
-machine is_ident_byte(
-    byte: u8
-) -> bool {
-    (byte >= 97u8 && byte <= 122u8) || (byte >= 65u8 && byte <= 90u8) || (byte >= 48u8 && byte <= 57u8) || byte == 95u8
-}
-
-machine match_prefix(
-    bytes: @[u8],
-    pos: u64,
-    lit: @[u8],
-    idx: u64
-) -> bool
-    requires idx <= lit.length
-    terminates by lit.length - idx
-{
-    transition {
-        idx == lit.length -> true,
-        pos >= bytes.length || idx >= bytes.length - pos -> false,
-        bytes[pos + idx] != lit[idx] -> false,
-        _ -> match_prefix(bytes, pos, lit, idx + 1u64)
-    }
-}
-
-machine scan_ident_end(
-    bytes: @[u8],
-    pos: u64
-) -> u64
-    requires pos <= bytes.length
-    ensures result >= pos
-    ensures result <= bytes.length
-    terminates by bytes.length - pos
-{
-    transition pos < bytes.length && is_ident_byte(bytes[pos]) {
-        true -> scan_ident_end(bytes, pos + 1u64),
-        false -> pos
-    }
-}
-
-machine emit_named_profiles(
-    bytes: @[u8],
-    pos: u64
-)
-    reaches |process|::StandardOutput
-    requires pos <= bytes.length
-    terminates by bytes.length - pos
-{
-    let marker: @[u8] = "machine build_";
-    transition pos >= bytes.length {
-        true -> {},
-        false -> {
-            let at_line_start: bool = pos == 0u64 || bytes[pos - 1u64] == 10u8;
-            match at_line_start && match_prefix(bytes, pos, marker, 0u64) && marker.length > 0u64 && marker.length <= bytes.length - pos {
-                true -> {
-                    let name_start: u64 = pos + marker.length;
-                    let name_end: u64 = scan_ident_end(bytes, name_start);
-                    match name_end > name_start && name_end <= bytes.length {
-                        true -> |out|::Console::write_line(@bytes[name_start..name_end]),
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            emit_named_profiles(bytes, pos + 1u64)
-        }
+        },
+        true -> blocks? |parsed|::inspect(|parsed|::Query::BuildProfiles, @argument[..end])
     }
 }
 

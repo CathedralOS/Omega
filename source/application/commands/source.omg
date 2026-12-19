@@ -1,193 +1,25 @@
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
-use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
-use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use parsed_file.omg as parsed;
 use arguments/build_inputs.omg as capture;
 use arguments/invocation.omg as args;
 use commands/complexity/complexity.omg as complexity_cmd;
 use commands/rewrite/rewrite.omg as rewrite_cmd;
-use read_file.omg as input;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega_source}/source.omg as src;
 use {system}/console.omg as out;
-use {system}/filesystem.omg as fs;
 use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vm;
-
-machine read_error(
-    path: @[u8],
-    kind: |fs|::ErrorKind
-)
-    reaches |process|::StandardError
-{
-    |err|::ErrorConsole::write(path);
-    match kind {
-        |fs|::ErrorKind::NotFound -> {
-            |err|::ErrorConsole::write_line(": No such file or directory");
-        },
-        |fs|::ErrorKind::PermissionDenied -> {
-            |err|::ErrorConsole::write_line(": Permission denied");
-        },
-        |fs|::ErrorKind::IsADirectory -> {
-            |err|::ErrorConsole::write_line(": Is a directory");
-        },
-        _ -> {
-            |err|::ErrorConsole::write_line(": could not read source file");
-        }
-    };
-}
-
-machine parse_in_workspace(
-    path: @[u8],
-    bytes: @[u8],
-    slots: @mutable [|syntax|::ParsedText]
-) -> bool
-    reaches |process|::StandardError
-    crashes? Trap
-{
-    transition slots.length > 0 {
-        false -> allocation_failed(),
-        true -> {
-            transition |syntax|::parse_text(bytes, @mutable slots[0]) {
-                |syntax|::ParseResult::Complete -> true,
-                |syntax|::ParseResult::Lex { error } -> {
-                    mutable reason: [u8; 128];
-                    let count: u64 = |lexer|::error_message(bytes, error, @mutable reason[..]);
-                    report(path, bytes, error.span_start, error.span_end, @reason[0..count])
-                },
-                |syntax|::ParseResult::Parse { error } -> {
-                    mutable reason: [u8; 1024];
-                    let count: u64 = |expected|::error_message(bytes, error, @mutable reason[..]);
-                    report(path, bytes, error.start, error.end, @reason[0..count])
-                },
-                |syntax|::ParseResult::TokenCapacity -> {
-                    |err|::ErrorConsole::write_line("omega: source exceeds hosted token storage");
-                    (false)
-                },
-                |syntax|::ParseResult::Incomplete -> {
-                    |err|::ErrorConsole::write_line("omega: source declaration parsing is incomplete");
-                    (false)
-                }
-            }
-        }
-    }
-}
-
-machine allocation_failed(
-) -> bool
-    reaches |process|::StandardError
-{
-    |err|::ErrorConsole::write_line("omega: cannot allocate parser workspace");
-    false
-}
-
-// Keep the token columns and syntax tables in the same owner across all
-// outcomes. Retire the run before returning the status to the file reader.
-machine parse_valid_source(
-    path: @[u8],
-    bytes: @[u8]
-) -> bool
-    reaches |process|::StandardError + |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let size: u64 = size_of::<|syntax|::ParsedText>();
-    let rounded: u64 = |vm|::page_round_up_4k(size);
-    transition rounded >= size && rounded > 0 {
-        false -> allocation_failed(),
-        true -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
-                |vm|::VirtualMemoryResult::Failed { code } -> allocation_failed(),
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> in |run|::Run::Live<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> = |run|::Run::initialize_zeroed::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(move extent);
-                    let success: bool = parse_in_workspace(
-                        path,
-                        bytes,
-                        |run|::Run::as_mut_slice::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(@mutable storage)
-                    );
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move retired);
-                    (success)
-                }
-            }
-        }
-    }
-}
-
-machine parse_bytes(
-    path: @[u8],
-    bytes: @[u8]
-) -> bool
-    reaches |process|::StandardError + |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    mutable message: [u8; 1152];
-    transition |src|::validate_source_encoding(bytes) {
-        |src|::SourceEncoding::Invalid { diagnostic } -> {
-            let length: u64 = |src|::format_parse_diagnostic("", diagnostic, @mutable message[..]);
-            |err|::ErrorConsole::write(path);
-            |err|::ErrorConsole::write_line(@message[0..length]);
-            (false)
-        },
-        |src|::SourceEncoding::Valid -> {
-            parse_valid_source(path, bytes)
-        }
-    }
-}
-
-machine report(
-    path: @[u8],
-    bytes: @[u8],
-    start: u64,
-    end: u64,
-    reason: @[u8]
-) -> bool
-    reaches |process|::StandardError
-{
-    mutable message: [u8; 1152];
-    let length: u64 = |src|::format_source_diagnostic("", bytes, start, end, reason, @mutable message[..]);
-    |err|::ErrorConsole::write(path);
-    |err|::ErrorConsole::write_line(@message[0..length]);
-    false
-}
 
 public machine parse_file(
     path: @[u8]
 ) -> bool
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |process|::StandardOutput + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    let result: |input|::Result = blocks? |input|::read(path);
-    transition result {
-        |input|::Result::Failed { kind } -> {
-            read_error(path, kind);
-            (false)
-        },
-        |input|::Result::OutOfMemory -> {
-            |err|::ErrorConsole::write_line("omega: cannot allocate source storage");
-            (false)
-        },
-        |input|::Result::Loaded { buffer, length } -> {
-            let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
-            let success: bool = match length <= storage.length {
-                true -> {
-                    parse_bytes(path, @storage[0..length])
-                },
-                false -> {
-                    |err|::ErrorConsole::write_line("omega: invalid source length");
-                    (false)
-                }
-            };
-            |input|::release(move buffer);
-            (success)
-        }
-    }
+    blocks? |parsed|::inspect(|parsed|::Query::Syntax, path)
 }
 
 public machine write_rewrite_roster_usage(

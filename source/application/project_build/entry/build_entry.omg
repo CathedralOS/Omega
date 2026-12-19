@@ -7,6 +7,12 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decls;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 
+public machine is_free_machine(
+    declaration: |machine_decls|::Machine
+) -> bool {
+    declaration.path.count == 1u32 && declaration.file_qualifier.kind == |ids|::IDENT_KIND_MISSING
+}
+
 // Only free root declarations participate in choosing the stage. Assignments,
 // dependency calls and bindings have meaning when the Build machine runs.
 public machine record_machine(
@@ -18,7 +24,7 @@ public machine record_machine(
 ) {
     let slot: u64 = declaration.path.start.arena_index as u64;
     transition {
-        declaration.path.count != 1u32 || declaration.file_qualifier.kind != |ids|::IDENT_KIND_MISSING -> {},
+        !is_free_machine(declaration) -> {},
         slot == 0 || slot > members.length -> {
             roots.malformed = true;
         },

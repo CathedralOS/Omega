@@ -1,0 +1,189 @@
+// compile.omg calls select_file for --list-profiles. After parsing that
+// file, parsed_file.omg calls list with the original bytes and syntax roots.
+// Validate the complete set before emitting even the default name.
+use {build_entry}/profiles.omg as discovery;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {wire}/codec_bytes.omg as wire;
+use {system}/console.omg as out;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use {system}/stderr.omg as err;
+
+// Directories use build.omg when it is a file, otherwise main.omg.
+public machine select_file(
+    path: @mutable [u8],
+    length: u64
+) -> u64
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    transition {
+        length == 0 || length > path.length -> 0,
+        !(blocks? metadata(@path[..length]) in PathKind::Directory) -> length,
+        _ -> {
+            let slash: bool = path[length - 1] == 47u8;
+            let build: |wire|::WriteResult = |wire|::write_bytes(
+                path,
+                length,
+                match slash {
+                    true -> "build.omg",
+                    false -> "/build.omg"
+                }
+            );
+            transition {
+                !build.ok || build.next_pos > path.length -> 0,
+                blocks? metadata(@path[..build.next_pos]) in PathKind::File -> build.next_pos,
+                _ -> {
+                    let main: |wire|::WriteResult = |wire|::write_bytes(
+                        path,
+                        length,
+                        match slash {
+                            true -> "main.omg",
+                            false -> "/main.omg"
+                        }
+                    );
+                    match main.ok {
+                        true -> main.next_pos,
+                        false -> 0
+                    }
+                }
+            }
+        }
+    }
+}
+
+data PathKind [copy] {
+    case Directory;
+    case File;
+    case Other;
+}
+
+machine metadata(
+    path: @[u8]
+) -> PathKind
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    transition |bytes|::no_nul(path) {
+        false -> PathKind::Other,
+        true -> blocks? query(path)
+    }
+
+    machine query(
+        path: @[u8]
+    ) -> PathKind
+        requires |bytes|::no_nul(path)
+        reaches |auth|::FilesystemMetadataQuery
+        blocks?
+        terminates?
+    {
+        transition blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path) {
+            |fs|::MetadataResult::Ok { meta } ->
+                match {
+                    |fs|::metadata_is_dir(@meta) -> PathKind::Directory,
+                    |fs|::metadata_is_file(@meta) -> PathKind::File,
+                    _ -> PathKind::Other
+                },
+            _ -> PathKind::Other
+        }
+    }
+}
+
+public machine list(
+    path: @[u8],
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput
+{
+    mutable names: [|spans|::SyntaxSpan; |parser|::ROOT_ITEM_CAPACITY];
+    mutable catalog: |discovery|::Catalog = |discovery|::Catalog { .. };
+    transition {
+        !collect(source, roots, 0, @mutable names[..], @mutable catalog) -> {
+            |err|::ErrorConsole::write_line("omega: invalid Build profile declaration");
+            false
+        },
+        _ -> {
+            transition |discovery|::finish(@catalog) {
+                |discovery|::Listing::DuplicateBuild -> {
+                    |err|::ErrorConsole::write("error: multiple free build machines in ");
+                    |err|::ErrorConsole::write_line(path);
+                    false
+                },
+                |discovery|::Listing::InvalidProfile { name } -> {
+                    |err|::ErrorConsole::write("error: invalid or duplicate Build profile `");
+                    match name.start <= name.end && name.end <= source.length {
+                        true -> |err|::ErrorConsole::write(@source[name.start..name.end]),
+                        false -> {}
+                    };
+                    |err|::ErrorConsole::write("` in ");
+                    |err|::ErrorConsole::write_line(path);
+                    false
+                },
+                |discovery|::Listing::Ready { count } -> {
+                    |out|::Console::write_line("default");
+                    emit(source, @names[..], 0, count)
+                }
+            }
+        }
+    }
+}
+
+machine collect(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    index: u64,
+    names: @mutable [|spans|::SyntaxSpan],
+    catalog: @mutable |discovery|::Catalog
+) -> bool
+    requires index <= roots.count
+    terminates by roots.count - index
+{
+    transition {
+        index == roots.count -> true,
+        index >= roots.items.length -> false,
+        _ -> {
+            let item: |parser|::Root = roots.items[index];
+            let ok: bool = match item {
+                |parser|::Root::Machine { declaration } -> |discovery|::record(source, @roots.members[..], declaration, names, catalog),
+                _ -> true
+            };
+            transition ok {
+                false -> false,
+                true -> collect(source, roots, index + 1, names, catalog)
+            }
+        }
+    }
+}
+
+machine emit(
+    source: @[u8],
+    names: @[|spans|::SyntaxSpan],
+    index: u64,
+    count: u64
+) -> bool
+    reaches |process|::StandardOutput
+    requires index <= count
+    terminates by count - index
+{
+    transition {
+        index == count -> true,
+        index >= names.length -> false,
+        _ -> {
+            let name: |spans|::SyntaxSpan = names[index];
+            transition name.start <= name.end && name.end <= source.length {
+                false -> false,
+                true -> {
+                    |out|::Console::write_line(@source[name.start..name.end]);
+                    emit(source, names, index + 1, count)
+                }
+            }
+        }
+    }
+}
