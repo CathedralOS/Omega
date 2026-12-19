@@ -188,7 +188,16 @@ native stores behind a logical work estimate. The [measurement guide](../subsyst
 explains how to read the width buckets, separate stack demand from repeated
 writes and compare individual benchmark cases.
 
-`omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>` runs checked semantic rewrite rules (`redundant-call-markers`, `redundant-terminates`, `redundant-effect-clauses`, `redundant-invokes`), re-checks the edited source set in staging before touching disk, and commits edits transactionally. Kept file names such as
+For `omega source rewrite`, the [argument parser](src/arguments/source.rs)
+keeps the last positional as the source root. Each preceding positional
+selects one [registered rule](../subsystems/source/rewrite/rules.rs) in the
+compiler query. The [command](src/commands/rewrite.rs) passes this query to
+[rewrite analysis](../subsystems/compiler/source-to-psi/driver/rewrite_analysis.rs),
+rechecks staged edits and reports them with `--check` or commits them.
+See the [rewrite contract](../../wiki/spec/build/command_line.md#source-rewriting)
+and [hosted command route](../../source/application/README.md#follow-a-rewrite-request).
+
+Kept file names such as
 `program.oterm` are internal artifact names and do not change.
 
 The CLI package is **`omega`** (binary `omega`); there is no `omega-cli`.

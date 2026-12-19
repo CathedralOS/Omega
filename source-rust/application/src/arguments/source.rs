@@ -1,6 +1,8 @@
 // Support submodule for `arguments`: parses `omega source` subcommands (`parse`, `format`, `analyze`, `complexity`, and `rewrite`).
 use super::{Arguments, Invocation, RewriteSourceArguments, UsageError};
+use compiler::SourceRewriteQuery;
 use omega_source::RewriteRule;
+use std::ffi::OsStr;
 use std::path::PathBuf;
 
 const PARSE: &str = "usage: omega source parse [--] <file>";
@@ -132,7 +134,11 @@ fn rewrite_source(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
     };
     let mut check = false;
     let mut target_name: Option<String> = None;
-    let mut positionals: Vec<std::ffi::OsString> = Vec::new();
+    // The last positional is always the root. Defer rule errors until option
+    // scanning finishes so help and malformed flags retain their precedence.
+    let mut root_path = None;
+    let mut query = SourceRewriteQuery::default();
+    let mut selection = Ok(());
     let mut saw_double_dash = false;
 
     while let Some(arg) = if saw_double_dash {
@@ -175,46 +181,50 @@ fn rewrite_source(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
                 _ => {}
             }
         }
-        positionals.push(arg);
+        if let Some(previous) = root_path.replace(arg) {
+            selection = selection.and_then(|()| select_rewrite_rule(&mut query, &previous));
+        }
     }
 
-    // Require at least one `<ExactRule>` plus `<root.omg>`.
-    if positionals.len() < 2 {
+    selection?;
+    if query == SourceRewriteQuery::default() {
         return Err(usage());
     }
-    let root_path = PathBuf::from(positionals.pop().expect("len >= 2"));
-    let mut rules = Vec::with_capacity(positionals.len());
-    for raw_rule in positionals {
-        let Some(name) = raw_rule.to_str() else {
-            return Err(UsageError {
-                message: format!(
-                    "unknown rewrite rule `{}`\n{REWRITE}",
-                    raw_rule.to_string_lossy()
-                ),
-                exit: 2,
-            });
-        };
-        let Some(rule) = RewriteRule::from_name(name) else {
-            return Err(UsageError {
-                message: format!("unknown rewrite rule `{name}`\n{REWRITE}"),
-                exit: 2,
-            });
-        };
-        if rules.contains(&rule) {
-            return Err(UsageError {
-                message: format!("duplicate rewrite rule `{name}`\n{REWRITE}"),
-                exit: 2,
-            });
-        }
-        rules.push(rule);
-    }
-
     Ok(Invocation::RewriteSource(RewriteSourceArguments {
-        rules,
-        root_path,
+        query,
+        root_path: PathBuf::from(root_path.ok_or_else(usage)?),
         target_name,
         check,
     }))
+}
+
+fn select_rewrite_rule(query: &mut SourceRewriteQuery, name: &OsStr) -> Result<(), UsageError> {
+    let selected = match name.to_str().and_then(RewriteRule::from_name) {
+        Some(RewriteRule::RedundantCallMarkers) => &mut query.redundant_call_markers,
+        Some(RewriteRule::RedundantTerminates) => &mut query.redundant_terminates,
+        Some(RewriteRule::RedundantEffectClauses) => &mut query.redundant_effect_clauses,
+        Some(RewriteRule::RedundantInvokes) => &mut query.redundant_invokes,
+        None => {
+            return Err(UsageError {
+                message: format!(
+                    "unknown rewrite rule `{}`\n{REWRITE}",
+                    name.to_string_lossy()
+                ),
+                exit: 2,
+            });
+        }
+    };
+    if *selected {
+        return Err(UsageError {
+            message: format!(
+                "duplicate rewrite rule `{}`\n{REWRITE}",
+                name.to_string_lossy()
+            ),
+            exit: 2,
+        });
+    }
+    *selected = true;
+    Ok(())
 }
 
 fn parse_file(arguments: &mut Arguments) -> Result<Invocation, UsageError> {

@@ -26,8 +26,8 @@ and selects a handler or prints [usage](arguments/usage.omg).
 | `psi inspect` | [inspect](arguments/commands/inspect.omg) | [Source or artifact](commands/inspect/inspect.omg) | [Read or compile the artifact](saved_program/input.omg) and [report errors](commands/inspect/inspection_error.omg) |
 | `source` | [source](arguments/commands/source.omg) | [parse](commands/source.omg) or [format](commands/format.omg) | [Read source bytes](read_file.omg) |
 | `source analyze` | [analyze](arguments/commands/analyze.omg) | [Source or artifact](commands/analyze/analyze.omg) | [Render findings](commands/analyze/render.omg) |
-| `source complexity` | [complexity](arguments/commands/complexity.omg) | [run_complexity](commands/source.omg) | [Check analysis limits](../subsystems/source/source.omg) |
-| `source rewrite` | [rewrite](arguments/commands/rewrite.omg) | [run_rewrite](commands/source.omg) | [Select rules](../subsystems/source/rewrite/rules.omg) and [plan edits](../subsystems/source/rewrite/plan.omg) |
+| `source complexity` | [complexity](arguments/commands/complexity.omg) | [run](commands/complexity/complexity.omg) | [Analyze the checked workspace](commands/complexity/complexity.omg) |
+| `source rewrite` | [Parse options](arguments/commands/rewrite.omg) and [select rules](arguments/options/rewrite.omg) | [run](commands/rewrite/rewrite.omg) | [Plan edits](../subsystems/source/rewrite/plan.omg) and recheck the staged source |
 | `packages` | [packages](arguments/commands/packages.omg) | [packages](commands/packages/packages.omg) | [Package manager](../subsystems/package-manager/README.md) |
 
 The [Rust application](../../source-rust/application/README.md) follows the
@@ -36,6 +36,22 @@ have [one test plan](arguments/options/build.omg). Exit policy belongs to
 [commands](commands/policy/policy.omg). [Inspection](inspection/build.omg)
 and [execution](execution/build.omg) each test their policies separately.
 
+## Follow a rewrite request
+
+The [parser](arguments/commands/rewrite.omg) treats the last positional as the
+source root, even if it spells a rule. Each following positional confirms the
+previous one as a rule. [Positionals](arguments/options/rewrite.omg) keeps the
+first invalid rule or the selected rule mask and the current root. After
+option scanning, the parser returns a [RewriteRequest](arguments/invocation.omg)
+or a usage error. The [dispatcher](application.omg) passes the request through
+[commands/source.omg](commands/source.omg) to [run](commands/rewrite/rewrite.omg).
+
+Follow `execute_rewrite_in_workspace` to see target and input selection.
+`analyze_and_apply_checked_rewrite` plans edits and rechecks the staged
+source. With `--check`, the command reports edits and leaves files alone.
+See the [rewrite contract](../../wiki/spec/build/command_line.md#source-rewriting)
+and the [Rust parser](../../source-rust/application/src/arguments/source.rs).
+
 ## Where the hosted commands stop
 
 The dispatcher can recognize a request before the hosted compiler can
@@ -43,8 +59,7 @@ execute it. To follow a refusal, start at the last decision below.
 
 | Request | Hosted behavior | Rust counterpart |
 | --- | --- | --- |
-| `source complexity` | [run_complexity](commands/source.omg) validates the target, limits and input files. It stops before lowering. | [Complexity](../../source-rust/application/src/commands/inspect/inspect.rs) |
-| `source rewrite` | [run_rewrite_on_bytes](commands/source.omg) can finish a check with no candidates. Semantic analysis of candidate clauses is still pending. | [Rewrite](../../source-rust/application/src/commands/rewrite.rs) |
+| `source rewrite` | [The hosted writer](commands/rewrite/rewrite.omg) handles a single root. It still needs to verify the current file contents before committing and support durable recovery. | [Rewrite](../../source-rust/application/src/commands/rewrite.rs) |
 | `packages install` and `packages update` | [The package handler](commands/packages/packages.omg) checks project state. Transaction execution is still pending. | [Package commands](../../source-rust/application/src/commands/packages/packages.rs) |
 
 ## Source and saved inputs
