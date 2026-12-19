@@ -301,6 +301,9 @@ machine copy_leaves(
     transition {
         source == 0 || source > locals.arrays.length || source > locals.homes.length || source > locals.layout.array_elements.length -> false,
         target == 0 || target == source || target > locals.layout.array_elements.length -> false,
+        op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY ->
+            target <= locals.homes.length && op.constant > 0 && op.constant == locals.homes[target -1].count && op.constant == locals.homes[source - 1].count
+                && copy_record(locals, operations, cursor, target, source, 0, 0, op.constant, 0),
         !locals.arrays[source - 1].live ->
             establish(locals, target, op.constant) && copy_record(locals, operations, cursor, target, source, 0, op.constant_high, op.constant, 0)
                 && materialize(locals, target, op.constant, operations, cursor),
@@ -348,17 +351,35 @@ machine copy_record(
                 // it now, before the owner can change again. Keep implicit
                 // zeros lazy until an actual register is needed.
                 _ -> {
-                    let value: u64 = match field.address != 0 || field.written {
+                    let needed: bool = field.address != 0 || field.written || to.address != 0 || to.written;
+                    let value: u64 = match needed {
                         true -> operand(locals, field, operations, cursor),
                         false -> 0
                     };
                     transition {
-                        value == 0 && (field.address != 0 || field.written) -> false,
-                        value != 0 && !store_field(locals, to, value) -> false,
+                        value == 0 && needed -> false,
+                        value != 0 && !write_field(locals, to, value, operations, cursor) -> false,
                         _ -> copy_record(locals, operations, cursor, destination, source, destination_start, source_start, count, position + 1)
                     }
                 }
             }
+        }
+    }
+}
+
+machine write_field(
+    locals: @mutable LocalFields,
+    field: LocalField,
+    value: u64,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> bool {
+    transition field.address == 0 {
+        true -> store_field(locals, field, value),
+        false -> {
+            let step: FieldStep = access_field(operations, $cursor, field, value, 0, |ir|::SCALAR_TYPE_UNIT);
+            $cursor = step.next_dest;
+            step.ok
         }
     }
 }
@@ -1859,7 +1880,7 @@ public machine lower(
         },
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && result_type == |ir|::SCALAR_TYPE_BOOL ->
             discriminant(locals, op.left, op.right, false, op.id, op.result.id, dest, @mutable out_input.operations[..]),
-        !in_entry_chain && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && op.kind != |structural|::OP_BYTE_SEQUENCE_READ && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && !|body|::storage_observation(op.kind) ->
+        !in_entry_chain && !|body|::record_copy(op.kind) && op.kind != |structural|::OP_BYTE_SEQUENCE_READ && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && !|body|::storage_observation(op.kind) ->
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,
         op.left > locals.arrays.length -> rejected,
@@ -1906,7 +1927,7 @@ public machine lower(
             );
             FieldStep { ok: ok, next_dest: cursor }
         },
-        op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY -> {
+        |body|::record_copy(op.kind) -> {
             mutable cursor: u64 = dest;
             let view: bool = |sets|::contains (locals.layout.byte_views, op.left);
             let whole: bool = !view || (op.constant == 2 && op.constant_high == 0 && |sets|::contains (locals.layout.byte_views, op.right));
@@ -1946,13 +1967,17 @@ public machine lower(
             let field: LocalField = field_at(locals, op.left, op.constant);
             transition {
                 field.place == 0 -> rejected,
-                field.address != 0 && unit && op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE ->
-                    access_field(@mutable out_input.operations[..], dest, field, op.right, 0, |ir|::SCALAR_TYPE_UNIT),
-                op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE ->
-                    FieldStep {
-                        ok: in_entry_chain && unit && store_field(locals, field, op.right),
-                        next_dest: dest
-                    },
+                op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> {
+                    mutable cursor: u64 = dest;
+                    let ok: bool = unit && (in_entry_chain || field.address != 0) && write_field(
+                        locals,
+                        field,
+                        op.right,
+                        @mutable out_input.operations[..],
+                        @mutable cursor
+                    );
+                    FieldStep { ok: ok, next_dest: cursor }
+                },
                 op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.right == 0u64 && op.result.id > 0u64 && op.result.id < |ir|::MAX_ABSTRACT_VREGS && |body|::same_type(op.result.scalar_type, |body|::local_field_type(@locals.layout, op.left, op.constant)) ->
                     match field.address != 0 {
                         true -> read_address(locals, field, op.result.scalar_type, op.result.id, result_type, dest, @mutable out_input.operations[..]),

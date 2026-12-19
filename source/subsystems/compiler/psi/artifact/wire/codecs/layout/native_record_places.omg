@@ -2420,34 +2420,70 @@ public machine cleanup(
     }
 }
 
-// A Rust local binding can move a constructed value into a vacant home.
-// Consume a whole owned value once. Both declarations must have the
-// same claim-free, no-code-cleanup type and the next jump must either
-// discard the destination or carry it alongside other live roots.
-public machine move_local(
+// A whole store either establishes a vacant local or replaces a live
+// value. Both use the same operand and destination path encoding.
+public machine read_store(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
-    locals: @mutable Locals
-) -> u64 {
-    let dest: u64 = locals.vacant;
-    mutable store: |stores|::StructuralStore;
+    locals: @mutable Locals,
+    store: @mutable |stores|::StructuralStore
+) -> bool {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset -| 1 };
     transition {
-        dest == 0 || dest > locals.slots.length || pos.offset == 0 || locals.discard != 0 -> 0,
-        |stores|::decode_store_structural_field(@mutable reader, bytes, @mutable store) != |codec|::CODEC_OK -> 0,
-        store.disposition != |storage|::DISPOSITION_VACANT || store.streaming || local_id(locals, store.destination) != dest || store.field != 0 || store.path.len != 0 ->
-            0,
+        pos.offset == 0 || locals.discard != 0 -> false,
+        |stores|::decode_store_structural_field(@mutable reader, bytes, store) != |codec|::CODEC_OK -> false,
+        store.streaming || store.field != 0 || store.path.len != 0 -> false,
         _ -> {
+            store.destination = local_id(locals, store.destination);
             store.value.place = local_id(locals, store.value.place);
-            transition transfer(locals, dest, @store.value) {
-                false -> 0,
-                true -> {
+            pos.offset = reader.offset;
+            let dest: u64 = store.destination;
+            transition {
+                dest == 0 || dest > locals.slots.length -> false,
+                store.disposition == |storage|::DISPOSITION_REPLACE_DISCARDABLE -> replace_record(locals, dest, @store.value),
+                store.disposition != |storage|::DISPOSITION_VACANT || dest != locals.vacant || !transfer(locals, dest, @store.value) -> false,
+                _ -> {
                     locals.vacant = 0;
                     locals.discard = dest;
-                    pos.offset = reader.offset;
-                    store.value.place
+                    true
                 }
             }
+        }
+    }
+}
+
+// Replacement preserves the destination home. The complete owned
+// operand has already established the same declaration's invariants.
+public machine replace_record(
+    locals: @mutable Locals,
+    dest: u64,
+    argument: @|operands|::StructuralArgument
+) -> bool {
+    let source: u64 = argument.place;
+    transition {
+        dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || locals.vacant != 0 -> false,
+        source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
+        is_shared(locals, dest) || (!is_write_only(locals, dest) && !stable_record(locals, dest)) -> false,
+        !stable_record(locals, source) || borrowed_parameter(locals, source) -> false,
+        _ -> {
+            let target: Place = locals.slots[dest - 1];
+            let value: Place = locals.slots[source - 1];
+            target.live && !target.primitive && !target.byte_view && target.referent == 0 && target.storage != 0 && target.storage == value.storage
+                && target.count == value.count && target.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && pass_record(locals, source, argument.access)
+                && mark_fields(locals, dest, target.count)
+        }
+    }
+    machine mark_fields(
+        locals: @mutable Locals,
+        dest: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            !mark_write(locals, dest, remaining - 1) -> false,
+            _ -> mark_fields(locals, dest, remaining - 1)
         }
     }
 }

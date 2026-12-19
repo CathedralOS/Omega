@@ -5818,3 +5818,39 @@ public machine test_nested_declaration_checks_only_its_own_fields()
     require_true(!|obligations|::restores(@bound[..], @caller, op.data_domain, 1, high));
     require_true(|obligations|::restores(@bound[..], @caller, op.data_domain, 1, limit));
 }
+
+public machine test_whole_replacement_needs_matching_owned_storage_and_covers_every_leaf()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 8,
+        first: 3,
+        count: 2,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = locals.slots[0];
+    locals.slots[1].first = 5;
+    mutable source: |operands|::StructuralArgument;
+    source.place = 2;
+    source.access = |tags|::ACCESS_OWNED;
+    locals.readable_parameters = |sets|::single(1);
+    require_true(!|homes|::replace_record(@mutable locals, 1, @source));
+    locals.readable_parameters = |sets|::single(2);
+    locals.writable_parameters = |sets|::single(1);
+    require_true(!|homes|::replace_record(@mutable locals, 1, @source));
+    locals.readable_parameters = |sets|::PlaceSet { .. };
+    locals.slots[1].storage = 9;
+    require_true(!|homes|::replace_record(@mutable locals, 1, @source));
+    locals.slots[1].storage = 8;
+    source.access = |tags|::ACCESS_SHARED_BORROW;
+    require_true(!|homes|::replace_record(@mutable locals, 1, @source));
+    source.access = |tags|::ACCESS_OWNED;
+    require_true(locals.written_parameters == 0);
+    require_true(|homes|::replace_record(@mutable locals, 1, @source));
+    require_true(locals.written_parameters == 24 && |sets|::contains (locals.retire, 2));
+}
