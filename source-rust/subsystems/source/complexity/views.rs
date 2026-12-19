@@ -4,8 +4,8 @@
 use super::{Failure, Fuel};
 use semantic_vocabulary::PlaceId;
 use terminal_psi::{
-    Operation, OperationKind, StructuralAccess, StructuralArgument, StructuralParameterDeclaration,
-    StructuralTypeShape, TerminalModule,
+    Operation, OperationKind, RecordFieldValue, StructuralAccess, StructuralArgument,
+    StructuralParameterDeclaration, StructuralTypeShape, TerminalModule,
 };
 
 /// Only whole shared views keep the identity of a selected entry input.
@@ -61,19 +61,158 @@ impl Lengths {
         Ok(())
     }
 
+    pub fn invalidate(&mut self, id: PlaceId, fuel: &mut Fuel) -> Result<(), Failure> {
+        self.set(id, None, fuel)
+    }
+
+    fn invalidate_non_shared(
+        &mut self,
+        argument: &StructuralArgument,
+        fuel: &mut Fuel,
+    ) -> Result<(), Failure> {
+        if argument.access != StructuralAccess::SharedBorrow {
+            self.set(argument.place, None, fuel)?;
+        }
+        Ok(())
+    }
+
     pub fn observe(&mut self, operation: &Operation, fuel: &mut Fuel) -> Result<(), Failure> {
+        // Handle length-establishing operations first; all other operations
+        // invalidate any overwritten structural result or mutated/non-shared place.
+        // `ByteSequenceWrite` and `ElementViewWrite` modify elements in place
+        // without changing length, so they preserve tracked lengths.
         match &operation.kind {
             OperationKind::EstablishByteSequenceLiteral {
                 destination, bytes, ..
-            } => self.set(*destination, Some(Length::Exact(bytes.len() as u64)), fuel),
+            } => {
+                if let Some(result) = operation.result.as_structural()
+                    && result.place != *destination
+                {
+                    self.set(result.place, None, fuel)?;
+                }
+                return self.set(*destination, Some(Length::Exact(bytes.len() as u64)), fuel);
+            }
             OperationKind::StructuralLeafCopy { source, path } if path.is_empty() => {
                 if let Some(result) = operation.result.as_structural() {
                     self.set(result.place, self.get(*source), fuel)?;
                 }
-                Ok(())
+                return Ok(());
+            }
+            OperationKind::ByteSequenceStore { destination, .. }
+            | OperationKind::StructuralByteSequenceFieldStore { destination, .. }
+            | OperationKind::StructuralByteViewFieldStore { destination, .. }
+            | OperationKind::StructuralByteSequenceFieldByteStore { destination, .. }
+            | OperationKind::WriteOnlyPrimitiveStore { destination, .. }
+            | OperationKind::StructuralScalarFieldStore { destination, .. }
+            | OperationKind::EstablishTrivialAffineLocal { destination } => {
+                self.set(*destination, None, fuel)?;
+            }
+            OperationKind::EstablishElementView {
+                destination,
+                source,
+                ..
+            }
+            | OperationKind::EstablishMutableElementView {
+                destination,
+                source,
+                ..
+            } => {
+                self.set(*destination, None, fuel)?;
+                self.invalidate_non_shared(source, fuel)?;
+            }
+            OperationKind::StoreStructuralField {
+                destination, value, ..
+            } => {
+                self.set(*destination, None, fuel)?;
+                self.invalidate_non_shared(value, fuel)?;
+            }
+            OperationKind::AtomicAccess { place, .. } => {
+                self.set(*place, None, fuel)?;
+            }
+            OperationKind::MoveStructuralField { source, .. } => {
+                self.set(*source, None, fuel)?;
+            }
+            OperationKind::UpgradeMutability { source } => {
+                self.set(source.place, None, fuel)?;
+            }
+            OperationKind::EstablishReference { source, .. }
+            | OperationKind::EstablishAccessReference { source, .. }
+            | OperationKind::MoveStructuralValue { source }
+            | OperationKind::DecomposeStructuralValue { subject: source }
+            | OperationKind::ReleaseActivationClaim { source, .. }
+            | OperationKind::SplitActivationClaim { source, .. }
+            | OperationKind::GlobalDescriptorTable { source, .. }
+            | OperationKind::FxState { source, .. } => {
+                self.invalidate_non_shared(source, fuel)?;
+            }
+            OperationKind::MergeActivationClaim { lower, upper, .. } => {
+                self.invalidate_non_shared(lower, fuel)?;
+                self.invalidate_non_shared(upper, fuel)?;
+            }
+            OperationKind::ActivateTaskRegister {
+                gdt,
+                task_state,
+                scratch,
+                ..
+            } => {
+                self.invalidate_non_shared(gdt, fuel)?;
+                self.invalidate_non_shared(task_state, fuel)?;
+                self.invalidate_non_shared(scratch, fuel)?;
+            }
+            OperationKind::ReloadSegmentDescriptors { gdt, scratch, .. } => {
+                self.invalidate_non_shared(gdt, fuel)?;
+                self.invalidate_non_shared(scratch, fuel)?;
+            }
+            OperationKind::TransformContent {
+                source, parents, ..
+            } => {
+                self.invalidate_non_shared(source, fuel)?;
+                for parent in parents {
+                    self.invalidate_non_shared(parent, fuel)?;
+                }
+            }
+            OperationKind::EstablishStructuralArray { elements } => {
+                for element in elements {
+                    self.invalidate_non_shared(element, fuel)?;
+                }
+            }
+            OperationKind::EstablishRecord { fields }
+            | OperationKind::EstablishStructuralCase { fields, .. } => {
+                for field in fields {
+                    if let RecordFieldValue::Structural(value) = &field.value {
+                        self.invalidate_non_shared(value, fuel)?;
+                    }
+                }
+            }
+            OperationKind::CallUnit {
+                structural_arguments,
+                ..
+            }
+            | OperationKind::CallStructuralScalar {
+                structural_arguments,
+                ..
+            }
+            | OperationKind::CallStructural {
+                structural_arguments,
+                ..
+            }
+            | OperationKind::CallStructuralWithScalarArguments {
+                structural_arguments,
+                ..
+            }
+            | OperationKind::CallMachine {
+                structural_arguments,
+                ..
+            }
+            | OperationKind::BoundaryCall {
+                structural_arguments,
+                ..
+            } => {
+                for argument in structural_arguments {
+                    self.invalidate_non_shared(argument, fuel)?;
+                }
             }
             OperationKind::CpuSupports { .. }
-            | OperationKind::ActivateTaskRegister { .. }
             | OperationKind::PackedIntegerUnary { .. }
             | OperationKind::PackedIntegerBinary { .. }
             | OperationKind::PackedIntegerTernary { .. }
@@ -81,47 +220,25 @@ impl Lengths {
             | OperationKind::PackedFloatBinary { .. }
             | OperationKind::PackedFloatTernary { .. }
             | OperationKind::ReadTaskRegister { .. }
-            | OperationKind::ReloadSegmentDescriptors { .. }
             | OperationKind::ReadSegmentSelector { .. }
             | OperationKind::ReadScalarApplication { .. }
             | OperationKind::EstablishNativeCodeLayout { .. }
             | OperationKind::MachineAddress { .. }
             | OperationKind::BorrowAt { .. }
-            | OperationKind::UpgradeMutability { .. }
             | OperationKind::StorageAddress { .. }
             | OperationKind::StorageAlignment { .. }
             | OperationKind::FixedArrayLength { .. }
-            | OperationKind::GlobalDescriptorTable { .. }
-            | OperationKind::FxState { .. }
-            | OperationKind::EstablishAccessReference { .. }
-            | OperationKind::EstablishReference { .. }
             | OperationKind::ReleaseReference { .. }
             | OperationKind::EstablishScalarArray { .. }
             | OperationKind::EstablishActivationClaim { .. }
-            | OperationKind::ReleaseActivationClaim { .. }
-            | OperationKind::SplitActivationClaim { .. }
-            | OperationKind::MergeActivationClaim { .. }
-            | OperationKind::EstablishStructuralArray { .. }
             | OperationKind::EstablishZeroedStructural { .. }
             | OperationKind::EstablishStructuralLocal { .. }
             | OperationKind::EstablishPrimitiveLocal { .. }
             | OperationKind::PrimitiveScalarRead { .. }
             | OperationKind::StructuralByteSequenceFieldLength { .. }
-            | OperationKind::StructuralByteSequenceFieldByteStore { .. }
-            | OperationKind::WriteOnlyPrimitiveStore { .. }
-            | OperationKind::ByteSequenceStore { .. }
-            | OperationKind::StructuralByteSequenceFieldStore { .. }
-            | OperationKind::StructuralByteViewFieldStore { .. }
             | OperationKind::StructuralByteSequenceFieldRead { .. }
-            | OperationKind::StructuralScalarFieldStore { .. }
-            | OperationKind::MoveStructuralField { .. }
-            | OperationKind::StoreStructuralField { .. }
             | OperationKind::EstablishScalarCase { .. }
-            | OperationKind::EstablishStructuralCase { .. }
             | OperationKind::StructuralCaseMembership { .. }
-            | OperationKind::MoveStructuralValue { .. }
-            | OperationKind::DecomposeStructuralValue { .. }
-            | OperationKind::TransformContent { .. }
             | OperationKind::StructuralLeafCopy { .. }
             | OperationKind::StructuralCaseLeafCopy { .. }
             | OperationKind::EstablishByteSequenceConcatenation { .. }
@@ -131,23 +248,13 @@ impl Lengths {
             | OperationKind::ByteSequenceSubslice { .. }
             | OperationKind::ByteSequencePredicate { .. }
             | OperationKind::ByteSequenceEqual { .. }
-            | OperationKind::EstablishElementView { .. }
-            | OperationKind::EstablishMutableElementView { .. }
             | OperationKind::ElementViewLength { .. }
             | OperationKind::ElementViewRead { .. }
             | OperationKind::ElementViewSubslice { .. }
             | OperationKind::ElementViewFixedArray { .. }
             | OperationKind::ElementViewWrite { .. }
-            | OperationKind::EstablishTrivialAffineLocal { .. }
-            | OperationKind::EstablishRecord { .. }
             | OperationKind::SelectMachine { .. }
-            | OperationKind::CallMachine { .. }
             | OperationKind::Call { .. }
-            | OperationKind::CallUnit { .. }
-            | OperationKind::CallStructuralScalar { .. }
-            | OperationKind::CallStructural { .. }
-            | OperationKind::CallStructuralWithScalarArguments { .. }
-            | OperationKind::BoundaryCall { .. }
             | OperationKind::PortWrite { .. }
             | OperationKind::RegisterAccess { .. }
             | OperationKind::IntegerConstant { .. }
@@ -191,9 +298,12 @@ impl Lengths {
             | OperationKind::WrappingIntegerMultiply { .. }
             | OperationKind::SaturatingIntegerMultiply { .. }
             | OperationKind::TrappingInteger { .. }
-            | OperationKind::AtomicAccess { .. }
-            | OperationKind::AtomicFence { .. } => Ok(()),
+            | OperationKind::AtomicFence { .. } => {}
         }
+        if let Some(result) = operation.result.as_structural() {
+            self.set(result.place, None, fuel)?;
+        }
+        Ok(())
     }
 
     pub fn bind(
@@ -226,11 +336,12 @@ impl Lengths {
         Ok(())
     }
 
-    pub fn header(&self, parameters: &[StructuralParameterDeclaration]) -> Vec<(PlaceId, Length)> {
-        parameters
-            .iter()
-            .filter_map(|parameter| Some((parameter.place, self.get(parameter.place)?)))
-            .collect()
+    /// Snapshot every tracked length live on loop-header entry (both header
+    /// structural parameters and dominating local/machine places) so backedges
+    /// cannot silently mutate a length assumed by the header or loop body.
+    pub fn snapshot(&self, fuel: &mut Fuel) -> Result<Vec<(PlaceId, Length)>, Failure> {
+        fuel.pay(self.0.len())?;
+        Ok(self.0.clone())
     }
 
     pub fn check(&self, header: &[(PlaceId, Length)]) -> Result<(), Failure> {
@@ -249,6 +360,12 @@ impl Lengths {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use semantic_vocabulary::{MachineId, ObligationId, OperationId, StructuralTypeId, ValueId};
+    use terminal_psi::{OperationResult, StructuralOperationResult};
+
+    fn op(id: u64, result: OperationResult, kind: OperationKind) -> Operation {
+        Operation::unsuspended(OperationId::new(id).unwrap(), result, kind)
+    }
 
     #[test]
     fn a_branch_pays_only_for_lengths_on_its_path() {
@@ -277,5 +394,129 @@ mod tests {
         assert_eq!(sibling.lengths.get(earlier), None);
         assert_eq!(sibling.lengths.get(later), None);
         assert_eq!(facts.lengths.get(later), Some(Length::Exact(2)));
+    }
+
+    #[test]
+    fn place_writes_and_non_shared_uses_invalidate_tracked_lengths_while_in_place_writes_keep_them()
+    {
+        let seq = PlaceId::new(1).unwrap();
+        let other = PlaceId::new(2).unwrap();
+        let mut lengths = Lengths::default();
+        let mut fuel = Fuel(100);
+
+        let establish = op(
+            1,
+            OperationResult::Unit,
+            OperationKind::EstablishByteSequenceLiteral {
+                destination: seq,
+                bytes: b"ab".to_vec(),
+                qualifications: Vec::new(),
+            },
+        );
+        lengths.observe(&establish, &mut fuel).unwrap();
+        assert_eq!(lengths.get(seq), Some(Length::Exact(2)));
+
+        // Writing a single byte in place preserves the sequence length.
+        let byte_write = op(
+            2,
+            OperationResult::Unit,
+            OperationKind::ByteSequenceWrite {
+                destination: StructuralArgument::whole(seq, StructuralAccess::MutableBorrow),
+                index: ValueId::new(1).unwrap(),
+                value: ValueId::new(2).unwrap(),
+                length: ValueId::new(3).unwrap(),
+                obligation: ObligationId::new(1).unwrap(),
+            },
+        );
+        lengths.observe(&byte_write, &mut fuel).unwrap();
+        assert_eq!(lengths.get(seq), Some(Length::Exact(2)));
+
+        // Shared-borrow calls preserve the sequence length.
+        let shared_call = op(
+            3,
+            OperationResult::Unit,
+            OperationKind::CallUnit {
+                callee: MachineId::new(2).unwrap(),
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: vec![StructuralArgument::whole(
+                    seq,
+                    StructuralAccess::SharedBorrow,
+                )],
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        );
+        lengths.observe(&shared_call, &mut fuel).unwrap();
+        assert_eq!(lengths.get(seq), Some(Length::Exact(2)));
+
+        // ByteSequenceStore replaces the entire sequence and must invalidate its length.
+        let store = op(
+            4,
+            OperationResult::Unit,
+            OperationKind::ByteSequenceStore {
+                destination: seq,
+                source: other,
+                length: ValueId::new(3).unwrap(),
+                obligation: ObligationId::new(1).unwrap(),
+            },
+        );
+        lengths.observe(&store, &mut fuel).unwrap();
+        assert_eq!(lengths.get(seq), None);
+
+        // Re-establish, then verify mutable-borrow call invalidates the length.
+        lengths.observe(&establish, &mut fuel).unwrap();
+        let mutable_call = op(
+            5,
+            OperationResult::Unit,
+            OperationKind::CallUnit {
+                callee: MachineId::new(2).unwrap(),
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: vec![StructuralArgument::whole(
+                    seq,
+                    StructuralAccess::MutableBorrow,
+                )],
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        );
+        lengths.observe(&mutable_call, &mut fuel).unwrap();
+        assert_eq!(lengths.get(seq), None);
+
+        // Re-establish, then verify UpgradeMutability invalidates the length.
+        lengths.observe(&establish, &mut fuel).unwrap();
+        let upgrade = op(
+            6,
+            OperationResult::Unit,
+            OperationKind::UpgradeMutability {
+                source: StructuralArgument::whole(seq, StructuralAccess::SharedBorrow),
+            },
+        );
+        lengths.observe(&upgrade, &mut fuel).unwrap();
+        assert_eq!(lengths.get(seq), None);
+
+        // Re-establish, then verify a structural result overwriting `seq` invalidates it.
+        lengths.observe(&establish, &mut fuel).unwrap();
+        let overwrite_result = op(
+            7,
+            OperationResult::Structural(Box::new(StructuralOperationResult {
+                place: seq,
+                structural_type: StructuralTypeId::new(1).unwrap(),
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            })),
+            OperationKind::EstablishStructuralLocal {},
+        );
+        lengths.observe(&overwrite_result, &mut fuel).unwrap();
+        assert_eq!(lengths.get(seq), None);
     }
 }

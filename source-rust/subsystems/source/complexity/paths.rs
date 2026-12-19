@@ -113,7 +113,7 @@ impl Analysis<'_> {
         let starts_cycle = frame.header.is_none() && frame.cycle.contains(&id);
         if starts_cycle {
             frame.header = Some(id);
-            frame.header_lengths = facts.lengths.header(&block.structural_parameters);
+            frame.header_lengths = facts.lengths.snapshot(&mut self.fuel)?;
             for parameter in &block.parameters {
                 if !inputs::unsigned(parameter) {
                     continue;
@@ -409,6 +409,7 @@ impl Analysis<'_> {
         paths = paths.then(tail)?;
         if starts_cycle {
             frame.header = None;
+            frame.header_lengths.clear();
             let traversal = frame
                 .traversal
                 .take()
@@ -501,6 +502,11 @@ impl Analysis<'_> {
                     .iter()
                     .map(|view| facts.lengths.argument(view))
                     .collect();
+                for view in views {
+                    if view.access != terminal_psi::StructuralAccess::SharedBorrow {
+                        next.lengths.invalidate(view.place, &mut self.fuel)?;
+                    }
+                }
                 next.lengths.bind(
                     &destination.structural_parameters,
                     super::views::Bindings::Transfer(&lengths),
@@ -533,5 +539,375 @@ impl Analysis<'_> {
             alternatives = alternatives.choice(path)?;
         }
         Ok(alternatives)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::complexity::analyze;
+    use semantic_vocabulary::{
+        BlockId, ContractId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId,
+        ObligationId, OperationId, PlaceId, ScalarType, StructuralPlaceKind, StructuralTypeId,
+        ValueId,
+    };
+    use terminal_psi::{
+        Block, ByteSequenceCarrier, MachineContract, Operation, OperationKind, OperationResult,
+        RegisterTargetApplicability, StructuralAccess, StructuralArgument, StructuralMultiplicity,
+        StructuralPlaceDeclaration, StructuralTypeDeclaration, StructuralTypeShape, SuccessorEdge,
+        TerminalMachine, TerminalMachineResult, TerminalModule, Terminator, ValueDeclaration,
+    };
+
+    fn u64_type() -> ScalarType {
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap())
+    }
+
+    fn val_decl(id: u64, scalar_type: ScalarType) -> ValueDeclaration {
+        ValueDeclaration {
+            id: ValueId::new(id).unwrap(),
+            scalar_type,
+            qualifications: Default::default(),
+        }
+    }
+
+    fn op(id: u64, result: OperationResult, kind: OperationKind) -> Operation {
+        Operation::unsuspended(OperationId::new(id).unwrap(), result, kind)
+    }
+
+    fn edge(id: u64, target: u64, arguments: Vec<ValueId>) -> SuccessorEdge {
+        SuccessorEdge {
+            edge: EdgeId::new(id).unwrap(),
+            target: BlockId::new(target).unwrap(),
+            arguments,
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            structural_arguments: Vec::new(),
+            cleanup_actions: Vec::new(),
+        }
+    }
+
+    fn build_loop_module(
+        initial_bytes: &[u8],
+        pre_loop_op: Option<Operation>,
+        body_extra_op: Option<Operation>,
+        entry_structural_transfer: Vec<StructuralArgument>,
+    ) -> TerminalModule {
+        let machine_id = MachineId::new(1).unwrap();
+        let seq = PlaceId::new(1).unwrap();
+        let other = PlaceId::new(2).unwrap();
+        let zero_val = ValueId::new(1).unwrap();
+        let counter_val = ValueId::new(2).unwrap();
+        let len_val = ValueId::new(3).unwrap();
+        let cond_val = ValueId::new(4).unwrap();
+        let one_val = ValueId::new(5).unwrap();
+        let next_counter_val = ValueId::new(6).unwrap();
+
+        let mut entry_ops = vec![
+            op(
+                1,
+                OperationResult::Unit,
+                OperationKind::EstablishByteSequenceLiteral {
+                    destination: seq,
+                    bytes: initial_bytes.to_vec(),
+                    qualifications: Vec::new(),
+                },
+            ),
+            op(
+                2,
+                OperationResult::Scalar(val_decl(1, u64_type())),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(0),
+                },
+            ),
+        ];
+        if let Some(extra) = pre_loop_op {
+            entry_ops.push(extra);
+        }
+        let mut entry = Block::plain(
+            BlockId::new(1).unwrap(),
+            Vec::new(),
+            Terminator::Jump {
+                edge: EdgeId::new(1).unwrap(),
+                target: BlockId::new(2).unwrap(),
+                arguments: vec![zero_val],
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: entry_structural_transfer,
+                cleanup_actions: Vec::new(),
+            },
+        );
+        entry.operations = entry_ops;
+
+        let mut header = Block::plain(
+            BlockId::new(2).unwrap(),
+            vec![val_decl(2, u64_type())],
+            Terminator::Conditional {
+                condition: cond_val,
+                when_true: edge(2, 3, Vec::new()),
+                when_false: edge(3, 4, Vec::new()),
+            },
+        );
+        header.operations = vec![
+            op(
+                10,
+                OperationResult::Scalar(val_decl(3, u64_type())),
+                OperationKind::ByteSequenceLength {
+                    source: StructuralArgument::whole(seq, StructuralAccess::SharedBorrow),
+                },
+            ),
+            op(
+                11,
+                OperationResult::Scalar(val_decl(4, ScalarType::Boolean)),
+                OperationKind::IntegerLessThan {
+                    left: counter_val,
+                    right: len_val,
+                },
+            ),
+        ];
+
+        let mut body_ops = Vec::new();
+        if let Some(extra) = body_extra_op {
+            body_ops.push(extra);
+        }
+        body_ops.push(op(
+            21,
+            OperationResult::Scalar(val_decl(5, u64_type())),
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(1),
+            },
+        ));
+        body_ops.push(op(
+            22,
+            OperationResult::Scalar(val_decl(6, u64_type())),
+            OperationKind::ExactIntegerAdd {
+                left: counter_val,
+                right: one_val,
+                obligation: ObligationId::new(1).unwrap(),
+            },
+        ));
+        let mut body = Block::plain(
+            BlockId::new(3).unwrap(),
+            Vec::new(),
+            Terminator::Jump {
+                edge: EdgeId::new(4).unwrap(),
+                target: BlockId::new(2).unwrap(),
+                arguments: vec![next_counter_val],
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        body.operations = body_ops;
+
+        let exit = Block::plain(
+            BlockId::new(4).unwrap(),
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(5).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+
+        let seq_type = StructuralTypeId::new(1).unwrap();
+        let machine = TerminalMachine {
+            call_formations: Vec::new(),
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: machine_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: seq,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: OperationId::new(1).unwrap(),
+                    structural_type: seq_type,
+                },
+            }],
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: BlockId::new(1).unwrap(),
+            blocks: vec![entry, header, body, exit],
+            contract: MachineContract {
+                id: ContractId::new(1).unwrap(),
+                declaration: None,
+                selected_application: None,
+                parameters: Vec::new(),
+                parameter_order: Vec::new(),
+                structural_parameters: Vec::new(),
+                result: TerminalMachineResult::Unit,
+                result_lifetimes: None,
+                entry_claims: Vec::new(),
+                declared_service_reach: None,
+                declared_synchronous_entries: None,
+                declared_crash_routes: None,
+                declared_suspension: None,
+                declared_blocking: None,
+                declared_must_suspend: false,
+                declared_must_block: false,
+                declared_must_crash: false,
+                published_may_suspend: false,
+                published_may_block: false,
+                closed_reach_application: None,
+                published_service_ceiling: Vec::new(),
+                published_synchronous_entries: Vec::new(),
+                published_writes: None,
+                termination: semantic_vocabulary::Termination::NoGuarantee,
+                content_entry_claims: Vec::new(),
+                crash_routes: Vec::new(),
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                termination_premises: Vec::new(),
+                requires: Vec::new(),
+                source_checked_requires: Vec::new(),
+                ensures: Vec::new(),
+                outcome_specific_ensures: Vec::new(),
+            },
+        };
+        let mut module = TerminalModule::for_entry(machine_id);
+        let _ = other;
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: seq_type,
+                identity: Default::default(),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
+                    capacity: 16,
+                }),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        module.machines.push(machine);
+        module
+    }
+
+    #[test]
+    fn loop_over_local_literal_preserves_complete_bound_on_in_place_byte_write_and_rejects_store() {
+        let seq = PlaceId::new(1).unwrap();
+        let other = PlaceId::new(2).unwrap();
+
+        // Positive: in-place ByteSequenceWrite keeps the 2-byte literal length invariant.
+        let in_place = build_loop_module(
+            b"ab",
+            None,
+            Some(op(
+                20,
+                OperationResult::Unit,
+                OperationKind::ByteSequenceWrite {
+                    destination: StructuralArgument::whole(seq, StructuralAccess::MutableBorrow),
+                    index: ValueId::new(2).unwrap(),
+                    value: ValueId::new(2).unwrap(),
+                    length: ValueId::new(3).unwrap(),
+                    obligation: ObligationId::new(1).unwrap(),
+                },
+            )),
+            Vec::new(),
+        );
+        let ok_report = analyze(&in_place, None, None);
+        assert_eq!(ok_report.review_against(&ok_report), None);
+        assert!(
+            ok_report.text().contains("maximum 2"),
+            "{}",
+            ok_report.text()
+        );
+
+        // Negative: ByteSequenceStore on a dominating local inside the loop body must fail closed.
+        let mutated_in_loop = build_loop_module(
+            b"ab",
+            None,
+            Some(op(
+                20,
+                OperationResult::Unit,
+                OperationKind::ByteSequenceStore {
+                    destination: seq,
+                    source: other,
+                    length: ValueId::new(3).unwrap(),
+                    obligation: ObligationId::new(1).unwrap(),
+                },
+            )),
+            Vec::new(),
+        );
+        let rejected = analyze(&mutated_in_loop, None, None);
+        assert_eq!(
+            rejected.review_against(&rejected),
+            Some("incomplete analysis")
+        );
+        assert!(
+            rejected
+                .text()
+                .contains("changing byte length on loop backedge"),
+            "{}",
+            rejected.text()
+        );
+    }
+
+    #[test]
+    fn pre_loop_byte_sequence_store_and_mutable_edge_transfer_prevent_stale_zero_bound() {
+        let seq = PlaceId::new(1).unwrap();
+        let other = PlaceId::new(2).unwrap();
+
+        // Negative 1: replacing an empty literal via ByteSequenceStore before the loop
+        // must not let the loop header keep a stale Exact(0) length and skip the body.
+        let overwritten_before_loop = build_loop_module(
+            b"",
+            Some(op(
+                3,
+                OperationResult::Unit,
+                OperationKind::ByteSequenceStore {
+                    destination: seq,
+                    source: other,
+                    length: ValueId::new(1).unwrap(),
+                    obligation: ObligationId::new(1).unwrap(),
+                },
+            )),
+            None,
+            Vec::new(),
+        );
+        let report = analyze(&overwritten_before_loop, None, None);
+        assert_eq!(report.review_against(&report), Some("incomplete analysis"));
+        assert!(
+            report
+                .text()
+                .contains("Comparison incomplete: unresolved traversal input origin")
+                && report.text().contains("maximum 16"),
+            "{}",
+            report.text()
+        );
+
+        // Negative 2: transferring `seq` across the entry edge as a MutableBorrow
+        // must invalidate its tracked literal length in the successor block.
+        let mutable_edge_transfer = build_loop_module(
+            b"",
+            None,
+            None,
+            vec![StructuralArgument::whole(
+                seq,
+                StructuralAccess::MutableBorrow,
+            )],
+        );
+        let edge_report = analyze(&mutable_edge_transfer, None, None);
+        assert_eq!(
+            edge_report.review_against(&edge_report),
+            Some("incomplete analysis")
+        );
+        assert!(
+            edge_report
+                .text()
+                .contains("Comparison incomplete: unresolved traversal input origin")
+                && edge_report.text().contains("maximum 16"),
+            "{}",
+            edge_report.text()
+        );
     }
 }
