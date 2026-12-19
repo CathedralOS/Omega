@@ -703,11 +703,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         domain,
                                     ) =>
                             {
+                                let machine_name = self
+                                    .context
+                                    .machine_decl(self.source)
+                                    .map(|decl| decl.name.as_str(self.context.syntax))
+                                    .unwrap_or("<machine>");
                                 return Err(crate::reject(
                                     self.machine_id,
                                     source,
                                     format!(
-                                        "domain `{name}` access policy permits no source issuer"
+                                        "this cast adds `{name}` in a machine that is not one of the domain's establishment routes (domain `{name}` access policy permits no source issuer) in machine `{machine_name}`"
                                     ),
                                 ));
                             }
@@ -934,6 +939,52 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 result: effective,
                                 source,
                             });
+                } else if let Some(ValueType::Record(..)) = operand.result
+                    && let Some(domain_name) = self
+                        .context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(cast.semantic_domain)
+                        .last()
+                        .map(|ident| ident.as_str(self.context.syntax))
+                    && let Some(definition) = operand
+                        .result
+                        .and_then(|carrier| {
+                            super::super::access::carrier_domain(self.context, carrier, domain_name)
+                        })
+                        .or_else(|| self.context.domain_definition_by_name(domain_name))
+                    && !definition.facts.is_empty()
+                {
+                    let carrier = operand.result.expect("record operand");
+                    let predicate = super::super::contracts::domain_predicate(
+                        self.context,
+                        self.machine_id,
+                        definition,
+                        carrier.erased(),
+                    )?;
+                    if predicate != semantic_vocabulary::Proposition::Truth {
+                        let stated_domain =
+                            super::super::contracts::format_domain_membership_statement(
+                                self.context,
+                                Some(definition),
+                                None,
+                                domain_name,
+                                &[],
+                            );
+                        return Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Establish {
+                                operand: Box::new(operand),
+                                clauses: vec![predicate],
+                                const_values: Vec::new(),
+                                stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
+                                    stated_domain,
+                                ),
+                            },
+                            result: target_type.or(Some(carrier)),
+                            source,
+                        });
+                    }
                 }
             }
             // Policy domain entry/exit (`as +Wrapping`, `as -Wrapping`, etc.) requalifies
@@ -1001,6 +1052,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let mut removed_any = false;
                     let mut failed = false;
                     if let Some(def) = self.context.domain_definition_by_name(cast_name)
+                        && def.alias.is_none()
+                        && !def.facts.is_empty()
+                    {
+                        removed_any = true;
+                    } else if let Some(def) = self.context.domain_definition_by_name(cast_name)
                         && def.alias.is_some()
                     {
                         let mut queue = vec![def];
@@ -1048,6 +1104,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     && let Some(next_domains) = domains.without(app.instance)
                                 {
                                     domains = next_domains;
+                                    removed_any = true;
+                                } else if !current.facts.is_empty() {
                                     removed_any = true;
                                 } else {
                                     failed = true;

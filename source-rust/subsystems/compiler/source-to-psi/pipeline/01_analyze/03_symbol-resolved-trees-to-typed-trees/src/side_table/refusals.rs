@@ -405,6 +405,14 @@ impl SideTableTyper<'_> {
             let expected_carrier = pool.peel_references(expected);
             let found_carrier = pool.peel_references(found);
             let place = destination.description();
+            if pool.kind(expected_carrier) == Some(TypeKind::Machine)
+                && pool.kind(found_carrier) == Some(TypeKind::Machine)
+                && expected_carrier != found_carrier
+            {
+                return format!(
+                    "this function value does not match the required function type for {place}"
+                );
+            }
             if let Some(row) = pool.row(found)
                 && row.kind == TypeKind::GenericInstance
                 && let Some(outcome) =

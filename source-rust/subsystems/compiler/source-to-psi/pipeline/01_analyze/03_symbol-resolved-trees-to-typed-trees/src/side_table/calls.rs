@@ -2762,6 +2762,49 @@ impl<'input> SideTableTyper<'input> {
             }
         }
 
+        if let Some(owner_sym) = generic_owner
+            && let Some(param_refs) = self.ast.roots.items.iter().find_map(|&item| {
+                if let Item::Machine(machine) = self.ast.items.item(item)
+                    && self
+                        .resolved
+                        .item_symbol(self.dense_index, item)
+                        .map(SymbolId::raw)
+                        == Some(owner_sym)
+                    && let Some(&entry_state) = self.ast.items.state_handles(machine.states).first()
+                {
+                    let params = self
+                        .ast
+                        .items
+                        .state_parameters(self.ast.items.state(entry_state).parameters);
+                    Some(
+                        params
+                            .iter()
+                            .map(|&p| self.ast.items.state_parameter(p).type_reference)
+                            .collect::<Vec<_>>(),
+                    )
+                } else {
+                    None
+                }
+            })
+        {
+            for (index, &argument_handle) in argument_handles.iter().enumerate() {
+                if let Some(&param_ref) = param_refs.get(index + arg_offset)
+                    && let Some(raw_formal) = parameter_raw_types
+                        .get(index + arg_offset)
+                        .copied()
+                        .and_then(TypeId::new)
+                {
+                    let formal = self.substitute_and_expand_aliases(raw_formal, &bindings, span);
+                    self.check_binding_domains(
+                        formal,
+                        param_ref,
+                        argument_handle,
+                        Destination::Argument,
+                    );
+                }
+            }
+        }
+
         self.check_shared_call_lifetimes(handle, generic_owner, argument_handles, span);
 
         // A forwarded slice can become the inferred payload of a nested
@@ -2848,6 +2891,26 @@ impl<'input> SideTableTyper<'input> {
                 {
                     return None;
                 }
+                let left_non_policy = self
+                    .known_supplied_domains(left_handle)
+                    .is_some_and(|domains| domains.iter().any(|&d| !self.is_policy_domain(d)));
+                let right_non_policy = self
+                    .known_supplied_domains(right_handle)
+                    .is_some_and(|domains| domains.iter().any(|&d| !self.is_policy_domain(d)));
+                if (left_non_policy || right_non_policy)
+                    && self
+                        .lookup_operator_machine_return(operator, left_type, right_type)
+                        .is_none()
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        span,
+                        Some(left_type),
+                        Some(right_type),
+                        "cannot apply builtin comparison operator to domain-qualified operands with no declared overload".to_owned(),
+                    );
+                    return None;
+                }
                 if let Some(unified) = self.unify_binary_types(left_type, right_type) {
                     let _ = self.apply_expected_type(left_handle, unified, left_type);
                     let _ = self.apply_expected_type(right_handle, unified, right_type);
@@ -2889,14 +2952,13 @@ impl<'input> SideTableTyper<'input> {
             | BinaryOperator::ShiftRight => {
                 let left_type = self.type_expression(left_handle, None)?;
                 let right_type = self.type_expression(right_handle, None)?;
-                let left_domain = self.known_supplied_domain(left_handle).flatten();
-                let right_domain = self.known_supplied_domain(right_handle).flatten();
-                if let (Some(left_dom), Some(right_dom)) = (left_domain, right_domain)
-                    && left_dom != right_dom
-                    && !matches!(
-                        operator,
-                        BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
-                    )
+                let left_non_policy = self
+                    .known_supplied_domains(left_handle)
+                    .is_some_and(|domains| domains.iter().any(|&d| !self.is_policy_domain(d)));
+                let right_non_policy = self
+                    .known_supplied_domains(right_handle)
+                    .is_some_and(|domains| domains.iter().any(|&d| !self.is_policy_domain(d)));
+                if (left_non_policy || right_non_policy)
                     && self
                         .lookup_operator_machine_return(operator, left_type, right_type)
                         .is_none()

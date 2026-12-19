@@ -94,7 +94,7 @@ pub(super) fn type_id_from_landed_integer(
         (true, Some(16)) => TypeId::I16,
         (true, Some(32)) => TypeId::I32,
         (true, Some(64)) => TypeId::I64,
-        (signed, Some(bit_width)) if (1..=128).contains(&bit_width) => {
+        (signed, Some(bit_width)) if (1..=u64::from(u16::MAX)).contains(&bit_width) => {
             pool.intern(TypeKind::Int, u32::from(signed), bit_width as u32, 0)
         }
         (true, None) => pool.intern(TypeKind::Int, 1, 0, 1),

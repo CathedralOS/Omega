@@ -1277,6 +1277,11 @@ impl<'input> SideTableTyper<'input> {
                     }
                     _ => Destination::Value,
                 };
+                let prev_in_cast_run = self.in_cast_run;
+                if matches!(cast.form, language_core::cast_form::CastForm::Entry(entry) if !entry.first)
+                {
+                    self.in_cast_run = true;
+                }
                 let value_type = self.type_expression_in_context(
                     cast.value,
                     if is_domain_entry_cast {
@@ -1286,6 +1291,7 @@ impl<'input> SideTableTyper<'input> {
                     },
                     operand_destination,
                 );
+                self.in_cast_run = prev_in_cast_run;
                 for &arg in self
                     .ast
                     .type_references
@@ -1389,6 +1395,36 @@ impl<'input> SideTableTyper<'input> {
                 };
                 if target_type.is_none() {
                     self.record_refusal(TypeRefusalKind::InvalidCast, span, None, None);
+                } else if is_domain_entry_cast && !self.in_cast_run {
+                    self.check_cast_run(handle);
+                } else if cast.form == language_core::cast_form::CastForm::Value
+                    && cast.target_type.is_valid()
+                    && let Some(domains) = self
+                        .known_supplied_domains(cast.value)
+                        .filter(|d| !d.is_empty())
+                        .or_else(|| self.known_policy_domain(cast.value).map(|s| vec![s]))
+                {
+                    let names: Vec<&str> = domains
+                        .iter()
+                        .map(|&sym| self.domain_short_name(sym))
+                        .collect();
+                    let names_joined = names.join(", ");
+                    let message = if value_type == target_type {
+                        format!(
+                            "this cast names a carrier on a domain-qualified value (`{names_joined}`); remove domains with `as -...` first"
+                        )
+                    } else {
+                        format!(
+                            "cannot cast domain-qualified value (`{names_joined}`) to a new carrier; remove domains first"
+                        )
+                    };
+                    self.record_diagnostic(
+                        TypeRefusalKind::InvalidCast,
+                        span,
+                        target_type,
+                        value_type,
+                        message,
+                    );
                 }
                 target_type
             }
@@ -1595,14 +1631,26 @@ impl<'input> SideTableTyper<'input> {
                 let Some((field_index, raw_field_type)) = field_lookup else {
                     if let Some(data_name) = self.data_names.get(owner_symbol).copied() {
                         let member_name = member.member.as_str(self.ast);
+                        let is_quotient = self.ast.roots.items.iter().any(|&item| {
+                            matches!(self.ast.items.item(item), Item::Data(data) if data.quotient.is_some())
+                                && self.resolved.item_symbol(self.dense_index, item).map(SymbolId::raw)
+                                    == Some(owner_symbol)
+                        });
+                        let message = if is_quotient {
+                            format!(
+                                "cannot access field `{member_name}` of opaque quotient `{data_name}`; project it through `Quotient::lift` or `Quotient::define`"
+                            )
+                        } else {
+                            format!(
+                                "data `{data_name}` has no field `{member_name}` (UnknownField)"
+                            )
+                        };
                         self.record_diagnostic(
                             TypeRefusalKind::UnknownField,
                             span,
                             None,
                             Some(receiver_type),
-                            format!(
-                                "data `{data_name}` has no field `{member_name}` (UnknownField)"
-                            ),
+                            message,
                         );
                     } else {
                         self.record_refusal(
@@ -1784,6 +1832,45 @@ impl<'input> SideTableTyper<'input> {
                             );
                         }
                     }
+                    let field_type_ref = owner_symbol.and_then(|owner| {
+                        self.data_fields.iter().find_map(|entry| {
+                            (entry.owner_symbol == owner && entry.field_name == field_name)
+                                .then_some(entry.field_type_ref)
+                        })
+                    });
+                    let field_destination = Destination::Field {
+                        owner: owner_symbol,
+                        declared: raw_expected_field_type,
+                    };
+                    if let (Some(exp_ty), Some(fref)) = (expected_field_type, field_type_ref) {
+                        self.check_binding_domains(exp_ty, fref, field.value, field_destination);
+                        if self.typed.type_pool.kind(exp_ty) == Some(TypeKind::Reference)
+                            && self.binding_domain(fref).is_none()
+                            && let ExpressionNode::Cast(cast) =
+                                self.ast.expressions.expression(field.value)
+                            && matches!(
+                                cast.form,
+                                language_core::cast_form::CastForm::Entry(entry)
+                                    if entry.kind == language_core::cast_form::CastEntryKind::Add
+                            )
+                            && let Some(added_dom) = self
+                                .resolved
+                                .expression_symbol(self.dense_index, field.value)
+                            && let Some(message) = self.binding_domain_message(
+                                None,
+                                Some(added_dom),
+                                field_destination,
+                            )
+                        {
+                            self.record_diagnostic(
+                                TypeRefusalKind::DomainConstraint,
+                                self.ast.expressions.source_span(field.value),
+                                Some(exp_ty),
+                                Some(exp_ty),
+                                message,
+                            );
+                        }
+                    }
                     if let Some(exp_ty) = expected_field_type
                         && let Some(exp_row) = self.typed.type_pool.row(exp_ty)
                         && exp_row.kind == TypeKind::GenericParam
@@ -1882,6 +1969,7 @@ impl<'input> SideTableTyper<'input> {
                     subject_types.push(self.type_expression(subject, None).map(|ty| (subject, ty)));
                 }
                 let mut unified_result = expected_type;
+                let mut first_arm_domains: Option<Vec<SymbolId>> = None;
                 // A case equation may justify an arm locally without constraining
                 // the next arm. Keep the first concrete witness for diagnostics only.
                 let mut arm_witness = None;
@@ -1913,6 +2001,31 @@ impl<'input> SideTableTyper<'input> {
                     if let Some(arm_type) =
                         self.type_at_destination(arm.value, unified_result, destination)
                     {
+                        if matches!(
+                            self.typed.type_pool.kind(arm_type),
+                            Some(
+                                TypeKind::Int
+                                    | TypeKind::Bool
+                                    | TypeKind::Float
+                                    | TypeKind::UntypedInt
+                                    | TypeKind::UntypedFloat
+                            )
+                        ) && let Some(arm_domains) = self.known_supplied_domains(arm.value)
+                        {
+                            if let Some(ref prev_domains) = first_arm_domains {
+                                if prev_domains != &arm_domains {
+                                    self.record_diagnostic(
+                                        TypeRefusalKind::DomainConstraint,
+                                        self.ast.expressions.source_span(arm.value),
+                                        unified_result,
+                                        Some(arm_type),
+                                        "match arms must have the exact same domain set".to_owned(),
+                                    );
+                                }
+                            } else {
+                                first_arm_domains = Some(arm_domains);
+                            }
+                        }
                         if unified_result.is_none()
                             && matches!(arm_type, TypeId::UNTYPED_INT | TypeId::UNTYPED_FLOAT)
                         {
