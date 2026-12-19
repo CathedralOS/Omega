@@ -1071,14 +1071,15 @@ impl<'env> EmitRows<'env> {
     }
 }
 
-// `aegraph` only admits untied, non-fixed-view rows so extracted nodes can be
-// freely scheduled without introducing physical-register constraints before RA.
+// `aegraph` only admits untied, non-fixed-view, non-early-clobber rows so
+// extracted nodes can be freely scheduled without introducing physical-register
+// constraints before RA.
 fn is_untied(row: &RegisterInstructionConstraint, arity: usize) -> bool {
     row.operands.len() == arity
         && row
             .operands
             .iter()
-            .all(|op| op.tied_to.is_none() && op.fixed_view.is_none())
+            .all(|op| op.tied_to.is_none() && op.fixed_view.is_none() && !op.early_clobber)
 }
 
 pub(super) fn make_operands(

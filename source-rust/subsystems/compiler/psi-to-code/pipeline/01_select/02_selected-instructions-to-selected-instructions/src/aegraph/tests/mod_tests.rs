@@ -2402,3 +2402,125 @@ fn aegraph_treats_edge_transfer_argument_defs_as_barriers() {
         "edge-transfer argument v5 (pos {def_v5}) must not be defined before last use of target parameter v1 (pos {last_use_v1})"
     );
 }
+
+#[test]
+fn aegraph_region_rewrite_conserves_work_settlements_without_double_counting() {
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use selected_instructions::SelectedInstructionProvenanceData;
+    use semantic_vocabulary::{MachineId, ObligationId, OperationId};
+
+    let target = NativeTarget::macos_arm64();
+    let env = baseline_target_register_environment(target).unwrap();
+    let keys = env.selected_keys();
+    let add_row = env.constraint(keys.add_i64).unwrap();
+    let mat_row = env.constraint(keys.materialize_i64).unwrap();
+
+    let op_const = OperationId::new(11).unwrap();
+    let op_add = OperationId::new(12).unwrap();
+    let obl_const = ObligationId::new(21).unwrap();
+    let inlined_machine = MachineId::new(3).unwrap();
+    let inlined_obl = ObligationId::new(22).unwrap();
+
+    let mut const_prov =
+        SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+            operations: vec![op_const],
+            values: vec![],
+            edges: vec![],
+            obligations: vec![obl_const],
+            work: vec![WorkSettlement {
+                site: PsiProvenance::Operation(op_const),
+                units: 3,
+            }],
+        });
+    const_prov.push_inlined_obligation(inlined_machine, inlined_obl);
+
+    let add_prov = SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+        operations: vec![op_add],
+        values: vec![],
+        edges: vec![],
+        obligations: vec![],
+        work: vec![WorkSettlement {
+            site: PsiProvenance::Operation(op_add),
+            units: 5,
+        }],
+    });
+
+    // `v1 = MaterializeI64(7)` + `v2 = WrappingAddI64(v0, v1)` folds to `AddImm(v0, 7)`.
+    // Folded `v1` provenance must survive onto the emitted instruction while
+    // `v2`'s own work settlement must NOT be doubled.
+    let insts = vec![
+        SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(7),
+            },
+            constraint: keys.materialize_i64,
+            operands: make_operands(mat_row, &[VirtualRegisterId(1)]),
+            implicit_uses: mat_row.implicit_uses.clone(),
+            implicit_defs: mat_row.implicit_defs.clone(),
+            clobbers: mat_row.clobbers.clone(),
+            provenance: const_prov,
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::WrappingAddI64,
+            constraint: keys.add_i64,
+            operands: make_operands(
+                add_row,
+                &[
+                    VirtualRegisterId(0),
+                    VirtualRegisterId(1),
+                    VirtualRegisterId(2),
+                ],
+            ),
+            implicit_uses: add_row.implicit_uses.clone(),
+            implicit_defs: add_row.implicit_defs.clone(),
+            clobbers: add_row.clobbers.clone(),
+            provenance: add_prov,
+        },
+    ];
+
+    let (mut func, env, keys, gpr64) =
+        build_single_block_fn(target, 1, 2, insts, VirtualRegisterId(2));
+    assert!(
+        optimize_function_aegraph(&mut func, &env, &keys, gpr64, None),
+        "expected aegraph to fold constant addition into immediate form"
+    );
+    selected_instructions::verify_selected_function_invariants(&func).unwrap();
+    assert_eq!(func.blocks[0].instructions.len(), 1);
+
+    let mut total_const_work = 0u64;
+    let mut total_add_work = 0u64;
+    let mut has_obl_const = false;
+    let mut has_inlined_obl = false;
+    for inst in &func.blocks[0].instructions {
+        assert!(inst.provenance.work_settles_only_claimed_sites());
+        if inst.provenance.obligations.contains(&obl_const) {
+            has_obl_const = true;
+        }
+        if inst
+            .provenance
+            .inlined_obligations()
+            .contains(&(inlined_machine, inlined_obl))
+        {
+            has_inlined_obl = true;
+        }
+        for settlement in &inst.provenance.work {
+            if settlement.site == PsiProvenance::Operation(op_const) {
+                total_const_work += settlement.units;
+            } else if settlement.site == PsiProvenance::Operation(op_add) {
+                total_add_work += settlement.units;
+            }
+        }
+    }
+    assert_eq!(
+        total_const_work, 3,
+        "folded instruction work must be conserved"
+    );
+    assert_eq!(total_add_work, 5, "live-out work must not be doubled");
+    assert!(has_obl_const, "folded obligation must be preserved");
+    assert!(
+        has_inlined_obl,
+        "folded inlined obligation must be preserved"
+    );
+}
