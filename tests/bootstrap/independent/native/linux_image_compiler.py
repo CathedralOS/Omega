@@ -40,6 +40,15 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def publisher_source(source):
+    # The enlarged output buffer fills the mapped interval up to the pair heap.
+    # This profile does not move the heap, the sealed input, or the value stack.
+    for definition in (b'(def e_output_base () Int 536870912)', b'(def e_pair_heap_base () Int 805306368)'):
+        if source.count(definition) != 1:
+            raise ValueError('review the publication buffer against the Gamma memory layout')
+    return selected_source(source, b'(def e_output_capacity () Int 134217728)', 'publisher-buffer.gamma')
+
+
 def deployment_compiler(directory, maker, image_source):
     default = b'(def i_input_capacity () Int 137363456)'
     if image_source.count(default) != 1 or DEPLOYMENT_INPUT_LIMIT + 1 > (256 << 20):
@@ -137,17 +146,12 @@ def main():
     stock = args.stages / 'gamma-compiler'
     if any(digest(stock) != digest(args.stages / name) for name in ('gamma0', 'gamma1')):
         raise ValueError('seed-built Gamma generations disagree')
-    # The enlarged output buffer fills the mapped interval up to the pair heap.
-    # This profile does not move the heap, the sealed input, or the value stack.
-    for definition in (b'(def e_output_base () Int 536870912)', b'(def e_pair_heap_base () Int 805306368)'):
-        if source.count(definition) != 1:
-            raise ValueError('review the publication buffer against the Gamma memory layout')
     directory = args.output.resolve()
     directory.mkdir(parents=True)
     reproduced = build(directory, stock, source, 'stock-rebuild')
     if reproduced.read_bytes() != stock.read_bytes():
         raise ValueError('the supplied compiler did not reproduce itself from the selected Linux source')
-    maker_source = selected_source(source, b'(def e_output_capacity () Int 134217728)', 'publisher-buffer.gamma')
+    maker_source = publisher_source(source)
     maker = build(directory, stock, maker_source, 'publisher-builder')
     image_source = selected_source(source, b'(def i_limit () Int 134217513)', 'publication-limit.gamma')
     compiler = build(directory, maker, image_source, 'gamma-image-compiler')
