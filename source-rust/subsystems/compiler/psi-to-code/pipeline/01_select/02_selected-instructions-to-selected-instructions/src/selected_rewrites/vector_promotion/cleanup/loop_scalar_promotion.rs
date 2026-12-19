@@ -30,6 +30,7 @@ use super::{
     compute_dominators_if_cyclic, compute_loop_peak_class_live, dominates, is_obligation_read_role,
     lookup_block_pos,
 };
+use register_model::RegisterUnitId;
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
     SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole, SelectedSuccessor,
@@ -192,6 +193,67 @@ fn make_scalar_store_instruction(
     })
 }
 
+fn unit_may_be_live_after_instruction(
+    function: &SelectedFunction,
+    succs: &FlatBlockGraph,
+    block_idx: usize,
+    inst_idx: usize,
+    clobbers: &[RegisterUnitId],
+) -> bool {
+    if clobbers.is_empty() {
+        return false;
+    }
+    let block = &function.blocks[block_idx];
+    for &unit in clobbers {
+        let mut decided = false;
+        for inst in block.instructions[inst_idx + 1..]
+            .iter()
+            .chain(std::iter::once(terminator_instruction(&block.terminator)))
+        {
+            if inst.implicit_uses.contains(&unit) {
+                return true;
+            }
+            if inst.implicit_defs.contains(&unit) || inst.clobbers.contains(&unit) {
+                decided = true;
+                break;
+            }
+        }
+        if decided {
+            continue;
+        }
+        let mut visited = vec![false; function.blocks.len()];
+        let mut stack: Vec<usize> = succs.neighbors(block_idx).to_vec();
+        while let Some(succ_idx) = stack.pop() {
+            if visited[succ_idx] {
+                continue;
+            }
+            visited[succ_idx] = true;
+            let succ_block = &function.blocks[succ_idx];
+            let mut killed = false;
+            for inst in
+                succ_block
+                    .instructions
+                    .iter()
+                    .chain(std::iter::once(terminator_instruction(
+                        &succ_block.terminator,
+                    )))
+            {
+                if inst.implicit_uses.contains(&unit) {
+                    return true;
+                }
+                if inst.implicit_defs.contains(&unit) || inst.clobbers.contains(&unit) {
+                    killed = true;
+                    break;
+                }
+            }
+            if !killed {
+                stack.extend_from_slice(succs.neighbors(succ_idx));
+            }
+        }
+    }
+    false
+}
+
 fn make_copy_or_zext_instruction(
     inst_id: SelectedInstructionId,
     width: u8,
@@ -200,21 +262,35 @@ fn make_copy_or_zext_instruction(
     provenance: SelectedInstructionProvenance,
     copy_key: RegisterConstraintKey,
     copy_row: &RegisterInstructionConstraint,
+    extend_key: RegisterConstraintKey,
+    extend_row: &RegisterInstructionConstraint,
 ) -> SelectedInstruction {
-    let kind = match width {
-        1 => SelectedInstructionKind::ZeroExtendU8,
-        2 => SelectedInstructionKind::ZeroExtendU16,
-        4 => SelectedInstructionKind::ZeroExtendU32,
-        _ => SelectedInstructionKind::CopyI64,
+    let (kind, constraint, row) = match width {
+        1 => (
+            SelectedInstructionKind::ZeroExtendU8,
+            extend_key,
+            extend_row,
+        ),
+        2 => (
+            SelectedInstructionKind::ZeroExtendU16,
+            extend_key,
+            extend_row,
+        ),
+        4 => (
+            SelectedInstructionKind::ZeroExtendU32,
+            extend_key,
+            extend_row,
+        ),
+        _ => (SelectedInstructionKind::CopyI64, copy_key, copy_row),
     };
     SelectedInstruction {
         id: inst_id,
         kind,
-        constraint: copy_key,
-        operands: make_operands(copy_row, &[src_vreg, dst_vreg]),
-        implicit_uses: copy_row.implicit_uses.clone(),
-        implicit_defs: copy_row.implicit_defs.clone(),
-        clobbers: copy_row.clobbers.clone(),
+        constraint,
+        operands: make_operands(row, &[src_vreg, dst_vreg]),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
         provenance,
     }
 }
@@ -288,7 +364,13 @@ pub(super) fn promote_loop_scalar_fields(
     let Some(copy_row) = environment.constraint(keys.copy_i64) else {
         return false;
     };
-    if copy_row.operands.len() != 2 {
+    if copy_row.operands.len() != 2 || !copy_row.clobbers.is_empty() {
+        return false;
+    }
+    let Some(extend_row) = environment.constraint(keys.extend_integer_word) else {
+        return false;
+    };
+    if extend_row.operands.len() != 2 {
         return false;
     }
     let gpr64_class = copy_row.operands[0].class;
@@ -409,7 +491,7 @@ pub(super) fn promote_loop_scalar_fields(
             if has_settlements
                 && ordered_loop_blocks
                     .iter()
-                    .any(|&block_idx| settled_blocks.contains(block_idx as u32))
+                    .any(|&block_idx| settled_blocks.contains(function.blocks[block_idx].id.0))
             {
                 continue;
             }
@@ -425,6 +507,9 @@ pub(super) fn promote_loop_scalar_fields(
                 continue;
             }
             let preheader = outside_preds[0];
+            if has_settlements && settled_blocks.contains(function.blocks[preheader].id.0) {
+                continue;
+            }
             if !dominates(&doms, preheader, header) {
                 continue;
             }
@@ -439,12 +524,22 @@ pub(super) fn promote_loop_scalar_fields(
             }
 
             // Allow call-free loops or loops with at most 2 direct internal calls
-            // (flush promoted fields before each call, reload after). Reject foreign calls
+            // (flush promoted fields before each call, reload after). Reject foreign calls,
+            // call/trap terminators (other than Return/TailCall which flush on exit),
             // or other call/barrier instructions.
             let mut body_direct_call_count = 0usize;
             let mut has_unsupported_call = false;
             let mut call_blocks: Vec<usize> = Vec::new();
             for &block_idx in &ordered_loop_blocks {
+                if matches!(
+                    function.blocks[block_idx].terminator,
+                    SelectedTerminator::InvokeNoNormal { .. }
+                        | SelectedTerminator::OperationInvokeNoNormal { .. }
+                        | SelectedTerminator::OperationTrap { .. }
+                ) {
+                    has_unsupported_call = true;
+                    break;
+                }
                 for inst in &function.blocks[block_idx].instructions {
                     if block_promotion::is_call_like_inst(&inst.kind)
                         || inst.kind.memory_effect()
@@ -536,7 +631,10 @@ pub(super) fn promote_loop_scalar_fields(
                                 break;
                             }
                         }
-                        if all_backedges_preserve && !loop_defs.contains(argument.0) {
+                        if all_backedges_preserve
+                            && !loop_defs.contains(argument.0)
+                            && !is_multi_def(argument)
+                        {
                             invariant_header_params.insert(parameter.0, argument);
                         }
                     }
@@ -581,10 +679,9 @@ pub(super) fn promote_loop_scalar_fields(
                 &ordered_loop_blocks,
                 &loop_ptr_origins,
                 &mut write_scratch,
+                true,
             );
-            if write_summary.has_unknown_ptr_write
-                || (write_summary.has_unknown_write && body_direct_call_count == 0)
-            {
+            if write_summary.has_unknown_ptr_write || write_summary.has_unknown_write {
                 continue;
             }
 
@@ -611,8 +708,11 @@ pub(super) fn promote_loop_scalar_fields(
                             break;
                         }
                         if !is_jump {
+                            let target_settled = has_settlements
+                                && settled_blocks.contains(function.blocks[target_idx].id.0);
                             let can_prepend = preds.neighbors(target_idx).len() == 1
                                 && target_idx != entry_idx
+                                && !target_settled
                                 && matches!(
                                     function.blocks[target_idx].origin,
                                     SelectedBlockOrigin::Source(_)
@@ -660,18 +760,86 @@ pub(super) fn promote_loop_scalar_fields(
             };
 
             let mut disqualified_roots: SmallSet<LicmPtrRoot> = SmallSet::new();
+            let mut disqualified_places: Vec<PlaceId> = Vec::new();
+            let mut disqualify_all_structural_params = false;
             let mut candidates: Vec<FieldCandidate> = Vec::new();
+            let record_untracked_access =
+                |inst_id: SelectedInstructionId,
+                 disqualified_roots: &mut SmallSet<LicmPtrRoot>,
+                 disqualified_places: &mut Vec<PlaceId>,
+                 disqualify_all_structural_params: &mut bool| {
+                    if let Some(&(place, role)) = access_by_inst.get(inst_id.0) {
+                        if !disqualified_places.contains(&place) {
+                            disqualified_places.push(place);
+                        }
+                        if let SelectedMemoryAccessRole::ReadLocal { slot }
+                        | SelectedMemoryAccessRole::WriteLocal { slot }
+                        | SelectedMemoryAccessRole::AddressLocal { slot } = role
+                        {
+                            disqualified_roots.insert(LicmPtrRoot::Local(slot));
+                        }
+                    } else {
+                        *disqualify_all_structural_params = true;
+                    }
+                };
 
             for &block_idx in &ordered_loop_blocks {
+                for succ in terminator_successors(&function.blocks[block_idx].terminator) {
+                    for binding in &succ.structural_bindings {
+                        match binding.transport {
+                            selected_instructions::SelectedStructuralTransport::Unused => {}
+                            selected_instructions::SelectedStructuralTransport::WholeValue {
+                                destination,
+                                ..
+                            }
+                            | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                                destination,
+                                ..
+                            }
+                            | selected_instructions::SelectedStructuralTransport::Address {
+                                destination,
+                                ..
+                            } => {
+                                disqualified_roots.insert(LicmPtrRoot::Local(destination));
+                                if let Some(place) = destination.structural_place()
+                                    && !disqualified_places.contains(&place)
+                                {
+                                    disqualified_places.push(place);
+                                }
+                            }
+                        }
+                    }
+                }
                 for (inst_idx, inst) in function.blocks[block_idx].instructions.iter().enumerate() {
                     if is_direct_internal_call(&inst.kind) {
                         continue;
                     }
+                    if let Some((slot, ..)) = direct_frame_access(&inst.kind) {
+                        if let FrameStorageSlotId::Local(local_slot) = slot {
+                            disqualified_roots.insert(LicmPtrRoot::Local(local_slot));
+                            if let Some(place) = local_slot.structural_place()
+                                && !disqualified_places.contains(&place)
+                            {
+                                disqualified_places.push(place);
+                            }
+                        }
+                        continue;
+                    }
                     if memory_access_is_disqualifying_other_op(&inst.kind) {
+                        let mut matched_root = false;
                         for op in &inst.operands {
                             if let Some(&(root, _)) = loop_ptr_origins.get(&op.virtual_register) {
                                 disqualified_roots.insert(root);
+                                matched_root = true;
                             }
+                        }
+                        if !matched_root {
+                            record_untracked_access(
+                                inst.id,
+                                &mut disqualified_roots,
+                                &mut disqualified_places,
+                                &mut disqualify_all_structural_params,
+                            );
                         }
                         continue;
                     }
@@ -681,12 +849,52 @@ pub(super) fn promote_loop_scalar_fields(
                     if let Some((byte_offset, width)) = load_info.or(store_info) {
                         let is_store = store_info.is_some();
                         if inst.operands.len() != 2 {
+                            record_untracked_access(
+                                inst.id,
+                                &mut disqualified_roots,
+                                &mut disqualified_places,
+                                &mut disqualify_all_structural_params,
+                            );
                             continue;
                         }
                         let ptr_vreg = inst.operands[0].virtual_register;
                         let Some(&(root, base_off)) = loop_ptr_origins.get(&ptr_vreg) else {
+                            record_untracked_access(
+                                inst.id,
+                                &mut disqualified_roots,
+                                &mut disqualified_places,
+                                &mut disqualify_all_structural_params,
+                            );
                             continue;
                         };
+                        let value_op = &inst.operands[1];
+                        let expected_value_access = if is_store {
+                            RegisterOperandAccess::Use
+                        } else {
+                            RegisterOperandAccess::Def
+                        };
+                        if inst.operands[0].access != RegisterOperandAccess::Use
+                            || value_op.access != expected_value_access
+                            || value_op.fixed_view.is_some()
+                            || value_op.tied_to.is_some()
+                            || !gpr_vregs.contains_key(value_op.virtual_register.0)
+                        {
+                            disqualified_roots.insert(root);
+                            continue;
+                        }
+                        if is_store
+                            && width < 8
+                            && unit_may_be_live_after_instruction(
+                                function,
+                                &succs,
+                                block_idx,
+                                inst_idx,
+                                &extend_row.clobbers,
+                            )
+                        {
+                            disqualified_roots.insert(root);
+                            continue;
+                        }
                         let Some(total_offset) = base_off.checked_add(byte_offset) else {
                             disqualified_roots.insert(root);
                             continue;
@@ -799,7 +1007,21 @@ pub(super) fn promote_loop_scalar_fields(
             // Filter eligible, profitable candidates.
             let mut viable: Vec<FieldCandidate> = Vec::new();
             for (cand_idx, mut cand) in candidates.into_iter().enumerate() {
-                if overlapping[cand_idx] || disqualified_roots.contains(&cand.key.root) {
+                let place_disqualified = match cand.key.root {
+                    LicmPtrRoot::StructuralParam { place, .. } => {
+                        disqualify_all_structural_params || disqualified_places.contains(&place)
+                    }
+                    LicmPtrRoot::Local(slot) => slot
+                        .structural_place()
+                        .is_some_and(|place| disqualified_places.contains(&place)),
+                    LicmPtrRoot::ReadOnlyStatic { .. }
+                    | LicmPtrRoot::Incoming { .. }
+                    | LicmPtrRoot::External(_) => false,
+                };
+                if overlapping[cand_idx]
+                    || disqualified_roots.contains(&cand.key.root)
+                    || place_disqualified
+                {
                     continue;
                 }
                 if cand.store_count == 0
@@ -819,7 +1041,15 @@ pub(super) fn promote_loop_scalar_fields(
                 if cand.store_constraint.is_none() {
                     cand.store_constraint = keys.store;
                 }
-                if cand.load_constraint.is_none() || cand.store_constraint.is_none() {
+                let load_row_ok = cand
+                    .load_constraint
+                    .and_then(|key| environment.constraint(key))
+                    .is_some_and(|row| row.operands.len() == 2 && row.clobbers.is_empty());
+                let store_row_ok = cand
+                    .store_constraint
+                    .and_then(|key| environment.constraint(key))
+                    .is_some_and(|row| row.operands.len() == 2 && row.clobbers.is_empty());
+                if !load_row_ok || !store_row_ok {
                     continue;
                 }
                 viable.push(cand);
@@ -888,9 +1118,11 @@ pub(super) fn promote_loop_scalar_fields(
                 .unwrap_or(0)
                 .saturating_add(1);
 
-            // 1. Emit preheader entry loads into one multi-def scalar register per field.
+            // 1. Build preheader entry loads into a staging buffer before mutating
+            //    `preheader` so an aborted candidate never leaves partial instructions.
             let mut field_regs: Vec<VirtualRegisterId> = Vec::with_capacity(num_fields);
             let mut new_vregs: Vec<VirtualRegister> = Vec::with_capacity(num_fields);
+            let mut preheader_loads: Vec<SelectedInstruction> = Vec::with_capacity(num_fields);
             let mut new_mem_accesses: Vec<SelectedMemoryAccess> = Vec::new();
             let mut deleted_mem_insts = StampSet::new();
 
@@ -921,7 +1153,7 @@ pub(super) fn promote_loop_scalar_fields(
                     field_regs.clear();
                     break;
                 };
-                function.blocks[preheader].instructions.push(load_inst);
+                preheader_loads.push(load_inst);
                 if let Some(place) = cand.access_place {
                     let role = match cand.access_role_is_local {
                         Some(slot) => SelectedMemoryAccessRole::ReadLocal { slot },
@@ -943,6 +1175,9 @@ pub(super) fn promote_loop_scalar_fields(
             if field_regs.len() != num_fields {
                 continue;
             }
+            function.blocks[preheader]
+                .instructions
+                .extend(preheader_loads);
 
             // Build quick lookup from `(block_idx, inst_idx)` to `(field_idx, is_store)`.
             let mut rewrite_map: Vec<Vec<(usize, usize, bool)>> = vec![Vec::new(); cur_num_blocks];
@@ -987,6 +1222,8 @@ pub(super) fn promote_loop_scalar_fields(
                                 inst.provenance,
                                 keys.copy_i64,
                                 copy_row,
+                                keys.extend_integer_word,
+                                extend_row,
                             ));
                         } else {
                             let dst_vreg = inst.operands[1].virtual_register;
@@ -998,6 +1235,8 @@ pub(super) fn promote_loop_scalar_fields(
                                 inst.provenance,
                                 keys.copy_i64,
                                 copy_row,
+                                keys.extend_integer_word,
+                                extend_row,
                             ));
                         }
                     } else if is_direct_internal_call(&inst.kind) {
@@ -1173,8 +1412,11 @@ pub(super) fn promote_loop_scalar_fields(
                             if let Some(target_idx) = *target_opt
                                 && !in_loop[target_idx]
                             {
+                                let target_settled = has_settlements
+                                    && settled_blocks.contains(function.blocks[target_idx].id.0);
                                 if preds.neighbors(target_idx).len() == 1
                                     && target_idx != entry_idx
+                                    && !target_settled
                                     && matches!(
                                         function.blocks[target_idx].origin,
                                         SelectedBlockOrigin::Source(_)

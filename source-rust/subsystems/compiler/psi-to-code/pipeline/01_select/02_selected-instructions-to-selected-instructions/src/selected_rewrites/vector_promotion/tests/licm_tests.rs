@@ -4421,4 +4421,396 @@ fn loop_scalar_promotion_promotes_mutable_struct_field_and_refuses_overlapping_w
             )),
         "overlapping field must remain stored inside the loop"
     );
+
+    // Sub-word store promotion must use `keys.extend_integer_word`, not `keys.copy_i64`.
+    assert!(
+        promoted_func.blocks[1].instructions.iter().any(|inst| {
+            matches!(inst.kind, SelectedInstructionKind::ZeroExtendU32)
+                && inst.constraint == keys.extend_integer_word
+        }),
+        "promoted sub-word store must emit ZeroExtendU32 with extend_integer_word constraint"
+    );
+}
+
+#[test]
+fn loop_scalar_promotion_enforces_x86_flags_sparse_settlements_and_untracked_aliasing() {
+    use calling_conventions::{ValueClass, ValuePlacement, ValueShape};
+    use selected_instructions::{
+        SelectedBoundarySettlement, SelectedMemoryAccess, SelectedMemoryAccessOrigin,
+        SelectedSuccessor,
+    };
+    use semantic_vocabulary::{PlaceId, StructuralTypeId};
+    use target_vocabulary::{
+        LegalizedCallUnitParameter, LegalizedStructuralContract, TargetStructuralParameter,
+    };
+    use terminal_psi::{StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration};
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let u64_type = || ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let vec_class = env
+        .constraint(keys.packed_load_128.unwrap())
+        .unwrap()
+        .operands[1]
+        .class;
+    let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let load32_key = keys.load32.unwrap();
+    let store_key = keys.store.unwrap();
+    let add_imm_key = keys.add_i64_immediate;
+    let add_key = keys.add_i64;
+    let cmp0_key = keys.compare_i64_zero;
+    let br_key = keys.conditional_branch;
+    let jump_key = keys.jump;
+    let ret_key = keys.return_unit;
+
+    let load32_row = env.constraint(load32_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let add_imm_row = env.constraint(add_imm_key).unwrap();
+    let add_row = env.constraint(add_key).unwrap();
+    let cmp0_row = env.constraint(cmp0_key).unwrap();
+    let br_row = env.constraint(br_key).unwrap();
+    let jump_row = env.constraint(jump_key).unwrap();
+    let ret_row = env.constraint(ret_key).unwrap();
+
+    let build_x86_func = |store_after_compare: bool,
+                          with_untracked_rostered_store: bool,
+                          sparse_settled_body: bool| {
+        let place_mut = PlaceId::new(1).unwrap();
+        let ty_struct = StructuralTypeId::new(1).unwrap();
+        let shape = ValueShape {
+            class: ValueClass::Integer,
+            byte_size: 8,
+            alignment: 8,
+        };
+        let param_mut = LegalizedCallUnitParameter {
+            semantic: StructuralParameterDeclaration {
+                place: place_mut,
+                position: 0,
+                structural_type: ty_struct,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::MutableBorrow,
+                qualifications: vec![],
+                projected_qualifications: vec![],
+                additional_input_qualifications: vec![],
+            },
+            target: TargetStructuralParameter {
+                place: place_mut,
+                structural_type: ty_struct,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::MutableBorrow,
+                projected_qualifications: vec![],
+                shape,
+                placement: ValuePlacement {
+                    shape,
+                    locations: vec![],
+                },
+            },
+        };
+
+        let struct_ptr = VirtualRegisterId(0);
+        let loaded_field = VirtualRegisterId(1);
+        let incremented = VirtualRegisterId(2);
+        let derived_ptr = VirtualRegisterId(3);
+        let vregs = vec![
+            VirtualRegister {
+                id: struct_ptr,
+                class: gpr_class,
+                scalar_type: u64_type(),
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    place: place_mut,
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: loaded_field,
+                class: gpr_class,
+                scalar_type: u64_type(),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(10),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: incremented,
+                class: gpr_class,
+                scalar_type: u64_type(),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(11),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: derived_ptr,
+                class: gpr_class,
+                scalar_type: u64_type(),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(15),
+                    operand: 2,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+
+        let load_inst = SelectedInstruction {
+            id: SelectedInstructionId(10),
+            kind: SelectedInstructionKind::Load32 { byte_offset: 4 },
+            constraint: load32_key,
+            operands: vec![
+                op_from(load32_row, 0, struct_ptr),
+                op_from(load32_row, 1, loaded_field),
+            ],
+            implicit_uses: load32_row.implicit_uses.clone(),
+            implicit_defs: load32_row.implicit_defs.clone(),
+            clobbers: load32_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let add_inst = SelectedInstruction {
+            id: SelectedInstructionId(11),
+            kind: SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
+            constraint: add_imm_key,
+            operands: vec![
+                op_from(add_imm_row, 0, loaded_field),
+                op_from(add_imm_row, 1, incremented),
+            ],
+            implicit_uses: add_imm_row.implicit_uses.clone(),
+            implicit_defs: add_imm_row.implicit_defs.clone(),
+            clobbers: add_imm_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let store_inst = SelectedInstruction {
+            id: SelectedInstructionId(12),
+            kind: SelectedInstructionKind::Store {
+                byte_offset: 4,
+                byte_size: 4,
+            },
+            constraint: store_key,
+            operands: vec![
+                op_from(store_row, 0, struct_ptr),
+                op_from(store_row, 1, incremented),
+            ],
+            implicit_uses: store_row.implicit_uses.clone(),
+            implicit_defs: store_row.implicit_defs.clone(),
+            clobbers: store_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let cmp_inst = SelectedInstruction {
+            id: SelectedInstructionId(13),
+            kind: SelectedInstructionKind::CompareI64Zero,
+            constraint: cmp0_key,
+            operands: vec![op_from(cmp0_row, 0, incremented)],
+            implicit_uses: cmp0_row.implicit_uses.clone(),
+            implicit_defs: cmp0_row.implicit_defs.clone(),
+            clobbers: cmp0_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let mut body_insts = vec![load_inst, add_inst];
+        if with_untracked_rostered_store {
+            body_insts.push(SelectedInstruction {
+                id: SelectedInstructionId(15),
+                kind: SelectedInstructionKind::WrappingAddI64,
+                constraint: add_key,
+                operands: vec![
+                    op_from(add_row, 0, struct_ptr),
+                    op_from(add_row, 1, incremented),
+                    op_from(add_row, 2, derived_ptr),
+                ],
+                implicit_uses: add_row.implicit_uses.clone(),
+                implicit_defs: add_row.implicit_defs.clone(),
+                clobbers: add_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            });
+            body_insts.push(SelectedInstruction {
+                id: SelectedInstructionId(16),
+                kind: SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 4,
+                },
+                constraint: store_key,
+                operands: vec![
+                    op_from(store_row, 0, derived_ptr),
+                    op_from(store_row, 1, incremented),
+                ],
+                implicit_uses: store_row.implicit_uses.clone(),
+                implicit_defs: store_row.implicit_defs.clone(),
+                clobbers: store_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            });
+        }
+        if store_after_compare {
+            body_insts.push(cmp_inst);
+            body_insts.push(store_inst);
+        } else {
+            body_insts.push(store_inst);
+            body_insts.push(cmp_inst);
+        }
+
+        let preheader_id = if sparse_settled_body { 10 } else { 0 };
+        let header_id = if sparse_settled_body { 20 } else { 1 };
+        let exit_id = if sparse_settled_body { 30 } else { 2 };
+        let mk_succ = |target: u32, src_blk: u64, edge: u64| SelectedSuccessor {
+            block: SelectedBlockId(target),
+            role: SelectedSuccessorRole::Semantic,
+            source_target: BlockId::new(src_blk).unwrap(),
+            psi_edge: Some(EdgeId::new(edge).unwrap()),
+            structural_case: None,
+            bindings: vec![],
+            structural_bindings: vec![],
+            work: vec![],
+        };
+
+        let mut func = base_function(vec![], vregs, vec![], SelectedInstructionId(99), ret_key);
+        func.entry_block = SelectedBlockId(preheader_id);
+        let contracts = Arc::make_mut(&mut func.contracts);
+        contracts.structural = Some(LegalizedStructuralContract {
+            result: None,
+            structural_types: vec![].into(),
+            parameters: vec![param_mut],
+            structural_places: vec![],
+            entry_claims: vec![],
+            published_service_ceiling: vec![],
+        });
+        contracts.memory_accesses = vec![
+            SelectedMemoryAccess {
+                instruction: SelectedInstructionId(10),
+                origin: SelectedMemoryAccessOrigin::Block(BlockId::new(2).unwrap()),
+                place: place_mut,
+                byte_offset: 4,
+                byte_count: 4,
+                role: SelectedMemoryAccessRole::ReadPlace,
+            },
+            SelectedMemoryAccess {
+                instruction: SelectedInstructionId(12),
+                origin: SelectedMemoryAccessOrigin::Block(BlockId::new(2).unwrap()),
+                place: place_mut,
+                byte_offset: 4,
+                byte_count: 4,
+                role: SelectedMemoryAccessRole::WritePlace,
+            },
+        ];
+        if with_untracked_rostered_store {
+            contracts.memory_accesses.push(SelectedMemoryAccess {
+                instruction: SelectedInstructionId(16),
+                origin: SelectedMemoryAccessOrigin::Block(BlockId::new(2).unwrap()),
+                place: place_mut,
+                byte_offset: 0,
+                byte_count: 4,
+                role: SelectedMemoryAccessRole::WritePlace,
+            });
+        }
+        if sparse_settled_body {
+            contracts
+                .boundary_settlements
+                .push(SelectedBoundarySettlement {
+                block: SelectedBlockId(header_id),
+                instruction_index: 0,
+                settlement:
+                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                        edge: EdgeId::new(1).unwrap(),
+                        execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                            target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                        ),
+                        boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                        source: semantic_vocabulary::ValueId::new(1).unwrap(),
+                    },
+            });
+        }
+        func.blocks = SelectedBlocks::from(vec![
+            SelectedBlock {
+                id: SelectedBlockId(preheader_id),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![],
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: jump_key,
+                        operands: vec![],
+                        implicit_uses: jump_row.implicit_uses.clone(),
+                        implicit_defs: jump_row.implicit_defs.clone(),
+                        clobbers: jump_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    successor: mk_succ(header_id, 2, 1),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(header_id),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: body_insts,
+                terminator: SelectedTerminator::ConditionalBranch {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(14),
+                        kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                        constraint: br_key,
+                        operands: vec![],
+                        implicit_uses: br_row.implicit_uses.clone(),
+                        implicit_defs: br_row.implicit_defs.clone(),
+                        clobbers: br_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    when_nonzero: mk_succ(header_id, 2, 2),
+                    when_zero: mk_succ(exit_id, 3, 3),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(exit_id),
+                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                instructions: vec![],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(20),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: ret_key,
+                        operands: vec![],
+                        implicit_uses: ret_row.implicit_uses.clone(),
+                        implicit_defs: ret_row.implicit_defs.clone(),
+                        clobbers: ret_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(4).unwrap(),
+                },
+            },
+        ]);
+        func
+    };
+
+    // 1. On x86-64, a sub-word store sitting between CompareI64Zero and
+    //    ConditionalBranchNonZero must NOT be rewritten into ZeroExtendU32
+    //    (which clobbers condition_flags).
+    let mut live_flags_func = build_x86_func(true, false, false);
+    assert!(
+        !super::licm::hoist_loop_invariants(
+            &mut live_flags_func,
+            &env,
+            vec_class,
+            |_| 0,
+            |_| false
+        ),
+        "must refuse sub-word promotion when ZeroExtendU32 would clobber live x86-64 condition flags"
+    );
+
+    // 2. An untracked rostered store to the same place via derived pointer
+    //    must disqualify promotion of that place.
+    let mut alias_func = build_x86_func(false, true, false);
+    assert!(
+        !super::licm::hoist_loop_invariants(&mut alias_func, &env, vec_class, |_| 0, |_| false),
+        "must refuse promotion when an untracked rostered store mutates the same place"
+    );
+
+    // 3. A boundary settlement on a loop block with sparse SelectedBlockId(20)
+    //    must refuse promotion (settled_blocks is keyed by block.id.0, not index).
+    let mut settled_func = build_x86_func(false, false, true);
+    assert!(
+        !super::licm::hoist_loop_invariants(&mut settled_func, &env, vec_class, |_| 0, |_| false),
+        "must refuse promotion on settled loop blocks even with sparse SelectedBlockId"
+    );
 }

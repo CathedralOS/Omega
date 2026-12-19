@@ -663,6 +663,7 @@ fn analyze_loop_writes(
         ordered_loop_blocks,
         loop_ptr_origins,
         &mut scratch,
+        false,
     )
 }
 
@@ -671,6 +672,7 @@ fn analyze_loop_writes_with_scratch(
     ordered_loop_blocks: &[usize],
     loop_ptr_origins: &VregStampMap<(LicmPtrRoot, u32)>,
     scratch: &mut LoopWriteScratch,
+    ignore_direct_internal_calls: bool,
 ) -> LoopWriteSummary {
     let mut summary = LoopWriteSummary {
         has_any_write: false,
@@ -818,6 +820,16 @@ fn analyze_loop_writes_with_scratch(
                 } else {
                     summary.has_unknown_write = true;
                 }
+            } else if ignore_direct_internal_calls
+                && inst.kind.call_target().is_some()
+                && !matches!(
+                    inst.kind,
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                )
+            {
+                // Loop scalar promotion explicitly flushes and reloads promoted
+                // fields around direct internal calls in the loop body.
+                summary.has_any_write = true;
             } else {
                 match unrostered_reach(inst) {
                     UnrosteredReach::Private => {}
@@ -829,13 +841,19 @@ fn analyze_loop_writes_with_scratch(
             }
         }
         let term = terminator_instruction(&function.blocks[b].terminator);
-        if is_call_like_inst(&term.kind)
-            || term.kind.is_call_or_barrier()
-            || matches!(
-                term.kind.memory_effect(),
-                selected_instructions::MemoryEffect::CallOrBarrier
-                    | selected_instructions::MemoryEffect::Write
-            )
+        let ignored_tail_call_exit = ignore_direct_internal_calls
+            && matches!(
+                function.blocks[b].terminator,
+                SelectedTerminator::TailCall { .. }
+            );
+        if !ignored_tail_call_exit
+            && (is_call_like_inst(&term.kind)
+                || term.kind.is_call_or_barrier()
+                || matches!(
+                    term.kind.memory_effect(),
+                    selected_instructions::MemoryEffect::CallOrBarrier
+                        | selected_instructions::MemoryEffect::Write
+                ))
         {
             summary.has_any_write = true;
             summary.has_unknown_write = true;
@@ -2050,6 +2068,7 @@ fn hoist_invariants(
             &ordered_blocks,
             loop_ptr_origins,
             &mut write_scratch,
+            false,
         );
         let peak_live_vecs = compute_loop_peak_class_live(
             function,
@@ -4071,11 +4090,21 @@ mod tests {
                 byte_count: 8,
             });
         let mut scratch = LoopWriteScratch::new();
-        let s0 =
-            analyze_loop_writes_with_scratch(&fn_two_loops, &[0], &empty_origins, &mut scratch);
+        let s0 = analyze_loop_writes_with_scratch(
+            &fn_two_loops,
+            &[0],
+            &empty_origins,
+            &mut scratch,
+            false,
+        );
         assert!(s0.has_any_write && s0.written_locals.contains(&slot_a));
-        let s1 =
-            analyze_loop_writes_with_scratch(&fn_two_loops, &[1], &empty_origins, &mut scratch);
+        let s1 = analyze_loop_writes_with_scratch(
+            &fn_two_loops,
+            &[1],
+            &empty_origins,
+            &mut scratch,
+            false,
+        );
         assert!(
             !s1.has_any_write
                 && !s1.written_locals.contains(&slot_a)
