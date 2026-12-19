@@ -237,19 +237,39 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
         let saved_subjects_checkpoint = self.saved_subjects.len();
         let mut lowered_subjects = Vec::with_capacity(capture_handles.len());
-        for capture_handle in &capture_handles {
+        for (position, capture_handle) in capture_handles.iter().enumerate() {
             let subject_handle = self
                 .context
                 .syntax
                 .expressions
                 .match_subject(*capture_handle)
                 .subject;
+            let mut value = self.lower_expression(subject_handle)?;
+            // A formal loan already exposes its referent. A stored loan
+            // carries a reference record. Project the sum once before saving
+            // the subject so the case test and payload read see the same value.
+            if let Some(ValueType::Record(record, _, _)) = value.result
+                && let Some(StorageShape::Reference { referent, .. }) =
+                    self.context.records.get(record).map(|row| &row.shape)
+                && self
+                    .context
+                    .record_metadata_for(*referent)
+                    .is_some_and(|metadata| !metadata.case_names.is_empty())
+                && arm_rows.iter().any(|arm| {
+                    matches!(
+                        self.context.syntax.expressions.match_patterns(arm.patterns).get(position),
+                        Some(MatchPattern::Destructure(pattern)) if pattern.head.is_valid()
+                    )
+                })
+            {
+                value = self.project_record(value, record).0;
+            }
             let operand = MatchOperand {
                 capture: arena::Handle::from_parts(
                     capture_handle.arena_index(),
                     capture_handle.generation(),
                 ),
-                value: self.lower_expression(subject_handle)?,
+                value,
             };
             self.saved_subjects
                 .push((*capture_handle, saved_match_subject(&operand)));

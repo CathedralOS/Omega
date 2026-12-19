@@ -1765,6 +1765,44 @@ fn boolean_integer_casts_evaluate_the_operand_once() {
 }
 
 #[test]
+fn saved_match_reads_the_sum_behind_a_stored_reference() {
+    let source = r#"
+data Packet [copy] {
+    case Empty;
+    case Payload(value: u64);
+}
+
+data Envelope<'a> { packet: @'a Packet; }
+machine read<'a>(view: @Envelope<'a>) -> u64
+    reaches none
+{
+    match view.packet {
+        Packet::Payload { value } -> value,
+        _ -> 0
+    }
+}
+
+machine main() -> bool {
+    let first: Packet = Packet::Payload { value: 27 };
+    let second: Packet = Packet::Empty;
+    let left: Envelope = Envelope { packet: @first };
+    let right: Envelope = Envelope { packet: @second };
+    read(@left) == 27 && read(@right) == 0
+}
+"#;
+    assert_main_returns_true(source);
+    let invalid = source.replace("Payload { value }", "Payload { missing as value }");
+    let errors = publish_additive_portable_for_entry(&invalid, "main", false)
+        .expect_err("a borrowed sum cannot expose a missing payload field");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("has no field `missing`")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn nested_matches_keep_each_saved_payload_on_its_selected_case() {
     assert_main_returns_true(
         "
