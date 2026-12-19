@@ -9452,6 +9452,216 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
     }
 }
 
+public machine test_alpha_const_tracking_r2_stepping_and_direct_cond_branch()
+    crashes? Trap
+{
+    mutable prog: |bound|::BoundFramedMachineProgram;
+    prog.admitted = true;
+    prog.target_arch = |bound|::BOUND_ARCH_ALPHA;
+    prog.entry_machine_id = 1u64;
+    prog.function_count = 2u64;
+    prog.block_count = 3u64;
+    prog.instruction_count = 16u64;
+    prog.arguments.count = 1u64;
+
+    // Function 1 (main): 2 callee-saved regs (R24, R25) -> steps via entry-stub R2=8 without IMM R3, 8.
+    prog.functions[0u64] = |bound|::BoundFunctionEntry {
+        machine_id: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 2u64,
+        entry_block_id: 1u64,
+        frame_size_bytes: 32u64,
+        callee_saved_mask: (1u32 << 24u32) | (1u32 << 25u32),
+        callee_saved_count: 2u64,
+        has_calls: true,
+        ..
+    };
+    // Function 2 (clobber): overwrites R16..R20 and saves/restores R24, R25 via R2=8.
+    prog.functions[1u64] = |bound|::BoundFunctionEntry {
+        machine_id: 2u64,
+        blocks_start: 2u64,
+        blocks_len: 1u64,
+        entry_block_id: 10u64,
+        frame_size_bytes: 32u64,
+        callee_saved_mask: (1u32 << 24u32) | (1u32 << 25u32),
+        callee_saved_count: 2u64,
+        ..
+    };
+
+    // Block 0 (id=1): exercise R2=8 reuse, repeated-const elision, mutation invalidation,
+    // post-call invalidation, direct compare, and direct register cond-branch.
+    prog.blocks[0u64] = |bound|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 11u64
+    };
+    // R16 = 8 (reuses R2 -> 3 B)
+    prog.instructions[0u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 16u8,
+        immediate_value: 8u64,
+        ..
+    };
+    // R16 = 8 again (elided -> 0 B!)
+    prog.instructions[1u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 16u8,
+        immediate_value: 8u64,
+        ..
+    };
+    // R24 = 1000, R25 = 1000 (reuses R24 -> 3 B)
+    prog.instructions[2u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 24u8,
+        immediate_value: 1000u64,
+        ..
+    };
+    prog.instructions[3u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 25u8,
+        immediate_value: 1000u64,
+        ..
+    };
+    // R24 = R24 + R16 (= 1008; invalidates R24=1000 while R25=1000 remains valid)
+    prog.instructions[4u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_ADD_RR,
+        auxiliary_kind: |selected|::SEL_ARITH_WRAPPING,
+        destination_preg: 24u8,
+        source_left_preg: 24u8,
+        source_right_preg: 16u8,
+        ..
+    };
+    // R26 = 1000 (must copy from still-valid R25, NOT invalidated R24!)
+    prog.instructions[5u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 26u8,
+        immediate_value: 1000u64,
+        ..
+    };
+    // Call fn 2 (clobbers R16..R20, invalidates const cache except R2=8) -> returns 34 in R17
+    prog.instructions[6u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        destination_preg: 17u8,
+        call_target_id: 2u64,
+        ..
+    };
+    // After call: R18 = 1000 (must emit fresh IMM, not copy from pre-call R16..R20!)
+    prog.instructions[7u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 18u8,
+        immediate_value: 1000u64,
+        ..
+    };
+    // R19 = 8 (reuses R2=8 even after call!)
+    prog.instructions[8u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 19u8,
+        immediate_value: 8u64,
+        ..
+    };
+    // Verify R24 - R18 == 8 (i.e. 1008 - 1000 == 8) -> R20 = (R24 - R18 == R19)
+    prog.instructions[9u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_SUB_RR,
+        auxiliary_kind: |selected|::SEL_ARITH_WRAPPING,
+        destination_preg: 24u8,
+        source_left_preg: 24u8,
+        source_right_preg: 18u8,
+        ..
+    };
+    prog.instructions[10u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_ALPHA_COMPARE_RR,
+        auxiliary_kind: 0u8,
+        destination_preg: 20u8,
+        source_left_preg: 24u8,
+        source_right_preg: 19u8,
+        ..
+    };
+    // Direct cond-branch on R20 (taken -> block 1 id=2, fallthrough -> block 0 id=1)
+    prog.terminators[0u64] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_COND_BRANCH,
+        condition_preg: 20u8,
+        taken_target_block: 2u64,
+        fallthrough_target_block: 1u64,
+        ..
+    };
+
+    // Block 1 (id=2): exit(R17 + R24 = 34 + 8 = 42).
+    prog.blocks[1u64] = |bound|::BoundBlockEntry {
+        block_id: 2u64,
+        instructions_start: 11u64,
+        instructions_len: 2u64
+    };
+    prog.instructions[11u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_ADD_RR,
+        auxiliary_kind: |selected|::SEL_ARITH_WRAPPING,
+        destination_preg: 17u8,
+        source_left_preg: 17u8,
+        source_right_preg: 24u8,
+        ..
+    };
+    prog.arguments.rows[0u64] = |bound|::CallArgument { preg: 17u8, .. };
+    prog.instructions[12u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_CALL_EXTERNAL,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        call_target_id: |encoding|::ALPHA_SERVICE_PROCESS_EXIT,
+        call_arg_start: 0u64,
+        call_arg_count: 1u64,
+        ..
+    };
+    prog.terminators[1u64].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+
+    // Function 2 (block 2 id=10): clobber R24, R25, and R16, return 34.
+    prog.blocks[2u64] = |bound|::BoundBlockEntry {
+        block_id: 10u64,
+        instructions_start: 13u64,
+        instructions_len: 3u64
+    };
+    prog.instructions[13u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 24u8,
+        immediate_value: 777u64,
+        ..
+    };
+    prog.instructions[14u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 25u8,
+        immediate_value: 888u64,
+        ..
+    };
+    prog.instructions[15u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 16u8,
+        immediate_value: 34u64,
+        ..
+    };
+    prog.terminators[2u64] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 16u8,
+        ..
+    };
+
+    mutable code: [u8; 1024];
+    match |encoding|::encode(@prog, @mutable code[..]) {
+        |encoding|::Outcome::Ready { length } -> {
+            transition length > 31u64 && length <= 1024u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    // Compact tape: R2=8 stepping + const reuse + direct cond-branch keeps total well under 360 B.
+                    require_true(length < 360u64);
+                    let empty_in: [u8; 0] = [];
+                    let run: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], length, @empty_in[..]);
+                    require_true(run.halted && !run.trapped && run.exit_code == 42u64);
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_alpha_frame_cases()
     satisfies AlphaFrameTests::run
     crashes? Trap
@@ -9499,4 +9709,5 @@ public machine test_alpha_frame_cases()
     test_alpha_compaction_stepping_fallthrough_and_parallel_copies();
     test_alpha_direct_register_ops_and_aliasing();
     test_alpha_direct_mem_offsets_compares_and_mul_add_shifted();
+    test_alpha_const_tracking_r2_stepping_and_direct_cond_branch();
 }

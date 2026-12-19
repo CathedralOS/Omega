@@ -112,9 +112,9 @@ machine compare(
         invert -> |tape|::pair(t, out, |tape|::JLT, 6, 5),
         _ -> |tape|::pair(t, out, |tape|::JLT, 5, 6)
     };
-    let next: u64 = t.length +% 8 +% 10;
-    |tape|::word(t, out, next);
+    let skip: u64 = |tape|::forward(t, out);
     |tape|::immediate(t, out, 7, 1u64 -% taken);
+    |tape|::resolve(t, out, skip);
     predicate <= 4
 }
 
@@ -1019,36 +1019,54 @@ machine store_mem(
             };
             true
         },
-        !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5) -> false,
-        !|frame|::read_home(t, out, func, op.source_right_preg, op.source_right_spill_slot, 6) -> false,
         _ -> {
-            match op.memory_offset != 0u32 {
-                true -> {
-                    |tape|::immediate(t, out, 3, op.memory_offset as u64);
-                    |tape|::pair(t, out, |tape|::ADD, 5, 3);
-                },
+            let saved_tracking: bool = t.const_tracking;
+            t.const_tracking = false;
+            let ok: bool = match !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5) || !|frame|::read_home(
+                    t,
+                    out,
+                    func,
+                    op.source_right_preg,
+                    op.source_right_spill_slot,
+                    6
+                ) {
+                true -> false,
+                false -> {
+                    match op.memory_offset != 0u32 {
+                        true -> {
+                            |tape|::immediate(t, out, 3, op.memory_offset as u64);
+                            |tape|::pair(t, out, |tape|::ADD, 5, 3);
+                        },
+                        false -> {}
+                    };
+                    transition {
+                        width == 8u8 -> {
+                            |tape|::pair(t, out, |tape|::STORE, 5, 6);
+                            true
+                        },
+                        width == 1u8 -> {
+                            |tape|::pair(t, out, |tape|::STOREB, 5, 6);
+                            true
+                        },
+                        _ ->
+                            match reduce(t, out, 6, (width as u16) * 8u16, false) {
+                                false -> false,
+                                true -> {
+                                    |tape|::immediate(t, out, 3, 1u64);
+                                    |tape|::immediate(t, out, 4, 256u64);
+                                    store_mem_le_bytes(t, out, width);
+                                    true
+                                }
+                            }
+                    }
+                }
+            };
+            t.const_tracking = saved_tracking;
+            match saved_tracking {
+                true -> |tape|::reset_const_cache(t),
                 false -> {}
             };
-            transition {
-                width == 8u8 -> {
-                    |tape|::pair(t, out, |tape|::STORE, 5, 6);
-                    true
-                },
-                width == 1u8 -> {
-                    |tape|::pair(t, out, |tape|::STOREB, 5, 6);
-                    true
-                },
-                _ ->
-                    match reduce(t, out, 6, (width as u16) * 8u16, false) {
-                        false -> false,
-                        true -> {
-                            |tape|::immediate(t, out, 3, 1u64);
-                            |tape|::immediate(t, out, 4, 256u64);
-                            store_mem_le_bytes(t, out, width);
-                            true
-                        }
-                    }
-            }
+            ok
         }
     }
 }
@@ -1555,9 +1573,9 @@ machine emit_compare_branch(
         invert -> |tape|::pair(t, out, |tape|::JLT, rhs_reg, lhs_reg),
         _ -> |tape|::pair(t, out, |tape|::JLT, lhs_reg, rhs_reg)
     };
-    let next: u64 = t.length +% 8u64 +% 10u64;
-    |tape|::word(t, out, next);
+    let skip: u64 = |tape|::forward(t, out);
     |tape|::immediate(t, out, result_reg, 1u64 -% taken);
+    |tape|::resolve(t, out, skip);
 }
 
 // Fast-path direct register emission when the destination (and source operands)
@@ -1799,7 +1817,17 @@ public machine emit(
             transition {
                 direct == DIRECT_EMITTED -> true,
                 direct == DIRECT_REJECTED -> false,
-                _ -> calculate(t, out, func, op) && |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 7)
+                _ -> {
+                    let saved_tracking: bool = t.const_tracking;
+                    t.const_tracking = false;
+                    let ok: bool = calculate(t, out, func, op) && |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 7);
+                    t.const_tracking = saved_tracking;
+                    match saved_tracking {
+                        true -> |tape|::reset_const_cache(t),
+                        false -> {}
+                    };
+                    ok
+                }
             }
         }
     }
