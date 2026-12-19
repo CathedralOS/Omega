@@ -1,3 +1,4 @@
+use {omega}/language/core/hardware/x86_64.omg as x86;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 use aarch64/aarch64.omg as reg;
 
@@ -125,7 +126,9 @@ asm machine vpsubsb(
 
 public machine vabsq_s8(
     source: @|reg|::Int8x16
-) -> |reg|::Int8x16 {
+) -> |reg|::Int8x16
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     let source_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(source);
     mutable output: [u8; 16];
     vpabsb(@write output, @source_raw);
@@ -136,7 +139,9 @@ public machine vabsq_s8(
 asm machine vpabsb(
     destination: @write [u8; 16],
     source: @|reg|::Uint8x16
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     vpabsb $destination, source.lanes;
     ret;
 }
@@ -180,7 +185,9 @@ asm machine vpmaxub(
 public machine vminq_s8(
     left: @|reg|::Int8x16,
     right: @|reg|::Int8x16
-) -> |reg|::Int8x16 {
+) -> |reg|::Int8x16
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let left_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(left);
     let right_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(right);
     mutable output: [u8; 16];
@@ -193,7 +200,9 @@ asm machine vpminsb(
     destination: @write [u8; 16],
     left: @|reg|::Uint8x16,
     right: @|reg|::Uint8x16
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vpminsb $destination, left.lanes, right.lanes;
     ret;
 }
@@ -201,7 +210,9 @@ asm machine vpminsb(
 public machine vmaxq_s8(
     left: @|reg|::Int8x16,
     right: @|reg|::Int8x16
-) -> |reg|::Int8x16 {
+) -> |reg|::Int8x16
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let left_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(left);
     let right_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(right);
     mutable output: [u8; 16];
@@ -214,7 +225,9 @@ asm machine vpmaxsb(
     destination: @write [u8; 16],
     left: @|reg|::Uint8x16,
     right: @|reg|::Uint8x16
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vpmaxsb $destination, left.lanes, right.lanes;
     ret;
 }
@@ -436,7 +449,9 @@ asm machine vuhsubw(
 
 public machine vabsq_s16(
     source: @|reg|::Int16x8
-) -> |reg|::Int16x8 {
+) -> |reg|::Int16x8
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     mutable output: [i16; 8];
     vpabsw(@write output, source);
     |reg|::Int16x8 { lanes: output }
@@ -445,7 +460,9 @@ public machine vabsq_s16(
 asm machine vpabsw(
     destination: @write [i16; 8],
     source: @|reg|::Int16x8
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     vpabsw $destination, source.lanes;
     ret;
 }
@@ -507,7 +524,9 @@ asm machine vpmaxsw(
 public machine vminq_u16(
     left: @|reg|::Uint16x8,
     right: @|reg|::Uint16x8
-) -> |reg|::Uint16x8 {
+) -> |reg|::Uint16x8
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let left_raw: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(left);
     let right_raw: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(right);
     mutable output: [i16; 8];
@@ -520,7 +539,9 @@ asm machine vpminuw(
     destination: @write [i16; 8],
     left: @|reg|::Int16x8,
     right: @|reg|::Int16x8
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vpminuw $destination, left.lanes, right.lanes;
     ret;
 }
@@ -528,7 +549,9 @@ asm machine vpminuw(
 public machine vmaxq_u16(
     left: @|reg|::Uint16x8,
     right: @|reg|::Uint16x8
-) -> |reg|::Uint16x8 {
+) -> |reg|::Uint16x8
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let left_raw: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(left);
     let right_raw: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(right);
     mutable output: [i16; 8];
@@ -541,7 +564,9 @@ asm machine vpmaxuw(
     destination: @write [i16; 8],
     left: @|reg|::Int16x8,
     right: @|reg|::Int16x8
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vpmaxuw $destination, left.lanes, right.lanes;
     ret;
 }
@@ -631,7 +656,9 @@ asm machine vpmulsubw(
 public machine vqrdmulhq_s16(
     left: @|reg|::Int16x8,
     right: @|reg|::Int16x8
-) -> |reg|::Int16x8 {
+) -> |reg|::Int16x8
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     mutable output: [i16; 8];
     vpmulhrsw(@write output, left, right);
     |reg|::Int16x8 { lanes: output }
@@ -641,7 +668,9 @@ asm machine vpmulhrsw(
     destination: @write [i16; 8],
     left: @|reg|::Int16x8,
     right: @|reg|::Int16x8
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     vpmulhrsw $destination, left.lanes, right.lanes;
     ret;
 }
@@ -904,7 +933,9 @@ asm machine vpsubd_i32(
 public machine vmulq_s32(
     left: @|reg|::Int32x4,
     right: @|reg|::Int32x4
-) -> |reg|::Int32x4 {
+) -> |reg|::Int32x4
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable output: [i32; 4];
     vpmulld(@write output, left, right);
     |reg|::Int32x4 { lanes: output }
@@ -914,14 +945,18 @@ asm machine vpmulld(
     destination: @write [i32; 4],
     left: @|reg|::Int32x4,
     right: @|reg|::Int32x4
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vpmulld $destination, left.lanes, right.lanes;
     ret;
 }
 
 public machine vabsq_s32(
     source: @|reg|::Int32x4
-) -> |reg|::Int32x4 {
+) -> |reg|::Int32x4
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     mutable output: [i32; 4];
     vpabsd(@write output, source);
     |reg|::Int32x4 { lanes: output }
@@ -930,7 +965,9 @@ public machine vabsq_s32(
 asm machine vpabsd(
     destination: @write [i32; 4],
     source: @|reg|::Int32x4
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     vpabsd $destination, source.lanes;
     ret;
 }
@@ -938,7 +975,9 @@ asm machine vpabsd(
 public machine vminq_s32(
     left: @|reg|::Int32x4,
     right: @|reg|::Int32x4
-) -> |reg|::Int32x4 {
+) -> |reg|::Int32x4
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable output: [i32; 4];
     vpminsd(@write output, left, right);
     |reg|::Int32x4 { lanes: output }
@@ -948,7 +987,9 @@ asm machine vpminsd(
     destination: @write [i32; 4],
     left: @|reg|::Int32x4,
     right: @|reg|::Int32x4
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vpminsd $destination, left.lanes, right.lanes;
     ret;
 }
@@ -956,7 +997,9 @@ asm machine vpminsd(
 public machine vmaxq_s32(
     left: @|reg|::Int32x4,
     right: @|reg|::Int32x4
-) -> |reg|::Int32x4 {
+) -> |reg|::Int32x4
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable output: [i32; 4];
     vpmaxsd(@write output, left, right);
     |reg|::Int32x4 { lanes: output }
@@ -966,7 +1009,9 @@ asm machine vpmaxsd(
     destination: @write [i32; 4],
     left: @|reg|::Int32x4,
     right: @|reg|::Int32x4
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vpmaxsd $destination, left.lanes, right.lanes;
     ret;
 }
@@ -974,7 +1019,9 @@ asm machine vpmaxsd(
 public machine vminq_u32(
     left: @|reg|::Uint32x4,
     right: @|reg|::Uint32x4
-) -> |reg|::Uint32x4 {
+) -> |reg|::Uint32x4
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable output: [u32; 4];
     vpminud(@write output, left, right);
     |reg|::Uint32x4 { lanes: output }
@@ -984,7 +1031,9 @@ asm machine vpminud(
     destination: @write [u32; 4],
     left: @|reg|::Uint32x4,
     right: @|reg|::Uint32x4
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vpminud $destination, left.lanes, right.lanes;
     ret;
 }
@@ -992,7 +1041,9 @@ asm machine vpminud(
 public machine vmaxq_u32(
     left: @|reg|::Uint32x4,
     right: @|reg|::Uint32x4
-) -> |reg|::Uint32x4 {
+) -> |reg|::Uint32x4
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable output: [u32; 4];
     vpmaxud(@write output, left, right);
     |reg|::Uint32x4 { lanes: output }
@@ -1002,7 +1053,9 @@ asm machine vpmaxud(
     destination: @write [u32; 4],
     left: @|reg|::Uint32x4,
     right: @|reg|::Uint32x4
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vpmaxud $destination, left.lanes, right.lanes;
     ret;
 }
@@ -1233,7 +1286,9 @@ asm machine vpsrlq<const Count: u64>(
 public machine vceqq_u64(
     left: @|reg|::Uint64x2,
     right: @|reg|::Uint64x2
-) -> |reg|::Uint64x2 {
+) -> |reg|::Uint64x2
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable output: [u64; 2];
     vpcmpeqq(@write output, left, right);
     |reg|::Uint64x2 { lanes: output }
@@ -1243,7 +1298,9 @@ asm machine vpcmpeqq(
     destination: @write [u64; 2],
     left: @|reg|::Uint64x2,
     right: @|reg|::Uint64x2
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vpcmpeqq $destination, left.lanes, right.lanes;
     ret;
 }
@@ -1251,7 +1308,9 @@ asm machine vpcmpeqq(
 public machine vcgtq_s64(
     left: @|reg|::Int64x2,
     right: @|reg|::Int64x2
-) -> |reg|::Uint64x2 {
+) -> |reg|::Uint64x2
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
+{
     let left_raw: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(left);
     let right_raw: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(right);
     mutable output: [u64; 2];
@@ -1263,7 +1322,9 @@ asm machine vpcmpgtq(
     destination: @write [u64; 2],
     left: @|reg|::Uint64x2,
     right: @|reg|::Uint64x2
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
+{
     vpcmpgtq $destination, left.lanes, right.lanes;
     ret;
 }
@@ -1271,7 +1332,9 @@ asm machine vpcmpgtq(
 public machine vcltq_s64(
     left: @|reg|::Int64x2,
     right: @|reg|::Int64x2
-) -> |reg|::Uint64x2 {
+) -> |reg|::Uint64x2
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
+{
     vcgtq_s64(right, left)
 }
 
@@ -1737,7 +1800,9 @@ asm machine vbslps(
 public machine vqtbl1q_u8(
     table: @|reg|::Uint8x16,
     indices: @|reg|::Uint8x16
-) -> |reg|::Uint8x16 {
+) -> |reg|::Uint8x16
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     mutable output: [u8; 16];
     vpshufb(@write output, table, indices);
     |reg|::Uint8x16 { lanes: output }
@@ -1747,7 +1812,9 @@ asm machine vpshufb(
     destination: @write [u8; 16],
     left: @|reg|::Uint8x16,
     right: @|reg|::Uint8x16
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     vpshufb $destination, left.lanes, right.lanes;
     ret;
 }
@@ -1758,7 +1825,9 @@ public machine vqtbl2q_u8(
     table0: @|reg|::Uint8x16,
     table1: @|reg|::Uint8x16,
     indices: @|reg|::Uint8x16
-) -> |reg|::Uint8x16 {
+) -> |reg|::Uint8x16
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     mutable output: [u8; 16];
     vtbl2_u8x16(@write output, table0, table1, indices);
     |reg|::Uint8x16 { lanes: output }
@@ -1769,7 +1838,9 @@ asm machine vtbl2_u8x16(
     left: @|reg|::Uint8x16,
     right: @|reg|::Uint8x16,
     third: @|reg|::Uint8x16
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     vtbl2_u8x16 $destination, left.lanes, right.lanes, third.lanes;
     ret;
 }
@@ -1780,6 +1851,7 @@ public machine vextq_u8<const Offset: u64>(
     high: @|reg|::Uint8x16
 ) -> |reg|::Uint8x16
     requires Offset < 16u64
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable output: [u8; 16];
     vpalignr::<Offset>(@write output, high, low);
@@ -1792,6 +1864,7 @@ asm machine vpalignr<const Offset: u64>(
     right: @|reg|::Uint8x16
 )
     requires Offset < 16u64
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     vpalignr $destination, left.lanes, right.lanes, Offset;
     ret;
@@ -1988,7 +2061,9 @@ asm machine vpunpckhqdq_u8x16(
 // Zero-extend eight u8 lanes to eight u16 lanes (`uxtl.8h`).
 public machine vmovl_u8(
     source: @|reg|::Uint8x8
-) -> |reg|::Uint16x8 {
+) -> |reg|::Uint16x8
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable widened: [i16; 8];
     vpmovzxbw(@write widened, source);
     let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: widened };
@@ -1998,7 +2073,9 @@ public machine vmovl_u8(
 asm machine vpmovzxbw(
     destination: @write [i16; 8],
     source: @|reg|::Uint8x8
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vpmovzxbw $destination, source.lanes;
     ret;
 }
@@ -2007,7 +2084,9 @@ asm machine vpmovzxbw(
 public machine vaddl_u8(
     left: @|reg|::Uint8x8,
     right: @|reg|::Uint8x8
-) -> |reg|::Uint16x8 {
+) -> |reg|::Uint16x8
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable sum: [i16; 8];
     vuaddl_u8x8(@write sum, left, right);
     let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: sum };
@@ -2018,7 +2097,9 @@ asm machine vuaddl_u8x8(
     destination: @write [i16; 8],
     left: @|reg|::Uint8x8,
     right: @|reg|::Uint8x8
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vuaddl_u8x8 $destination, left.lanes, right.lanes;
     ret;
 }
@@ -2027,7 +2108,9 @@ asm machine vuaddl_u8x8(
 public machine vaddl_low_u8(
     left: @|reg|::Uint8x16,
     right: @|reg|::Uint8x16
-) -> |reg|::Uint16x8 {
+) -> |reg|::Uint16x8
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable sum: [i16; 8];
     vuaddl_low_u8x16(@write sum, left, right);
     let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: sum };
@@ -2038,7 +2121,9 @@ asm machine vuaddl_low_u8x16(
     destination: @write [i16; 8],
     left: @|reg|::Uint8x16,
     right: @|reg|::Uint8x16
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vuaddl_low_u8x16 $destination, left.lanes, right.lanes;
     ret;
 }
@@ -2047,7 +2132,9 @@ asm machine vuaddl_low_u8x16(
 public machine vaddl_high_u8(
     left: @|reg|::Uint8x16,
     right: @|reg|::Uint8x16
-) -> |reg|::Uint16x8 {
+) -> |reg|::Uint16x8
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable sum: [i16; 8];
     vuaddl_high_u8x16(@write sum, left, right);
     let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: sum };
@@ -2058,7 +2145,9 @@ asm machine vuaddl_high_u8x16(
     destination: @write [i16; 8],
     left: @|reg|::Uint8x16,
     right: @|reg|::Uint8x16
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vuaddl_high_u8x16 $destination, left.lanes, right.lanes;
     ret;
 }
@@ -2106,7 +2195,9 @@ asm machine vumlal_u8x8(
 // Sign-extend four i16 lanes to four i32 lanes (`sxtl.4s`).
 public machine vmovl_s16(
     source: @|reg|::Int16x4
-) -> |reg|::Int32x4 {
+) -> |reg|::Int32x4
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable output: [i32; 4];
     vpmovsxwd_low4(@write output, source);
     |reg|::Int32x4 { lanes: output }
@@ -2115,7 +2206,9 @@ public machine vmovl_s16(
 asm machine vpmovsxwd_low4(
     destination: @write [i32; 4],
     source: @|reg|::Int16x4
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     vpmovsxwd_low4 $destination, source.lanes;
     ret;
 }
@@ -2615,7 +2708,9 @@ public machine vfmaq_f32(
     accumulator: @|reg|::Float32x4,
     multiplicand: @|reg|::Float32x4,
     multiplier: @|reg|::Float32x4
-) -> |reg|::Float32x4 {
+) -> |reg|::Float32x4
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
+{
     mutable output: [f32; 4];
     vfmaddps(@write output, multiplicand, multiplier, accumulator);
     |reg|::Float32x4 { lanes: output }
@@ -2626,7 +2721,9 @@ asm machine vfmaddps(
     left: @|reg|::Float32x4,
     right: @|reg|::Float32x4,
     third: @|reg|::Float32x4
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
+{
     vfmaddps $destination, left.lanes, right.lanes, third.lanes;
     ret;
 }
@@ -2818,7 +2915,9 @@ asm machine vcvttps2dq(
 // Widen four IEEE-754 binary16 bit patterns to four binary32 lanes (`fcvtl.4s`).
 public machine vcvt_f32_f16(
     source: @|reg|::Uint16x4
-) -> |reg|::Float32x4 {
+) -> |reg|::Float32x4
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::F16c)
+{
     mutable output: [f32; 4];
     vcvtph2ps(@write output, source);
     |reg|::Float32x4 { lanes: output }
@@ -2827,7 +2926,9 @@ public machine vcvt_f32_f16(
 asm machine vcvtph2ps(
     destination: @write [f32; 4],
     source: @|reg|::Uint16x4
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::F16c)
+{
     vcvtph2ps $destination, source.lanes;
     ret;
 }
@@ -2835,7 +2936,9 @@ asm machine vcvtph2ps(
 // Narrow four binary32 lanes to four IEEE-754 binary16 bit patterns (`fcvtn.4h`).
 public machine vcvt_f16_f32(
     source: @|reg|::Float32x4
-) -> |reg|::Uint16x4 {
+) -> |reg|::Uint16x4
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::F16c)
+{
     mutable output: [u16; 4];
     vcvtps2ph(@write output, source);
     |reg|::Uint16x4 { lanes: output }
@@ -2844,7 +2947,9 @@ public machine vcvt_f16_f32(
 asm machine vcvtps2ph(
     destination: @write [u16; 4],
     source: @|reg|::Float32x4
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::F16c)
+{
     vcvtps2ph $destination, source.lanes;
     ret;
 }
@@ -2928,7 +3033,9 @@ public machine vfmaq_f64(
     accumulator: @|reg|::Float64x2,
     multiplicand: @|reg|::Float64x2,
     multiplier: @|reg|::Float64x2
-) -> |reg|::Float64x2 {
+) -> |reg|::Float64x2
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
+{
     mutable output: [f64; 2];
     vfmaddpd(@write output, multiplicand, multiplier, accumulator);
     |reg|::Float64x2 { lanes: output }
@@ -2939,7 +3046,9 @@ asm machine vfmaddpd(
     left: @|reg|::Float64x2,
     right: @|reg|::Float64x2,
     third: @|reg|::Float64x2
-) {
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
+{
     vfmaddpd $destination, left.lanes, right.lanes, third.lanes;
     ret;
 }
@@ -3094,4 +3203,212 @@ public machine vcgeq_f64(
     right: @|reg|::Float64x2
 ) -> |reg|::Uint64x2 {
     vcleq_f64(right, left)
+}
+
+public machine vmulhq_s16(
+    a: @|reg|::Int16x8,
+    b: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    vpmulhw(@write output, a, b);
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vmulhq_u16(
+    a: @|reg|::Uint16x8,
+    b: @|reg|::Uint16x8
+) -> |reg|::Uint16x8 {
+    let sa: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(a);
+    let sb: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(b);
+    mutable output: [i16; 8];
+    vpmulhuw(@write output, @sa, @sb);
+    let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: output };
+    |reg|::vreinterpretq_u16_s16(@packed)
+}
+
+public machine vmadd_s16_s32(
+    a: @|reg|::Int16x8,
+    b: @|reg|::Int16x8
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    vpmaddwd(@write output, a, b);
+    |reg|::Int32x4 { lanes: output }
+}
+
+public machine vshlq_n_u16<const Count: u64>(
+    a: @|reg|::Uint16x8
+) -> |reg|::Uint16x8
+    requires Count < 16u64
+{
+    let sa: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(a);
+    mutable output: [i16; 8];
+    vpsllw::<Count>(@write output, @sa);
+    let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: output };
+    |reg|::vreinterpretq_u16_s16(@packed)
+}
+
+public machine vaddq_s64(
+    a: @|reg|::Int64x2,
+    b: @|reg|::Int64x2
+) -> |reg|::Int64x2 {
+    let ua: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(a);
+    let ub: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(b);
+    let sum: |reg|::Uint64x2 = vaddq_u64(@ua, @ub);
+    |reg|::vreinterpretq_s64_u64(@sum)
+}
+
+public machine vsubq_s64(
+    a: @|reg|::Int64x2,
+    b: @|reg|::Int64x2
+) -> |reg|::Int64x2 {
+    let ua: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(a);
+    let ub: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(b);
+    let diff: |reg|::Uint64x2 = vsubq_u64(@ua, @ub);
+    |reg|::vreinterpretq_s64_u64(@diff)
+}
+
+public machine vceqq_s64(
+    a: @|reg|::Int64x2,
+    b: @|reg|::Int64x2
+) -> |reg|::Uint64x2
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    let ua: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(a);
+    let ub: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(b);
+    vceqq_u64(@ua, @ub)
+}
+
+public machine vshlq_n_s64<const Count: u64>(
+    a: @|reg|::Int64x2
+) -> |reg|::Int64x2
+    requires Count < 64u64
+{
+    let ua: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(a);
+    let shifted: |reg|::Uint64x2 = vshlq_n_u64::<Count>(@ua);
+    |reg|::vreinterpretq_s64_u64(@shifted)
+}
+
+public machine vextq_s8<const Count: u64>(
+    a: @|reg|::Int8x16,
+    b: @|reg|::Int8x16
+) -> |reg|::Int8x16
+    requires Count < 16u64
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
+    let ua: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(a);
+    let ub: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(b);
+    let res: |reg|::Uint8x16 = vextq_u8::<Count>(@ua, @ub);
+    |reg|::vreinterpretq_s8_u8(@res)
+}
+
+public machine vrev64q_u32(
+    a: @|reg|::Uint32x4
+) -> |reg|::Uint32x4 {
+    shuffle_u32x4::<177u64>(a)
+}
+
+public machine vrev64q_s32(
+    a: @|reg|::Int32x4
+) -> |reg|::Int32x4 {
+    let ua: |reg|::Uint32x4 = |reg|::vreinterpretq_u32_s32(a);
+    let rev: |reg|::Uint32x4 = vrev64q_u32(@ua);
+    |reg|::vreinterpretq_s32_u32(@rev)
+}
+
+public machine vrev64q_f32(
+    a: @|reg|::Float32x4
+) -> |reg|::Float32x4 {
+    let ua: |reg|::Uint32x4 = |reg|::vreinterpretq_u32_f32(a);
+    let rev: |reg|::Uint32x4 = vrev64q_u32(@ua);
+    |reg|::vreinterpretq_f32_u32(@rev)
+}
+
+public machine vdupq_laneq_u32<const Lane: u64>(
+    a: @|reg|::Uint32x4
+) -> |reg|::Uint32x4
+    requires Lane < 4u64
+{
+    transition Lane {
+        0u64 -> shuffle_u32x4::<0u64>(a),
+        1u64 -> shuffle_u32x4::<85u64>(a),
+        2u64 -> shuffle_u32x4::<170u64>(a),
+        _ -> shuffle_u32x4::<255u64>(a)
+    }
+}
+
+public machine vdupq_laneq_s32<const Lane: u64>(
+    a: @|reg|::Int32x4
+) -> |reg|::Int32x4
+    requires Lane < 4u64
+{
+    let ua: |reg|::Uint32x4 = |reg|::vreinterpretq_u32_s32(a);
+    let dup: |reg|::Uint32x4 = vdupq_laneq_u32::<Lane>(@ua);
+    |reg|::vreinterpretq_s32_u32(@dup)
+}
+
+public machine vdupq_laneq_f32<const Lane: u64>(
+    a: @|reg|::Float32x4
+) -> |reg|::Float32x4
+    requires Lane < 4u64
+{
+    let ua: |reg|::Uint32x4 = |reg|::vreinterpretq_u32_f32(a);
+    let dup: |reg|::Uint32x4 = vdupq_laneq_u32::<Lane>(@ua);
+    |reg|::vreinterpretq_f32_u32(@dup)
+}
+
+asm machine vpmulhw(
+    destination: @write [i16; 8],
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) {
+    vpmulhw $destination, left.lanes, right.lanes;
+    ret;
+}
+
+asm machine vpmulhuw(
+    destination: @write [i16; 8],
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) {
+    vpmulhuw $destination, left.lanes, right.lanes;
+    ret;
+}
+
+asm machine vpmaddwd(
+    destination: @write [i32; 4],
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) {
+    vpmaddwd $destination, left.lanes, right.lanes;
+    ret;
+}
+
+asm machine vpsllw<const Count: u64>(
+    destination: @write [i16; 8],
+    left: @|reg|::Int16x8
+)
+    requires Count < 16u64
+{
+    vpsllw $destination, left.lanes, Count;
+    ret;
+}
+
+machine shuffle_u32x4<const Control: u64>(
+    a: @|reg|::Uint32x4
+) -> |reg|::Uint32x4
+    requires Control < 256u64
+{
+    mutable output: [u32; 4];
+    shuffle_u32x4_vpshufd::<Control>(@write output, a);
+    |reg|::Uint32x4 { lanes: output }
+}
+
+asm machine shuffle_u32x4_vpshufd<const Control: u64>(
+    destination: @write [u32; 4],
+    left: @|reg|::Uint32x4
+)
+    requires Control < 256u64
+{
+    vpshufd $destination, left.lanes, Control;
+    ret;
 }

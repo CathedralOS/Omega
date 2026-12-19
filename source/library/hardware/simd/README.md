@@ -2,7 +2,7 @@
 
 Start with [lanes and rows](simd.omg). A filename such as [`u8x16.omg`](u8x16.omg)
 means sixteen unsigned eight-bit lanes. The filename is also the import path
-under `{system}/simd/`. Lane zero corresponds to the first element in memory.
+under `{hardware}/simd/`. Lane zero corresponds to the first element in memory.
 
 - For arithmetic, choose the element type and lane count. For instance,
   compare [four 32-bit floats](f32x4.omg) with [eight](f32x8.omg).

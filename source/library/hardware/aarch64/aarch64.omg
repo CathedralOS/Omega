@@ -1583,3 +1583,61 @@ asm machine vinterleave4_u8x8(
     vinterleave4_u8x8 $destination, source;
     ret;
 }
+
+public machine vld1q_u8_array(
+    source: @[u8; 16]
+) -> Uint8x16 {
+    Uint8x16 { lanes: $source }
+}
+
+public machine vst1q_u8_array(
+    destination: @mutable [u8; 16],
+    value: @Uint8x16
+) {
+    $destination = value.lanes;
+}
+
+public machine vld1q_u32_array(
+    source: @[u32; 4]
+) -> Uint32x4 {
+    Uint32x4 { lanes: $source }
+}
+
+public machine vst1q_u32_array(
+    destination: @mutable [u32; 4],
+    value: @Uint32x4
+) {
+    $destination = value.lanes;
+}
+
+public machine vst3q_u8_lanes(
+    destination: @mutable [u8; 48],
+    v0: @Uint8x16,
+    v1: @Uint8x16,
+    v2: @Uint8x16
+) {
+    let planes: Uint8x16x3 = Uint8x16x3 { plane0: $v0, plane1: $v1, plane2: $v2 };
+    vst3q_u8(@mutable destination[..], 0u64, @planes);
+}
+
+public machine vst4q_u8_lanes(
+    destination: @mutable [u8; 64],
+    v0: @Uint8x16,
+    v1: @Uint8x16,
+    v2: @Uint8x16,
+    v3: @Uint8x16
+) {
+    let planes: Uint8x16x4 = Uint8x16x4 { plane0: $v0, plane1: $v1, plane2: $v2, plane3: $v3 };
+    vst4q_u8(@mutable destination[..], 0u64, @planes);
+}
+
+public machine vst4_u8_lanes(
+    destination: @mutable [u8; 32],
+    v0: @Uint8x8,
+    v1: @Uint8x8,
+    v2: @Uint8x8,
+    v3: @Uint8x8
+) {
+    let planes: Uint8x8x4 = Uint8x8x4 { plane0: $v0, plane1: $v1, plane2: $v2, plane3: $v3 };
+    vst4_u8(@mutable destination[..], 0u64, @planes);
+}

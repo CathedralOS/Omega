@@ -29,7 +29,7 @@ host and target type instances interchangeable. See
 ## Selecting a bundled package
 
 The standard Omega distribution ships core, Build, and the ordinary source
-packages `system`, `arch`, and `allocation` (including the bump strategy and
+packages `system`, `hardware`, and `allocation` (including the bump strategy and
 vector). A project can build offline against any
 bundled package by selecting its declared name in Build:
 

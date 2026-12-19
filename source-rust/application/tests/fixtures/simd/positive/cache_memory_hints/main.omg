@@ -1,7 +1,7 @@
-use {system}/arch/cache_memory.omg as hints;
-use {system}/simd/f32x8.omg as floats;
-use {system}/simd/u8x16.omg as bytes;
-use {system}/simd/simd.omg;
+use {hardware}/cache_memory.omg as hints;
+use {hardware}/simd/f32x8.omg as floats;
+use {hardware}/simd/u8x16.omg as bytes;
+use {hardware}/simd/simd.omg;
 use {omega}/language/core/float/float.omg as flt;
 
 public machine main() crashes? Trap {

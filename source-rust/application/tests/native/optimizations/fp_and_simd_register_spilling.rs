@@ -9,9 +9,9 @@ mod project;
 fn high_pressure_fp_and_simd_spilling_passes_validators_and_agrees_with_psi() {
     let source = r#"use {omega}/language/core/float/float.omg as flt;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/simd/simd.omg;
-use {system}/simd/i32x4.omg;
-use {system}/simd/f32x4.omg;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/i32x4.omg;
+use {hardware}/simd/f32x4.omg;
 
 data Inputs {
     f64s: [f64; 44];
@@ -438,6 +438,7 @@ use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "fp_and_simd_spilling" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let services: [BoundaryServiceReference; 3] = [
         Build::service::<|process_authority|::StandardInput>(builder),

@@ -1,6 +1,6 @@
-use {system}/simd/u8x32.omg as u8x32;
-use {system}/simd/u64x2.omg as u64x2;
-use {system}/simd/simd.omg as simd;
+use {hardware}/simd/u8x32.omg as u8x32;
+use {hardware}/simd/u64x2.omg as u64x2;
+use {hardware}/simd/simd.omg as simd;
 
 public machine main() crashes? Trap {
     let table: |simd|::Lanes<u8, 32> = |simd|::Lanes { values: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 32u8] };

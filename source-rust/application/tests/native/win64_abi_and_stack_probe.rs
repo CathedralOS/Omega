@@ -89,6 +89,7 @@ use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "{name}" }};
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled {{ name: "hardware" }}));
     let sys: DependencyDescription = |dependency|::from_source(Source::Bundled {{ name: "system" }});
     let services: [BoundaryServiceReference; 3] = [
         Build::service::<|process_authority|::StandardInput>(builder),
@@ -274,8 +275,8 @@ fn win64_callee_saved_xmm6_to_xmm15_preserved_across_omega_and_foreign_calls() {
     let source = r#"use {omega}/language/core/float/float.omg as flt;
 use {omega}/language/core/memory/unsafe.omg as trust;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/simd/simd.omg;
-use {system}/simd/f32x4.omg;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/f32x4.omg;
 
 public boundary trait WinForeignMath {
     machine pow(base: f64, exp: f64) -> f64 reaches |trust|::ForeignCodeExecution;
@@ -527,6 +528,7 @@ use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "win64_xmm6_to_xmm15" };
     Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let services: [BoundaryServiceReference; 3] = [
         Build::service::<|process_authority|::StandardInput>(builder),
@@ -585,8 +587,8 @@ machine build(builder: @mutable BuildPlan) {
 fn win64_shadow_space_and_16_byte_rsp_alignment_across_odd_and_even_stack_args() {
     let source = r#"use {omega}/language/core/memory/unsafe.omg as trust;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/simd/simd.omg;
-use {system}/simd/f32x4.omg;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/f32x4.omg;
 
 public boundary trait Win32ShadowAndAlign {
     // 5 args (1 stack arg — ODD): exercises 32-byte shadow space + stack arg 5.
@@ -763,6 +765,7 @@ use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "win64_shadow_and_align" };
     Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let services: [BoundaryServiceReference; 3] = [
         Build::service::<|process_authority|::StandardInput>(builder),

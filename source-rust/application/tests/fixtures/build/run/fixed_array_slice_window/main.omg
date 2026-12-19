@@ -1,5 +1,5 @@
-use {system}/simd/f32x8.omg as f32x8;
-use {system}/simd/simd.omg as simd;
+use {hardware}/simd/f32x8.omg as f32x8;
+use {hardware}/simd/simd.omg as simd;
 
 trait Checks {
     machine windows() crashes? Trap;

@@ -1,7 +1,7 @@
-use {arch}/x86_64/avx.omg;
-use {arch}/x86_64/avx2.omg;
-use {arch}/x86_64/fma.omg;
-use {arch}/x86_64/x86_64.omg as reg;
+use {hardware}/x86_64/avx.omg;
+use {hardware}/x86_64/avx2.omg;
+use {hardware}/x86_64/fma.omg;
+use {hardware}/x86_64/x86_64.omg as reg;
 
 machine main() {
     let left: |reg|::M256i = |reg|::mm256_setr_epi32(1i32, 2i32, 3i32, 4i32, 5i32, 6i32, 7i32, 8i32);

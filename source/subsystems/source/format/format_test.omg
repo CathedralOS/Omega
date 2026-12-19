@@ -212,8 +212,8 @@ public machine fmt_strips_redundant_default_import_aliases(
     satisfies FormatTests::run
     crashes? Trap
 {
-    let input: [u8; 361] = "use {system}/simd/i16x16.omg as i16x16;\nuse bar.omg as bar;\nuse a/b/c.omg as c; // trailing comment\nuse {system}/simd/i16x16.omg as simd16;\nuse foo-baz.omg as baz;\nuse 01_mod.omg as mod_01;\nuse keep_inline.omg /* note */ as /* alias */ keep_inline;\nuse keep_line.omg // after omg\n    as keep_line;\n\nmachine main() -> u64 {\n    let x: u64 = 1u64 as u64;\n    x\n}\n";
-    let expected: [u8; 314] = "use {system}/simd/i16x16.omg;\nuse bar.omg;\nuse a/b/c.omg; // trailing comment\nuse {system}/simd/i16x16.omg as simd16;\nuse foo-baz.omg as baz;\nuse 01_mod.omg as mod_01;\nuse keep_inline.omg /* note */ /* alias */ ;\nuse keep_line.omg // after omg\n    ;\n\nmachine main(\n) -> u64 {\n    let x: u64 = 1u64 as u64;\n    x\n}\n";
+    let input: [u8; 365] = "use {hardware}/simd/i16x16.omg as i16x16;\nuse bar.omg as bar;\nuse a/b/c.omg as c; // trailing comment\nuse {hardware}/simd/i16x16.omg as simd16;\nuse foo-baz.omg as baz;\nuse 01_mod.omg as mod_01;\nuse keep_inline.omg /* note */ as /* alias */ keep_inline;\nuse keep_line.omg // after omg\n    as keep_line;\n\nmachine main() -> u64 {\n    let x: u64 = 1u64 as u64;\n    x\n}\n";
+    let expected: [u8; 318] = "use {hardware}/simd/i16x16.omg;\nuse bar.omg;\nuse a/b/c.omg; // trailing comment\nuse {hardware}/simd/i16x16.omg as simd16;\nuse foo-baz.omg as baz;\nuse 01_mod.omg as mod_01;\nuse keep_inline.omg /* note */ /* alias */ ;\nuse keep_line.omg // after omg\n    ;\n\nmachine main(\n) -> u64 {\n    let x: u64 = 1u64 as u64;\n    x\n}\n";
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
 }
 

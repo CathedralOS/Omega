@@ -149,14 +149,14 @@ machine main() { guarded(); }"#;
 
 #[test]
 fn portable_simd_wrapper_uses_only_the_selected_isa() {
-    let source = r#"use {system}/simd/u32x4.omg as lanes;
-use {system}/simd/simd.omg as simd;
+    let source = r#"use {hardware}/simd/u32x4.omg as lanes;
+use {hardware}/simd/simd.omg as simd;
 machine main() {
     let value: |simd|::Lanes<u32, 4> = |lanes|::min(@|lanes|::splat(3u32), @|lanes|::splat(5u32));
 }"#;
     let build = format!(
         "use {{omega}}/build/dependency.omg;\n{}",
-        arm_build(&[]).replace("Build::bind(", r#"_ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+        arm_build(&[]).replace("Build::bind(", r#"_ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     Build::bind("#),
     );
     let (accepted, report) = project::check(
@@ -467,16 +467,16 @@ fn arch_x86_64_missing_feature_precondition_is_refused_at_compile_time() {
     let build = include_str!("../../fixtures/arch_x86_64/negative/missing_feature_guard/build.omg");
     let avx2_main =
         include_str!("../../fixtures/arch_x86_64/negative/missing_feature_guard/main.omg");
-    let ssse3_main = r#"use {arch}/x86_64/ssse3.omg as ssse3;
-use {arch}/x86_64/x86_64.omg as reg;
+    let ssse3_main = r#"use {hardware}/x86_64/ssse3.omg as ssse3;
+use {hardware}/x86_64/x86_64.omg as reg;
 
 machine main() {
     let input: |reg|::M128i = |reg|::mm_set1_epi32(-5i32);
     _ = |ssse3|::mm_abs_epi32(@input);
 }
 "#;
-    let pclmul_main = r#"use {arch}/x86_64/pclmulqdq.omg as pclmul;
-use {arch}/x86_64/x86_64.omg as reg;
+    let pclmul_main = r#"use {hardware}/x86_64/pclmulqdq.omg as pclmul;
+use {hardware}/x86_64/x86_64.omg as reg;
 
 machine main() {
     let left: |reg|::M128i = |reg|::mm_setr_epi64x(3i64, 0i64);
@@ -484,8 +484,8 @@ machine main() {
     _ = |pclmul|::mm_clmul_fold_si128(@left, @right);
 }
 "#;
-    let avx512_main = r#"use {arch}/x86_64/avx512.omg as avx512;
-use {arch}/x86_64/x86_64.omg as reg;
+    let avx512_main = r#"use {hardware}/x86_64/avx512.omg as avx512;
+use {hardware}/x86_64/x86_64.omg as reg;
 
 machine main() {
     let left: |reg|::M512 = |reg|::mm512_set1_ps(1.0f32);
@@ -640,8 +640,8 @@ fn arch_aarch64_missing_feature_precondition_is_refused_at_compile_time() {
         include_str!("../../fixtures/arch_aarch64/negative/missing_feature_guard/build.omg");
     let dotprod_zero_main =
         include_str!("../../fixtures/arch_aarch64/negative/missing_feature_guard/main.omg");
-    let dotprod_acc_main = r#"use {arch}/aarch64/aarch64.omg as reg;
-use {arch}/aarch64/dotprod.omg;
+    let dotprod_acc_main = r#"use {hardware}/aarch64/aarch64.omg as reg;
+use {hardware}/aarch64/dotprod.omg;
 
 machine main() {
     let accumulator: |reg|::Uint32x4 = |reg|::vdupq_n_u32(1u32);
@@ -650,8 +650,8 @@ machine main() {
     _ = |dotprod|::vdotq_u32(@accumulator, @left, @right);
 }
 "#;
-    let dotprod_signed_main = r#"use {arch}/aarch64/aarch64.omg as reg;
-use {arch}/aarch64/dotprod.omg;
+    let dotprod_signed_main = r#"use {hardware}/aarch64/aarch64.omg as reg;
+use {hardware}/aarch64/dotprod.omg;
 
 machine main() {
     let accumulator: |reg|::Int32x4 = |reg|::vdupq_n_s32(1i32);
@@ -660,8 +660,8 @@ machine main() {
     _ = |dotprod|::vdotq_s32(@accumulator, @left, @right);
 }
 "#;
-    let pmull_main = r#"use {arch}/aarch64/aarch64.omg as reg;
-use {arch}/aarch64/pmull.omg;
+    let pmull_main = r#"use {hardware}/aarch64/aarch64.omg as reg;
+use {hardware}/aarch64/pmull.omg;
 
 machine main() {
     let left: |reg|::Uint8x16 = |reg|::vdupq_n_u8(3u8);

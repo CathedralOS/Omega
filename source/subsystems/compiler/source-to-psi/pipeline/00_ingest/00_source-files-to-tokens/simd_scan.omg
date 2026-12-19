@@ -2,16 +2,16 @@
 Stage 00_ingest/00_source-files-to-tokens/simd_scan.omg:
 Stage 1 in-register SIMD 64-byte chunk classification and 16-byte delimiter
 scanners in 100% pure, proof-checked Omega (0 Unsafe, 0 inline asm) via
-`{system}/simd/u8x16`, `{system}/simd/u16x8`, and `{system}/simd/mask`.
+`{hardware}/simd/u8x16`, `{hardware}/simd/u16x8`, and `{hardware}/simd/mask`.
 */
 
 use {omega}/language/core/numeric/integer.omg as int_ops;
 use {omega}/language/core/hardware/aarch64.omg as arm;
 use {omega}/language/core/hardware/x86_64.omg as x86;
-use {system}/simd/simd.omg;
-use {system}/simd/mask.omg;
-use {system}/simd/u8x16.omg;
-use {system}/simd/u16x8.omg;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/mask.omg;
+use {hardware}/simd/u8x16.omg;
+use {hardware}/simd/u16x8.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {source_lexer_simd_masks}/simd_masks.omg;
 use {stage00_bitmask_index}/bitmask_index.omg;

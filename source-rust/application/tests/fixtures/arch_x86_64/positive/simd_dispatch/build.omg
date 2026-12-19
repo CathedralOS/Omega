@@ -6,7 +6,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "arch_x86_64_simd_dispatch" };
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "arch" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     builder.cpu_features.windows_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
         feature: |x86|::Feature::Avx2,
         policy: CpuFeaturePolicy::Runtime

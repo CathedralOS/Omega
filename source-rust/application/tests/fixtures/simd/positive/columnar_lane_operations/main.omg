@@ -1,7 +1,7 @@
-use {system}/simd/simd.omg;
-use {system}/simd/u32x8.omg;
-use {system}/simd/f32x8.omg;
-use {system}/simd/i32x8.omg;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/u32x8.omg;
+use {hardware}/simd/f32x8.omg;
+use {hardware}/simd/i32x8.omg;
 
 public machine main()
     crashes? Trap

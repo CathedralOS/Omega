@@ -37,6 +37,7 @@ machine configure(
     enable_arm_dotprod: bool
 ) {
     builder.product = BuildProduct::Application { name: "simd_autovec_odd_tail" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let services: [BoundaryServiceReference; 3] = [
         Build::service::<|process_authority|::StandardInput>(builder),
