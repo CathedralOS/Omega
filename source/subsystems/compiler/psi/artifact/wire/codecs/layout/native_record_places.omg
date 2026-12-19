@@ -460,6 +460,27 @@ public machine declarations(
 
 // The two components travel together through ordinary input spans.
 // Neither component is a named field or a standalone scalar place.
+// Element-view operations name the primitive storage explicitly.
+machine byte_storage(
+    bytes: @[u8],
+    records: @[|catalog|::StructuralRow],
+    index: u64
+) -> u64
+    requires index <= records.length
+    terminates by records.length - index
+{
+    transition index == records.length {
+        true -> 0,
+        false -> {
+            let scalar: |places|::ScalarTypeWire = scalar_type(bytes, @records[index], records[index].header.declaration_identity == 0);
+            transition scalar.tag == |places|::SCALAR_INTEGER && scalar.sub_tag == |places|::INT_WIRE_UNSIGNED && scalar.width_bits == 8 {
+                true -> records[index].header.type_id,
+                false -> byte_storage(bytes, records, index + 1)
+            }
+        }
+    }
+}
+
 machine describe_view(
     locals: @mutable Locals,
     home: @mutable Place
@@ -510,8 +531,10 @@ machine read_parameter_layout(
 ) -> bool {
     transition {
         row >= records.length -> false,
-        records[row].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE ->
-            parameter.access == |tags|::ACCESS_SHARED_BORROW && shared_bytes(bytes, @records[row]) && describe_view(locals, home),
+        records[row].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE -> {
+            home.element_storage = byte_storage(bytes, records, 0);
+            parameter.access == |tags|::ACCESS_SHARED_BORROW && shared_bytes(bytes, @records[row]) && describe_view(locals, home)
+        },
         sum_storage(@records[row]) -> parameter.access == |tags|::ACCESS_OWNED && read_storage(bytes, records, home, locals, row),
         records[row].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY ->
             array_access(parameter.access, parameter.multiplicity) && read_storage(bytes, records, home, locals, row) && home.element.tag != 0
@@ -2152,7 +2175,11 @@ public machine finish_reference(
             transition returning || !locals.slots[place - 1].live || locals.slots[place - 1].origin == 0 {
                 true -> false,
                 false -> {
-                    locals.open_reference = 0;
+                    let source: u64 = locals.slots[place - 1].origin;
+                    locals.open_reference = match source > 0 && source <= locals.slots.length && locals.slots[source - 1].byte_view && locals.slots[source - 1].origin != 0 {
+                        true -> source,
+                        false -> 0
+                    };
                     consume(locals, place);
                     locals.slots[place - 1].live = false;
                     true

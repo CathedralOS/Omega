@@ -187,14 +187,15 @@ machine comparison(
     |integer|::term(payload, right, 0);
 }
 
-machine suffix_goal(
-    payload: @mutable |integer|::Payload
+machine slice_goal(
+    payload: @mutable |integer|::Payload,
+    end: u64
 ) {
     let start: u64 = payload.left;
     let length: u64 = payload.right;
     |integer|::count(payload, 3);
-    comparison(payload, start, length, false);
-    comparison(payload, length, length, false);
+    comparison(payload, start, end, false);
+    comparison(payload, end, length, false);
     |integer|::tag(payload, 7);
     |integer|::count(payload, 2);
     |integer|::count(payload, 0);
@@ -211,7 +212,7 @@ machine encode(
     let length: u64 = payload.right;
     let offset: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: lower.endpoint, .. };
     let extent: |goal|::ScalarBound = |goal|::ScalarBound { limit: lower.endpoint, .. };
-    suffix_goal(payload);
+    slice_goal(payload, length);
     // A literal start contributes a definition. A bounded start needs
     // an assumption before the one for the measured length.
     match upper.constant {
@@ -258,7 +259,20 @@ machine encode(
     |integer|::count(payload, 5);
     |integer|::tag(payload, 5);
     |integer|::count(payload, 2);
-    suffix_goal(payload);
+    slice_goal(payload, length);
     |integer|::count(payload, 4);
     |integer|::count(payload, 6);
+}
+
+public machine encode_goal(
+    payload: @mutable |integer|::Payload,
+    index: |scalar|::RuntimeIndex
+) -> bool {
+    payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+    payload.carrier = |scalar|::unsigned_type(64);
+    payload.left = index.value;
+    payload.right = index.measurement;
+    slice_goal(payload, index.end);
+    index.value != 0 && index.end != 0 && index.measurement != 0 && index.obligation != 0 && |scalar|::same_type(index.carrier, payload.carrier)
+        && payload.cursor.ok
 }

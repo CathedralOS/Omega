@@ -107,7 +107,8 @@ public machine storage_observation(
 public machine reference_operation(
     kind: u8
 ) -> bool {
-    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || kind == |structural|::OP_RELEASE_REFERENCE
+    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE
+        || kind == |structural|::OP_RELEASE_REFERENCE
 }
 
 public machine local_record_operation(
@@ -295,6 +296,8 @@ public data RuntimeIndex [copy] {
     // A measured view names a dominating length value. Fixed arrays
     // retain the extent from their declaration instead.
     measurement: u64;
+    // Only a subslice has an exclusive end. Point reads use value alone.
+    end: u64;
     value: u64;
     obligation: u64;
     extent: u64;
@@ -1388,9 +1391,9 @@ machine unit_operation(
 machine storage_operation(
     kind: u8
 ) -> bool {
-    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || returns_record(kind) || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY
-        || kind == |structural|::OP_STRUCTURAL_LEAF_COPY || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || kind == |structural|::OP_MOVE_STRUCTURAL_VALUE
-        || local_constructor(kind) || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL
+    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE
+        || returns_record(kind) || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || kind == |structural|::OP_STRUCTURAL_LEAF_COPY || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL
+        || kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || local_constructor(kind) || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL
 }
 
 machine read_operations(
@@ -2140,6 +2143,50 @@ machine establish_reference(
     }
 }
 
+// A shared byte subslice keeps a loan of its measured source. The
+// operation and its evidence use the same three SSA operands.
+machine subslice(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable ScalarOperation,
+    locals: @mutable |local_records|::Locals,
+    produced: @|result_wire|::DecodeOperationResult
+) -> bool {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    mutable source: |operands|::StructuralArgument;
+    let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
+    let start: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+    let end: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+    let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+    let obligation: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+    let result: u64 = produced.prefix.slot_id;
+    let place: u64 = source.place;
+    pos.offset = reader.offset;
+    transition {
+        status != |err|::CODEC_OK || source.path.len != 0 || source.access != |tags|::ACCESS_SHARED_BORROW -> false,
+        start.status != 0 || end.status != 0 || length.status != 0 || obligation.status != 0 -> false,
+        place == 0 || place != locals.open_reference || place > locals.slots.length || !locals.slots[place - 1].live || !locals.slots[place - 1].byte_view ->
+            false,
+        start.value == 0 || end.value == 0 || length.value == 0 || obligation.value == 0 -> false,
+        !|local_records|::establish(produced, op.id, locals).live -> false,
+        result == 0 || result > locals.slots.length || !locals.slots[result - 1].byte_view -> false,
+        _ -> {
+            locals.slots[result - 1].origin = place;
+            locals.open_reference = result;
+            op.left = result;
+            op.right = place;
+            op.runtime_index = RuntimeIndex {
+                value: start.value,
+                end: end.value,
+                measurement: length.value,
+                obligation: obligation.value,
+                ..
+            };
+            true
+        }
+    }
+}
+
 // EstablishElementView names both the descriptor and the source element
 // declaration. A matching integer width alone does not identify the type.
 machine establish_byte_view(
@@ -2167,7 +2214,8 @@ machine establish_byte_view(
         _ -> {
             let array: |local_records|::Place = locals.slots[place - 1];
             transition {
-                !|local_records|::live_array(locals, place) || array.extent == 0 || array.element_storage != element.value || !same_type(admitted_type(array.element), unsigned_type(8)) ->
+                !array.live || array.element_storage != element.value || element.value == 0 -> false,
+                !array.byte_view && (!|local_records|::live_array(locals, place) || array.extent == 0 || !same_type(admitted_type(array.element), unsigned_type(8))) ->
                     false,
                 !|local_records|::establish(produced, op.id, locals).live -> false,
                 _ -> {
@@ -2175,7 +2223,15 @@ machine establish_byte_view(
                     locals.slots[result - 1].origin = place;
                     op.left = result;
                     op.right = place;
-                    op.constant = array.extent;
+                    match array.byte_view {
+                        true -> {
+                            op.kind = |structural|::OP_STRUCTURAL_LEAF_COPY;
+                            op.constant = 2;
+                        },
+                        false -> {
+                            op.constant = array.extent;
+                        }
+                    };
                     true
                 }
             }
@@ -2240,6 +2296,9 @@ machine read_operands(
             source.ok && |local_records|::finish_reference(locals, op.left, false)
         },
         op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED -> read_scalar_projection(bytes, pos, op, locals, layout, entry),
+        op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE -> subslice(bytes, pos, op, locals, produced),
+        locals.open_reference != 0 && op.kind == |structural|::OP_BYTE_SEQUENCE_READ && locals.open_reference <= locals.slots.length && locals.slots[locals.open_reference - 1].byte_view ->
+            read_collection(bytes, pos, op, locals) && op.left == locals.open_reference,
         locals.open_reference != 0 && (storage_operation(op.kind) || (unit_operation(op.kind) && op.kind != UNIT_CALL)) -> false,
         locals.open_reference != 0 && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (local_record_operation(op.kind) || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
             false,
@@ -4786,7 +4845,8 @@ machine check_array_reads(
             let measure: bool = operation.kind == INTEGER_CONSTANT && place != 0;
             let observation: bool = storage_observation(operation.kind) && place > 0 && place <= body.layout.array_elements.length && body.layout.array_elements[place - 1].tag != 0;
             let view: bool = operation.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW;
-            let read: bool = view || measure || observation || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+            let slice: bool = operation.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
+            let read: bool = slice || view || measure || observation || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
             let output: u64 = match operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY {
                 true -> place,
                 false -> operation.record_result.place
@@ -4820,12 +4880,22 @@ machine check_array_reads(
                     }
                 },
                 !read -> true,
-                operation.kind == |structural|::OP_BYTE_SEQUENCE_READ -> {
+                operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || slice -> {
                     let carrier: ScalarType = visible_type(table, slot, params, body, ops, index, runtime.value);
                     let length: ScalarType = visible_type(table, slot, params, body, ops, index, runtime.measurement);
                     let source: u64 = producer(ops, index, runtime.measurement);
                     ops[index].runtime_index.carrier = carrier;
-                    same_type(carrier, unsigned_type(64)) && same_type(length, carrier) && is_view_measurement(ops, source, place)
+                    same_type(carrier, unsigned_type(64)) && same_type(length, carrier) && (!slice || same_type(
+                        visible_type(table, slot, params, body, ops, index, runtime.end),
+                        carrier
+                    )) && is_view_measurement(
+                        ops,
+                        source,
+                        match slice {
+                            true -> operation.right,
+                            false -> place
+                        }
+                    )
                 },
                 view -> array_use(table, body, definitions, slot, operation.right, true),
                 runtime.field == 0 && !array_use(table, body, definitions, slot, place, runtime.value != 0) -> false,

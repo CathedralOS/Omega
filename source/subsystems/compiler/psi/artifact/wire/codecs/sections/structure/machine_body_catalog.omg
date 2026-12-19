@@ -1419,7 +1419,7 @@ machine decode_operation_payload(
                 false -> |codec|::CODEC_ERR_INVALID_TAG
             }
         },
-        operation_tag == 151u8 -> decode_byte_sequence_read(reader, bytes, keys, sites, psi_operation, goals),
+        operation_tag == 151u8 || operation_tag == 113u8 -> decode_byte_projection(reader, bytes, keys, sites, psi_operation, goals, operation_tag == 113u8),
         operation_tag == 89u8 -> decode_projected_place_only(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 108u8 -> decode_projected_place_only(reader, bytes, keys, sites, 0, goals),
         operation_tag <= 50u8 -> decode_operation_kind_low(reader, bytes, keys, sites, operation_tag),
@@ -1615,7 +1615,7 @@ machine decode_operation_kind_high(
         operation_tag == 111u8 -> decode_establish_reference_with_storage(reader, bytes, keys, sites),
         operation_tag == 112u8 || operation_tag == 115u8 || operation_tag == 123u8 || operation_tag == 124u8 || operation_tag == 140u8 || operation_tag == 141u8 || operation_tag == 146u8 || operation_tag == 147u8 ->
             skip_structural_argument(reader, bytes, keys, sites),
-        operation_tag == 113u8 || operation_tag == 114u8 -> decode_subslice_operation(reader, bytes, keys, sites),
+        operation_tag == 114u8 -> decode_subslice_operation(reader, bytes, keys, sites),
         operation_tag == 116u8 -> decode_restricted_primitive_store(reader, bytes, keys, sites),
         operation_tag == 117u8 -> decode_establish_primitive_local(reader, bytes),
         operation_tag == 118u8 || operation_tag == 157u8 -> decode_store_structural_field(reader, bytes, keys, sites),
@@ -2773,23 +2773,29 @@ machine decode_element_view_fixed_array(
     }
 }
 
-machine decode_byte_sequence_read(
+machine decode_byte_projection(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     operation: u64,
-    goals: @mutable [|evidence|::GoalLink]
+    goals: @mutable [|evidence|::GoalLink],
+    subslice: bool
 ) -> u8 {
     let status: u8 = skip_structural_argument(reader, bytes, keys, sites);
     transition status != |codec|::CODEC_OK {
         true -> status,
         false -> {
             let index: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let end: u8 = match subslice {
+                true -> |wire|::read_id(reader, bytes).status,
+                false -> |codec|::CODEC_OK
+            };
             let length: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
             let obligation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
             transition {
                 index.status != |codec|::CODEC_OK -> index.status,
+                end != |codec|::CODEC_OK -> end,
                 length.status != |codec|::CODEC_OK -> length.status,
                 obligation.status != |codec|::CODEC_OK -> obligation.status,
                 _ -> {
