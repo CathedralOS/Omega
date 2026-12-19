@@ -2229,6 +2229,13 @@ machine OmegaScalarCompiler::prove_call_bounds(
         transition (sub.end >= 0) && ((sub.start < 0) || (self.interval_literal(sub.start) == 0)) &&
             (self.prove_bound(source, state_index, before, sub.end, bound.minimum, bound.maximum, guard, truth) == 1) {
             true -> requirement(index + 1)
+            _ -> length_subrange_exact(index, bound, argument, sub, self.subrange_exact_length_expr(state_index, sub))
+        }
+    }
+    machine length_subrange_exact(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange, len_expr: i32) {
+        transition (len_expr >= 0) &&
+            (self.prove_bound(source, state_index, before, len_expr, bound.minimum, bound.maximum, guard, truth) == 1) {
+            true -> requirement(index + 1)
             _ -> length_subrange_upper(index, bound, argument, sub)
         }
     }
@@ -2434,6 +2441,14 @@ machine OmegaScalarCompiler::prove_record_arg_interval(
         transition self.prove_place_bound(source, state_index, before,
             self.place_roots[origin], self.place_offsets[origin] + bound.offset, bound.field,
             self.field_types[bound.field], bound.minimum, bound.maximum, guard, truth) {
+            1 -> 1
+            _ -> check_recent_or_copy(origin)
+        }
+    }
+    machine check_recent_or_copy(origin: i32) {
+        transition self.prove_recent_record_field_interval(source, state_index, before,
+            self.place_roots[origin], self.place_offsets[origin] + bound.offset, bound.field,
+            bound.minimum, bound.maximum, guard, truth) {
             1 -> 1
             _ -> local_copy(origin)
         }
@@ -6419,5 +6434,87 @@ machine OmegaScalarCompiler::subrange_suffix_matches_slice(
     machine check_sub(back_slot: i32, tgt_slot: i32, brow: OmegaBinaryExpressionSyntax) {
         return (self.slice_length_operand(brow.left, back_slot) == 1) &&
             (self.slice_length_operand(brow.right, tgt_slot) == 1);
+    }
+}
+
+// Backwards reaching-definition check for a recent exact assignment `root.field = rhs`
+// on the active control-flow path before `before`, with no intervening overlapping
+// assignment or call effect on `(root, target_off)`.
+machine OmegaScalarCompiler::prove_recent_record_field_interval(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    root: i32, target_off: i32, field: i32, minimum: i32, maximum: i32, guard: i32, truth: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    transition (before > 0) && (before < body.statement_count) {
+        true -> next(body.first_statement, before - 1, self.enclosing_match_edges[body.first_statement + before])
+        _ -> 0
+    }
+    machine next(base: i32, cursor: i32, active_edge: i32) {
+        transition cursor >= 0 {
+            true -> stmt(base, cursor, active_edge, self.parser.statements[base + cursor])
+            _ -> 0
+        }
+    }
+    machine stmt(base: i32, cursor: i32, active_edge: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::LocalData -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::Call -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::UnitExpression -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::Discard -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::Transition -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::Expression -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::CrashTrap -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmResult -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::MatchTest -> match_test(base, cursor, active_edge)
+            OmegaStatementKind::MatchOtherwise -> match_otherwise(base, cursor, active_edge, row.item_index)
+            OmegaStatementKind::MatchEnd -> 0
+            OmegaStatementKind::JoinedResult -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmJoin -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::CaseArmBody -> next(base, cursor - 1, active_edge)
+            OmegaStatementKind::Assignment -> assign(base, cursor, active_edge, self.parser.assignment_statements[row.item_index])
+            _ -> 0
+        }
+    }
+    machine match_test(base: i32, cursor: i32, active_edge: i32) {
+        transition active_edge == base + cursor + 1 {
+            true -> next(base, cursor - 1, self.enclosing_match_edges[base + cursor])
+            _ -> next(base, cursor - 1, active_edge)
+        }
+    }
+    machine match_otherwise(base: i32, cursor: i32, active_edge: i32, mtest: i32) {
+        transition (active_edge == -1 - mtest) && (mtest >= base) {
+            true -> next(base, (mtest - base) - 1, self.enclosing_match_edges[mtest])
+            _ -> next(base, cursor - 1, active_edge)
+        }
+    }
+    machine assign(base: i32, cursor: i32, active_edge: i32, arow: OmegaAssignmentStatementSyntax) {
+        let tgt: i32 = arow.target;
+        transition (self.place_roots[tgt] == root) && (self.place_offsets[tgt] == target_off) &&
+            (self.place_fields[tgt] == field) && (self.index_plans[tgt].schema == 0) {
+            true -> check_rhs(base, cursor, arow.value)
+            _ -> check_disjoint(base, cursor, active_edge, tgt)
+        }
+    }
+    machine check_disjoint(base: i32, cursor: i32, active_edge: i32, tgt: i32) {
+        transition (self.place_roots[tgt] != root) ||
+            (self.place_offsets[tgt] + self.place_extent[tgt] <= target_off) ||
+            (target_off + 8 <= self.place_offsets[tgt]) {
+            true -> next(base, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+    machine check_rhs(base: i32, cursor: i32, rhs: i32) {
+        transition (rhs >= 0) && (self.pure_value(rhs) == 1) &&
+            (self.call_effects.preserves_since(state, cursor + 1, before - 1, root, target_off) == 1) {
+            true -> prove_rhs(base, cursor, rhs)
+            _ -> 0
+        }
+    }
+    machine prove_rhs(base: i32, cursor: i32, rhs: i32) {
+        let same_block: i32 = self.enclosing_match_edges[base + cursor] ==
+            self.enclosing_match_edges[base + before];
+        let g: i32 = (same_block * guard) + ((1 - same_block) * (-1));
+        let t: i32 = same_block * truth;
+        return self.prove_bound(source, state, cursor, rhs, minimum, maximum, g, t);
     }
 }
