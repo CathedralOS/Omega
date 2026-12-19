@@ -2120,14 +2120,18 @@ pub(super) fn lower_fixed_byte_predicate(
                 }
                 all(bytes)
             };
-            let mut rules = Vec::new();
+            let mut positions = Vec::new();
             let push_rule = |rules: &mut Vec<Proposition>, rule: Proposition| {
                 if rule != Proposition::Truth {
                     rules.push(rule);
                 }
             };
             for pos in 0..length {
-                let legal = any(vec![within(pos, 0x00, 0xBF)?, within(pos, 0xC2, 0xF4)?])?;
+                // ASCII is already a complete code point. Keep that case
+                // directly provable from a byte bound. A preceding lead
+                // still checks every continuation in its own forward rule.
+                let mut rules = Vec::new();
+                let legal = any(vec![continuation(pos)?, within(pos, 0xC2, 0xF4)?])?;
                 push_rule(&mut rules, legal);
                 push_rule(
                     &mut rules,
@@ -2198,8 +2202,9 @@ pub(super) fn lower_fixed_byte_predicate(
                     }
                 };
                 push_rule(&mut rules, implies(continuation(pos)?, claimed));
+                positions.push(any(vec![within(pos, 0, 0x7F)?, all(rules)?])?);
             }
-            all(rules)
+            all(positions)
         }
     }
 }
