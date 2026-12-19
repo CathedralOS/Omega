@@ -37507,6 +37507,418 @@ public machine main() -> u8 { 0u8 }
     return positives, negatives
 
 
+
+def slice_indexing_and_subslice_bounds_pr174_cases():
+    def pos_case(name, src):
+        wire, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, 42)
+
+    def neg_case(name, src, needle):
+        wire, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        off = rows[0][1] + src.index(needle)
+        return (name, wire, (2, off))
+
+    # 1. Named integer constant & indirect parameter floor for literal slice index
+    #    (counterexample.omg:381 & reference_geometry.omg:345).
+    pos_lit_floor = b"""
+const ZERO_IDX: u64 = 0u64;
+
+machine read_zero(dist: @[u64], node_count: u64) -> u64
+    requires node_count <= dist.length && node_count >= 1u64
+{
+    dist[ZERO_IDX]
+}
+
+machine write_zero_cond(
+    elements: @mutable [u64],
+    el_count: u64,
+    has_selector: bool,
+    val: u64
+) -> u64
+    requires el_count <= elements.length
+    requires !has_selector || el_count < elements.length
+{
+    transition has_selector {
+        true -> {
+            elements[0u64] = val;
+            el_count + 1u64
+        },
+        false -> el_count
+    }
+}
+
+public machine main() -> u8 {
+    mutable arr: [u64; 2] = [10u64, 20u64];
+    let n: u64 = write_zero_cond(@mutable arr[..], 1u64, true, 42u64);
+    let z: u64 = read_zero(@arr[..], 2u64);
+    match z == 42u64 && n == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_lit_floor = b"""
+const ZERO_IDX: u64 = 0u64;
+
+machine read_zero_bad(dist: @[u64], node_count: u64) -> u64
+    requires node_count <= dist.length
+{
+    dist[ZERO_IDX]
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 2. Strict index proof via `index != mid` and `cursor != mid - 1` where `mid <= slice.length`
+    #    (calls_program.omg:210 & sorted_composite_map.omg:77).
+    pos_ne_mid = b"""
+machine check_sorted(xs: @[u64], count: u64, idx: u64) -> bool
+    requires count <= xs.length && idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false ->
+            match idx + 1u64 == count {
+                true -> true,
+                false ->
+                    match xs[idx + 1u64] < xs[idx] {
+                        true -> false,
+                        false -> check_sorted(xs, count, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine check_pair_sub1(xs: @[u64], count: u64, cursor: u64) -> bool
+    requires count >= 1u64 && count <= xs.length && cursor <= count - 1u64
+{
+    match cursor == count - 1u64 {
+        true -> true,
+        false -> xs[cursor] < xs[cursor + 1u64]
+    }
+}
+
+public machine main() -> u8 {
+    let arr: [u64; 3] = [1u64, 5u64, 9u64];
+    match check_sorted(@arr[..], 3u64, 0u64) && check_pair_sub1(@arr[..], 3u64, 1u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_ne_mid = b"""
+machine check_sorted_bad(xs: @[u64], count: u64, idx: u64) -> bool
+    requires count <= xs.length && idx <= count
+{
+    match idx == count {
+        true -> true,
+        false -> xs[idx + 1u64] >= xs[idx]
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 3. Immutable local successor `next = start + 1; next != len` -> `edges[next]`
+    #    (domain_projections.omg:388).
+    pos_local_succ = b"""
+machine find_first(xs: @[u64], len: u64) -> u64
+    requires len <= xs.length
+    ensures result <= len
+{
+    0u64
+}
+
+machine check_pair_after(xs: @[u64], len: u64) -> u64
+    requires len <= xs.length
+{
+    let start: u64 = find_first(xs, len);
+    match start == len {
+        true -> 0u64,
+        false -> {
+            let next: u64 = start + 1u64;
+            match next == len || xs[next] == 0u64 {
+                true -> 1u64,
+                false -> xs[next]
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let arr: [u64; 2] = [7u64, 42u64];
+    match check_pair_after(@arr[..], 2u64) == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_local_succ = b"""
+machine find_first(xs: @[u64], len: u64) -> u64
+    requires len <= xs.length
+    ensures result <= len
+{
+    0u64
+}
+
+machine check_pair_after_bad(xs: @[u64], len: u64) -> u64
+    requires len <= xs.length
+{
+    let start: u64 = find_first(xs, len);
+    match start == len {
+        true -> 0u64,
+        false -> {
+            let next: u64 = start + 1u64;
+            xs[next]
+        }
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 4. `(e - k1) + k2` cancellation in slice indexing (graph.omg:1552).
+    pos_sub_add_cancel = b"""
+machine read_span_end(
+    pred_offsets: @[u64],
+    block_count: u64,
+    target_block: u64
+) -> u64
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+{
+    match target_block == 0u64 || target_block > block_count {
+        true -> 0u64,
+        false -> {
+            let t_slot: u64 = target_block - 1u64;
+            let p_start: u64 = pred_offsets[t_slot];
+            let p_end: u64 = pred_offsets[t_slot + 1u64];
+            match p_end >= p_start {
+                true -> p_end - p_start,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let offs: [u64; 3] = [0u64, 42u64, 84u64];
+    match read_span_end(@offs[..], 2u64, 1u64) == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_sub_add_cancel = b"""
+machine read_span_end_bad(
+    pred_offsets: @[u64],
+    block_count: u64,
+    target_block: u64
+) -> u64
+    requires pred_offsets.length > 0u64 && pred_offsets.length <= 1000u64
+    requires block_count <= pred_offsets.length - 1u64
+{
+    match target_block == 0u64 || target_block > block_count {
+        true -> 0u64,
+        false -> {
+            let t_slot: u64 = target_block - 1u64;
+            pred_offsets[t_slot + 2u64]
+        }
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 5. Monotone sum bounds with modulo (`% cycle_len < cycle_len`) and min-clamp `MatchExpr`
+    #    (demand_order.omg:1163 & core_artifact_store.omg:73).
+    pos_sum_upper = b"""
+machine read_rotated(
+    walk: @[u64],
+    start: u64,
+    cycle_len: u64,
+    rot: u64,
+    idx: u64
+) -> u64
+    requires cycle_len > 0u64 && cycle_len <= 1000u64
+    requires start <= walk.length && cycle_len <= walk.length - start
+    requires rot < cycle_len && idx < cycle_len
+{
+    let src_off: u64 = (rot + idx) % cycle_len;
+    walk[start + src_off]
+}
+
+machine sum_chunk(
+    src: @[u64],
+    pos: u64,
+    rem: u64,
+    chunk_len: u64
+) -> u64
+    requires pos <= src.length && rem <= src.length - pos && chunk_len > 0u64
+{
+    let step: u64 = match rem > chunk_len {
+        true -> chunk_len,
+        _ -> rem
+    };
+    let sub: @[u64] = @src[pos..(pos + step)];
+    sub.length
+}
+
+public machine main() -> u8 {
+    let arr: [u64; 4] = [10u64, 40u64, 20u64, 30u64];
+    let v: u64 = read_rotated(@arr[..], 1u64, 3u64, 2u64, 1u64);
+    let s: u64 = sum_chunk(@arr[..], 1u64, 3u64, 2u64);
+    match v == 40u64 && s == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_sum_upper = b"""
+machine read_rotated_bad(
+    walk: @[u64],
+    start: u64,
+    cycle_len: u64,
+    rot: u64,
+    idx: u64
+) -> u64
+    requires cycle_len > 0u64 && cycle_len <= 1000u64
+    requires start <= walk.length && start <= 1000u64
+    requires rot < cycle_len && idx < cycle_len
+{
+    let src_off: u64 = (rot + idx) % cycle_len;
+    walk[start + src_off]
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 6. Transitive slice index through guarded mutable record field (both match arm and short-circuit &&)
+    #    (storage_operations_lowering.omg:1403,1409).
+    pos_guarded_field = b"""
+data Counts [copy] {
+    view_count: u64;
+    home_count: u64;
+}
+
+machine lookup_both(
+    counts: @mutable Counts,
+    views: @[u64],
+    homes: @[u64],
+    vi: u64,
+    hi: u64
+) -> u64
+    requires counts.view_count <= views.length
+    requires counts.home_count <= homes.length
+{
+    match vi < counts.view_count {
+        false -> 0u64,
+        true -> {
+            let v: u64 = views[vi];
+            match hi < counts.home_count && homes[hi] == 2u64 {
+                true -> v,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable c: Counts = Counts { view_count: 2u64, home_count: 2u64 };
+    let vs: [u64; 2] = [42u64, 1u64];
+    let hs: [u64; 2] = [2u64, 3u64];
+    match lookup_both(@mutable c, @vs[..], @hs[..], 0u64, 0u64) == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_guarded_field = b"""
+data Counts [copy] {
+    view_count: u64;
+}
+
+machine lookup_mutated_bad(
+    counts: @mutable Counts,
+    views: @[u64],
+    vi: u64
+) -> u64
+    requires counts.view_count <= views.length
+{
+    match vi < counts.view_count {
+        false -> 0u64,
+        true -> {
+            counts.view_count = 99u64;
+            views[vi]
+        }
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 7. Immutable local snapshot of dereferenced mutable subtraction `let idx = $top - 1u64; stack[idx]`
+    #    (witness_stubs.omg:95).
+    pos_deref_sub = b"""
+machine peek_top(stack: @[u64], top: @mutable u64) -> u64 {
+    match $top == 0u64 {
+        true -> 0u64,
+        false ->
+            match $top <= stack.length {
+                false -> 0u64,
+                true -> {
+                    let idx: u64 = $top - 1u64;
+                    $top = idx;
+                    stack[idx]
+                }
+            }
+    }
+}
+
+public machine main() -> u8 {
+    let stk: [u64; 2] = [42u64, 99u64];
+    mutable top: u64 = 1u64;
+    match peek_top(@stk[..], @mutable top) == 42u64 && top == 0u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_deref_sub = b"""
+machine peek_top_bad(stack: @[u64], top: @mutable u64) -> u64 {
+    match $top == 0u64 {
+        true -> 0u64,
+        false -> {
+            let idx: u64 = $top - 1u64;
+            stack[idx]
+        }
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    positives = [
+        pos_case("pr174_pos_lit_const_and_param_floor", pos_lit_floor),
+        pos_case("pr174_pos_strict_ne_mid_and_sub1", pos_ne_mid),
+        pos_case("pr174_pos_local_succ_ne_mid", pos_local_succ),
+        pos_case("pr174_pos_sub_add_cancel", pos_sub_add_cancel),
+        pos_case("pr174_pos_monotone_sum_mod_and_min_match", pos_sum_upper),
+        pos_case("pr174_pos_guarded_mut_field_arm_and_shortcircuit", pos_guarded_field),
+        pos_case("pr174_pos_deref_sub_local_snapshot", pos_deref_sub),
+    ]
+    negatives = [
+        neg_case("pr174_neg_lit_const_missing_floor", neg_lit_floor, b"dist[ZERO_IDX]"),
+        neg_case("pr174_neg_strict_ne_mid_missing_guard", neg_ne_mid, b"xs[idx + 1u64]"),
+        neg_case("pr174_neg_local_succ_missing_ne", neg_local_succ, b"xs[next]"),
+        neg_case("pr174_neg_sub_add_cancel_overshoot", neg_sub_add_cancel, b"pred_offsets[t_slot + 2u64]"),
+        neg_case("pr174_neg_monotone_sum_missing_extent", neg_sum_upper, b"walk[start + src_off]"),
+        neg_case("pr174_neg_guarded_mut_field_modified", neg_guarded_field, b"views[vi]"),
+        neg_case("pr174_neg_deref_sub_missing_len_guard", neg_deref_sub, b"stack[idx]"),
+    ]
+    return positives, negatives
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -38038,6 +38450,9 @@ if __name__ == "__main__":
     em_pr173_pos, em_pr173_neg = ensures_bool_match_var_sum_nested_disj_and_sentinel_cases()
     programs.extend(em_pr173_pos)
     refusals.extend(em_pr173_neg)
+    si_pr174_pos, si_pr174_neg = slice_indexing_and_subslice_bounds_pr174_cases()
+    programs.extend(si_pr174_pos)
+    refusals.extend(si_pr174_neg)
     run_cases(__doc__, programs, refusals)
 
 
