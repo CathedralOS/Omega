@@ -205,7 +205,17 @@ fn touching_closers_end_a_nested_type_application() {
         .root_items()
         .find_map(|item| match item {
             Item::Data(data) => Some(data),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .unwrap();
     let DataMember::Field(field) = &syntax.items.data_members(data.members)[0] else {
@@ -331,7 +341,17 @@ fn nested_static_values_keep_closers_shifts_and_named_argument_transactions() {
                     .root_items()
                     .find_map(|item| match item {
                         Item::Conformance(implementation) => Some(implementation),
-                        _ => None,
+                        Item::Capability(_)
+                        | Item::Const(_)
+                        | Item::Data(_)
+                        | Item::Domain(_)
+                        | Item::Measure(_)
+                        | Item::Package(_)
+                        | Item::Proposition(_)
+                        | Item::Use(_)
+                        | Item::Machine(_)
+                        | Item::Trait(_)
+                        | Item::TypeAlias(_) => None,
                     })
                     .unwrap();
                 let [argument] = syntax
@@ -346,7 +366,17 @@ fn nested_static_values_keep_closers_shifts_and_named_argument_transactions() {
                     .root_items()
                     .find_map(|item| match item {
                         Item::Data(data) => Some(data),
-                        _ => None,
+                        Item::Capability(_)
+                        | Item::Conformance(_)
+                        | Item::Const(_)
+                        | Item::Domain(_)
+                        | Item::Measure(_)
+                        | Item::Package(_)
+                        | Item::Proposition(_)
+                        | Item::Use(_)
+                        | Item::Machine(_)
+                        | Item::Trait(_)
+                        | Item::TypeAlias(_) => None,
                     })
                     .unwrap();
                 let DataMember::Field(field) = &syntax.items.data_members(data.members)[0] else {
@@ -361,7 +391,16 @@ fn nested_static_values_keep_closers_shifts_and_named_argument_transactions() {
                             };
                             domain.arguments
                         }
-                        _ => panic!("outer application"),
+                        TypeReferenceNode::Reference { .. }
+                        | TypeReferenceNode::FixedArray { .. }
+                        | TypeReferenceNode::Slice { .. }
+                        | TypeReferenceNode::StaticSelection(_)
+                        | TypeReferenceNode::ConstructorCarrier(_)
+                        | TypeReferenceNode::Callable { .. }
+                        | TypeReferenceNode::ConstExpression(_)
+                        | TypeReferenceNode::Named(_)
+                        | TypeReferenceNode::SomeOpening(_)
+                        | TypeReferenceNode::Unit => panic!("outer application"),
                     };
                 let [inner] = syntax
                     .type_references
@@ -414,7 +453,28 @@ fn nested_static_values_keep_closers_shifts_and_named_argument_transactions() {
                         ExpressionNode::Integer(_)
                     ));
                 }
-                _ => panic!("authored literal or computation"),
+                ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Name { .. }
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => panic!("authored literal or computation"),
             }
         }
     }

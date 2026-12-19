@@ -430,7 +430,29 @@ fn fixed_array_length(trees: &mut SyntaxTrees, expression: ExpressionHandle) -> 
             let path = trees.expressions.identifier_path_members(*members);
             return FixedArrayLength::ConstParameter(Identifier::from_path(trees, path));
         }
-        _ => {}
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => {}
     }
     FixedArrayLength::Expression(
         trees
@@ -668,7 +690,29 @@ fn parse_reference<'tokens, 'source>(
                             let name = application.display_identifier(syntax_trees, path, authored);
                             syntax_trees.type_references.insert_named(name)
                         }
-                        _ => syntax_trees
+                        ExpressionNode::Match(_)
+                        | ExpressionNode::Block(_)
+                        | ExpressionNode::SavedSubject(_)
+                        | ExpressionNode::ArrayLiteral(_)
+                        | ExpressionNode::Atomic(_)
+                        | ExpressionNode::Binary(_)
+                        | ExpressionNode::Boolean(_)
+                        | ExpressionNode::Cast(_)
+                        | ExpressionNode::Call(_)
+                        | ExpressionNode::Float(_)
+                        | ExpressionNode::UndeterminedNaN(_)
+                        | ExpressionNode::Indexed(_)
+                        | ExpressionNode::Integer(_)
+                        | ExpressionNode::Membership(_)
+                        | ExpressionNode::Member(_)
+                        | ExpressionNode::Borrow(_)
+                        | ExpressionNode::Range(_)
+                        | ExpressionNode::RequirementBinding(_)
+                        | ExpressionNode::StructLiteral(_)
+                        | ExpressionNode::String(_)
+                        | ExpressionNode::Unary(_)
+                        | ExpressionNode::TypeExpression(_)
+                        | ExpressionNode::ZeroValue(_) => syntax_trees
                             .type_references
                             .insert(TypeReferenceNode::ConstExpression(expression)),
                     };

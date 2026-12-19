@@ -49,7 +49,7 @@ pub(crate) struct Input<'tokens, 'source> {
     stream: &'tokens TokenStream<'source>,
     pub(crate) file: Option<&'tokens crate::FileContext<'tokens, 'source>>, // Present for full-file parses so `|alias|::` qualifiers are recorded; `None` in standalone sub-parses.
     source_owner: Handle<syntax_trees::RetainedSource>, // Retained `Arc<str>` handle so parsed identifiers and floats outlive `TokenStream`.
-    depth: u16, // Current nesting depth; capped at `MAX_NESTING_DEPTH` by `deepen`.
+    depth: u16,      // Current nesting depth; capped at `MAX_NESTING_DEPTH` by `deepen`.
     call_depth: u16, // Current Rust call-stack recursion depth; capped at `MAX_CALL_DEPTH` by `deepen_call`.
     /// Set while parsing a constant initializer or a constant integer
     /// expression. Those are folded before any operand is typed, so

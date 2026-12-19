@@ -289,7 +289,12 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
                         "a relation family takes its signature as its mathematical type, not property brackets",
                     ));
                 }
-                _ => {
+                TypeParameterKind::Type
+                | TypeParameterKind::Implementation
+                | TypeParameterKind::Const { .. }
+                | TypeParameterKind::Value { .. }
+                | TypeParameterKind::Proof { .. }
+                | TypeParameterKind::SomeType => {
                     let (bounds, next) = parse_property_brackets(input)?;
                     input = next;
                     bounds

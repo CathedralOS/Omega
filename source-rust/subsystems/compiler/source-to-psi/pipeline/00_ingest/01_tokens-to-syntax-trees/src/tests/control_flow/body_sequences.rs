@@ -283,7 +283,18 @@ fn entry_and_nested_bodies_preserve_expanded_statement_order_and_boundaries() {
                 .handles()
                 .find_map(|handle| match trees.items.item(handle) {
                     Item::Machine(child) if child.name.as_str(&trees) == "begin" => Some(child),
-                    _ => None,
+                    Item::Capability(_)
+                    | Item::Conformance(_)
+                    | Item::Const(_)
+                    | Item::Data(_)
+                    | Item::Domain(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Proposition(_)
+                    | Item::Use(_)
+                    | Item::Machine(_)
+                    | Item::Trait(_)
+                    | Item::TypeAlias(_) => None,
                 })
                 .expect("nested begin")
         } else {
@@ -310,7 +321,18 @@ fn entry_and_nested_bodies_preserve_expanded_statement_order_and_boundaries() {
             .handles()
             .find_map(|handle| match trees.items.item(handle) {
                 Item::Machine(helper) if helper.name.as_str(&trees) == "fence" => Some(helper),
-                _ => None,
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_) => None,
             })
             .expect("nested fence");
         let entry = trees

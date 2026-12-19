@@ -499,7 +499,16 @@ fn parse_nested_data<'tokens, 'source>(
     let name = match &item {
         Item::Data(data) => data.name.clone(),
         Item::TypeAlias(alias) => alias.name.clone(),
-        _ => unreachable!("a data declaration parses to data or a type alias"),
+        Item::Capability(_)
+        | Item::Conformance(_)
+        | Item::Const(_)
+        | Item::Domain(_)
+        | Item::Measure(_)
+        | Item::Package(_)
+        | Item::Proposition(_)
+        | Item::Use(_)
+        | Item::Machine(_)
+        | Item::Trait(_) => unreachable!("a data declaration parses to data or a type alias"),
     };
     nested_names.push(leaf);
     family.declarations.push(item);
@@ -555,7 +564,7 @@ fn validate_data_identity_modes(
         members.iter().filter_map(|member| match member {
             DataMember::Field(field) => field.identity,
             DataMember::Retired(identity) if case_count == 0 => Some(*identity),
-            _ => None,
+            DataMember::Variant(_) | DataMember::Retired(_) => None,
         }),
         input,
     )?;
@@ -569,7 +578,7 @@ fn validate_data_identity_modes(
         members.iter().filter_map(|member| match member {
             DataMember::Variant(case) => case.identity,
             DataMember::Retired(identity) if field_count == 0 => Some(*identity),
-            _ => None,
+            DataMember::Field(_) | DataMember::Retired(_) => None,
         }),
         input,
     )

@@ -192,7 +192,17 @@ fn linear_property_is_first_class_on_data_and_type_parameters() {
         .root_items()
         .filter_map(|item| match item {
             Item::Data(data) => Some(data),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .collect();
 
@@ -211,7 +221,17 @@ fn multiplicity_property_lists_accept_trailing_commas() {
         .root_items()
         .filter_map(|item| match item {
             Item::Data(data) => Some(data.properties.multiplicity),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .collect::<Vec<_>>();
 
@@ -314,7 +334,17 @@ fn parses_plain_and_boundary_traits() {
         .root_items()
         .filter_map(|item| match item {
             Item::Trait(trait_definition) => Some(trait_definition),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::TypeAlias(_) => None,
         })
         .collect();
 
@@ -415,7 +445,18 @@ fn parses_independent_operational_clauses_on_machines_and_requirements() {
         .root_items()
         .find_map(|item| match item {
             Item::TypeAlias(alias) if alias.name.as_str(&parsed) == "CallbackFn" => Some(alias),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("structural callable alias");
     let syntax_trees::types::TypeReferenceNode::Callable { signature: handle } =
@@ -530,7 +571,18 @@ fn parses_contract_clause_orderings_and_predicate_boundaries() {
             .root_items()
             .find_map(|item| match item {
                 Item::Machine(machine) if machine.name.as_str(&parsed) == name => Some(machine),
-                _ => None,
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_) => None,
             })
             .unwrap_or_else(|| panic!("machine {name}"))
     };
@@ -1157,7 +1209,17 @@ fn preserves_bodyless_guarantee_selectors_without_requires_evidence() {
         .root_items()
         .filter_map(|item| match item {
             Item::Trait(definition) => Some(definition),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::TypeAlias(_) => None,
         })
         .find(|definition| definition.name.as_str(&parsed) == "Worker")
         .expect("worker trait");
@@ -1205,7 +1267,18 @@ fn parses_nested_machine_requires() {
         .handles()
         .find_map(|handle| match parsed.items.item(handle) {
             Item::Machine(child) if child.name.as_str(&parsed) == "positive" => Some(child),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("positive machine");
     let contracts = parsed.items.capability_contracts(positive.contracts);

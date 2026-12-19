@@ -174,7 +174,16 @@ pub(crate) fn try_generic_type_operand<'tokens, 'source>(
                 .constraints(*constraints)
                 .iter()
                 .any(|domain| !domain.arguments.is_empty()),
-            _ => false,
+            syntax_trees::types::TypeReferenceNode::Reference { .. }
+            | syntax_trees::types::TypeReferenceNode::FixedArray { .. }
+            | syntax_trees::types::TypeReferenceNode::Slice { .. }
+            | syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+            | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_)
+            | syntax_trees::types::TypeReferenceNode::Callable { .. }
+            | syntax_trees::types::TypeReferenceNode::ConstExpression(_)
+            | syntax_trees::types::TypeReferenceNode::Named(_)
+            | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+            | syntax_trees::types::TypeReferenceNode::Unit => false,
         };
         (is_applied_type
             && accepts_generic_type_operand_delimiter(rest, allow_body_delimiter)

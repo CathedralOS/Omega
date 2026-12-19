@@ -205,7 +205,11 @@ pub(crate) fn parse_expression_list<'tokens, 'source>(
                 input.take_punctuation(PunctuationKind::RightParen, ")")?,
             ));
         }
-        _ => {}
+        ListKind::Subject
+        | ListKind::Tuple
+        | ListKind::Computed
+        | ListKind::Lexicographic
+        | ListKind::TypeApplication => {}
     }
     with_machine(input, |machine| {
         loop {
@@ -953,7 +957,13 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     (expression, input) = parse_cast_suffix(syntax_trees, expression, input)?;
                     continue;
                 }
-                _ => break,
+                tokens::TokenKind::Identifier
+                | tokens::TokenKind::NumericLiteral(_)
+                | tokens::TokenKind::StringLiteral
+                | tokens::TokenKind::Keyword(_)
+                | tokens::TokenKind::Punctuation(_)
+                | tokens::TokenKind::Whitespace
+                | tokens::TokenKind::Comment(_) => break,
             }
         }
         Ok(Step::Value(expression, input))
@@ -1168,7 +1178,12 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 | Frame::StructLiteral(_)
                 | Frame::Match(_)
                 | Frame::DestructureField(_) => return false,
-                _ => {}
+                Frame::RestoreDepth { .. }
+                | Frame::Chain { .. }
+                | Frame::Membership { .. }
+                | Frame::Unary { .. }
+                | Frame::Suffixes { .. }
+                | Frame::Group => {}
             }
         }
         equality_follows(rest)
@@ -1330,7 +1345,30 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     ))
                 }
                 _ if input.at_name_like() => self.primary_path_head(syntax_trees, input, context),
-                _ => Err(input.error_here("expected expression")),
+                KeywordKind::As
+                | KeywordKind::CallingConvention
+                | KeywordKind::Capability
+                | KeywordKind::Contains
+                | KeywordKind::Data
+                | KeywordKind::Else
+                | KeywordKind::Foreign
+                | KeywordKind::Host
+                | KeywordKind::If
+                | KeywordKind::Let
+                | KeywordKind::Library
+                | KeywordKind::Loop
+                | KeywordKind::Machine
+                | KeywordKind::Owns
+                | KeywordKind::Platform
+                | KeywordKind::Public
+                | KeywordKind::Return
+                | KeywordKind::State
+                | KeywordKind::Struct
+                | KeywordKind::Target
+                | KeywordKind::Transition
+                | KeywordKind::Use
+                | KeywordKind::When
+                | KeywordKind::While => Err(input.error_here("expected expression")),
             },
             tokens::TokenKind::Punctuation(punctuation) => match punctuation {
                 PunctuationKind::At
@@ -1386,9 +1424,70 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     ))
                 }
                 PunctuationKind::Pipe => self.primary_path_head(syntax_trees, input, context),
-                _ => Err(input.error_here("expected expression")),
+                PunctuationKind::PlusWrapping
+                | PunctuationKind::PlusSaturating
+                | PunctuationKind::PlusTrapping
+                | PunctuationKind::PlusEqual
+                | PunctuationKind::Plus
+                | PunctuationKind::MinusWrapping
+                | PunctuationKind::MinusSaturating
+                | PunctuationKind::MinusTrapping
+                | PunctuationKind::Arrow
+                | PunctuationKind::MinusEqual
+                | PunctuationKind::Minus
+                | PunctuationKind::AsteriskWrapping
+                | PunctuationKind::AsteriskSaturating
+                | PunctuationKind::AsteriskTrapping
+                | PunctuationKind::AsteriskEqual
+                | PunctuationKind::Asterisk
+                | PunctuationKind::SlashWrapping
+                | PunctuationKind::SlashSaturating
+                | PunctuationKind::SlashTrapping
+                | PunctuationKind::SlashEqual
+                | PunctuationKind::Slash
+                | PunctuationKind::PercentWrapping
+                | PunctuationKind::PercentSaturating
+                | PunctuationKind::PercentTrapping
+                | PunctuationKind::PercentEqual
+                | PunctuationKind::Percent
+                | PunctuationKind::LessLessWrapping
+                | PunctuationKind::LessLessSaturating
+                | PunctuationKind::LessLessTrapping
+                | PunctuationKind::LessLess
+                | PunctuationKind::LessEqual
+                | PunctuationKind::Less
+                | PunctuationKind::ColonColon
+                | PunctuationKind::Colon
+                | PunctuationKind::DotDotEqual
+                | PunctuationKind::DotDot
+                | PunctuationKind::Dot
+                | PunctuationKind::EqualEqual
+                | PunctuationKind::Equal
+                | PunctuationKind::ExclamationEqual
+                | PunctuationKind::Exclamation
+                | PunctuationKind::GreaterEqual
+                | PunctuationKind::Greater
+                | PunctuationKind::Backslash
+                | PunctuationKind::Dollar
+                | PunctuationKind::At
+                | PunctuationKind::AndAnd
+                | PunctuationKind::Ampersand
+                | PunctuationKind::PipePipe
+                | PunctuationKind::Apostrophe
+                | PunctuationKind::Caret
+                | PunctuationKind::Comma
+                | PunctuationKind::Hash
+                | PunctuationKind::LeftBrace
+                | PunctuationKind::RightBrace
+                | PunctuationKind::RightBracket
+                | PunctuationKind::RightParen
+                | PunctuationKind::Semicolon
+                | PunctuationKind::Question
+                | PunctuationKind::Tilde => Err(input.error_here("expected expression")),
             },
-            _ => Err(input.error_here("expected expression")),
+            tokens::TokenKind::Whitespace | tokens::TokenKind::Comment(_) => {
+                Err(input.error_here("expected expression"))
+            }
         }
     }
 

@@ -19,7 +19,17 @@ fn declared_type(source: &str) -> (String, String) {
         .root_items()
         .find_map(|item| match item {
             Item::Const(definition) => Some(definition.clone()),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("one constant");
     match syntax
@@ -33,7 +43,19 @@ fn declared_type(source: &str) -> (String, String) {
                 source[span.start..span.end].to_owned(),
             )
         }
-        other => panic!("{source}: a named declared type, found {other:?}"),
+        other @ TypeReferenceNode::Reference { .. }
+        | other @ TypeReferenceNode::Constrained { .. }
+        | other @ TypeReferenceNode::FixedArray { .. }
+        | other @ TypeReferenceNode::Slice { .. }
+        | other @ TypeReferenceNode::Generic { .. }
+        | other @ TypeReferenceNode::StaticSelection(_)
+        | other @ TypeReferenceNode::ConstructorCarrier(_)
+        | other @ TypeReferenceNode::Callable { .. }
+        | other @ TypeReferenceNode::ConstExpression(_)
+        | other @ TypeReferenceNode::SomeOpening(_)
+        | other @ TypeReferenceNode::Unit => {
+            panic!("{source}: a named declared type, found {other:?}")
+        }
     }
 }
 
@@ -97,7 +119,17 @@ fn an_initializer_whose_type_only_typing_finds_leaves_its_type_for_typing() {
             .root_items()
             .find_map(|item| match item {
                 Item::Const(definition) => Some(definition.clone()),
-                _ => None,
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_) => None,
             })
             .expect("one constant");
         assert!(

@@ -35,7 +35,17 @@ fn division_and_remainder_const_arguments_retain_operations_before_semantic_admi
                 .root_items()
                 .find_map(|item| match item {
                     Item::Data(data) => Some(data),
-                    _ => None,
+                    Item::Capability(_)
+                    | Item::Conformance(_)
+                    | Item::Const(_)
+                    | Item::Domain(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Proposition(_)
+                    | Item::Use(_)
+                    | Item::Machine(_)
+                    | Item::Trait(_)
+                    | Item::TypeAlias(_) => None,
                 })
                 .expect("data");
             let DataMember::Field(field) = &syntax.items.data_members(data.members)[0] else {
@@ -49,7 +59,16 @@ fn division_and_remainder_const_arguments_retain_operations_before_semantic_admi
                     };
                     domain.arguments
                 }
-                _ => panic!("argument owner"),
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Named(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => panic!("argument owner"),
             };
             let [argument] = syntax.type_references.type_reference_handles(arguments) else {
                 panic!("one argument");

@@ -15,7 +15,17 @@ fn asserted(source: &str) -> Option<Multiplicity> {
         .root_items()
         .find_map(|item| match item {
             Item::TypeAlias(alias) => Some(alias.asserted_multiplicity),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_) => None,
         })
         .expect("one alias")
 }

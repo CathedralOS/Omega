@@ -19,7 +19,17 @@ fn machine_first_call_argument(
         .root_items()
         .filter_map(|item| match item {
             Item::Machine(machine) => Some(machine),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .find(|machine| machine.name.as_str(parsed) == machine_name)
         .expect("caller machine");
@@ -351,7 +361,17 @@ fn domain_semicolon_preserves_following_mathematical_declarations() {
             .root_items()
             .find_map(|item| match item {
                 Item::Domain(domain) => Some(domain),
-                _ => None,
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_) => None,
             })
             .expect("domain declaration remains present");
         assert_eq!(parsed.items.proof_facts(domain.facts).len(), 1);
@@ -876,7 +896,18 @@ fn parses_machine_parameter_with_mandatory_contract() {
         .root_items()
         .find_map(|item| match item {
             Item::TypeAlias(alias) if alias.name.as_str(&parsed) == "KeyFn" => Some(alias),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("KeyFn callable alias");
     let syntax_trees::types::TypeReferenceNode::Callable { signature } =
@@ -985,7 +1016,17 @@ fn parses_nested_callback_requirement_oracle_and_interleaved_clauses() {
         .root_items()
         .find_map(|item| match item {
             Item::Trait(definition) => Some(definition),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("CallbackApply trait");
     let apply = parsed
@@ -1100,7 +1141,18 @@ fn retains_nominal_machine_parameter_trait_application() {
         .root_items()
         .find_map(|item| match item {
             Item::Machine(machine) if machine.name.as_str(&parsed) == "walk" => Some(machine),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("generic machine");
     let step = parsed
@@ -1243,7 +1295,18 @@ fn parses_proof_quotient_data_declaration() {
         .root_items()
         .find_map(|item| match item {
             Item::Data(data) if data.name.as_str(&parsed) == "Quotient" => data.quotient.as_ref(),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("Quotient metadata");
     assert!(matches!(
@@ -1275,7 +1338,18 @@ fn parses_quotient_equivalence_selection_requirement() {
             Item::Data(data) if data.name.as_str(&parsed) == "Quotient" => {
                 data.quotient.as_ref()?.equivalence.as_ref()
             }
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("quotient equivalence selection");
     assert_eq!(selection.trait_name.as_str(&parsed), "Equivalence");
@@ -1302,7 +1376,17 @@ fn parses_generic_quotient_relation_and_conformance_arguments() {
         .root_items()
         .find_map(|item| match item {
             Item::Data(data) => data.quotient.as_ref(),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("quotient metadata");
     let selection = quotient
@@ -1317,7 +1401,17 @@ fn parses_generic_quotient_relation_and_conformance_arguments() {
             .map(
                 |&argument| match parsed.type_references.type_reference(argument) {
                     TypeReferenceNode::Named(name) => name.as_str(&parsed).to_owned(),
-                    _ => "?".to_owned(),
+                    TypeReferenceNode::Reference { .. }
+                    | TypeReferenceNode::Constrained { .. }
+                    | TypeReferenceNode::FixedArray { .. }
+                    | TypeReferenceNode::Slice { .. }
+                    | TypeReferenceNode::Generic { .. }
+                    | TypeReferenceNode::StaticSelection(_)
+                    | TypeReferenceNode::ConstructorCarrier(_)
+                    | TypeReferenceNode::Callable { .. }
+                    | TypeReferenceNode::ConstExpression(_)
+                    | TypeReferenceNode::SomeOpening(_)
+                    | TypeReferenceNode::Unit => "?".to_owned(),
                 },
             )
             .collect::<Vec<_>>()
@@ -1334,7 +1428,17 @@ fn parses_generic_quotient_relation_and_conformance_arguments() {
         .root_items()
         .find_map(|item| match item {
             Item::Data(data) => data.quotient.as_ref(),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("quotient metadata");
     assert!(quotient.relation_arguments.is_empty());
@@ -1367,7 +1471,30 @@ fn parses_static_machine_symbol_call_argument() {
             ExpressionNode::Call(call) if !call.machine_arguments.is_empty() => {
                 Some((handle, call))
             }
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .expect("generic call expression");
     assert_eq!(call.machine_arguments.len(), 1);
@@ -1391,7 +1518,30 @@ fn static_call_lookahead_keeps_delimiters_inside_argument_groups() {
         .iter_expressions()
         .filter_map(|(_, expression)| match expression {
             ExpressionNode::Call(call) if call.target.as_str(&parsed) == "select" => Some(call),
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(calls.len(), 3);
@@ -1418,7 +1568,30 @@ fn parses_nested_static_conformance_application() {
         .iter_expressions()
         .find_map(|(_, expression)| match expression {
             ExpressionNode::Call(call) if call.target.as_str(&parsed) == "send" => Some(call),
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .expect("generic call expression");
     let application = call.machine_arguments[1]
@@ -1456,7 +1629,30 @@ fn parses_evidence_term_member_as_a_distinct_proof_static_argument() {
         .iter_expressions()
         .find_map(|(_, expression)| match expression {
             ExpressionNode::Call(call) if call.target.as_str(&parsed) == "consume" => Some(call),
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .expect("generic call expression");
     let [argument] = call.machine_arguments.as_ref() else {
@@ -1486,7 +1682,16 @@ fn named_locals_require_a_type_with_or_without_an_initializer() {
         .iter()
         .filter_map(|handle| match parsed.statements.statement(*handle) {
             StatementNode::LocalData(local) => Some(local),
-            _ => None,
+            StatementNode::Assembly(_)
+            | StatementNode::RootBinding(_)
+            | StatementNode::AssemblyFact(_)
+            | StatementNode::Assignment(_)
+            | StatementNode::Call(_)
+            | StatementNode::ProofOutputBindingStatement(_)
+            | StatementNode::Expression(_)
+            | StatementNode::Transition(_)
+            | StatementNode::Dispatch(_)
+            | StatementNode::AuthoredAssembly(_) => None,
         })
         .collect::<Vec<_>>();
     let [value, flag, prepared] = locals.as_slice() else {
@@ -1555,7 +1760,16 @@ fn an_empty_record_pattern_keeps_its_consuming_marker() {
         .iter()
         .filter_map(|handle| match parsed.statements.statement(*handle) {
             StatementNode::LocalData(local) => Some(local),
-            _ => None,
+            StatementNode::Assembly(_)
+            | StatementNode::RootBinding(_)
+            | StatementNode::AssemblyFact(_)
+            | StatementNode::Assignment(_)
+            | StatementNode::Call(_)
+            | StatementNode::ProofOutputBindingStatement(_)
+            | StatementNode::Expression(_)
+            | StatementNode::Transition(_)
+            | StatementNode::Dispatch(_)
+            | StatementNode::AuthoredAssembly(_) => None,
         })
         .collect::<Vec<_>>();
     let [marker] = locals.as_slice() else {
@@ -1587,7 +1801,16 @@ fn record_pattern_marker_carries_its_field_roster() {
         .iter()
         .filter_map(|handle| match parsed.statements.statement(*handle) {
             StatementNode::LocalData(local) => Some(local),
-            _ => None,
+            StatementNode::Assembly(_)
+            | StatementNode::RootBinding(_)
+            | StatementNode::AssemblyFact(_)
+            | StatementNode::Assignment(_)
+            | StatementNode::Call(_)
+            | StatementNode::ProofOutputBindingStatement(_)
+            | StatementNode::Expression(_)
+            | StatementNode::Transition(_)
+            | StatementNode::Dispatch(_)
+            | StatementNode::AuthoredAssembly(_) => None,
         })
         .collect::<Vec<_>>();
     let [marker, bound @ ..] = locals.as_slice() else {
@@ -1660,7 +1883,16 @@ fn record_pattern_head_accepts_a_file_qualified_nested_generic_type() {
         .iter()
         .filter_map(|handle| match parsed.statements.statement(*handle) {
             StatementNode::LocalData(local) => Some(local),
-            _ => None,
+            StatementNode::Assembly(_)
+            | StatementNode::RootBinding(_)
+            | StatementNode::AssemblyFact(_)
+            | StatementNode::Assignment(_)
+            | StatementNode::Call(_)
+            | StatementNode::ProofOutputBindingStatement(_)
+            | StatementNode::Expression(_)
+            | StatementNode::Transition(_)
+            | StatementNode::Dispatch(_)
+            | StatementNode::AuthoredAssembly(_) => None,
         })
         .collect::<Vec<_>>();
     let [marker, bound] = locals.as_slice() else {
@@ -1688,7 +1920,18 @@ fn proof_output_binding_separates_type_and_prop_lanes() {
         .root_items()
         .find_map(|item| match item {
             Item::Machine(machine) if machine.name.as_str(&parsed) == "consume" => Some(machine),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("consume machine");
     let state = crate::tests::entry_state(&parsed, machine);
@@ -1698,7 +1941,16 @@ fn proof_output_binding_separates_type_and_prop_lanes() {
         .iter()
         .find_map(|handle| match parsed.statements.statement(*handle) {
             StatementNode::ProofOutputBindingStatement(package) => Some(package),
-            _ => None,
+            StatementNode::Assembly(_)
+            | StatementNode::RootBinding(_)
+            | StatementNode::AssemblyFact(_)
+            | StatementNode::Assignment(_)
+            | StatementNode::Call(_)
+            | StatementNode::Expression(_)
+            | StatementNode::LocalData(_)
+            | StatementNode::Transition(_)
+            | StatementNode::Dispatch(_)
+            | StatementNode::AuthoredAssembly(_) => None,
         })
         .expect("one internal proof-output binding carrier");
     let selectors = parsed.statements.proof_output_selectors(package.bindings);
@@ -1739,7 +1991,17 @@ fn parse_domain_facts(source: &str) -> (syntax_trees::SyntaxTrees, Vec<ProofFact
         .root_items()
         .find_map(|item| match item {
             Item::Domain(domain) => Some(domain.facts),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("one domain");
     let facts = parsed.items.proof_facts(facts).to_vec();
@@ -1826,7 +2088,19 @@ fn proof_fact_membership_carries_indexed_domain_application_by_argument() {
         .map(
             |argument| match parsed.type_references.type_reference(*argument) {
                 TypeReferenceNode::Named(name) => name.as_str(&parsed).to_owned(),
-                other => panic!("index argument should be a named leaf, got {other:?}"),
+                other @ TypeReferenceNode::Reference { .. }
+                | other @ TypeReferenceNode::Constrained { .. }
+                | other @ TypeReferenceNode::FixedArray { .. }
+                | other @ TypeReferenceNode::Slice { .. }
+                | other @ TypeReferenceNode::Generic { .. }
+                | other @ TypeReferenceNode::StaticSelection(_)
+                | other @ TypeReferenceNode::ConstructorCarrier(_)
+                | other @ TypeReferenceNode::Callable { .. }
+                | other @ TypeReferenceNode::ConstExpression(_)
+                | other @ TypeReferenceNode::SomeOpening(_)
+                | other @ TypeReferenceNode::Unit => {
+                    panic!("index argument should be a named leaf, got {other:?}")
+                }
             },
         )
         .collect::<Vec<_>>();
@@ -2001,7 +2275,17 @@ fn boundary_requirement_publishes_explicit_empty_reach_without_repeating_it_on_r
         .root_items()
         .find_map(|item| match item {
             Item::Trait(definition) => Some(definition),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("boundary trait");
     let signature = parsed.items.state_signatures(requirement.machines)[0];
@@ -2045,7 +2329,17 @@ fn explicit_empty_rows_spell_none() {
         .root_items()
         .find_map(|item| match item {
             Item::Trait(definition) => Some(definition),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("boundary trait");
     let signature = parsed.items.state_signatures(requirement.machines)[0];
@@ -2056,7 +2350,18 @@ fn explicit_empty_rows_spell_none() {
         .root_items()
         .find_map(|item| match item {
             Item::Machine(machine) if machine.name.as_str(&parsed) == "quiet" => Some(machine),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("quiet machine");
     assert!(
@@ -2100,21 +2405,51 @@ fn question_mark_modality_parses_terminates_opt_out_and_rejects_retired_forms() 
     );
     let mut aliases = sig_parsed.root_items().filter_map(|item| match item {
         Item::TypeAlias(alias) => Some(alias),
-        _ => None,
+        Item::Capability(_)
+        | Item::Conformance(_)
+        | Item::Const(_)
+        | Item::Data(_)
+        | Item::Domain(_)
+        | Item::Measure(_)
+        | Item::Package(_)
+        | Item::Proposition(_)
+        | Item::Use(_)
+        | Item::Machine(_)
+        | Item::Trait(_) => None,
     });
     let total_sig = match sig_parsed
         .type_references
         .type_reference(aliases.next().expect("Total").expansion)
     {
         TypeReferenceNode::Callable { signature } => sig_parsed.items.state_signature(*signature),
-        _ => panic!("callable alias"),
+        TypeReferenceNode::Reference { .. }
+        | TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Slice { .. }
+        | TypeReferenceNode::Generic { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::Named(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => panic!("callable alias"),
     };
     let partial_sig = match sig_parsed
         .type_references
         .type_reference(aliases.next().expect("Partial").expansion)
     {
         TypeReferenceNode::Callable { signature } => sig_parsed.items.state_signature(*signature),
-        _ => panic!("callable alias"),
+        TypeReferenceNode::Reference { .. }
+        | TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Slice { .. }
+        | TypeReferenceNode::Generic { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::Named(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => panic!("callable alias"),
     };
     assert!(total_sig.terminates_guarantee);
     assert!(!partial_sig.terminates_guarantee);

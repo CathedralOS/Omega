@@ -39,7 +39,61 @@ pub(crate) const fn lookup_logical_operator(
         PunctuationKind::GreaterEqual => (BinaryOperator::GreaterOrEqual, ORDERING_PRECEDENCE),
         PunctuationKind::Less => (BinaryOperator::Less, ORDERING_PRECEDENCE),
         PunctuationKind::Greater => (BinaryOperator::Greater, ORDERING_PRECEDENCE),
-        _ => return None,
+        PunctuationKind::PlusWrapping
+        | PunctuationKind::PlusSaturating
+        | PunctuationKind::PlusTrapping
+        | PunctuationKind::PlusEqual
+        | PunctuationKind::Plus
+        | PunctuationKind::MinusWrapping
+        | PunctuationKind::MinusSaturating
+        | PunctuationKind::MinusTrapping
+        | PunctuationKind::Arrow
+        | PunctuationKind::MinusEqual
+        | PunctuationKind::Minus
+        | PunctuationKind::AsteriskWrapping
+        | PunctuationKind::AsteriskSaturating
+        | PunctuationKind::AsteriskTrapping
+        | PunctuationKind::AsteriskEqual
+        | PunctuationKind::Asterisk
+        | PunctuationKind::SlashWrapping
+        | PunctuationKind::SlashSaturating
+        | PunctuationKind::SlashTrapping
+        | PunctuationKind::SlashEqual
+        | PunctuationKind::Slash
+        | PunctuationKind::PercentWrapping
+        | PunctuationKind::PercentSaturating
+        | PunctuationKind::PercentTrapping
+        | PunctuationKind::PercentEqual
+        | PunctuationKind::Percent
+        | PunctuationKind::LessLessWrapping
+        | PunctuationKind::LessLessSaturating
+        | PunctuationKind::LessLessTrapping
+        | PunctuationKind::LessLess
+        | PunctuationKind::ColonColon
+        | PunctuationKind::Colon
+        | PunctuationKind::DotDotEqual
+        | PunctuationKind::DotDot
+        | PunctuationKind::Dot
+        | PunctuationKind::Equal
+        | PunctuationKind::Exclamation
+        | PunctuationKind::Backslash
+        | PunctuationKind::Dollar
+        | PunctuationKind::At
+        | PunctuationKind::Ampersand
+        | PunctuationKind::Pipe
+        | PunctuationKind::Apostrophe
+        | PunctuationKind::Caret
+        | PunctuationKind::Comma
+        | PunctuationKind::Hash
+        | PunctuationKind::LeftBrace
+        | PunctuationKind::LeftBracket
+        | PunctuationKind::LeftParen
+        | PunctuationKind::RightBrace
+        | PunctuationKind::RightBracket
+        | PunctuationKind::RightParen
+        | PunctuationKind::Semicolon
+        | PunctuationKind::Question
+        | PunctuationKind::Tilde => return None,
     })
 }
 
@@ -82,7 +136,42 @@ pub(crate) const fn lookup_arithmetic_operator(
         PunctuationKind::PercentWrapping => (Modulo, MULTIPLICATIVE_PRECEDENCE, Wrapping),
         PunctuationKind::PercentSaturating => (Modulo, MULTIPLICATIVE_PRECEDENCE, Saturating),
         PunctuationKind::PercentTrapping => (Modulo, MULTIPLICATIVE_PRECEDENCE, Trapping),
-        _ => return None,
+        PunctuationKind::PlusEqual
+        | PunctuationKind::Arrow
+        | PunctuationKind::MinusEqual
+        | PunctuationKind::AsteriskEqual
+        | PunctuationKind::SlashEqual
+        | PunctuationKind::PercentEqual
+        | PunctuationKind::LessEqual
+        | PunctuationKind::Less
+        | PunctuationKind::ColonColon
+        | PunctuationKind::Colon
+        | PunctuationKind::DotDotEqual
+        | PunctuationKind::DotDot
+        | PunctuationKind::Dot
+        | PunctuationKind::EqualEqual
+        | PunctuationKind::Equal
+        | PunctuationKind::ExclamationEqual
+        | PunctuationKind::Exclamation
+        | PunctuationKind::GreaterEqual
+        | PunctuationKind::Greater
+        | PunctuationKind::Backslash
+        | PunctuationKind::Dollar
+        | PunctuationKind::At
+        | PunctuationKind::AndAnd
+        | PunctuationKind::PipePipe
+        | PunctuationKind::Apostrophe
+        | PunctuationKind::Comma
+        | PunctuationKind::Hash
+        | PunctuationKind::LeftBrace
+        | PunctuationKind::LeftBracket
+        | PunctuationKind::LeftParen
+        | PunctuationKind::RightBrace
+        | PunctuationKind::RightBracket
+        | PunctuationKind::RightParen
+        | PunctuationKind::Semicolon
+        | PunctuationKind::Question
+        | PunctuationKind::Tilde => return None,
     })
 }
 
@@ -186,7 +275,64 @@ pub(crate) fn take_unary_prefix<'tokens, 'source>(
                 UnaryPrefix::Negate(input.source_span(token)),
                 input.take_punctuation(PunctuationKind::Minus, "-")?,
             ))),
-            _ => Ok(None),
+            PunctuationKind::PlusWrapping
+            | PunctuationKind::PlusSaturating
+            | PunctuationKind::PlusTrapping
+            | PunctuationKind::PlusEqual
+            | PunctuationKind::Plus
+            | PunctuationKind::MinusWrapping
+            | PunctuationKind::MinusSaturating
+            | PunctuationKind::MinusTrapping
+            | PunctuationKind::Arrow
+            | PunctuationKind::MinusEqual
+            | PunctuationKind::AsteriskWrapping
+            | PunctuationKind::AsteriskSaturating
+            | PunctuationKind::AsteriskTrapping
+            | PunctuationKind::AsteriskEqual
+            | PunctuationKind::Asterisk
+            | PunctuationKind::SlashWrapping
+            | PunctuationKind::SlashSaturating
+            | PunctuationKind::SlashTrapping
+            | PunctuationKind::SlashEqual
+            | PunctuationKind::Slash
+            | PunctuationKind::PercentWrapping
+            | PunctuationKind::PercentSaturating
+            | PunctuationKind::PercentTrapping
+            | PunctuationKind::PercentEqual
+            | PunctuationKind::Percent
+            | PunctuationKind::LessLessWrapping
+            | PunctuationKind::LessLessSaturating
+            | PunctuationKind::LessLessTrapping
+            | PunctuationKind::LessLess
+            | PunctuationKind::LessEqual
+            | PunctuationKind::Less
+            | PunctuationKind::ColonColon
+            | PunctuationKind::Colon
+            | PunctuationKind::DotDotEqual
+            | PunctuationKind::DotDot
+            | PunctuationKind::Dot
+            | PunctuationKind::EqualEqual
+            | PunctuationKind::Equal
+            | PunctuationKind::ExclamationEqual
+            | PunctuationKind::GreaterEqual
+            | PunctuationKind::Greater
+            | PunctuationKind::Backslash
+            | PunctuationKind::AndAnd
+            | PunctuationKind::Ampersand
+            | PunctuationKind::PipePipe
+            | PunctuationKind::Pipe
+            | PunctuationKind::Apostrophe
+            | PunctuationKind::Caret
+            | PunctuationKind::Comma
+            | PunctuationKind::Hash
+            | PunctuationKind::LeftBrace
+            | PunctuationKind::LeftBracket
+            | PunctuationKind::LeftParen
+            | PunctuationKind::RightBrace
+            | PunctuationKind::RightBracket
+            | PunctuationKind::RightParen
+            | PunctuationKind::Semicolon
+            | PunctuationKind::Question => Ok(None),
         },
         tokens::TokenKind::Identifier | tokens::TokenKind::Keyword(_) => {
             match input.spelling(token) {
@@ -219,7 +365,10 @@ pub(crate) fn take_unary_prefix<'tokens, 'source>(
                 _ => Ok(None),
             }
         }
-        _ => Ok(None),
+        tokens::TokenKind::NumericLiteral(_)
+        | tokens::TokenKind::StringLiteral
+        | tokens::TokenKind::Whitespace
+        | tokens::TokenKind::Comment(_) => Ok(None),
     }
 }
 
@@ -253,7 +402,9 @@ fn starts_non_clause_call_target(rest: Input<'_, '_>) -> bool {
                 | "blocks"
         ),
         tokens::TokenKind::Keyword(keyword) => keyword != tokens::KeywordKind::SelfValue,
-        _ => false,
+        tokens::TokenKind::Punctuation(_)
+        | tokens::TokenKind::Whitespace
+        | tokens::TokenKind::Comment(_) => false,
     }
 }
 
@@ -339,7 +490,28 @@ pub(crate) fn apply_unary_prefix(
                 ExpressionNode::Float(spelling) => {
                     ExpressionNode::Float(spelling.negated(syntax_trees, span))
                 }
-                _ => {
+                ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Name { .. }
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => {
                     let zero = syntax_trees
                         .expressions
                         .insert(ExpressionNode::Integer(IntegerLiteral::zero()));
@@ -417,6 +589,36 @@ pub(crate) fn punctuation_label(punctuation: PunctuationKind) -> &'static str {
         PunctuationKind::LessLessWrapping => "<<%",
         PunctuationKind::LessLessSaturating => "<<|",
         PunctuationKind::LessLessTrapping => "<<!",
-        _ => "?",
+        PunctuationKind::PlusEqual
+        | PunctuationKind::Arrow
+        | PunctuationKind::MinusEqual
+        | PunctuationKind::AsteriskEqual
+        | PunctuationKind::SlashEqual
+        | PunctuationKind::PercentEqual
+        | PunctuationKind::ColonColon
+        | PunctuationKind::Colon
+        | PunctuationKind::DotDotEqual
+        | PunctuationKind::DotDot
+        | PunctuationKind::Dot
+        | PunctuationKind::Equal
+        | PunctuationKind::Exclamation
+        | PunctuationKind::Backslash
+        | PunctuationKind::Dollar
+        | PunctuationKind::At
+        | PunctuationKind::Ampersand
+        | PunctuationKind::Pipe
+        | PunctuationKind::Apostrophe
+        | PunctuationKind::Caret
+        | PunctuationKind::Comma
+        | PunctuationKind::Hash
+        | PunctuationKind::LeftBrace
+        | PunctuationKind::LeftBracket
+        | PunctuationKind::LeftParen
+        | PunctuationKind::RightBrace
+        | PunctuationKind::RightBracket
+        | PunctuationKind::RightParen
+        | PunctuationKind::Semicolon
+        | PunctuationKind::Question
+        | PunctuationKind::Tilde => "?",
     }
 }

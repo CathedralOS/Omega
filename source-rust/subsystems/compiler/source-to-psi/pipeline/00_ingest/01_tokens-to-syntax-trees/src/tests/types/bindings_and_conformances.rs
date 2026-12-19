@@ -27,7 +27,18 @@ fn exact_requirement_application_parses_lifetimes_before_type_arguments() {
         .root_items()
         .find_map(|item| match item {
             Item::Machine(machine) if machine.name.as_str(&parsed) == "read" => Some(machine),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("realizing machine");
     let [clause] = parsed.items.satisfies_clauses(machine.satisfies) else {
@@ -267,7 +278,16 @@ fn assert_binding_relevance(source: &str) {
     };
     let local = |handle| match parsed.statements.statement(handle) {
         syntax_trees::statement::StatementNode::LocalData(local) => local,
-        _ => panic!("local binding"),
+        syntax_trees::statement::StatementNode::Assembly(_)
+        | syntax_trees::statement::StatementNode::RootBinding(_)
+        | syntax_trees::statement::StatementNode::AssemblyFact(_)
+        | syntax_trees::statement::StatementNode::Assignment(_)
+        | syntax_trees::statement::StatementNode::Call(_)
+        | syntax_trees::statement::StatementNode::ProofOutputBindingStatement(_)
+        | syntax_trees::statement::StatementNode::Expression(_)
+        | syntax_trees::statement::StatementNode::Transition(_)
+        | syntax_trees::statement::StatementNode::Dispatch(_)
+        | syntax_trees::statement::StatementNode::AuthoredAssembly(_) => panic!("local binding"),
     };
     let x = local(*first);
     let y = local(*second);
@@ -358,7 +378,18 @@ fn parses_zero_value_of_nested_generic_type_without_spacing_closes() {
             Item::Machine(machine) if machine.name.as_str(&parsed) == "zero_is_none" => {
                 Some(machine)
             }
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("zero_is_none machine");
     assert_eq!(
@@ -940,7 +971,18 @@ fn parses_trait_header_evidence_binder() {
             Item::Trait(trait_definition) if trait_definition.name.as_str(&parsed) == "Calling" => {
                 Some(trait_definition)
             }
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("generic trait");
     let parameters = parsed

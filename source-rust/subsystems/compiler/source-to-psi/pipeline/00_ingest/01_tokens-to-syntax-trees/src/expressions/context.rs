@@ -52,7 +52,12 @@ impl ExpressionContext {
             Self::NoStructLiteral => Self::TypeExpressionNoStructLiteral,
             Self::NoStructLiteralOrMembership => Self::ProofFact,
             Self::LogicalValue => Self::GroupedLogicalProofFact,
-            _ => self,
+            Self::TypeExpressionNoStructLiteral
+            | Self::ProofFact
+            | Self::GroupedProofFact
+            | Self::LogicalProofFact
+            | Self::LogicalTypeExpressionNoStructLiteral
+            | Self::GroupedLogicalProofFact => self,
         }
     }
 

@@ -63,7 +63,32 @@ fn render_expression(parsed: &SyntaxTrees, handle: ExpressionHandle) -> String {
             .map(|member| member.as_str(parsed))
             .collect::<Vec<_>>()
             .join("::"),
-        other => panic!("unexpected expression in test: {other:?}"),
+        other @ ExpressionNode::Match(_)
+        | other @ ExpressionNode::Block(_)
+        | other @ ExpressionNode::SavedSubject(_)
+        | other @ ExpressionNode::ArrayLiteral(_)
+        | other @ ExpressionNode::Atomic(_)
+        | other @ ExpressionNode::Binary(_)
+        | other @ ExpressionNode::Boolean(_)
+        | other @ ExpressionNode::Cast(_)
+        | other @ ExpressionNode::Call(_)
+        | other @ ExpressionNode::Float(_)
+        | other @ ExpressionNode::UndeterminedNaN(_)
+        | other @ ExpressionNode::Indexed(_)
+        | other @ ExpressionNode::Integer(_)
+        | other @ ExpressionNode::Membership(_)
+        | other @ ExpressionNode::Member(_)
+        | other @ ExpressionNode::Borrow(_)
+        | other @ ExpressionNode::Name { .. }
+        | other @ ExpressionNode::Range(_)
+        | other @ ExpressionNode::RequirementBinding(_)
+        | other @ ExpressionNode::StructLiteral(_)
+        | other @ ExpressionNode::String(_)
+        | other @ ExpressionNode::Unary(_)
+        | other @ ExpressionNode::TypeExpression(_)
+        | other @ ExpressionNode::ZeroValue(_) => {
+            panic!("unexpected expression in test: {other:?}")
+        }
     }
 }
 
@@ -88,10 +113,43 @@ fn render_type_reference(parsed: &SyntaxTrees, handle: TypeReferenceHandle) -> S
         TypeReferenceNode::ConstExpression(expression) => {
             match parsed.expressions.expression(*expression) {
                 ExpressionNode::Integer(literal) => literal.to_string(),
-                other => panic!("unexpected static argument in test: {other:?}"),
+                other @ ExpressionNode::Match(_)
+                | other @ ExpressionNode::Block(_)
+                | other @ ExpressionNode::SavedSubject(_)
+                | other @ ExpressionNode::ArrayLiteral(_)
+                | other @ ExpressionNode::Atomic(_)
+                | other @ ExpressionNode::Binary(_)
+                | other @ ExpressionNode::Boolean(_)
+                | other @ ExpressionNode::Cast(_)
+                | other @ ExpressionNode::Call(_)
+                | other @ ExpressionNode::Float(_)
+                | other @ ExpressionNode::UndeterminedNaN(_)
+                | other @ ExpressionNode::Indexed(_)
+                | other @ ExpressionNode::Membership(_)
+                | other @ ExpressionNode::Member(_)
+                | other @ ExpressionNode::Borrow(_)
+                | other @ ExpressionNode::Name { .. }
+                | other @ ExpressionNode::Range(_)
+                | other @ ExpressionNode::RequirementBinding(_)
+                | other @ ExpressionNode::StructLiteral(_)
+                | other @ ExpressionNode::String(_)
+                | other @ ExpressionNode::Unary(_)
+                | other @ ExpressionNode::TypeExpression(_)
+                | other @ ExpressionNode::ZeroValue(_) => {
+                    panic!("unexpected static argument in test: {other:?}")
+                }
             }
         }
-        other => panic!("unexpected type reference in test: {other:?}"),
+        other @ TypeReferenceNode::Reference { .. }
+        | other @ TypeReferenceNode::Constrained { .. }
+        | other @ TypeReferenceNode::FixedArray { .. }
+        | other @ TypeReferenceNode::Slice { .. }
+        | other @ TypeReferenceNode::StaticSelection(_)
+        | other @ TypeReferenceNode::ConstructorCarrier(_)
+        | other @ TypeReferenceNode::Callable { .. }
+        | other @ TypeReferenceNode::SomeOpening(_) => {
+            panic!("unexpected type reference in test: {other:?}")
+        }
     }
 }
 

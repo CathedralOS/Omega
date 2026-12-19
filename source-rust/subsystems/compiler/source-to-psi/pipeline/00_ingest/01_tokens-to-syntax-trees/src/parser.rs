@@ -4,6 +4,7 @@
 //! Grammar helpers and partial tree construction are private to this stage.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We turn 5-byte/token SoA `TokenStream`s into unresolved `SyntaxTrees` while
 // preserving source order and byte spans. Callers enter through two paths:
