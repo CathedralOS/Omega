@@ -1801,24 +1801,6 @@ machine supported_boolean_operation(
     }
 }
 
-machine supported_integer_operation(
-    typed: @|tside|::TypedSyntaxSideTable,
-    type_id: u32,
-    expression: |values|::TableBinaryExpression
-) -> bool {
-    let division: bool = expression.operator in |values|::BinaryOperator::Divide || expression.operator in |values|::BinaryOperator::Modulo;
-    transition {
-        expression.negation -> false,
-        !local_integer(typed, type_id) && |tside|::type_kind(@typed.pool, type_id) != |tside|::TY_KIND_GENERIC_PARAM -> false,
-        division || expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply || expression.operator in |values|::BinaryOperator::ShiftLeft || expression.operator in |values|::BinaryOperator::ShiftRight ->
-            expression.policy == |numeric|::ARITH_TRAPPING || expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING
-                || expression.policy == |numeric|::ARITH_EXACT,
-        expression.operator in |values|::BinaryOperator::BitwiseAnd || expression.operator in |values|::BinaryOperator::BitwiseOr || expression.operator in |values|::BinaryOperator::BitwiseXor ->
-            expression.policy == |numeric|::ARITH_EXACT,
-        _ -> false
-    }
-}
-
 machine float_scalar(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32
@@ -2073,10 +2055,22 @@ machine supported_expressions(
                 // uses. Check the operand they all read, including unused bindings.
                 |values|::ExpressionNode::SavedSubject { value } -> supported_capture(roots, resolved, typed, value),
                 |values|::ExpressionNode::Membership { expression } -> supported_membership(resolved, typed, prepared, index, expression),
-                |values|::ExpressionNode::Binary { expression } ->
-                    index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_boolean_operation(typed, expression))
-                        || supported_integer_operation(typed, typed.expr_types[index], expression) || (typed.expr_types[index] == |tside|::TYPE_NONE
-                        && callable_alias_clause_fact(roots, index, expression))),
+                // Stage 05 selects the integer operation and policy. Stage 06
+                // checks that operation, including subtraction from zero for
+                // signed negation. Only the result carrier matters here.
+                |values|::ExpressionNode::Binary { expression } -> {
+                    match index < typed.expr_types.length {
+                        false -> false,
+                        true -> {
+                            let result: u32 = typed.expr_types[index];
+                            match {
+                                result == |tside|::TYPE_NONE -> callable_alias_clause_fact(roots, index, expression),
+                                result == |tside|::TYPE_BOOL -> supported_boolean_operation(typed, expression),
+                                _ -> local_integer(typed, result) || |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_GENERIC_PARAM
+                            }
+                        }
+                    }
+                },
                 // Stage 07 checks the cast proof for conversions that can lose values.
                 |values|::ExpressionNode::Cast { expression } ->
                     index < typed.expr_types.length && ((local_integer(typed, typed.expr_types[index]) && (expression.form.tag == |semantics|::CAST_FORM_VALUE
