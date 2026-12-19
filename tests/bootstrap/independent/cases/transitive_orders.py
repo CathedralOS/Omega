@@ -41610,6 +41610,410 @@ public machine main() -> u8 {
     )
 
 
+def bounded_extent_call_slice_param_exit_dist_sentinel_and_mut_field_pr186_cases():
+    # 1. Bounded equation-term upper bound in slice_term_const_floor (`blake3.omg:955`)
+    pos_bounded_extent = b"""machine read_block(src: @[u8], off: u64) -> u8
+    requires off <= src.length && src.length - off >= 64u64
+{
+    src[off]
+}
+
+machine compress_blocks(chunk: @[u8], idx: u64) -> u8
+    requires chunk.length == 1024u64 && idx < 16u64
+{
+    read_block(chunk, idx * 64u64)
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 1024];
+    buf[128u64] = 42u8;
+    compress_blocks(@buf[0..1024], 2u64)
+}
+"""
+    neg_bounded_extent = b"""machine read_block(src: @[u8], off: u64) -> u8
+    requires off <= src.length && src.length - off >= 64u64
+{
+    src[off]
+}
+
+machine compress_blocks(chunk: @[u8], idx: u64) -> u8
+    requires chunk.length == 1024u64 && idx <= 16u64
+{
+    read_block(chunk, idx * 64u64)
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 1024];
+    compress_blocks(@buf[0..1024], 0u64)
+}
+"""
+
+    # 2. Call slice-length upper bound below u64::MAX on a local subslice (`custody.omg:836`)
+    pos_call_slice_ne = b"""machine find_sep(s: @[u8]) -> u64
+    ensures result <= s.length
+{
+    match s.length > 0u64 {
+        true -> 0u64,
+        _ -> s.length
+    }
+}
+
+machine tail_byte(s: @[u8], end: u64) -> u8
+    requires end <= s.length
+{
+    let trimmed: @[u8] = @s[0u64..end];
+    let sep: u64 = find_sep(trimmed);
+    match sep == trimmed.length {
+        true -> 0u8,
+        _ -> {
+            let start: u64 = sep + 1u64;
+            match start < trimmed.length {
+                true -> trimmed[start],
+                _ -> 0u8
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let data: [u8; 2] = [1u8, 42u8];
+    tail_byte(@data[0..2], 2u64)
+}
+"""
+    neg_call_slice_ne = b"""machine find_sep(s: @[u8]) -> u64
+    ensures result <= s.length
+{
+    s.length
+}
+
+machine tail_byte(s: @[u8], end: u64) -> u64
+    requires end <= s.length
+{
+    let trimmed: @[u8] = @s[0u64..end];
+    let sep: u64 = find_sep(trimmed);
+    sep + 1u64
+}
+
+public machine main() -> u8 {
+    let data: [u8; 2] = [1u8, 42u8];
+    match tail_byte(@data[0..2], 2u64) > 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 3. Tag-31 param.field <= slice_param.length exit bound, LocalData call, and tail-call transfer
+    # (`observations_model.omg:602` + `observations_and_references.omg:59`)
+    pos_param_slice_exit = b"""data St [copy] {
+    pad: u64;
+    count: u64;
+}
+
+data Table [copy] {
+    buf: [u64; 4];
+    count: u64;
+}
+
+machine inner_insert(st: @mutable St, buf: @mutable [u64], v: u64) -> bool
+    requires st.count <= buf.length
+    ensures st.count <= buf.length
+{
+    match st.count < buf.length {
+        true -> {
+            buf[st.count] = v;
+            st.count = st.count + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine wrap_insert(st: @mutable St, buf: @mutable [u64], v: u64) -> bool
+    requires st.count <= buf.length
+    ensures st.count <= buf.length
+{
+    inner_insert(st, buf, v)
+}
+
+machine table_insert(t: @mutable Table, v: u64) -> bool
+    requires t.count <= 4u64
+    ensures t.count <= 4u64
+{
+    mutable st: St = St { pad: 0u64, count: t.count };
+    let ok: bool = wrap_insert(@mutable st, @mutable t.buf[..], v);
+    t.count = st.count;
+    ok
+}
+
+public machine main() -> u8 {
+    mutable t: Table;
+    t.count = 0u64;
+    let ok: bool = table_insert(@mutable t, 42u64);
+    match ok && t.count == 1u64 && t.buf[0u64] == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_param_slice_exit = b"""data St [copy] {
+    pad: u64;
+    count: u64;
+}
+
+data Table [copy] {
+    buf: [u64; 5];
+    count: u64;
+}
+
+machine inner_insert(st: @mutable St, buf: @mutable [u64], v: u64) -> bool
+    requires st.count <= buf.length
+    ensures st.count <= buf.length
+{
+    match st.count < buf.length {
+        true -> {
+            buf[st.count] = v;
+            st.count = st.count + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine table_insert(t: @mutable Table, v: u64) -> bool
+    requires t.count <= 4u64
+    ensures t.count <= 4u64
+{
+    mutable st: St = St { pad: 0u64, count: t.count };
+    let ok: bool = inner_insert(@mutable st, @mutable t.buf[..], v);
+    t.count = st.count;
+    ok
+}
+
+public machine main() -> u8 {
+    mutable t: Table;
+    t.count = 0u64;
+    _ = table_insert(@mutable t, 42u64);
+    42u8
+}
+"""
+
+    # 4. Distributive scalar sentinel disjunction `(A && B) || S` (`control_flow_model.omg:1534`)
+    pos_dist_sentinel = b"""machine push_pair(a: @[u64], b: @[u64], sp: u64, n: u64) -> u64
+    requires sp <= a.length && sp <= b.length
+    ensures result <= a.length && result <= b.length || result == 18446744073709551615u64
+    terminates by n
+{
+    transition n == 0u64 {
+        true -> sp,
+        false -> {
+            transition sp < a.length && sp < b.length {
+                false -> 18446744073709551615u64,
+                true -> push_pair(a, b, sp + 1u64, n - 1u64)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let b: [u64; 3] = [10u64, 20u64, 30u64];
+    let r: u64 = push_pair(@a[0..4], @b[0..3], 0u64, 2u64);
+    match r == 2u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_dist_sentinel = b"""machine push_one(a: @[u64], b: @[u64], sp: u64) -> u64
+    requires sp <= a.length
+    ensures result <= a.length || result == 18446744073709551615u64
+{
+    sp
+}
+
+machine wrap_pair(a: @[u64], b: @[u64], sp: u64) -> u64
+    requires sp <= a.length && sp <= b.length
+    ensures result <= a.length && result <= b.length || result == 18446744073709551615u64
+{
+    push_one(a, b, sp)
+}
+
+public machine main() -> u8 {
+    let a: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let b: [u64; 3] = [10u64, 20u64, 30u64];
+    match wrap_pair(@a[0..4], @b[0..3], 0u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 5. Mutable record-field ordered ceilings, sibling-arm MatchOtherwise call-effect rewind,
+    # and terminal Transition arm preservation (`call_helpers.omg:1201` + `fnv_table.omg:520`)
+    pos_mut_field_sibling = b"""data Op [copy] {
+    operand: u64;
+    access: u8;
+}
+
+data Constr [copy] {
+    operands: [Op; 8];
+    operand_count: u64;
+}
+
+data Eff [copy] {
+    reads: [u64; 8];
+    writes: [u64; 8];
+    read_count: u64;
+    write_count: u64;
+}
+
+data Hdr [copy] {
+    entry_count: u64;
+}
+
+machine collect_loop(c: @Constr, eff: @mutable Eff, idx: u64) -> u8
+    requires c.operand_count <= 8u64
+    requires idx <= c.operand_count
+    requires eff.read_count <= idx
+    requires eff.write_count <= idx
+    terminates by c.operand_count - idx
+{
+    match idx < c.operand_count {
+        false -> 0u8,
+        true -> {
+            let op: Op = c.operands[idx];
+            match op.access == 1u8 {
+                true -> {
+                    let rc: u64 = eff.read_count;
+                    eff.reads[rc] = op.operand;
+                    eff.read_count = rc + 1u64;
+                    collect_loop(c, eff, idx + 1u64)
+                },
+                false -> {
+                    let wc: u64 = eff.write_count;
+                    eff.writes[wc] = op.operand;
+                    eff.write_count = wc + 1u64;
+                    collect_loop(c, eff, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine probe_step(header: @mutable Hdr, entries: @mutable [u64], flag: u32, rem: u64) -> u64
+    requires header.entry_count <= entries.length
+    terminates by rem
+{
+    transition rem == 0u64 {
+        true -> header.entry_count,
+        false -> {
+            transition flag == 0u32 {
+                true -> {
+                    let ni: u64 = header.entry_count;
+                    transition ni < entries.length {
+                        false -> ni,
+                        true -> {
+                            entries[ni] = 42u64;
+                            header.entry_count = ni + 1u64;
+                            ni + 1u64
+                        }
+                    }
+                },
+                false -> probe_step(header, entries, 0u32, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine collect_wrapper(c: @Constr, eff: @mutable Eff) {
+    eff.read_count = 0u64;
+    eff.write_count = 0u64;
+    match c.operand_count <= 8u64 {
+        true -> { _ = collect_loop(c, eff, 0u64); },
+        _ -> {}
+    }
+}
+
+public machine main() -> u8 {
+    mutable c: Constr;
+    c.operands[0u64] = Op { operand: 20u64, access: 1u8 };
+    c.operands[1u64] = Op { operand: 22u64, access: 2u8 };
+    c.operand_count = 2u64;
+    mutable eff: Eff;
+    mutable hdr: Hdr;
+    hdr.entry_count = 0u64;
+    mutable entries: [u64; 2] = [0u64, 0u64];
+    let cnt: u64 = probe_step(@mutable hdr, @mutable entries[0..2], 1u32, 2u64);
+    let c_imm: Constr = c;
+    collect_wrapper(@c_imm, @mutable eff);
+    let rc_out: u64 = eff.read_count;
+    let wc_out: u64 = eff.write_count;
+    let r0: u64 = eff.reads[0u64];
+    let w0: u64 = eff.writes[0u64];
+    match rc_out == 1u64 && wc_out == 1u64 && r0 == 20u64 && w0 == 22u64 && cnt == 1u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_mut_field_sibling = b"""data Op [copy] {
+    operand: u64;
+    access: u8;
+}
+
+data Constr [copy] {
+    operands: [Op; 8];
+    operand_count: u64;
+}
+
+data Eff [copy] {
+    reads: [u64; 8];
+    writes: [u64; 8];
+    read_count: u64;
+    write_count: u64;
+}
+
+machine collect_bad(c: @Constr, eff: @mutable Eff, idx: u64) -> u8
+    requires c.operand_count <= 8u64
+    requires idx <= c.operand_count
+    requires eff.read_count <= idx
+    requires eff.write_count <= idx
+    terminates by c.operand_count - idx
+{
+    match idx < c.operand_count {
+        false -> 0u8,
+        true -> {
+            let rc: u64 = eff.read_count;
+            eff.read_count = rc + 2u64;
+            collect_bad(c, eff, idx + 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    42u8
+}
+"""
+
+    p1 = encode([("app", 0)], [], [(0, pos_bounded_extent)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_call_slice_ne)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_param_slice_exit)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_dist_sentinel)], 0, b"main", paths=["main.omg"])[0]
+    p5 = encode([("app", 0)], [], [(0, pos_mut_field_sibling)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_bounded_extent)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_call_slice_ne)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_param_slice_exit)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_dist_sentinel)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_mut_field_sibling)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("bounded-equation-term-slice-extent-floor-pr186", p1, 42),
+            ("call-slice-length-upper-ne-successor-pr186", p2, 42),
+            ("param-field-slice-exit-and-tail-transfer-pr186", p3, 42),
+            ("distributive-scalar-sentinel-disjunction-pr186", p4, 42),
+            ("mut-field-ceiling-sibling-rewind-and-transition-preserve-pr186", p5, 42),
+        ],
+        [
+            ("bounded-equation-term-oob-refused-pr186", n1, (2, n1r[0][1] + neg_bounded_extent.index(b"read_block(chunk, idx * 64u64)"))),
+            ("call-slice-length-upper-unguarded-succ-refused-pr186", n2, (2, n2r[0][1] + neg_call_slice_ne.index(b"+ 1u64"))),
+            ("param-field-slice-exit-oversized-refused-pr186", n3, (2, n3r[0][1] + neg_param_slice_exit.index(b"ensures t.count <= 4u64"))),
+            ("distributive-scalar-sentinel-missing-clause-refused-pr186", n4, (2, n4r[0][1] + neg_dist_sentinel.index(b"ensures result <= a.length && result <= b.length"))),
+            ("mut-field-step-by-two-refused-pr186", n5, (2, n5r[0][1] + neg_mut_field_sibling.index(b"collect_bad(c, eff, idx + 1u64)"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -42177,6 +42581,9 @@ if __name__ == "__main__":
     tp_pr185_pos, tp_pr185_neg = transitive_place_bridge_subrange_len_cond_match_and_rank_pr185_cases()
     programs.extend(tp_pr185_pos)
     refusals.extend(tp_pr185_neg)
+    be_pr186_pos, be_pr186_neg = bounded_extent_call_slice_param_exit_dist_sentinel_and_mut_field_pr186_cases()
+    programs.extend(be_pr186_pos)
+    refusals.extend(be_pr186_neg)
     run_cases(__doc__, programs, refusals)
 
 

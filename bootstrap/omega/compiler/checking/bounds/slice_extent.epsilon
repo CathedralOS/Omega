@@ -507,9 +507,90 @@ machine OmegaScalarCompiler::prove_slice_term_ceiling(
     }
 }
 
-// When a SliceExtent term evaluates to a nonnegative constant at a call site,
-// discharge term <=/< endpoint directly from the proved lower bound on the
-// target slice length or scalar parameter.
+// Compute a sound nonnegative i32 upper bound for an equation term at a call site
+// so bounded terms (e.g. `block_index * 64 + 64 <= 1024`) can discharge against
+// a proved lower bound on a slice length or scalar endpoint.
+machine OmegaScalarCompiler::equation_term_small_upper(
+    @mutable self, source: @[u8], state: i32, before: i32, term: i32,
+    first: i32, count: i32, target: i32, guard: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (term >= 0) && (depth > 0) {
+        true -> node(self.equation_terms[term])
+        _ -> -1
+    }
+    machine node(root: OmegaEquationTerm) {
+        transition root {
+            OmegaEquationTerm::Constant{n} -> n
+            OmegaEquationTerm::Parameter{slot} -> param_arg(self.equation_argument(slot, first, count, target))
+            OmegaEquationTerm::SliceLength{slot} -> slice_arg(self.equation_argument(slot, first, count, target))
+            OmegaEquationTerm::Addition{left, right} -> add_left(right,
+                self.equation_term_small_upper(source, state, before, left, first, count, target, guard, truth, depth - 1))
+            OmegaEquationTerm::Product{left, right} -> mul_left(right,
+                self.equation_term_small_upper(source, state, before, left, first, count, target, guard, truth, depth - 1))
+            _ -> -1
+        }
+    }
+    machine param_arg(arg: i32) {
+        transition arg >= 0 {
+            true -> param_fast(arg, self.expr_u64_upper(source, state, before, arg, guard, truth, 6))
+            _ -> -1
+        }
+    }
+    machine param_fast(arg: i32, upper: OmegaWordUpper) {
+        transition upper {
+            OmegaWordUpper::AtMost{low, high} -> param_fast_fit(arg, low, high)
+            _ -> self.prove_small_upper_bound(source, state, before, arg, guard, truth)
+        }
+    }
+    machine param_fast_fit(arg: i32, low: i32, high: i32) {
+        transition (high == 0) && (low >= 0) {
+            true -> low
+            _ -> self.prove_small_upper_bound(source, state, before, arg, guard, truth)
+        }
+    }
+    machine slice_arg(arg: i32) {
+        transition arg >= 0 {
+            true -> self.known_slice_length(source, arg)
+            _ -> -1
+        }
+    }
+    machine add_left(right: i32, lu: i32) {
+        transition lu >= 0 {
+            true -> add_right(lu,
+                self.equation_term_small_upper(source, state, before, right, first, count, target, guard, truth, depth - 1))
+            _ -> -1
+        }
+    }
+    machine add_right(lu: i32, ru: i32) {
+        transition (ru >= 0) && (lu <= 2147483647 - ru) {
+            true -> lu + ru
+            _ -> -1
+        }
+    }
+    machine mul_left(right: i32, lu: i32) {
+        transition lu >= 0 {
+            true -> mul_right(lu,
+                self.equation_term_small_upper(source, state, before, right, first, count, target, guard, truth, depth - 1))
+            _ -> -1
+        }
+    }
+    machine mul_right(lu: i32, ru: i32) {
+        transition (ru == 0) || (lu == 0) {
+            true -> 0
+            _ -> mul_pos(lu, ru)
+        }
+    }
+    machine mul_pos(lu: i32, ru: i32) {
+        transition (ru > 0) && (lu <= 2147483647 / ru) {
+            true -> lu * ru
+            _ -> -1
+        }
+    }
+}
+
+// When a SliceExtent term evaluates to (or is bounded above by) a nonnegative
+// constant at a call site, discharge term <=/< endpoint directly from the
+// proved lower bound on the target slice length or scalar parameter.
 machine OmegaScalarCompiler::slice_term_const_floor(
     @mutable self, source: @[u8], state: i32, before: i32, slot: i32, slot_offset: i32,
     term: i32, strict: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32
@@ -517,7 +598,13 @@ machine OmegaScalarCompiler::slice_term_const_floor(
     let actual: i32 = self.evaluate_equation_term(term, first, count, target);
     transition (actual >= 0) && (actual <= 2147483647 - strict) {
         true -> check_endpoint(actual + strict)
-        _ -> 0
+        _ -> check_upper(self.equation_term_small_upper(source, state, before, term, first, count, target, guard, truth, 6))
+    }
+    machine check_upper(upper: i32) {
+        transition (upper >= 0) && (upper <= 2147483647 - strict) {
+            true -> check_endpoint(upper + strict)
+            _ -> 0
+        }
     }
     machine check_endpoint(need: i32) {
         transition slot_offset {

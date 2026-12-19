@@ -2571,9 +2571,73 @@ machine OmegaScalarCompiler::prove_record_field_scalar_order(
         }
     }
     machine try_mut_recent_lit(arg_root: i32, olit: i32) {
-        transition olit >= strict {
-            true -> self.prove_recent_record_field_interval(source, state_index, before,
-                arg_root, bound.offset, bound.field, 0, olit - strict, guard, truth)
+        transition (olit >= strict) &&
+            (self.prove_recent_record_field_interval(source, state_index, before,
+                arg_root, bound.offset, bound.field, 0, olit - strict, guard, truth) == 1) {
+            true -> 1
+            _ -> try_mut_preserved(arg_root)
+        }
+    }
+    machine try_mut_preserved(arg_root: i32) {
+        transition self.preserve_entry_place(state_index, before, arg_root, bound.offset) {
+            1 -> try_root(argument, arg_root, bound.offset, 0)
+            _ -> try_mut_assigned(arg_root)
+        }
+    }
+    machine try_mut_assigned(arg_root: i32) {
+        let first_stmt: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
+        transition (before > 0) && (self.stable_predicate(state_index, other) == 1) {
+            true -> mut_step(arg_root, first_stmt, before - 1)
+            _ -> 0
+        }
+    }
+    machine mut_step(arg_root: i32, base: i32, cursor: i32) {
+        transition cursor >= 0 {
+            true -> mut_inspect(arg_root, base, cursor, self.parser.statements[base + cursor])
+            _ -> 0
+        }
+    }
+    machine mut_inspect(arg_root: i32, base: i32, cursor: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::LocalData -> mut_step(arg_root, base, cursor - 1)
+            OmegaStatementKind::Call -> mut_step(arg_root, base, cursor - 1)
+            OmegaStatementKind::UnitExpression -> mut_step(arg_root, base, cursor - 1)
+            OmegaStatementKind::Discard -> mut_step(arg_root, base, cursor - 1)
+            OmegaStatementKind::MatchTest -> mut_step(arg_root, base, cursor - 1)
+            OmegaStatementKind::MatchOtherwise -> mut_skip_sibling(arg_root, base, row.item_index - base)
+            OmegaStatementKind::Assembly -> mut_asm(arg_root, base, cursor, self.parser.expressions[row.item_index].payload2)
+            OmegaStatementKind::Assignment -> mut_assign(arg_root, base, cursor, self.parser.assignment_statements[row.item_index])
+            _ -> 0
+        }
+    }
+    machine mut_skip_sibling(arg_root: i32, base: i32, test_off: i32) {
+        transition test_off >= 0 {
+            true -> mut_step(arg_root, base, test_off - 1)
+            _ -> 0
+        }
+    }
+    machine mut_asm(arg_root: i32, base: i32, cursor: i32, target: i32) {
+        transition (self.place_roots[target] != arg_root) ||
+            (self.place_offsets[target] + self.place_extent[target] <= bound.offset) ||
+            (bound.offset + 8 <= self.place_offsets[target]) {
+            true -> mut_step(arg_root, base, cursor - 1)
+            _ -> 0
+        }
+    }
+    machine mut_assign(arg_root: i32, base: i32, cursor: i32, row: OmegaAssignmentStatementSyntax) {
+        let target: i32 = row.target;
+        transition (self.place_roots[target] != arg_root) ||
+            (self.place_offsets[target] + self.place_extent[target] <= bound.offset) ||
+            (bound.offset + 8 <= self.place_offsets[target]) {
+            true -> mut_step(arg_root, base, cursor - 1)
+            _ -> mut_exact(arg_root, cursor, row, target)
+        }
+    }
+    machine mut_exact(arg_root: i32, cursor: i32, row: OmegaAssignmentStatementSyntax, target: i32) {
+        transition (self.place_roots[target] == arg_root) && (self.place_offsets[target] == bound.offset) &&
+            (self.place_fields[target] == bound.field) && (self.place_extent[target] == 8) &&
+            (self.call_effects.preserves_range_since(state_index, cursor + 1, before, arg_root, bound.offset, 8) == 1) {
+            true -> self.prove_actual_scalar_order(source, state_index, cursor, row.value, other, -1, 0, strict)
             _ -> 0
         }
     }
@@ -2611,8 +2675,10 @@ machine OmegaScalarCompiler::prove_record_field_scalar_order(
     }
     machine try_scalar_other(place: i32, arg_root: i32, arg_offset: i32, allow_local: i32, other_cell: i32) {
         transition (other_cell >= 0) &&
-            (self.parameter_order(source, state_index, before, arg_root, arg_offset,
-                other_cell, 0, guard, truth, strict) == 1) {
+            ((self.parameter_order(source, state_index, before, arg_root, arg_offset,
+                other_cell, 0, guard, truth, strict) == 1) ||
+             (self.entry_field_pair_order(state_index, before, arg_root, arg_offset, bound.field,
+                other_cell, 0, -1, strict) == 1)) {
             true -> 1
             _ -> try_shifted_other(place, arg_root, arg_offset, allow_local, self.shifted_order_base(other))
         }
@@ -2621,16 +2687,20 @@ machine OmegaScalarCompiler::prove_record_field_scalar_order(
         let shift: i32 = self.order_shift(other, base);
         let bcell: i32 = self.ordered_scalar_cell(source, state_index, before, base, 1, 1);
         transition (shift >= 1) && (bcell >= 0) &&
-            (self.parameter_order(source, state_index, before, arg_root, arg_offset,
-                bcell, 0, guard, truth, 0) == 1) {
+            ((self.parameter_order(source, state_index, before, arg_root, arg_offset,
+                bcell, 0, guard, truth, 0) == 1) ||
+             (self.entry_field_pair_order(state_index, before, arg_root, arg_offset, bound.field,
+                bcell, 0, -1, 0) == 1)) {
             true -> 1
             _ -> try_slice_other(place, arg_root, arg_offset, allow_local, self.checked_slice_length_slot(other))
         }
     }
     machine try_slice_other(place: i32, arg_root: i32, arg_offset: i32, allow_local: i32, other_slot: i32) {
         transition (other_slot >= 0) && (self.field_types[bound.field] == 64) &&
-            (self.parameter_order(source, state_index, before, arg_root, arg_offset,
-                other_slot, 8, guard, truth, strict) == 1) {
+            ((self.parameter_order(source, state_index, before, arg_root, arg_offset,
+                other_slot, 8, guard, truth, strict) == 1) ||
+             (self.entry_field_pair_order(state_index, before, arg_root, arg_offset, bound.field,
+                other_slot, 8, -1, strict) == 1)) {
             true -> 1
             _ -> try_lit_other(place, arg_root, arg_offset, allow_local, self.interval_literal(other))
         }

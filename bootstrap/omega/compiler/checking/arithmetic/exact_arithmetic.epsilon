@@ -70,38 +70,95 @@ machine OmegaScalarCompiler::below_call_param_upper(
         _ -> 0
     }
     machine check_callee(origin: i32, callee: i32) {
-        transition (callee >= 0) && (callee < self.program_state_count()) &&
-            (self.result_param_upper[callee] >= 0) {
-            true -> check_call(callee, self.parser.call_expressions[self.parser.expressions[origin].payload0])
+        transition (callee >= 0) && (callee < self.program_state_count()) {
+            true -> check_call_pure(callee, self.parser.call_expressions[self.parser.expressions[origin].payload0])
             _ -> 0
         }
     }
-    machine check_call(callee: i32, crow: OmegaCallExpressionSyntax) {
-        transition (self.result_param_upper[callee] < crow.argument_count) &&
-            (self.pure_arguments(crow.first_argument, crow.argument_count) == 1) {
-            true -> check_arg(callee, self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]])
+    machine check_call_pure(callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition self.pure_arguments(crow.first_argument, crow.argument_count) {
+            1 -> check_scalar_param(callee, crow)
             _ -> 0
         }
     }
-    machine check_arg(callee: i32, arg: i32) {
+    machine check_scalar_param(callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (self.result_param_upper[callee] >= 0) &&
+            (self.result_param_upper[callee] < crow.argument_count) {
+            true -> check_arg(callee, crow, self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]])
+            _ -> scan_slice_bounds(callee, crow, 0, self.result_field_bound_count[callee])
+        }
+    }
+    machine check_arg(callee: i32, crow: OmegaCallExpressionSyntax, arg: i32) {
         transition omega_unsigned_width(self.cell_types[98304 + arg]) > 0 {
-            true -> check_strict(callee, arg)
-            _ -> 0
+            true -> check_strict(callee, crow, arg)
+            _ -> scan_slice_bounds(callee, crow, 0, self.result_field_bound_count[callee])
         }
     }
-    machine check_strict(callee: i32, arg: i32) {
+    machine check_strict(callee: i32, crow: OmegaCallExpressionSyntax, arg: i32) {
         transition self.result_param_strict[callee] {
             1 -> 1
-            _ -> check_ne(self.ordered_scalar_cell(source, state_index, before, expr, 1, 1),
+            _ -> check_ne(callee, crow, self.ordered_scalar_cell(source, state_index, before, expr, 1, 1),
                 self.ordered_scalar_cell(source, state_index, before, arg, 1, 1))
         }
     }
-    machine check_ne(lcell: i32, rcell: i32) {
+    machine check_ne(callee: i32, crow: OmegaCallExpressionSyntax, lcell: i32, rcell: i32) {
         transition (lcell >= 0) && (rcell >= 0) &&
             (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(lcell, 0, rcell, 0), guard, truth) == 1)) ||
              (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(lcell, 0, rcell, 0)) == 1)) {
             true -> 1
+            _ -> scan_slice_bounds(callee, crow, 0, self.result_field_bound_count[callee])
+        }
+    }
+    machine scan_slice_bounds(callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, count: i32) {
+        transition idx < count {
+            true -> check_slice_bound(callee, crow, idx, count,
+                self.result_field_bounds[self.result_field_bound_first[callee] + idx])
             _ -> 0
+        }
+    }
+    machine check_slice_bound(callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, count: i32, b: OmegaResultFieldBound) {
+        transition (b.outer_field < 0) && (b.field < 0) && (b.is_slice_len == 1) &&
+            (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
+            true -> check_slice_strict(callee, crow, idx, count, b.strict,
+                self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> scan_slice_bounds(callee, crow, idx + 1, count)
+        }
+    }
+    machine check_slice_strict(callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, count: i32, bstrict: i32, arg: i32) {
+        transition bstrict {
+            1 -> 1
+            _ -> check_slice_slot(callee, crow, idx, count, arg, self.slice_descriptor_slot(arg))
+        }
+    }
+    machine check_slice_slot(callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, count: i32, arg: i32, slot: i32) {
+        transition slot >= 0 {
+            true -> check_slice_ne(callee, crow, idx, count, slot)
+            _ -> check_slice_place(callee, crow, idx, count, arg)
+        }
+    }
+    machine check_slice_place(callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, count: i32, arg: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::Place -> check_slice_place_slot(callee, crow, idx, count, arg)
+            _ -> scan_slice_bounds(callee, crow, idx + 1, count)
+        }
+    }
+    machine check_slice_place_slot(callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, count: i32, arg: i32) {
+        transition (self.place_fields[arg] < 0) && (self.place_offsets[arg] == 0) &&
+            (self.place_indirect[arg] == 0) && (omega_slice_element(self.cell_types[98304 + arg]) > 0) {
+            true -> check_slice_ne(callee, crow, idx, count, self.place_roots[arg])
+            _ -> scan_slice_bounds(callee, crow, idx + 1, count)
+        }
+    }
+    machine check_slice_ne(callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, count: i32, slot: i32) {
+        let lcell: i32 = self.ordered_scalar_cell(source, state_index, before, expr, 1, 1);
+        transition ((slot < 65536) ||
+                ((slot >= 65536) && (slot < 81920) && (self.parser.local_data_statements[slot - 65536].is_mutable == 0))) &&
+            ((self.prove_index_at_length(source, state_index, before, expr, slot, guard, truth, 1) == 1) ||
+             ((lcell >= 0) &&
+              (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(lcell, 0, slot, 8), guard, truth) == 1)) ||
+               (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(lcell, 0, slot, 8)) == 1)))) {
+            true -> 1
+            _ -> scan_slice_bounds(callee, crow, idx + 1, count)
         }
     }
 }
