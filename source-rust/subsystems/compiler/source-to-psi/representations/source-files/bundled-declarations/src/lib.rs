@@ -1,6 +1,8 @@
 //! Exact library bytes used to recognize declarations after source admission
 //! establishes toolchain ownership.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 // We embed the exact bytes of every bundled `source/library/` file at compile
 // time via `language_core::bundled_library_files!` alongside the five Build
 // companion files in `build_companion_bytes`. `recognize_core_file` checks

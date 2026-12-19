@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 // We provide three procedural derive macros for `syntax-trees`:
 // `#[derive(SyntaxEquivalent)]`, `#[derive(PlainSyntaxEquivalent)]`, and
 // `#[derive(SyntaxRelocate)]`. `SyntaxEquivalent` generates a field-by-field

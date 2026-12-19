@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Compact Structure-of-Arrays (SoA) token stream (`5 bytes/token`: 1B `CompactTokenKind`
 // in `kinds` plus 4B byte offset in `starts`). Omega's lexer partitions every source file
 // into contiguous, non-overlapping spans (`token[i].span.end == token[i + 1].span.start`),
@@ -15,7 +16,6 @@
 
 // Provenance: the 1-byte kind codec and keyword/punctuation tables live in `lexemes/`;
 // buffer-recycling, escape-isolation, and boundary-rollback tests live in `tests/storage.rs`.
-
 #![forbid(unsafe_code)]
 
 pub use compact::CompactTokenKind;

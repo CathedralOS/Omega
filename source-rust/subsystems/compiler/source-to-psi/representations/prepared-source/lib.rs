@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Stage 04 prepared-source representation: an additive zero-copy side-table
 // (`side_table::PreparedSideTable`) layered over frozen `SyntaxTrees` and
 // typing slots by `typed-trees-to-prepared-typed-trees`, paired with the

@@ -495,7 +495,12 @@ fn parameter_inputs(
                     construction: Some(construction),
                     ..
                 } => roots.push(construction.root_structural_type),
-                _ => {}
+                StructuralPlaceKind::Parameter { .. }
+                | StructuralPlaceKind::BlockParameter { .. }
+                | StructuralPlaceKind::Result
+                | StructuralPlaceKind::OperationResult { .. }
+                | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                | StructuralPlaceKind::TrivialAffineLocal { .. } => {}
             }
         }
         match &machine.result {

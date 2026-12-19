@@ -36,7 +36,9 @@ impl SymbolTable {
             .iter()
             .filter_map(|binding| match &binding.target {
                 super::BindingTarget::FileAlias(alias) => Some(alias.as_ref()),
-                _ => None,
+                super::BindingTarget::Declaration(_)
+                | super::BindingTarget::PreludeModule(_)
+                | super::BindingTarget::ProductFileAlias(_) => None,
             })
     }
 
@@ -48,7 +50,9 @@ impl SymbolTable {
                 super::BindingTarget::ProductFileAlias(alias) => {
                     Some((alias.as_ref(), binding.declaration_source))
                 }
-                _ => None,
+                super::BindingTarget::Declaration(_)
+                | super::BindingTarget::PreludeModule(_)
+                | super::BindingTarget::FileAlias(_) => None,
             })
     }
 

@@ -1254,7 +1254,16 @@ impl TypeReferenceTable {
         match &mut node {
             TypeReferenceNode::Named(name) => *name = head,
             TypeReferenceNode::Generic { base_name, .. } => *base_name = head,
-            _ => return None,
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => return None,
         }
         self.replace_type_reference(application, node);
         let instance = self.fresh_type_occurrence(source);

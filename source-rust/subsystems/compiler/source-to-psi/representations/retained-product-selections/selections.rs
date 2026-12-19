@@ -1,6 +1,7 @@
 //! A dependency package records the providers and native bindings chosen by Build,
 //! including their exact source declarations and the arguments fixed by each choice.
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We capture Build's provider selections, operator family rosters, native
 // binding declarations, and closed static argument graphs using inert

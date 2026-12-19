@@ -1,5 +1,6 @@
 //! The source call and executable authenticated together by the Psi publisher.
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We pair an authenticated source invocation site with the exact
 // `TerminalExecutionView` that Stage 07 published for it, gated behind the

@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Stage 05 lowered-source publication envelope: binds a lowered
 // `TerminalCompilation` to the source-free publication metadata
 // (`SourceFreePublicationSource`) that Stage 07 needs after the lowered-form

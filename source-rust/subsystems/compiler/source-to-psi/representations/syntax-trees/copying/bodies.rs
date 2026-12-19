@@ -132,10 +132,38 @@ impl SyntaxCopy<'_> {
                         application: application.clone(),
                         ..Default::default()
                     },
-                    _ => reference(),
+                    ExpressionNode::Match(_)
+                    | ExpressionNode::Block(_)
+                    | ExpressionNode::SavedSubject(_)
+                    | ExpressionNode::ArrayLiteral(_)
+                    | ExpressionNode::Atomic(_)
+                    | ExpressionNode::Binary(_)
+                    | ExpressionNode::Boolean(_)
+                    | ExpressionNode::Cast(_)
+                    | ExpressionNode::Call(_)
+                    | ExpressionNode::Float(_)
+                    | ExpressionNode::UndeterminedNaN(_)
+                    | ExpressionNode::Indexed(_)
+                    | ExpressionNode::Membership(_)
+                    | ExpressionNode::Member(_)
+                    | ExpressionNode::Borrow(_)
+                    | ExpressionNode::Range(_)
+                    | ExpressionNode::RequirementBinding(_)
+                    | ExpressionNode::StructLiteral(_)
+                    | ExpressionNode::String(_)
+                    | ExpressionNode::Unary(_)
+                    | ExpressionNode::TypeExpression(_)
+                    | ExpressionNode::ZeroValue(_) => reference(),
                 }
             }
-            _ => reference(),
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => reference(),
         }
     }
 
@@ -726,7 +754,8 @@ impl SyntaxCopy<'_> {
                             .unwrap_or_else(|| length.clone())
                         }
                     }
-                    length => length.clone(),
+                    length @ crate::types::FixedArrayLength::Literal(_)
+                    | length @ crate::types::FixedArrayLength::ConstCall(_) => length.clone(),
                 };
                 self.type_references
                     .insert_fixed_array(element_type, length)

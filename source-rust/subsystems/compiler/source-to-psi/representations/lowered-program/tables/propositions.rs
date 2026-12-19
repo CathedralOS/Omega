@@ -188,7 +188,19 @@ impl MachinePropositions {
                 | P::IeeeFloatComparison { .. }
                 | P::StructuralCaseMembership { .. }
                 | P::ContentConservation(_) => (Span::EMPTY, false),
-                _ => {
+                P::Equal(..)
+                | P::LessThan(..)
+                | P::LessOrEqual(..)
+                | P::IntegerMathEqual(..)
+                | P::IntegerMathLessThan(..)
+                | P::IntegerMathLessOrEqual(..)
+                | P::ScalarIeeeFloatComparison { .. }
+                | P::FloatIntegerConversion(_)
+                | P::IeeeFloatIntegerExact { .. }
+                | P::IntegerIeeeFloatExact { .. }
+                | P::DeclarationIdentity(_)
+                | P::PortWritten { .. }
+                | P::ModelSpecificWritten { .. } => {
                     // Most atomic propositions reference at most 4 values; collect
                     // them on the stack and only spill to `scratch` for wider terms.
                     let mut inline_value_ids = [ValueId::new(1).unwrap(); 4];
@@ -396,7 +408,26 @@ impl MachinePropositions {
                     scratch,
                 )
             }
-            _ => {
+            P::Truth
+            | P::Falsehood
+            | P::Atom(_)
+            | P::CpuSupports(_)
+            | P::Equal(..)
+            | P::LessThan(..)
+            | P::LessOrEqual(..)
+            | P::IntegerMathEqual(..)
+            | P::IntegerMathLessThan(..)
+            | P::IntegerMathLessOrEqual(..)
+            | P::IeeeFloatComparison { .. }
+            | P::ScalarIeeeFloatComparison { .. }
+            | P::StructuralCaseMembership { .. }
+            | P::ContentConservation(_)
+            | P::FloatIntegerConversion(_)
+            | P::IeeeFloatIntegerExact { .. }
+            | P::IntegerIeeeFloatExact { .. }
+            | P::DeclarationIdentity(_)
+            | P::PortWritten { .. }
+            | P::ModelSpecificWritten { .. } => {
                 let node = self.intern_atomic_node(term);
                 self.record_interned_node(term, &[], node, scratch)
             }
@@ -417,7 +448,26 @@ impl MachinePropositions {
                 P::IsMere(p) | P::Squash(p) | P::Boxed(p) | P::Universal { body: p, .. } => {
                     work.push(p)
                 }
-                _ => {}
+                P::Truth
+                | P::Falsehood
+                | P::Atom(_)
+                | P::CpuSupports(_)
+                | P::Equal(..)
+                | P::LessThan(..)
+                | P::LessOrEqual(..)
+                | P::IntegerMathEqual(..)
+                | P::IntegerMathLessThan(..)
+                | P::IntegerMathLessOrEqual(..)
+                | P::IeeeFloatComparison { .. }
+                | P::ScalarIeeeFloatComparison { .. }
+                | P::StructuralCaseMembership { .. }
+                | P::ContentConservation(_)
+                | P::FloatIntegerConversion(_)
+                | P::IeeeFloatIntegerExact { .. }
+                | P::IntegerIeeeFloatExact { .. }
+                | P::DeclarationIdentity(_)
+                | P::PortWritten { .. }
+                | P::ModelSpecificWritten { .. } => {}
             },
             |term, output, count| {
                 let start = output.len() - count;
@@ -432,7 +482,26 @@ impl MachinePropositions {
                     P::Universal {
                         carrier, binder, ..
                     } => Node::Universal(*carrier, *binder, parts[0]),
-                    _ => self.intern_atomic_node(term),
+                    P::Truth
+                    | P::Falsehood
+                    | P::Atom(_)
+                    | P::CpuSupports(_)
+                    | P::Equal(..)
+                    | P::LessThan(..)
+                    | P::LessOrEqual(..)
+                    | P::IntegerMathEqual(..)
+                    | P::IntegerMathLessThan(..)
+                    | P::IntegerMathLessOrEqual(..)
+                    | P::IeeeFloatComparison { .. }
+                    | P::ScalarIeeeFloatComparison { .. }
+                    | P::StructuralCaseMembership { .. }
+                    | P::ContentConservation(_)
+                    | P::FloatIntegerConversion(_)
+                    | P::IeeeFloatIntegerExact { .. }
+                    | P::IntegerIeeeFloatExact { .. }
+                    | P::DeclarationIdentity(_)
+                    | P::PortWritten { .. }
+                    | P::ModelSpecificWritten { .. } => self.intern_atomic_node(term),
                 };
                 let id = self.record_interned_node(term, parts, node, scratch);
                 output.truncate(start);
@@ -564,7 +633,26 @@ impl MachinePropositions {
                 binder,
                 body: Box::new(self.get_bounded(a, next)),
             },
-            _ => self.expand_atomic_node(node),
+            Node::Truth
+            | Node::Falsehood
+            | Node::CpuSupports(_)
+            | Node::Atom(_)
+            | Node::Equal(..)
+            | Node::LessThan(..)
+            | Node::LessOrEqual(..)
+            | Node::MathEqual(..)
+            | Node::MathLessThan(..)
+            | Node::MathLessOrEqual(..)
+            | Node::FloatFields(..)
+            | Node::FloatScalars(..)
+            | Node::Case(..)
+            | Node::Content(_)
+            | Node::Conversion(_)
+            | Node::FloatIntegerExact(..)
+            | Node::IntegerFloatExact(..)
+            | Node::Identity(_)
+            | Node::PortWritten(..)
+            | Node::ModelSpecificWritten(..) => self.expand_atomic_node(node),
         }
     }
 
@@ -581,7 +669,26 @@ impl MachinePropositions {
                 Node::IsMere(a) | Node::Squash(a) | Node::Boxed(a) | Node::Universal(_, _, a) => {
                     work.push(a)
                 }
-                _ => {}
+                Node::Truth
+                | Node::Falsehood
+                | Node::CpuSupports(_)
+                | Node::Atom(_)
+                | Node::Equal(..)
+                | Node::LessThan(..)
+                | Node::LessOrEqual(..)
+                | Node::MathEqual(..)
+                | Node::MathLessThan(..)
+                | Node::MathLessOrEqual(..)
+                | Node::FloatFields(..)
+                | Node::FloatScalars(..)
+                | Node::Case(..)
+                | Node::Content(_)
+                | Node::Conversion(_)
+                | Node::FloatIntegerExact(..)
+                | Node::IntegerFloatExact(..)
+                | Node::Identity(_)
+                | Node::PortWritten(..)
+                | Node::ModelSpecificWritten(..) => {}
             },
             |id, output, count| {
                 let start = output.len() - count;
@@ -603,7 +710,26 @@ impl MachinePropositions {
                         binder,
                         body: child(),
                     },
-                    _ => self.expand_atomic_node(node),
+                    Node::Truth
+                    | Node::Falsehood
+                    | Node::CpuSupports(_)
+                    | Node::Atom(_)
+                    | Node::Equal(..)
+                    | Node::LessThan(..)
+                    | Node::LessOrEqual(..)
+                    | Node::MathEqual(..)
+                    | Node::MathLessThan(..)
+                    | Node::MathLessOrEqual(..)
+                    | Node::FloatFields(..)
+                    | Node::FloatScalars(..)
+                    | Node::Case(..)
+                    | Node::Content(_)
+                    | Node::Conversion(_)
+                    | Node::FloatIntegerExact(..)
+                    | Node::IntegerFloatExact(..)
+                    | Node::Identity(_)
+                    | Node::PortWritten(..)
+                    | Node::ModelSpecificWritten(..) => self.expand_atomic_node(node),
                 }
             },
         )
@@ -629,7 +755,34 @@ impl MachinePropositions {
         while let Some(id) = pending.pop() {
             match *self.rows.get(id.0) {
                 Node::Conjunction(span) => pending.extend(self.members.get(span).iter().rev()),
-                _ => output.push(self.get(id).expect("interned conjunct")),
+                Node::Truth
+                | Node::Falsehood
+                | Node::CpuSupports(_)
+                | Node::Atom(_)
+                | Node::Equal(..)
+                | Node::LessThan(..)
+                | Node::LessOrEqual(..)
+                | Node::MathEqual(..)
+                | Node::MathLessThan(..)
+                | Node::MathLessOrEqual(..)
+                | Node::FloatFields(..)
+                | Node::FloatScalars(..)
+                | Node::Case(..)
+                | Node::Disjunction(_)
+                | Node::Implication(..)
+                | Node::Content(_)
+                | Node::Conversion(_)
+                | Node::FloatIntegerExact(..)
+                | Node::IntegerFloatExact(..)
+                | Node::Identity(_)
+                | Node::IsMere(_)
+                | Node::Squash(_)
+                | Node::Boxed(_)
+                | Node::Universal(..)
+                | Node::PortWritten(..)
+                | Node::ModelSpecificWritten(..) => {
+                    output.push(self.get(id).expect("interned conjunct"))
+                }
             }
         }
         true

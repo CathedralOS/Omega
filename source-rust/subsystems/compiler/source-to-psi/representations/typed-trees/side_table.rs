@@ -366,7 +366,24 @@ impl TypePool {
                 Some(format!("{sign}{}", row.data_second))
             }
             TypeKind::Float => Some(format!("f{}", row.data_first)),
-            _ => None,
+            TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Int
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::Data
+            | TypeKind::GenericParam
+            | TypeKind::Reference
+            | TypeKind::Slice
+            | TypeKind::Array
+            | TypeKind::Tuple
+            | TypeKind::GenericInstance
+            | TypeKind::Machine
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger => None,
         }
     }
 
@@ -489,7 +506,23 @@ impl TypePool {
                 existing.data_second == data_second
                     && self.same_argument_span(existing.data_first, data_first, data_second)
             }
-            _ => {
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Int
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::Data
+            | TypeKind::GenericParam
+            | TypeKind::Reference
+            | TypeKind::Slice
+            | TypeKind::Array
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger => {
                 existing.data_first == data_first
                     && existing.data_second == data_second
                     && existing.data_third == data_third
@@ -536,7 +569,25 @@ impl TypePool {
             TypeKind::UntypedFloat if data_first == 0 && data_second == 0 => {
                 Some(TypeId::UNTYPED_FLOAT)
             }
-            _ => None,
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::Data
+            | TypeKind::GenericParam
+            | TypeKind::Reference
+            | TypeKind::Slice
+            | TypeKind::Array
+            | TypeKind::Tuple
+            | TypeKind::GenericInstance
+            | TypeKind::Machine
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger => None,
         }
     }
 
@@ -561,7 +612,23 @@ impl TypePool {
                 hash_row_header(TypeKind::Tuple, data_second, 0),
                 self.arguments_slice(data_first, data_second),
             ),
-            _ => finalize_hash_u32(
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Int
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::Data
+            | TypeKind::GenericParam
+            | TypeKind::Reference
+            | TypeKind::Slice
+            | TypeKind::Array
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger => finalize_hash_u32(
                 hash_row_header(kind, data_first, data_second) ^ (u64::from(data_third) << 8),
             ),
         }
@@ -1500,7 +1567,9 @@ impl ExpressionEntryIndex {
                 one_based.checked_sub(1).map(|index| index as usize)
             }
             Self::Sparse(sparse) => sparse.find(entries, expression_slot, slot_of, hash_u32_key),
-            _ => SparseEntryIndex::find_linear(entries, expression_slot, slot_of),
+            Self::Empty | Self::Dense { .. } => {
+                SparseEntryIndex::find_linear(entries, expression_slot, slot_of)
+            }
         }
     }
 }

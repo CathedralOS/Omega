@@ -1004,7 +1004,11 @@ impl PreparedSideTable {
     pub fn evaluated_constant(&self, value_id: ConstValueId) -> Option<&EvaluatedConstant> {
         match self.const_value(value_id)? {
             PreparedConstValue::EvaluatedRef { index } => self.receipt(index),
-            _ => None,
+            PreparedConstValue::Uint(_)
+            | PreparedConstValue::Int(_)
+            | PreparedConstValue::Bool(_)
+            | PreparedConstValue::FloatBits(_)
+            | PreparedConstValue::NullaryCase { .. } => None,
         }
     }
 

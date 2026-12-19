@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Holds Stage 06's checker-accepted `Elaboration`, per-obligation proof seals,
 // optional Psi optimization record, and opt-in semantic fact accounting rows,
 // and prepares them for Stage 07 publication.
@@ -23,7 +24,6 @@
 // programs or invocation code, and executed Psi optimizations cannot be
 // published through the invocation path because they require a portable
 // optimization record.
-
 #![forbid(unsafe_code)]
 
 pub mod checked_facts;
@@ -421,7 +421,29 @@ fn withhold_unpublishable_guarantees(
                 premise,
                 conclusion,
             } => publishable(premise) && publishable(conclusion),
-            _ => true,
+            Proposition::IsMere(inner)
+            | Proposition::Squash(inner)
+            | Proposition::Boxed(inner)
+            | Proposition::Universal { body: inner, .. } => publishable(inner),
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => true,
         }
     }
     let mut withheld = Vec::new();
@@ -722,5 +744,109 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn withholds_non_portable_identity_inside_modal_and_universal_wrappers() {
+        use semantic_vocabulary::{
+            BlockId, ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, EdgeId,
+            IntegerSign, IntegerType, ObligationId, PlaceId, Proposition, ScalarType,
+            StructuralTypeId,
+        };
+        use terminal_psi::{
+            Block, ContractClause, MachineContract, RegisterTargetApplicability, TerminalMachine,
+            TerminalModule, Terminator,
+        };
+
+        let non_portable = ClauseIdentity {
+            values: vec![
+                ClauseValue {
+                    carrier: ClauseCarrier::Scalar(ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                    )),
+                    operand: ClauseOperand::Construction {
+                        case: None,
+                        arguments: Vec::new(),
+                    },
+                },
+                ClauseValue {
+                    carrier: ClauseCarrier::Scalar(ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                    )),
+                    operand: ClauseOperand::Construction {
+                        case: None,
+                        arguments: Vec::new(),
+                    },
+                },
+            ],
+            left: 0,
+            right: 1,
+        };
+        assert!(!non_portable.is_portable());
+        let leaf = Proposition::DeclarationIdentity(non_portable);
+        let machine_id = MachineId::new(1).unwrap();
+        let entry = BlockId::new(1).unwrap();
+        let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+        contract.ensures = vec![
+            ContractClause {
+                obligation: ObligationId::new(1).unwrap(),
+                proposition: Proposition::IsMere(Box::new(leaf.clone())),
+            },
+            ContractClause {
+                obligation: ObligationId::new(2).unwrap(),
+                proposition: Proposition::Squash(Box::new(leaf.clone())),
+            },
+            ContractClause {
+                obligation: ObligationId::new(3).unwrap(),
+                proposition: Proposition::Boxed(Box::new(leaf.clone())),
+            },
+            ContractClause {
+                obligation: ObligationId::new(4).unwrap(),
+                proposition: Proposition::Universal {
+                    carrier: StructuralTypeId::new(1).unwrap(),
+                    binder: PlaceId::new(1).unwrap(),
+                    body: Box::new(leaf),
+                },
+            },
+            ContractClause {
+                obligation: ObligationId::new(5).unwrap(),
+                proposition: Proposition::IsMere(Box::new(Proposition::Truth)),
+            },
+        ];
+        let mut module = TerminalModule::for_entry(machine_id);
+        module.machines.push(TerminalMachine {
+            call_formations: Vec::new(),
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: machine_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Vec::new(),
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry,
+            blocks: vec![Block::plain(
+                entry,
+                Vec::new(),
+                Terminator::ReturnUnit {
+                    edge: EdgeId::new(1).unwrap(),
+                    cleanup_actions: Vec::new(),
+                },
+            )],
+            contract,
+        });
+
+        let withheld = withhold_unpublishable_guarantees(&mut module, true);
+        let withheld_obligations: Vec<u64> =
+            withheld.iter().map(|fact| fact.obligation.get()).collect();
+        assert_eq!(withheld_obligations, vec![1, 2, 3, 4]);
+        let retained_obligations: Vec<u64> = module.machines[0]
+            .contract
+            .ensures
+            .iter()
+            .map(|clause| clause.obligation.get())
+            .collect();
+        assert_eq!(retained_obligations, vec![5]);
     }
 }
