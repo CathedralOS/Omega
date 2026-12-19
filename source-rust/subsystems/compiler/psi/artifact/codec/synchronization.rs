@@ -488,6 +488,13 @@ fn first_unreviewed_hardware_row(
     admission: Admission,
 ) -> Option<(u64, u8)> {
     let interrupts = interrupts::reviewed(module);
+    let callbacks = admission != Admission::Publication
+        && module
+            .interfaces
+            .installed_interrupt_registrations
+            .is_empty()
+        && (!module.interfaces.callback_applications.is_empty() || has_registrar(module))
+        && review_registrations(module).is_ok();
     let portable = std::cell::LazyCell::new(|| {
         admission != Admission::Native && transfers::portable_provider_calls(module)
     });
@@ -504,6 +511,7 @@ fn first_unreviewed_hardware_row(
                 || (module.activation_operation(id).is_some() && *portable)
         },
         interrupts,
+        callbacks,
         admission != Admission::Publication,
     )
 }
@@ -514,6 +522,7 @@ fn first_unreviewed_with(
     admit_row: impl Fn(SynchronizationRow) -> bool,
     pending_provider: impl Fn(BoundaryMachineId) -> bool,
     interrupts: bool,
+    checked_callbacks: bool,
     checked_fences: bool,
 ) -> Option<(u64, u8)> {
     let caller = std::cell::LazyCell::new(
@@ -531,7 +540,8 @@ fn first_unreviewed_with(
                     || pending_provider(id)
                     || (module.activation_operation(id).is_some() && *caller)
             }
-            SynchronizationRow::Other(152 | 153) if interrupts => true,
+            SynchronizationRow::Other(152) if interrupts || checked_callbacks => true,
+            SynchronizationRow::Other(153) if interrupts => true,
             // A fence has no resident access event. Require the enclosing
             // checked callable and its matching operational envelope. Raw
             // bodies with an inserted fence remain outside this profile.
@@ -578,12 +588,13 @@ pub fn first_unreviewed_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
 ) -> Option<(u64, u8)> {
-    first_unreviewed_with(module, root, reviewed, |_| false, false, true)
+    first_unreviewed_with(module, root, reviewed, |_| false, false, false, true)
 }
 
-/// Check every body before native lowering. Checked hardware assembly and
-/// static interrupt scopes still need target and provider admission. The
-/// interpreter refuses both through [`first_unreviewed_row`].
+/// Check every body before native lowering. Checked hardware assembly,
+/// asynchronous native callbacks, and static interrupt scopes still need
+/// target and provider admission. The interpreter refuses all three through
+/// [`first_unreviewed_row`].
 pub fn first_unreviewed_publication_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
@@ -600,8 +611,9 @@ pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
 }
 
 /// Check a compiler-produced in-memory program before host selection.
-/// A checked machine may execute a local fence. Saving a portable image
-/// still requires the stricter publication profile.
+/// Checked local fences and asynchronous native callback registrations are
+/// admitted for native preparation. Saving a portable image still requires
+/// the stricter publication profile.
 pub fn admit_psi_preparation(module: &TerminalModule) -> Result<(), String> {
     admit_program(module, Admission::Preparation)
 }
@@ -637,7 +649,7 @@ pub(crate) fn package_policies(
         .first()
         .map(|m| TargetMachineCallable::Machine(m.id));
     if module.interfaces.calling_policy_requests.is_empty()
-        || first_unreviewed_publication_row(module, root).is_none()
+        || first_unreviewed_hardware_row(module, root, Admission::Publication).is_none()
     {
         return Ok(Vec::new());
     }
@@ -822,7 +834,7 @@ fn review_inventory(module: &TerminalModule) -> Result<(), String> {
         })
     };
     if let Some((machine, tag)) =
-        first_unreviewed_with(module, root, inventory_row, pending, false, false)
+        first_unreviewed_with(module, root, inventory_row, pending, false, false, false)
     {
         return Err(format!(
             "Psi package review refused machine {machine}, tag {tag}"
@@ -1440,10 +1452,15 @@ mod tests {
     }
 
     #[test]
-    fn reviewing_exact_registrations_never_admits_a_root() {
+    fn reviewing_exact_registrations_never_admits_portable_psi_or_implicit_root() {
         let mut module = callback_inventory();
         let root = Some(TargetMachineCallable::Machine(module.machines[0].id));
         review_inventory(&module).unwrap();
+        // Entryless inventory never gains an implicit root even with valid callbacks.
+        assert_eq!(
+            first_unreviewed_publication_row(&module, None),
+            Some((0, 255))
+        );
         for entry in [None, root] {
             module.entry = entry;
             assert!(
@@ -1452,12 +1469,45 @@ mod tests {
                     .contains("tag 152")
             );
             assert_eq!(first_unreviewed_row(&module, root), Some((0, 152)));
-            assert_eq!(
-                first_unreviewed_publication_row(&module, root),
-                Some((0, 152))
-            );
+            // Native preparation and native lowering admit checked async callbacks.
+            assert!(admit_psi_preparation(&module).is_ok());
+            assert_eq!(first_unreviewed_publication_row(&module, root), None);
         }
         assert!(review_inventory(&module).is_err());
+
+        // Negative twin: any tampered callback registration must be refused
+        // across preparation and native lowering as well as publication.
+        let mut tampered = callback_inventory();
+        tampered.entry = root;
+        tampered.interfaces.callback_applications[0].entry_admitted = false;
+        assert!(
+            admit_psi_preparation(&tampered)
+                .unwrap_err()
+                .contains("tag 152")
+        );
+        assert_eq!(
+            first_unreviewed_publication_row(&tampered, root),
+            Some((0, 152))
+        );
+
+        let mut synchronous = callback_inventory();
+        synchronous.entry = root;
+        synchronous.interfaces.calling_abi_signatures[0]
+            .storage
+            .as_mut()
+            .unwrap()
+            .telescope
+            .binders[0]
+            .invokes_synchronously = true;
+        assert!(
+            admit_psi_preparation(&synchronous)
+                .unwrap_err()
+                .contains("tag 152")
+        );
+        assert_eq!(
+            first_unreviewed_publication_row(&synchronous, root),
+            Some((0, 152))
+        );
     }
 
     #[test]
