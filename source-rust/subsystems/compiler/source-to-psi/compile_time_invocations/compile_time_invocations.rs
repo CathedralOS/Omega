@@ -23,6 +23,7 @@ mod fixed_layouts;
 
 #[path = "calls/calls.rs"]
 mod calls;
+pub(crate) use self::calls::side_table::execute_initializer;
 pub(crate) mod side_table;
 pub use side_table::{
     ConstantProviderInputs, SideTableContext, SideTableEvaluatedValues, SideTableExecutionRequest,

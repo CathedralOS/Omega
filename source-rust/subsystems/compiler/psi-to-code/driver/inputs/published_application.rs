@@ -435,6 +435,22 @@ fn side_table_demand(
                 _ => Vec::new(),
             },
         };
+    if let Some(metadata) = artifact.publication_metadata() {
+        for export in metadata.exported_machines() {
+            if export.target == target_name && !roots.contains(&export.machine) {
+                roots.push(export.machine);
+            }
+        }
+        for data in metadata.exported_data() {
+            if data.target == target_name {
+                for relocation in &data.relocations {
+                    if !roots.contains(&relocation.target_machine) {
+                        roots.push(relocation.target_machine);
+                    }
+                }
+            }
+        }
+    }
     roots.extend_from_slice(cohort_extra_roots);
     let numeric_support = profile.numeric_source_capabilities();
     let closed = psi_provider_selections::logical_reach::ProviderReach::with_identity(

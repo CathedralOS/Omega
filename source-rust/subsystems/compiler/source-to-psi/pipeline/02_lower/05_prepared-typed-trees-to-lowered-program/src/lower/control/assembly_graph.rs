@@ -440,11 +440,46 @@ impl Lowering<'_> {
         let mut param_slot_epoch = 0u32;
         let mut param_slots: Vec<usize> = Vec::new();
 
+        let is_straight_line_immediate_return = result_type.is_some()
+            && blocks[0].requires.is_empty()
+            && blocks[0].ranking.is_none()
+            && written_outer_scalars.is_empty()
+            && self
+                .draft()
+                .ok()
+                .is_some_and(|draft| draft.operations.is_empty())
+            && blocks.iter().enumerate().all(|(idx, b)| {
+                let exit_ok = match b.exit {
+                    AssemblyGraphExit::Jump(target) => target == idx + 1,
+                    AssemblyGraphExit::Return => idx + 1 == blocks.len(),
+                    AssemblyGraphExit::Fallthrough
+                    | AssemblyGraphExit::ZeroFlag { .. }
+                    | AssemblyGraphExit::PrivilegeExit => false,
+                };
+                let stmts_ok = b.statements.iter().all(|stmt| {
+                    matches!(
+                        stmt,
+                        Statement::Bind { slot, value }
+                            if hardware_registers.iter().any(|&(s, _)| s == *slot)
+                                && matches!(value.kind, ExpressionKind::Integer(_))
+                    )
+                });
+                exit_ok && stmts_ok
+            })
+            && hardware_registers
+                .iter()
+                .all(|&(slot, _)| !matches!(entry_slots.get(slot), Some(Some(Bound::Scalar(_)))));
+        let reuse_entry_for_block_zero = is_straight_line_immediate_return;
+
         for (index, block) in blocks.iter().enumerate() {
             if !reachable[index] {
                 continue;
             }
-            let block_id = self.block(block.source);
+            let block_id = if index == 0 && reuse_entry_for_block_zero {
+                self.current()?
+            } else {
+                self.block(block.source)
+            };
             block_ids[index] = Some(block_id);
 
             param_slot_epoch = param_slot_epoch.wrapping_add(1);
@@ -597,14 +632,16 @@ impl Lowering<'_> {
             ));
         }
 
-        // 6. Jump from the enclosing block into block 0.
-        let entry_id = block_ids[0].expect("block 0 is reachable");
-        let entry_args = self.assembly_edge_arguments(
-            block_param_slots.slice(0),
-            block_field_param_specs.slice(0),
-            blocks[0].source,
-        )?;
-        self.jump(entry_id, entry_args, blocks[0].source)?;
+        // 6. Jump from the enclosing block into block 0 (unless block 0 reuses it directly).
+        if !reuse_entry_for_block_zero {
+            let entry_id = block_ids[0].expect("block 0 is reachable");
+            let entry_args = self.assembly_edge_arguments(
+                block_param_slots.slice(0),
+                block_field_param_specs.slice(0),
+                blocks[0].source,
+            )?;
+            self.jump(entry_id, entry_args, blocks[0].source)?;
+        }
 
         // 7. Lower each reachable block's statements, ensures, and terminator.
         let previous_hardware_entry = self.assembly_hardware_entry;
@@ -741,13 +778,40 @@ impl Lowering<'_> {
                     }
                     AssemblyGraphExit::Jump(target) => {
                         let dest = block_ids[target].expect("jump target is reachable");
+                        let target_param_slots = block_param_slots.slice(target);
+                        let target_field_specs = block_field_param_specs.slice(target);
                         let args = self.assembly_edge_arguments(
-                            block_param_slots.slice(target),
-                            block_field_param_specs.slice(target),
+                            target_param_slots,
+                            target_field_specs,
                             block.source,
                         )?;
                         if let Some((slot, slots)) = rank_of(target) {
                             self.assembly_rank_edge(dest, slot, slots, &args)?;
+                        }
+                        if is_straight_line_immediate_return
+                            && target == index + 1
+                            && target_field_specs.is_empty()
+                        {
+                            let mut adjacent_registers =
+                                Vec::with_capacity(target_param_slots.len());
+                            let mut all_hardware = true;
+                            for &slot in target_param_slots {
+                                if let Some(&(_, view)) =
+                                    hardware_registers.iter().find(|&&(s, _)| s == slot)
+                                {
+                                    adjacent_registers.push(view);
+                                } else {
+                                    all_hardware = false;
+                                    break;
+                                }
+                            }
+                            if all_hardware {
+                                self.draft()?.assembly_exit =
+                                    Some(terminal_psi::AssemblyExitConstraint::Adjacent {
+                                        target: dest,
+                                        registers: adjacent_registers,
+                                    });
+                            }
                         }
                         self.jump(dest, args, block.source)?;
                     }
@@ -812,7 +876,7 @@ impl Lowering<'_> {
                             }
                             let chosen =
                                 preferred.or(if initialized_count == 1 { single } else { None });
-                            let Some((slot, _view)) = chosen else {
+                            let Some((slot, view)) = chosen else {
                                 return Err(crate::reject(
                                     self.id,
                                     block.source,
@@ -833,7 +897,14 @@ impl Lowering<'_> {
                                 result: Some(expected_result),
                                 source: block.source,
                             };
-                            self.complete_value(&value)?;
+                            if is_straight_line_immediate_return {
+                                self.complete(
+                                    &super::Target::AssemblyReturn(view, value),
+                                    block.source,
+                                )?;
+                            } else {
+                                self.complete_value(&value)?;
+                            }
                         } else {
                             self.return_unit(block.source)?;
                         }

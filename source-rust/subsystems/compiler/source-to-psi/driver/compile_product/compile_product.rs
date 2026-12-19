@@ -2385,6 +2385,9 @@ fn compile_product_for_extent_target(
             &typed,
             &prepared_side_table,
             &prepared_product.policy.native_export_constants,
+            &prepared_product.callback_bindings,
+            &prepared_product.providers,
+            |symbol| extra_root_machines.machine_for_symbol(symbol.raw()),
         )?
     };
 

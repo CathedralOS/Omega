@@ -402,6 +402,14 @@ pub(super) fn lower_authored_assembly(
                     }
                     _ => {}
                 }
+            } else {
+                return Err(reject(
+                    lowerer.machine_id,
+                    block_source,
+                    format!(
+                        "assembly transition requires an adjacent visible block; unknown block `{adj_name}`"
+                    ),
+                ));
             }
         }
 
@@ -2674,6 +2682,63 @@ fn lower_asm_scalar_term(
                     env.scalar_names.iter().find(|(n, _, _)| n == name)
                 {
                     return Ok((ScalarTerm::value(value_id, scalar_type), scalar_type));
+                }
+            }
+            let const_symbol = lowerer
+                .context
+                .resolved
+                .expression_symbol(lowerer.context.dense_index, handle)
+                .or_else(|| {
+                    if idents.len() != 1 {
+                        return None;
+                    }
+                    let name = idents[0].as_str(lowerer.context.syntax);
+                    lowerer
+                        .context
+                        .syntax
+                        .root_item_handles()
+                        .iter()
+                        .copied()
+                        .find_map(|item_handle| {
+                            let syntax_trees::item::Item::Const(const_def) =
+                                lowerer.context.syntax.root_item(item_handle)
+                            else {
+                                return None;
+                            };
+                            if const_def.declaration.name.as_str(lowerer.context.syntax) != name {
+                                return None;
+                            }
+                            lowerer
+                                .context
+                                .resolved
+                                .item_symbol(lowerer.context.dense_index, item_handle)
+                        })
+                });
+            if let Some(symbol) = const_symbol
+                && let Some(const_val) = lowerer.context.prepared.symbol_const_value(symbol.raw())
+            {
+                let int_ty = match hint {
+                    Some(ScalarType::Integer(ty)) => ty,
+                    _ => u64_int,
+                };
+                let raw = match const_val {
+                    prepared_source::side_table::PreparedConstValue::Uint(v) => {
+                        Some(bignum::BigInt::from(v))
+                    }
+                    prepared_source::side_table::PreparedConstValue::Int(v) => {
+                        Some(bignum::BigInt::from(v))
+                    }
+                    _ => None,
+                };
+                if let Some(raw) = raw {
+                    let term = ScalarTerm::integer_literal(int_ty, raw).map_err(|_| {
+                        reject(
+                            lowerer.machine_id,
+                            source,
+                            "assembly clause constant out of range for target type",
+                        )
+                    })?;
+                    return Ok((term, ScalarType::Integer(int_ty)));
                 }
             }
             Err(reject(

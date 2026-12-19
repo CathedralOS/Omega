@@ -566,10 +566,20 @@ pub fn materialize_exported_data_objects_from_side_tables(
     typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     prepared: &prepared_source::side_table::PreparedSideTable,
     exports: &[SideTableAdmittedNativeExportConstant],
+    callback_bindings: &[SideTablePrivateCallbackSlotBinding],
+    providers: &[super::super::providers::provider_declarations::SideTableProviderSelection],
+    resolve_machine: impl Fn(SymbolId) -> Option<semantic_vocabulary::MachineId>,
 ) -> Result<Vec<checked_program_to_psi::ExportedDataObject>, Vec<Diagnostic>> {
     let syntax = &typed.ast;
     let dense_index = &typed.dense_index;
     let resolved = &typed.resolved;
+    let eval_context = crate::compile_time_invocations::side_table::SideTableContext {
+        syntax,
+        dense_index,
+        resolved,
+        typed: &typed.typed,
+        prepared,
+    };
     let mut objects: Vec<checked_program_to_psi::ExportedDataObject> =
         Vec::with_capacity(exports.len());
     let mut diagnostics = Vec::new();
@@ -581,19 +591,20 @@ pub fn materialize_exported_data_objects_from_side_tables(
         }) {
             continue;
         }
-        let Some(const_def) = syntax
-            .root_item_handles()
-            .iter()
-            .copied()
-            .find_map(|handle| {
-                if resolved.item_symbol(dense_index, handle) != Some(export.symbol) {
-                    return None;
-                }
-                match syntax.root_item(handle) {
-                    Item::Const(definition) => Some(definition),
-                    _ => None,
-                }
-            })
+        let Some((const_handle, const_def)) =
+            syntax
+                .root_item_handles()
+                .iter()
+                .copied()
+                .find_map(|handle| {
+                    if resolved.item_symbol(dense_index, handle) != Some(export.symbol) {
+                        return None;
+                    }
+                    match syntax.root_item(handle) {
+                        Item::Const(definition) => Some((handle, definition)),
+                        _ => None,
+                    }
+                })
         else {
             diagnostics.push(
                 Diagnostic::error(format!(
@@ -647,15 +658,48 @@ pub fn materialize_exported_data_objects_from_side_tables(
             );
             continue;
         };
+        let evaluated = match crate::compile_time_invocations::execute_initializer(
+            &eval_context,
+            None,
+            const_handle,
+        ) {
+            Ok(value) => value,
+            Err(mut errs) => {
+                diagnostics.append(&mut errs);
+                continue;
+            }
+        };
         let byte_size = usize::try_from(layout_entry.byte_size).unwrap_or(0);
-        let bytes = vec![0u8; byte_size];
+        let mut bytes = vec![0u8; byte_size];
+        let mut relocations = Vec::new();
+        if let Err(reason) = encode_laid_out_value(
+            typed,
+            prepared,
+            layout_entry,
+            &evaluated,
+            0,
+            &mut bytes,
+            &mut relocations,
+            callback_bindings,
+            providers,
+            &resolve_machine,
+            &export.declaration_path,
+        ) {
+            diagnostics.push(
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                    .with_source_span(export.source_span),
+            );
+            continue;
+        }
+        relocations.sort_by_key(|reloc| reloc.offset);
         let align = layout_entry.byte_alignment.max(1);
         objects.push(checked_program_to_psi::ExportedDataObject {
             target: target_name,
             declaration_path: export.declaration_path.clone(),
             bytes,
             align,
-            relocations: Vec::new(),
+            relocations,
         });
     }
 
@@ -663,5 +707,417 @@ pub fn materialize_exported_data_objects_from_side_tables(
         Ok(objects)
     } else {
         Err(diagnostics)
+    }
+}
+
+fn machine_declares_trap_crash(
+    syntax: &SyntaxTrees,
+    machine: &syntax_trees::item::Machine,
+) -> bool {
+    syntax
+        .items
+        .capability_contracts(machine.contracts)
+        .iter()
+        .any(|contract| {
+            matches!(
+                contract.kind,
+                syntax_trees::item::CapabilityContractKind::Crashes {
+                    cause: syntax_trees::item::CrashCause::Trap,
+                    ..
+                }
+            )
+        })
+}
+
+fn resolve_private_slot_from_provider(
+    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    providers: &[super::super::providers::provider_declarations::SideTableProviderSelection],
+    slot_symbol_id: u32,
+    target_name: &str,
+    export_path: &str,
+) -> Result<Option<(SymbolId, String)>, String> {
+    let syntax = &typed.ast;
+    let dense_index = &typed.dense_index;
+    let resolved = &typed.resolved;
+    let Some(slot_sym) = SymbolId::new(slot_symbol_id) else {
+        return Ok(None);
+    };
+    let Some(slot_conformance) = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .find_map(|handle| {
+            if resolved.item_symbol(dense_index, handle) != Some(slot_sym) {
+                return None;
+            }
+            match syntax.root_item(handle) {
+                Item::Conformance(conformance) => Some(conformance),
+                _ => None,
+            }
+        })
+    else {
+        return Ok(None);
+    };
+    let (required_trait_symbol, required_method_name, _) =
+        resolve_private_callback_slot_requirement(
+            syntax,
+            dense_index,
+            resolved,
+            slot_sym,
+            slot_conformance,
+            export_path,
+            SourceSpan::default(),
+        )
+        .map_err(|diag| diag.message)?;
+    let Some(selection) = providers.iter().find(|selection| {
+        selection.subject.symbol == required_trait_symbol
+            && selection
+                .target
+                .is_none_or(|t| t.canonical_name() == target_name)
+    }) else {
+        return Ok(None);
+    };
+    let Some((member_index, member_machine)) =
+        syntax
+            .root_item_handles()
+            .iter()
+            .copied()
+            .find_map(|handle| {
+                if resolved.item_symbol(dense_index, handle) != Some(selection.provider.symbol) {
+                    return None;
+                }
+                let Item::Conformance(conformance) = syntax.root_item(handle) else {
+                    return None;
+                };
+                syntax
+                    .items
+                    .conformance_members(conformance.members)
+                    .iter()
+                    .enumerate()
+                    .find_map(|(idx, member)| match member {
+                        syntax_trees::item::ConformanceMember::Machine(machine)
+                            if machine.name.as_str(syntax) == required_method_name =>
+                        {
+                            Some((idx, machine))
+                        }
+                        _ => None,
+                    })
+            })
+    else {
+        return Ok(None);
+    };
+    if machine_declares_trap_crash(syntax, member_machine) {
+        return Err(format!(
+            "private callback `{}::{}` bound for exported data `{export_path}` may unwind `Trap` across foreign frames; declare `crashes none` or abort-only boundary handling",
+            selection.provider.path, required_method_name
+        ));
+    }
+    let Some(member_symbol) =
+        resolved.conformance_member_symbol(selection.provider.symbol.raw(), member_index)
+    else {
+        return Ok(None);
+    };
+    Ok(Some((
+        member_symbol,
+        format!("{}::{}", selection.provider.path, required_method_name),
+    )))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_laid_out_value(
+    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    prepared: &prepared_source::side_table::PreparedSideTable,
+    layout: &prepared_source::side_table::PreparedFixedLayoutEntry,
+    value: &crate::compile_time_invocations::BuildTimeValue,
+    base_offset: u64,
+    bytes: &mut [u8],
+    relocations: &mut Vec<checked_program_to_psi::ExportedDataRelocation>,
+    callback_bindings: &[SideTablePrivateCallbackSlotBinding],
+    providers: &[super::super::providers::provider_declarations::SideTableProviderSelection],
+    resolve_machine: &impl Fn(SymbolId) -> Option<semantic_vocabulary::MachineId>,
+    export_path: &str,
+) -> Result<(), String> {
+    use crate::compile_time_invocations::BuildTimeValue;
+    use semantic_vocabulary::AuthoredFieldStorage;
+
+    for private_field in &layout.private_fields {
+        let (impl_symbol, impl_label) = if let Some(binding) = callback_bindings
+            .iter()
+            .find(|binding| binding.slot_symbol.raw() == private_field.slot_symbol_id)
+        {
+            (
+                binding.implementation_symbol,
+                binding.implementation_path.clone(),
+            )
+        } else if let Some(found) = resolve_private_slot_from_provider(
+            typed,
+            providers,
+            private_field.slot_symbol_id,
+            &layout.target_name,
+            export_path,
+        )? {
+            found
+        } else {
+            return Err(format!(
+                "exported data `{export_path}` has an unbound `PrivateCallbackSlot` at offset {}",
+                base_offset + private_field.byte_offset
+            ));
+        };
+        let Some(target_machine) = resolve_machine(impl_symbol) else {
+            return Err(format!(
+                "exported data `{export_path}` PrivateCallbackSlot target `{impl_label}` was not lowered"
+            ));
+        };
+        relocations.push(checked_program_to_psi::ExportedDataRelocation {
+            offset: base_offset + private_field.byte_offset,
+            target_machine,
+        });
+    }
+
+    let BuildTimeValue::Struct { fields, .. } = value else {
+        return Err(format!(
+            "exported data `{export_path}` did not evaluate to a struct value"
+        ));
+    };
+    let field_types = collect_data_field_types(typed, layout.value_symbol_id);
+    for (storage_entry, schema_field) in layout
+        .field_storages
+        .iter()
+        .zip(layout.schema_fields.iter())
+    {
+        let pos = storage_entry.declaration_position as usize;
+        let Some((_, field_value)) = fields.get(pos) else {
+            return Err(format!(
+                "exported data `{export_path}` is missing evaluated field at position {pos}"
+            ));
+        };
+        let field_type_raw = field_types.get(pos).copied().unwrap_or(0);
+        match &storage_entry.storage {
+            AuthoredFieldStorage::Scalar { byte_offset, .. }
+            | AuthoredFieldStorage::Direct { byte_offset } => {
+                let offset = base_offset + *byte_offset;
+                encode_field_value(
+                    typed,
+                    prepared,
+                    &layout.target_name,
+                    layout.little_endian,
+                    field_type_raw,
+                    field_value,
+                    offset,
+                    schema_field.byte_size,
+                    bytes,
+                    relocations,
+                    callback_bindings,
+                    providers,
+                    resolve_machine,
+                    export_path,
+                )?;
+            }
+            AuthoredFieldStorage::Repeated {
+                byte_offset,
+                element_stride,
+            } => {
+                let BuildTimeValue::Array(elements) = field_value else {
+                    return Err(format!(
+                        "exported data `{export_path}` repeated field at position {pos} did not evaluate to an array"
+                    ));
+                };
+                for (index, element) in elements.iter().enumerate() {
+                    let elem_offset =
+                        base_offset + *byte_offset + (index as u64) * (*element_stride);
+                    encode_field_value(
+                        typed,
+                        prepared,
+                        &layout.target_name,
+                        layout.little_endian,
+                        0,
+                        element,
+                        elem_offset,
+                        *element_stride,
+                        bytes,
+                        relocations,
+                        callback_bindings,
+                        providers,
+                        resolve_machine,
+                        export_path,
+                    )?;
+                }
+            }
+            AuthoredFieldStorage::Fragmented(_) => {
+                return Err(format!(
+                    "exported data `{export_path}` bit-fragmented field at position {pos} is not yet supported in side-table export encoding"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn collect_data_field_types(
+    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    value_symbol_id: u32,
+) -> Vec<u32> {
+    let syntax = &typed.ast;
+    let dense_index = &typed.dense_index;
+    let resolved = &typed.resolved;
+    let Some(Item::Data(data)) = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .find_map(|handle| {
+            if resolved.item_symbol(dense_index, handle).map(|s| s.raw()) != Some(value_symbol_id) {
+                return None;
+            }
+            Some(syntax.root_item(handle))
+        })
+    else {
+        return Vec::new();
+    };
+    syntax
+        .items
+        .data_members(data.members)
+        .iter()
+        .filter_map(|member| match member {
+            syntax_trees::item::DataMember::Field(field) if !field.relevance.is_erased() => Some(
+                typed
+                    .type_reference_type(field.type_reference)
+                    .map_or(0, |t| t.raw()),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_field_value(
+    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    prepared: &prepared_source::side_table::PreparedSideTable,
+    target_name: &str,
+    little_endian: bool,
+    field_type_raw: u32,
+    value: &crate::compile_time_invocations::BuildTimeValue,
+    offset: u64,
+    byte_size: u64,
+    bytes: &mut [u8],
+    relocations: &mut Vec<checked_program_to_psi::ExportedDataRelocation>,
+    callback_bindings: &[SideTablePrivateCallbackSlotBinding],
+    providers: &[super::super::providers::provider_declarations::SideTableProviderSelection],
+    resolve_machine: &impl Fn(SymbolId) -> Option<semantic_vocabulary::MachineId>,
+    export_path: &str,
+) -> Result<(), String> {
+    use crate::compile_time_invocations::BuildTimeValue;
+    let start = usize::try_from(offset).map_err(|_| "export offset overflow".to_owned())?;
+    let len = usize::try_from(byte_size).map_err(|_| "export size overflow".to_owned())?;
+    let end = start
+        .checked_add(len)
+        .ok_or_else(|| "export slice overflow".to_owned())?;
+    if end > bytes.len() {
+        return Err(format!(
+            "exported data `{export_path}` field write {start}..{end} exceeds object size {}",
+            bytes.len()
+        ));
+    }
+    match value {
+        BuildTimeValue::Int(int_val) => {
+            let raw = (*int_val as u64).to_le_bytes();
+            let raw_be = (*int_val as u64).to_be_bytes();
+            if len > 8 {
+                return Err(format!(
+                    "exported data `{export_path}` integer field width {len} exceeds 8 bytes"
+                ));
+            }
+            if little_endian {
+                bytes[start..end].copy_from_slice(&raw[..len]);
+            } else {
+                bytes[start..end].copy_from_slice(&raw_be[8 - len..]);
+            }
+            Ok(())
+        }
+        BuildTimeValue::Bool(flag) => {
+            if len != 1 {
+                return Err(format!(
+                    "exported data `{export_path}` bool field width {len} != 1"
+                ));
+            }
+            bytes[start] = u8::from(*flag);
+            Ok(())
+        }
+        BuildTimeValue::Float(float_val) => match *float_val {
+            semantic_vocabulary::IeeeFloatValue::Binary32(bits) if len == 4 => {
+                let raw = if little_endian {
+                    bits.to_le_bytes()
+                } else {
+                    bits.to_be_bytes()
+                };
+                bytes[start..end].copy_from_slice(&raw);
+                Ok(())
+            }
+            semantic_vocabulary::IeeeFloatValue::Binary64(bits) if len == 8 => {
+                let raw = if little_endian {
+                    bits.to_le_bytes()
+                } else {
+                    bits.to_be_bytes()
+                };
+                bytes[start..end].copy_from_slice(&raw);
+                Ok(())
+            }
+            _ => Err(format!(
+                "exported data `{export_path}` float field width {len} does not match {float_val:?}"
+            )),
+        },
+        BuildTimeValue::Array(elements) => {
+            if elements.is_empty() {
+                return Ok(());
+            }
+            let stride = byte_size / (elements.len() as u64);
+            for (index, element) in elements.iter().enumerate() {
+                encode_field_value(
+                    typed,
+                    prepared,
+                    target_name,
+                    little_endian,
+                    0,
+                    element,
+                    offset + (index as u64) * stride,
+                    stride,
+                    bytes,
+                    relocations,
+                    callback_bindings,
+                    providers,
+                    resolve_machine,
+                    export_path,
+                )?;
+            }
+            Ok(())
+        }
+        BuildTimeValue::Struct { .. } => {
+            let nested = prepared.fixed_layouts.iter().find(|entry| {
+                entry.target_name == target_name
+                    && field_type_raw != 0
+                    && entry.layout_storage_type == field_type_raw
+            });
+            let Some(nested) = nested else {
+                return Err(format!(
+                    "exported data `{export_path}` nested struct field has no settled fixed layout for target `{target_name}`"
+                ));
+            };
+            encode_laid_out_value(
+                typed,
+                prepared,
+                nested,
+                value,
+                offset,
+                bytes,
+                relocations,
+                callback_bindings,
+                providers,
+                resolve_machine,
+                export_path,
+            )
+        }
+        BuildTimeValue::Unit => Ok(()),
+        other => Err(format!(
+            "exported data `{export_path}` unsupported evaluated field value: {other:?}"
+        )),
     }
 }

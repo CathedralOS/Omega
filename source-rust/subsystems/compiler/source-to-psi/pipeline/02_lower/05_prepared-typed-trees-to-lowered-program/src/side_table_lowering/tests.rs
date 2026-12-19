@@ -8501,6 +8501,7 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
                     declaration_position: 0,
                     storage: semantic_vocabulary::AuthoredFieldStorage::Direct { byte_offset: 0 },
                 }],
+                private_fields: Vec::new(),
                 is_overlay: false,
                 overlay_members: Vec::new(),
                 tagged: None,
