@@ -1,5 +1,9 @@
 // Resolve callable catalog references against the live identity and
 // machine prefixes, after the machine declarations have been decoded.
+use codecs/sections/calling/callable_and_contract_catalog.omg as callable;
+use foundation_validation/foundation_validation.omg as identities;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
 use codecs/sections/structure/module_catalog.omg as catalog;
 use codecs/values/semantic_prefix.omg as prefix;
 use {psi_wire_callable_contracts}/callable_contracts.omg as foundation;
@@ -12,6 +16,7 @@ public machine validate_references(
 ) -> bool {
     counts.callable_contract_count <= tables.callable_contracts.length && counts.machine_envelope_count <= tables.machine_envelopes.length && counts.machine_count <= tables.machines.length
         && contracts(bytes, names, tables, counts.callable_contract_count) && envelopes(tables, counts.machine_count, counts.machine_envelope_count)
+        && descriptors(bytes, counts, tables)
 }
 
 machine contracts(
@@ -64,6 +69,164 @@ machine envelopes(
                 true -> envelopes(tables, machines, index),
                 false -> false
             }
+        }
+    }
+}
+
+// Resolve descriptor ordinals against the live contract prefix. Machine
+// identities can be sparse. The wire reader already ordered the crash
+// buckets by unique cause, so each bucket contributes one closed goal.
+machine descriptors(
+    bytes: @[u8],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables
+) -> bool {
+    let count: u64 = counts.callable_descriptor_count;
+    transition {
+        count == 0 -> true,
+        count > tables.callable_descriptors.length || counts.machine_count > tables.machines.length || counts.callable_contract_count > tables.callable_contracts.length ->
+            false,
+        _ -> {
+            let rows: @[|callable|::MachineDescriptorRow] = @tables.callable_descriptors[..count];
+            let total: u64 = goal_count(rows, @tables.callable_contracts[..counts.callable_contract_count], @tables.machines[..counts.machine_count], 0, 0);
+            total != 0 && total <= bytes.length / 8 && unique_obligations(bytes, rows, total, 0)
+        }
+    }
+}
+
+machine goal_count(
+    rows: @[|callable|::MachineDescriptorRow],
+    contracts: @[|callable|::CallableContractRow],
+    machines: @[|catalog|::MachineEntryRow],
+    index: u64,
+    total: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> total,
+        _ -> {
+            let row: |callable|::MachineDescriptorRow = rows[index];
+            let target: u64 = |catalog|::retained_machine_index(machines, row.machine_id);
+            transition {
+                row.descriptor_id != index + 1 || row.contract_id == 0 || row.contract_id > contracts.length || row.machine_id == 0 || target >= machines.length ->
+                    0,
+                !matches_contract(row, contracts[row.contract_id - 1], @machines[target].contract) -> 0,
+                row.refinement_obligation_count > 18446744073709551615u64 - total -> 0,
+                _ -> goal_count(rows, contracts, machines, index + 1, total + row.refinement_obligation_count)
+            }
+        }
+    }
+}
+
+machine matches_contract(
+    row: |callable|::MachineDescriptorRow,
+    required: |callable|::CallableContractRow,
+    selected: @|callable|::MachineContractSummary
+) -> bool {
+    let n: u64 = row.refinement_obligation_count;
+    // Input and normal output, then guarded results and selected crashes.
+    row.refinement_evidence_count == n && n >= 2 && required.outcome_specific_ensures_count <= n - 2 && selected.crash_route_count == n - 2 - required.outcome_specific_ensures_count
+        && (!required.has_requirement || (row.has_origin_requirement && required.requirement == row.origin_requirement)) && required.result_tag == required.proof_result_tag
+        && required.result_tag == selected.result_tag && required.scalar_parameter_count == selected.scalar_parameter_count && required.structural_parameter_count == selected.structural_parameter_count
+        && required.parameter_order_count == selected.parameter_order_count && required.erased_scalar_formal_count == selected.erased_scalar_formal_count
+        && required.erased_proof_formal_count == selected.erased_proof_formal_count
+}
+
+// IDs follow goal order, which need not be numeric order. Check every
+// later ID against a window of retained identities, then advance the
+// window if needed. Scratch size never limits the accepted catalog.
+data RetainedIds {
+    count: u64;
+    entries: [u64; 512];
+}
+
+machine unique_obligations(
+    bytes: @[u8],
+    rows: @[|callable|::MachineDescriptorRow],
+    total: u64,
+    skip: u64
+) -> bool
+    requires skip <= total
+    terminates by total - skip
+{
+    mutable ids: RetainedIds;
+    ids.count = 0;
+    transition {
+        !retain_rows(bytes, rows, 0, skip, @mutable ids) -> false,
+        ids.count < ids.entries.length -> |identities|::order_unique_identities(@mutable ids.entries[..ids.count]) == |identities|::ERR_OK,
+        total - skip <= ids.entries.length -> true,
+        _ -> unique_obligations(bytes, rows, total, skip + ids.entries.length)
+    }
+}
+
+machine retain_rows(
+    bytes: @[u8],
+    rows: @[|callable|::MachineDescriptorRow],
+    index: u64,
+    skip: u64,
+    ids: @mutable RetainedIds
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> true,
+        _ -> {
+            let row: |callable|::MachineDescriptorRow = rows[index];
+            let n: u64 = row.refinement_obligation_count;
+            transition {
+                skip >= n -> retain_rows(bytes, rows, index + 1, skip - n, ids),
+                _ -> {
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.refinement_obligations_start };
+                    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 8);
+                    transition {
+                        count.status != |codec|::CODEC_OK || count.value != n -> false,
+                        !retain_ids(@mutable reader, bytes, n, skip, ids) -> false,
+                        _ -> retain_rows(bytes, rows, index + 1, 0, ids)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retain_ids(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining: u64,
+    skip: u64,
+    ids: @mutable RetainedIds
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        _ -> {
+            let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            transition {
+                id.status != |codec|::CODEC_OK -> false,
+                skip > 0 -> retain_ids(reader, bytes, remaining - 1, skip - 1, ids),
+                !insert(ids, id.value) -> false,
+                _ -> retain_ids(reader, bytes, remaining - 1, 0, ids)
+            }
+        }
+    }
+}
+
+// Once full, the ordered window remains fixed for the rest of this pass.
+machine insert(
+    ids: @mutable RetainedIds,
+    id: u64
+) -> bool {
+    let count: u64 = ids.count;
+    transition {
+        count >= ids.entries.length -> |identities|::bsearch_u64(@ids.entries[..], id, 0, ids.entries.length) == ids.entries.length,
+        _ -> {
+            ids.entries[count] = id;
+            ids.count = count + 1;
+            ids.count < ids.entries.length || |identities|::order_unique_identities(@mutable ids.entries[..]) == |identities|::ERR_OK
         }
     }
 }

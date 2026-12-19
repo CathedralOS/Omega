@@ -1901,3 +1901,119 @@ public machine test_callable_rows_resolve_against_live_names_and_declarations(
         |mi|::validate_declaration_references("ab", @bufs.identities[..3], counts, @bufs.tables)
     }
 }
+
+public machine test_descriptor_goals_bind_the_live_contract_and_selected_machine(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
+    counts.callable_contract_count = 1;
+    counts.callable_descriptor_count = 2;
+    counts.machine_count = 1;
+    bufs.identities[1] = |prefix|::IdentitySlot { start: 0, end: 1 };
+    bufs.identities[2] = |prefix|::IdentitySlot { start: 1, end: 2 };
+    bufs.tables.callable_contracts[0] = |callable_contract|::CallableContractRow {
+        contract_id: 1,
+        identity: 1,
+        has_requirement: true,
+        requirement: 2,
+        outcome_specific_ensures_count: 1,
+        ..
+    };
+    bufs.tables.machines[0].body.machine_id = 37;
+    bufs.tables.machines[0].contract.crash_route_count = 1;
+    bufs.tables.callable_descriptors[0] = |callable_contract|::MachineDescriptorRow {
+        descriptor_id: 1,
+        contract_id: 1,
+        machine_id: 37,
+        has_origin_requirement: true,
+        origin_requirement: 2,
+        refinement_obligations_start: 2,
+        refinement_obligation_count: 4,
+        refinement_evidence_count: 4,
+        ..
+    };
+    bufs.tables.callable_descriptors[1] = bufs.tables.callable_descriptors[0];
+    bufs.tables.callable_descriptors[1].descriptor_id = 2;
+    bufs.tables.callable_descriptors[1].refinement_obligations_start = 38;
+    // Unsorted IDs are valid. Both descriptors have input, output, one
+    // guarded guarantee and one crash goal.
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    writer.offset = 2;
+    put_u32(@mutable writer, @mutable bufs.artifact[..], 4);
+    descending(@mutable writer, @mutable bufs.artifact[..], 4, 0);
+    put_u32(@mutable writer, @mutable bufs.artifact[..], 4);
+    descending(@mutable writer, @mutable bufs.artifact[..], 8, 4);
+    require_ok(valid(bufs, @counts));
+    bufs.tables.callable_descriptors[1].descriptor_id = 1;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.callable_descriptors[1].descriptor_id = 2;
+    bufs.tables.callable_descriptors[1].origin_requirement = 1;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.callable_descriptors[1].origin_requirement = 2;
+    bufs.tables.callable_descriptors[1].has_origin_requirement = false;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.callable_descriptors[1].has_origin_requirement = true;
+    bufs.tables.callable_descriptors[1].contract_id = 2;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.callable_descriptors[1].contract_id = 1;
+    bufs.tables.callable_descriptors[1].machine_id = 1;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.callable_descriptors[1].machine_id = 37;
+    bufs.tables.machines[0].contract.scalar_parameter_count = 1;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.machines[0].contract.scalar_parameter_count = 0;
+    bufs.tables.machines[0].contract.crash_route_count = 0;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.machines[0].contract.crash_route_count = 1;
+    bufs.tables.callable_descriptors[1].refinement_evidence_count = 3;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.callable_descriptors[1].refinement_evidence_count = 4;
+    require_ok(valid(bufs, @counts));
+    require_ok(|bytes|::write_u64(@mutable bufs.artifact[..], 42, 7).ok);
+    require_ok(!valid(bufs, @counts));
+    require_ok(|bytes|::write_u64(@mutable bufs.artifact[..], 42, 1).ok);
+    require_ok(!valid(bufs, @counts));
+    counts.callable_descriptor_count = 1;
+    require_ok(valid(bufs, @counts));
+
+    // More IDs than one scratch window. Catch aliases with either window.
+    bufs.tables.callable_contracts[0].outcome_specific_ensures_count = 511;
+    bufs.tables.callable_descriptors[0].refinement_obligation_count = 514;
+    bufs.tables.callable_descriptors[0].refinement_evidence_count = 514;
+    writer.offset = 2;
+    put_u32(@mutable writer, @mutable bufs.artifact[..], 514);
+    descending(@mutable writer, @mutable bufs.artifact[..], 514, 0);
+    require_ok(valid(bufs, @counts));
+    require_ok(|bytes|::write_u64(@mutable bufs.artifact[..], 4110, 514).ok);
+    require_ok(!valid(bufs, @counts));
+    require_ok(|bytes|::write_u64(@mutable bufs.artifact[..], 4110, 2).ok);
+    require_ok(!valid(bufs, @counts));
+
+    machine descending(
+        writer: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        n: u64,
+        stop: u64
+    )
+        terminates by n
+        crashes? Trap
+    {
+        transition {
+            n <= stop -> {},
+            _ -> {
+                put_id(writer, bytes, n);
+                descending(writer, bytes, n - 1, stop)
+            }
+        }
+    }
+
+    machine valid(
+        bufs: @ModuleInspectionTestBufs,
+        counts: @|catalog|::ModuleSectionCounts
+    ) -> bool {
+        |mi|::validate_declaration_references(@bufs.artifact[..], @bufs.identities[..3], counts, @bufs.tables)
+    }
+}
