@@ -8480,3 +8480,118 @@ public machine test_projected_record_array_and_record_array_element_stores()
     require_true(pos.offset == dyn_rec_wire.length && op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && op.left == 1 && op.right == 23);
     require_true(op.runtime_index.value == 11 && op.runtime_index.obligation == 13 && op.runtime_index.extent == 4 && op.runtime_index.field == 2);
 }
+
+public machine test_establish_element_view_from_embedded_record_array()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Place 1: record with u64 field 10 at slot 0 and embedded [u8; 4] field 20 at slots 1..5.
+    // Place 2: affine mutable element-view descriptor (@mutable [u8], storage=9, element_storage=1).
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.total = 7;
+    locals.member_count = 2;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        first: 0,
+        count: 5,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: false,
+        storage: 9,
+        producer: 12,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        first: 5,
+        count: 2,
+        byte_view: true,
+        view_mutable: true,
+        element_storage: 1,
+        view_element: |body|::scalar_type_to_wire(|body|::unsigned_type(8)),
+        ..
+    };
+    locals.first_member[0] = 0;
+    locals.members[0] = |homes|::Member {
+        id: 1,
+        identity: 10,
+        first: 0,
+        width: 1,
+        next: 1,
+        child: 1,
+        ..
+    };
+    locals.members[1] = |homes|::Member {
+        id: 2,
+        identity: 20,
+        first: 1,
+        width: 4,
+        storage: 7,
+        next: 2,
+        child: 2,
+        ..
+    };
+    locals.copies = |sets|::single(1);
+    locals.closed = true;
+
+    mutable layout: |body|::FieldLayout;
+    layout.first[0] = 0;
+    layout.first[1] = 5;
+    layout.field_count = 7;
+    layout.fields[0] = |body|::unsigned_type(64);
+    layout.fields[1] = |body|::unsigned_type(8);
+    layout.fields[2] = |body|::unsigned_type(8);
+    layout.fields[3] = |body|::unsigned_type(8);
+    layout.fields[4] = |body|::unsigned_type(8);
+    layout.fields[5] = |body|::address_type();
+    layout.fields[6] = |body|::unsigned_type(64);
+
+    mutable records: |inputs|::Table;
+
+    // Wire: destination=2 (0..8), source.place=1 (8..16), source.access=MUTABLE(16), path_len=1 (17..21),
+    //       SEG_FIELD(21), field_id=20 (22..26), element_storage=1 (26..34), WHOLE_COLLECTION(34).
+    mutable wire: [u8; 35];
+    wire[0] = 2;
+    wire[8] = 1;
+    wire[16] = |tags|::ACCESS_MUTABLE_BORROW;
+    wire[17] = 1;
+    wire[21] = |places|::SEG_FIELD;
+    wire[22] = 20;
+    wire[26] = 1;
+    wire[34] = |structural|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION;
+
+    let produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 2u64,
+            structural_type: 9u64,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE
+        },
+        ..
+    };
+
+    mutable pos: |cursor|::Cursor;
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 12,
+        kind: |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+
+    // Negative twin: shared record parameter must refuse mutable slice borrow of embedded array field.
+    locals.readable_parameters = |sets|::single(1);
+    require_true(!|body|::establish_byte_view(@wire[..], @mutable pos, @mutable op, @mutable locals, @produced, @layout, true, @mutable records));
+
+    // Negative twin: scalar field (id=10, storage=0) must refuse slice borrow.
+    locals.writable_parameters = |sets|::single(1);
+    wire[22] = 10;
+    pos.offset = 0;
+    require_true(!|body|::establish_byte_view(@wire[..], @mutable pos, @mutable op, @mutable locals, @produced, @layout, true, @mutable records));
+    wire[22] = 20;
+
+    // Positive: mutable record parameter admits mutable slice borrow of embedded array field with extent=4 and field=2 (slot 1 + 1).
+    pos.offset = 0;
+    require_true(|body|::establish_byte_view(@wire[..], @mutable pos, @mutable op, @mutable locals, @produced, @layout, true, @mutable records));
+    require_true(pos.offset == wire.length && op.left == 2 && op.right == 1 && op.constant == 4 && op.runtime_index.field == 2);
+    require_true(locals.open_reference == 2 && locals.slots[1].origin == 1 && locals.slots[1].live);
+}
