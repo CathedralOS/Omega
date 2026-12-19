@@ -625,7 +625,7 @@ impl ScalarFloatPlan {
                 block.terminator,
                 LegalizedScalarTerminator::ReturnCleanup { .. }
                     | LegalizedScalarTerminator::InvokeNoNormal { .. }
-            );
+            ) || block.terminator.cleanup_calls().next().is_some();
             let has_barrier = segment > 0 || term_barrier;
             any_block_barrier |= has_barrier;
             block_flags.push(if has_barrier { BLOCK_HAS_BARRIER } else { 0 });
@@ -985,18 +985,24 @@ impl ScalarFloatPlan {
 
 fn function_clobbers_all_xmm(source: &LegalizedScalarFunction) -> bool {
     source.blocks.iter().any(|block| {
-        block.instructions.iter().any(|instruction| {
-            matches!(
-                instruction.kind,
-                LegalizedScalarInstructionKind::Call(_)
-                    | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
-                    | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
-                    | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
-                    | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
-                    | LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
-                    | LegalizedScalarInstructionKind::RegisterAccess { .. }
+        block.terminator.cleanup_calls().next().is_some()
+            || matches!(
+                block.terminator,
+                LegalizedScalarTerminator::InvokeNoNormal { .. }
+                    | LegalizedScalarTerminator::ExternalCompletion { .. }
             )
-        })
+            || block.instructions.iter().any(|instruction| {
+                matches!(
+                    instruction.kind,
+                    LegalizedScalarInstructionKind::Call(_)
+                        | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
+                        | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
+                        | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
+                        | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
+                        | LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
+                        | LegalizedScalarInstructionKind::RegisterAccess { .. }
+                )
+            })
     })
 }
 
@@ -1183,7 +1189,16 @@ fn analyze_float64_values(
         let mut handle_successor =
             |successor: &legalized_operations::LegalizedScalarSuccessor,
              candidates: &mut [Float64Candidate]| {
+                for (_, call) in &successor.cleanup_calls {
+                    super::integer_arithmetic::visit_call_values(call, &mut |value| {
+                        mark_unsupported(candidates, value);
+                    });
+                }
                 for binding in &successor.structural_bindings {
+                    super::integer_arithmetic::visit_path_runtime_indices(
+                        &binding.semantic.argument.path,
+                        &mut |value| mark_unsupported(candidates, value),
+                    );
                     for index in &binding.indices {
                         mark_unsupported(candidates, index.operand.value);
                     }
@@ -1410,6 +1425,9 @@ fn visit_terminator_live_values(
     required_values: &RequiredValues,
     mut visit: impl FnMut(ValueId),
 ) {
+    for (_, call) in terminator.cleanup_calls() {
+        super::integer_arithmetic::visit_call_values(call, &mut visit);
+    }
     let visit_successor = |successor: &legalized_operations::LegalizedScalarSuccessor,
                            visit: &mut dyn FnMut(ValueId)| {
         for binding in &successor.bindings {
@@ -1418,6 +1436,11 @@ fn visit_terminator_live_values(
             }
         }
         for binding in &successor.structural_bindings {
+            for segment in &binding.semantic.argument.path {
+                if let Some((index, _)) = segment.runtime_index() {
+                    visit(index);
+                }
+            }
             for index in &binding.indices {
                 visit(index.operand.value);
             }
@@ -1425,23 +1448,18 @@ fn visit_terminator_live_values(
     };
     match terminator {
         LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
-            for argument in &call.arguments {
-                if let Some(value) = argument.scalar_source() {
-                    visit(value);
-                }
-                if let legalized_operations::LegalizedScalarArgument::Structural {
-                    indices, ..
-                } = argument
-                {
-                    for index in indices {
-                        visit(index.operand.value);
-                    }
-                }
-            }
+            super::integer_arithmetic::visit_call_values(call, &mut visit);
         }
-        LegalizedScalarTerminator::ExternalCompletion { arguments, .. } => {
+        LegalizedScalarTerminator::ExternalCompletion {
+            arguments,
+            structural_arguments,
+            ..
+        } => {
             for argument in arguments {
                 visit(argument.source.source_value());
+            }
+            for argument in structural_arguments {
+                super::integer_arithmetic::visit_path_runtime_indices(&argument.path, &mut visit);
             }
         }
         LegalizedScalarTerminator::Return(returned)
@@ -1463,12 +1481,22 @@ fn visit_terminator_live_values(
             visit_successor(when_true, &mut visit);
             visit_successor(when_false, &mut visit);
         }
-        LegalizedScalarTerminator::StructuralCase { cases, indices, .. } => {
+        LegalizedScalarTerminator::StructuralCase {
+            path,
+            cases,
+            indices,
+            ..
+        } => {
+            super::integer_arithmetic::visit_path_runtime_indices(path, &mut visit);
             for index in indices {
                 visit(index.operand.value);
             }
             for case in cases {
                 for binding in &case.structural_bindings {
+                    super::integer_arithmetic::visit_path_runtime_indices(
+                        &binding.semantic.argument.path,
+                        &mut visit,
+                    );
                     for index in &binding.indices {
                         visit(index.operand.value);
                     }
@@ -1476,11 +1504,7 @@ fn visit_terminator_live_values(
             }
         }
         LegalizedScalarTerminator::EliminateEmpty { path, .. } => {
-            for segment in path {
-                if let Some((index, _)) = segment.runtime_index() {
-                    visit(index);
-                }
-            }
+            super::integer_arithmetic::visit_path_runtime_indices(path, &mut visit);
         }
         LegalizedScalarTerminator::Crash { .. } => {}
         LegalizedScalarTerminator::PrivilegeExit {
@@ -1492,6 +1516,7 @@ fn visit_terminator_live_values(
                 visit(value);
             }
             if let Some(regs) = restored_registers {
+                super::integer_arithmetic::visit_path_runtime_indices(&regs.path, &mut visit);
                 for index in &regs.indices {
                     visit(index.operand.value);
                 }
@@ -2920,5 +2945,171 @@ mod tests {
         assert!(!candidates[4].0);
         assert!(!candidates[5].0);
         assert!(candidates[6].0);
+    }
+
+    #[test]
+    fn scalar_float_plan_treats_edge_cleanup_calls_as_barriers_escapes_and_xmm_clobbers() {
+        let arm_target = NativeTarget::macos_arm64();
+        let x64_target = NativeTarget::linux_x64();
+        let f64_shape = calling_conventions::ValueShape::for_internal_scalar(f64_ty()).unwrap();
+        let fn_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(arm_target),
+            &CallSignature {
+                parameters: vec![f64_shape],
+                result: Some(f64_shape),
+            },
+        )
+        .unwrap();
+        let cleanup_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(arm_target),
+            &CallSignature {
+                parameters: vec![f64_shape],
+                result: None,
+            },
+        )
+        .unwrap();
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let v_param = ValueId::new(1).unwrap();
+        let v_loop = ValueId::new(2).unwrap();
+        let v_sum = ValueId::new(3).unwrap();
+        let v_after = ValueId::new(4).unwrap();
+        let func = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: fn_plan.clone(),
+            parameters: vec![LegalizedScalarParameter {
+                value: v_param,
+                scalar_type: f64_ty(),
+                placement: fn_plan.parameters[0].clone(),
+                definition_site: ValueDefinitionSite::FunctionParameter(0),
+            }],
+            entry_block: b1,
+            structural: None,
+            blocks: vec![
+                LegalizedScalarBlock {
+                    id: b1,
+                    parameters: vec![],
+                    structural_parameters: Vec::new().into(),
+                    instructions: vec![fp_inst(
+                        1,
+                        def(3, 1, 0, f64_ty()),
+                        FloatOp::Add,
+                        vec![v_param, v_param],
+                    )],
+                    terminator: LegalizedScalarTerminator::Jump {
+                        successor: LegalizedScalarSuccessor {
+                            edge: EdgeId::new(1).unwrap(),
+                            target: b2,
+                            bindings: vec![operation_operands::values::ValueBinding {
+                                parameter: v_loop,
+                                argument: v_param,
+                                scalar_type: f64_ty().as_checking(),
+                            }],
+                            structural_bindings: vec![],
+                            cleanup_calls: vec![(
+                                target_vocabulary::CallSiteOwner::CleanupAction {
+                                    edge: EdgeId::new(1).unwrap(),
+                                    action_ordinal: 0,
+                                },
+                                LegalizedScalarCall {
+                                    suspension_crossing: None,
+                                    descriptor_origins: vec![],
+                                    access_bindings: vec![],
+                                    source: target_vocabulary::NativeCallOrigin::Authored,
+                                    target: target_vocabulary::NativeCallTarget::Machine(
+                                        MachineId::new(2).unwrap(),
+                                    ),
+                                    call_plan: cleanup_plan.clone(),
+                                    arguments: vec![LegalizedScalarArgument::Scalar {
+                                        source: operation_operands::values::AbstractResult {
+                                            value: v_sum,
+                                            scalar_type: f64_ty().as_checking(),
+                                        },
+                                        placement: cleanup_plan.parameters[0].clone(),
+                                    }],
+                                    result_placement: None,
+                                    structural_result: None,
+                                    claim_transfers: vec![],
+                                    requirement_obligations: vec![],
+                                    crash_continuations: vec![],
+                                },
+                            )],
+                            work: vec![],
+                        },
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: vec![],
+                    },
+                },
+                LegalizedScalarBlock {
+                    id: b2,
+                    parameters: vec![LegalizedValueDefinition {
+                        value: v_loop,
+                        scalar_type: f64_ty(),
+                        definition_site: ValueDefinitionSite::BlockParameter {
+                            block: b2,
+                            position: 0,
+                        },
+                    }],
+                    structural_parameters: Vec::new().into(),
+                    instructions: vec![fp_inst(
+                        2,
+                        def(4, 2, 0, f64_ty()),
+                        FloatOp::Add,
+                        vec![v_loop, v_param],
+                    )],
+                    terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                        edge: EdgeId::new(2).unwrap(),
+                        value: LegalizedScalarReturnValue::Value {
+                            value: v_after,
+                            scalar_type: f64_ty(),
+                        },
+                        work: vec![],
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: vec![],
+                    }),
+                },
+            ],
+        };
+        let required =
+            crate::instruction_selection::selection::value_transport::required_values(&func, &[]);
+        let arm_env =
+            register_environment::baseline_target_register_environment(arm_target).unwrap();
+        let arm_plan = ScalarFloatPlan::analyze(
+            &func,
+            arm_target,
+            &arm_env.selected_keys(),
+            arm_env.constraints(),
+            &required,
+            &[],
+            true,
+        );
+        // Edge cleanup call on b1->b2 is a barrier for entry parameter v_param
+        // used in b2, and marks v_sum (passed to the cleanup call) as escaping to GPR.
+        assert!(!arm_plan.is_entry_vec_only(v_param));
+        assert!(!arm_plan.is_vec_only(v_sum));
+        assert!(!arm_plan.is_float64(v_sum));
+
+        // On System V x86-64, terminator cleanup calls clobber all XMM registers,
+        // so cross-block float64 residency must stay disabled.
+        let x64_env =
+            register_environment::baseline_target_register_environment(x64_target).unwrap();
+        let x64_plan = ScalarFloatPlan::analyze(
+            &func,
+            x64_target,
+            &x64_env.selected_keys(),
+            x64_env.constraints(),
+            &required,
+            &[],
+            true,
+        );
+        assert!(!x64_plan.is_float64(v_loop));
     }
 }
