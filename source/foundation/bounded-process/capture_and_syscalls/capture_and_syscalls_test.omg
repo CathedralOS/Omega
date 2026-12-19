@@ -206,6 +206,52 @@ public machine test_private_root_observations_validation_and_merge()
     require_true(!|cas|::validate_receive_root_message(1u64, 82u8, true, false, 0u64, 1u64));
     require_true(!|cas|::validate_receive_root_message(1u64, 82u8, false, false, 0u64, 2u64));
 
+    // 5. FlatOutputPaths CSR pool (`#21466`): empty, pack/slice parity, O(F + O) flat merge, and fail-closed guards.
+    mutable flat_out_bytes: [u8; 64];
+    mutable flat_out_ends: [u64; 4];
+    let empty_slices: [|cas|::PrivateFileSlice; 0] = [];
+    let empty_flat: |cas|::FlatOutputPathsSummary = |cas|::build_flat_output_paths(
+        ok_pool,
+        @empty_slices[..],
+        @mutable flat_out_bytes[..],
+        @mutable flat_out_ends[..]
+    );
+    require_true(empty_flat.ok && empty_flat.path_count == 0u64 && empty_flat.byte_len == 0u64 && |cas|::flat_output_paths_is_empty(empty_flat.path_count));
+
+    let flat_sum: |cas|::FlatOutputPathsSummary = |cas|::build_flat_output_paths(
+        ok_pool,
+        @ok_outputs[..],
+        @mutable flat_out_bytes[..],
+        @mutable flat_out_ends[..]
+    );
+    require_true(flat_sum.ok && flat_sum.path_count == 2u64 && flat_sum.byte_len == 28u64 && !|cas|::flat_output_paths_is_empty(flat_sum.path_count));
+    let p0: |cas|::FlatOutputPathSliceResult = |cas|::flat_output_paths_get_slice(@flat_out_ends[..], flat_sum.path_count, flat_sum.byte_len, 0u64);
+    let p1: |cas|::FlatOutputPathSliceResult = |cas|::flat_output_paths_get_slice(@flat_out_ends[..], flat_sum.path_count, flat_sum.byte_len, 1u64);
+    let p_oob: |cas|::FlatOutputPathSliceResult = |cas|::flat_output_paths_get_slice(@flat_out_ends[..], flat_sum.path_count, flat_sum.byte_len, 2u64);
+    require_true(p0.ok && p0.slice.start == 0u64 && p0.slice.len == 11u64);
+    require_true(p1.ok && p1.slice.start == 11u64 && p1.slice.len == 17u64);
+    require_true(!p_oob.ok);
+
+    mutable flat_ro_flags: [bool; 2] = [false, false];
+    require_true(|cas|::mark_protected_input_read_only_flat(
+        ok_pool,
+        @ok_files[..],
+        @flat_out_bytes[0u64..28u64],
+        @flat_out_ends[..],
+        flat_sum.path_count,
+        true,
+        @mutable flat_ro_flags[..]
+    ));
+    require_true(flat_ro_flags[0u64] && !flat_ro_flags[1u64]);
+
+    // Negative twins: undersized byte slab and non-monotonic `ends` fail closed.
+    mutable tiny_bytes: [u8; 8];
+    let too_small: |cas|::FlatOutputPathsSummary = |cas|::build_flat_output_paths(ok_pool, @ok_outputs[..], @mutable tiny_bytes[..], @mutable flat_out_ends[..]);
+    require_true(!too_small.ok);
+    let bad_ends: [u64; 2] = [20u64, 10u64];
+    let bad_slice: |cas|::FlatOutputPathSliceResult = |cas|::flat_output_paths_get_slice(@bad_ends[..], 2u64, 28u64, 1u64);
+    require_true(!bad_slice.ok);
+
     machine fill_a(
         buf: @mutable [u8],
         idx: u64

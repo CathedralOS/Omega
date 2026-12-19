@@ -770,3 +770,268 @@ public machine validate_receive_root_message(
 ) -> bool {
     bytes_received == 1u64 && payload_byte == 82u8 && !has_ctrunc && !has_trunc && non_rights_cmsg_count == 0u64 && received_fd_count == 1u64
 }
+
+// =========================================================================
+// FlatOutputPaths CSR pool (`observations.rs::FlatOutputPaths`, #21466)
+// =========================================================================
+
+public data FlatOutputPathsSummary [copy] {
+    ok: bool;
+    path_count: u64;
+    byte_len: u64;
+}
+
+public data FlatOutputPathSliceResult [copy] {
+    ok: bool;
+    slice: PrivateFileSlice;
+}
+
+machine copy_flat_bytes(
+    src: @[u8],
+    src_start: u64,
+    dst: @mutable [u8],
+    dst_start: u64,
+    len: u64,
+    idx: u64
+)
+    requires src_start <= src.length && len <= src.length - src_start
+    requires dst_start <= dst.length && len <= dst.length - dst_start
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> {},
+        true -> {
+            dst[dst_start + idx] = src[src_start + idx];
+            copy_flat_bytes(src, src_start, dst, dst_start, len, idx + 1u64)
+        }
+    }
+}
+
+machine compare_two_byte_slices(
+    left: @[u8],
+    right: @[u8]
+) -> u8 {
+    let common: u64 = match left.length <= right.length {
+        true -> left.length,
+        false -> right.length
+    };
+    cmp_loop(left, right, 0u64, common)
+
+    machine cmp_loop(
+        a: @[u8],
+        b: @[u8],
+        idx: u64,
+        limit: u64
+    ) -> u8
+        requires limit <= a.length && limit <= b.length
+        requires idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false ->
+                match a.length < b.length {
+                    true -> 0u8,
+                    false ->
+                        match a.length > b.length {
+                            true -> 2u8,
+                            false -> 1u8
+                        }
+                },
+            true -> {
+                let x: u8 = a[idx];
+                let y: u8 = b[idx];
+                match x < y {
+                    true -> 0u8,
+                    false ->
+                        match x > y {
+                            true -> 2u8,
+                            false -> cmp_loop(a, b, idx + 1u64, limit)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `observations.rs::FlatOutputPaths::from_slices` (`#21466`):
+// packs relative output path slices contiguously into `out_bytes` and stores
+// cumulative end offsets in `out_ends[0..slices.length]`.
+public machine build_flat_output_paths(
+    src_pool: @[u8],
+    slices: @[PrivateFileSlice],
+    out_bytes: @mutable [u8],
+    out_ends: @mutable [u64]
+) -> FlatOutputPathsSummary {
+    transition slices.length > out_ends.length {
+        true -> FlatOutputPathsSummary { ok: false, path_count: 0u64, byte_len: 0u64 },
+        false -> pack_loop(src_pool, slices, out_bytes, out_ends, 0u64, 0u64)
+    }
+
+    machine pack_loop(
+        src: @[u8],
+        items: @[PrivateFileSlice],
+        dst: @mutable [u8],
+        ends: @mutable [u64],
+        idx: u64,
+        cursor: u64
+    ) -> FlatOutputPathsSummary
+        requires items.length <= ends.length
+        requires idx <= items.length
+        requires cursor <= dst.length
+        terminates by items.length - idx
+    {
+        transition idx < items.length {
+            false -> FlatOutputPathsSummary { ok: true, path_count: items.length, byte_len: cursor },
+            true -> {
+                let item: PrivateFileSlice = items[idx];
+                transition item.start <= src.length && item.len <= src.length - item.start && item.len <= dst.length - cursor {
+                    false -> FlatOutputPathsSummary { ok: false, path_count: 0u64, byte_len: 0u64 },
+                    true -> {
+                        copy_flat_bytes(src, item.start, dst, cursor, item.len, 0u64);
+                        let next_cursor: u64 = cursor + item.len;
+                        ends[idx] = next_cursor;
+                        pack_loop(src, items, dst, ends, idx + 1u64, next_cursor)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `observations.rs::FlatOutputPaths::is_empty`.
+public machine flat_output_paths_is_empty(
+    path_count: u64
+) -> bool {
+    path_count == 0u64
+}
+
+// Mirrors `observations.rs::FlatOutputPaths::iter` element projection:
+// entry `index` spans `start..end` where `start = if index == 0 { 0 } else { ends[index - 1] }`
+// and `end = ends[index]`, failing closed on out-of-bounds or non-monotonic ends.
+public machine flat_output_paths_get_slice(
+    ends: @[u64],
+    path_count: u64,
+    byte_len: u64,
+    index: u64
+) -> FlatOutputPathSliceResult {
+    transition path_count <= ends.length && index < path_count {
+        false -> FlatOutputPathSliceResult {
+                ok: false,
+                slice: PrivateFileSlice { start: 0u64, len: 0u64 }
+            },
+        true -> {
+            let end_offset: u64 = ends[index];
+            let start_offset: u64 = match index == 0u64 {
+                true -> 0u64,
+                false -> ends[index - 1u64]
+            };
+            transition start_offset <= end_offset && end_offset <= byte_len {
+                false -> FlatOutputPathSliceResult {
+                        ok: false,
+                        slice: PrivateFileSlice { start: 0u64, len: 0u64 }
+                    },
+                true -> FlatOutputPathSliceResult {
+                        ok: true,
+                        slice: PrivateFileSlice { start: start_offset, len: end_offset - start_offset }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `observations.rs::linux::Contents::new` O(F + O) sorted merge directly
+// against a compacted `FlatOutputPaths` CSR buffer.
+public machine mark_protected_input_read_only_flat(
+    file_pool: @[u8],
+    sorted_files: @[PrivateFileSlice],
+    output_bytes: @[u8],
+    output_ends: @[u64],
+    output_count: u64,
+    protect_inputs: bool,
+    out_read_only: @mutable [bool]
+) -> bool {
+    transition sorted_files.length <= out_read_only.length && output_count <= output_ends.length {
+        false -> false,
+        true -> merge_loop(file_pool, sorted_files, output_bytes, output_ends, output_count, protect_inputs, 0u64, 0u64, out_read_only)
+    }
+
+    machine advance_flat_cursor(
+        out_bytes: @[u8],
+        out_ends: @[u64],
+        out_count: u64,
+        cursor: u64,
+        file_slice: @[u8]
+    ) -> u64
+        requires out_count <= out_ends.length
+        requires cursor <= out_count
+        ensures result <= out_count
+        terminates by out_count - cursor
+    {
+        transition cursor < out_count {
+            false -> cursor,
+            true -> {
+                let entry: FlatOutputPathSliceResult = flat_output_paths_get_slice(out_ends, out_count, out_bytes.length, cursor);
+                transition entry.ok && entry.slice.start <= out_bytes.length && entry.slice.len <= out_bytes.length - entry.slice.start {
+                    false -> cursor,
+                    true ->
+                        match compare_two_byte_slices(@out_bytes[entry.slice.start..entry.slice.start + entry.slice.len], file_slice) == 0u8 {
+                            true -> advance_flat_cursor(out_bytes, out_ends, out_count, cursor + 1u64, file_slice),
+                            false -> cursor
+                        }
+                }
+            }
+        }
+    }
+
+    machine merge_loop(
+        f_pool: @[u8],
+        files: @[PrivateFileSlice],
+        o_bytes: @[u8],
+        o_ends: @[u64],
+        o_count: u64,
+        protect: bool,
+        file_idx: u64,
+        out_cursor: u64,
+        ro: @mutable [bool]
+    ) -> bool
+        requires files.length <= ro.length
+        requires o_count <= o_ends.length
+        requires file_idx <= files.length
+        requires out_cursor <= o_count
+        terminates by files.length - file_idx
+    {
+        transition file_idx < files.length {
+            false -> true,
+            true ->
+                match !protect {
+                    true -> {
+                        ro[file_idx] = false;
+                        merge_loop(f_pool, files, o_bytes, o_ends, o_count, false, file_idx + 1u64, out_cursor, ro)
+                    },
+                    false -> {
+                        let f: PrivateFileSlice = files[file_idx];
+                        transition f.start <= f_pool.length && f.len <= f_pool.length - f.start {
+                            false -> false,
+                            true -> {
+                                let file_slice: @[u8] = @f_pool[f.start..f.start + f.len];
+                                let next_cursor: u64 = advance_flat_cursor(o_bytes, o_ends, o_count, out_cursor, file_slice);
+                                let is_output: bool = match next_cursor < o_count {
+                                    false -> false,
+                                    true -> {
+                                        let entry: FlatOutputPathSliceResult = flat_output_paths_get_slice(o_ends, o_count, o_bytes.length, next_cursor);
+                                        match entry.ok && entry.slice.start <= o_bytes.length && entry.slice.len <= o_bytes.length - entry.slice.start {
+                                            false -> false,
+                                            true -> compare_two_byte_slices(@o_bytes[entry.slice.start..entry.slice.start + entry.slice.len], file_slice) == 1u8
+                                        }
+                                    }
+                                };
+                                ro[file_idx] = !is_output;
+                                merge_loop(f_pool, files, o_bytes, o_ends, o_count, true, file_idx + 1u64, next_cursor, ro)
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
