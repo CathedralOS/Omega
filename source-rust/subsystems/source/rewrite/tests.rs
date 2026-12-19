@@ -456,3 +456,134 @@ machine caller() -> u64 {
     assert_eq!(std::fs::read_to_string(&file_b).unwrap(), "orig b\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn transaction_enforces_root_containment_duplicate_rejection_and_atomic_rollback_validation() {
+    let base = temp_dir("txn_containment");
+    let root = base.join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    let outside = base.join("outside.omg");
+    std::fs::write(&outside, "machine outside() { }\n").unwrap();
+    let inside = root.join("inside.omg");
+    std::fs::write(&inside, "machine inside() { }\n").unwrap();
+
+    // Commit targeting a file outside `root` must fail before creating any journal.
+    let escape_error = commit_file_edits(
+        &root,
+        &[FileRewriteCommit {
+            path: outside.clone(),
+            original_bytes: b"machine outside() { }\n".to_vec(),
+            updated_text: "machine hijacked() { }\n".to_owned(),
+        }],
+    )
+    .expect_err("commit outside root must fail");
+    assert!(
+        escape_error.contains("escapes writable root"),
+        "{escape_error}"
+    );
+    assert!(pending_recovery_journal(&root).is_none());
+    assert_eq!(
+        std::fs::read_to_string(&outside).unwrap(),
+        "machine outside() { }\n"
+    );
+
+    // Duplicate target paths in one batch must fail before touching disk.
+    let duplicate_error = commit_file_edits(
+        &root,
+        &[
+            FileRewriteCommit {
+                path: inside.clone(),
+                original_bytes: b"machine inside() { }\n".to_vec(),
+                updated_text: "machine first() { }\n".to_owned(),
+            },
+            FileRewriteCommit {
+                path: inside.clone(),
+                original_bytes: b"machine inside() { }\n".to_vec(),
+                updated_text: "machine second() { }\n".to_owned(),
+            },
+        ],
+    )
+    .expect_err("duplicate target must fail");
+    assert!(
+        duplicate_error.contains("duplicate rewrite target"),
+        "{duplicate_error}"
+    );
+    assert!(pending_recovery_journal(&root).is_none());
+    assert_eq!(
+        std::fs::read_to_string(&inside).unwrap(),
+        "machine inside() { }\n"
+    );
+
+    // Rollback must validate EVERY entry before mutating ANY file on disk:
+    // entry 0 is valid (`inside.omg`), entry 1 escapes `root` (`outside.omg`).
+    let journal = root.join(".omega-rewrite-recovery");
+    std::fs::create_dir_all(&journal).unwrap();
+    std::fs::write(
+        journal.join("backup_000000.orig"),
+        b"mutated by partial rollback\n",
+    )
+    .unwrap();
+    std::fs::write(journal.join("backup_000001.orig"), b"pwned outside\n").unwrap();
+    std::fs::write(
+        journal.join("manifest.txt"),
+        format!(
+            "backup_000000.orig\t{}\nbackup_000001.orig\t{}\n",
+            inside.display(),
+            outside.display()
+        ),
+    )
+    .unwrap();
+    let rollback_escape_error = rollback_recovery_journal(&root)
+        .expect_err("rollback targeting path outside root must fail");
+    assert!(
+        rollback_escape_error.contains("escapes writable root"),
+        "{rollback_escape_error}"
+    );
+    // Neither `inside` nor `outside` may be touched when any manifest entry fails validation.
+    assert_eq!(
+        std::fs::read_to_string(&inside).unwrap(),
+        "machine inside() { }\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&outside).unwrap(),
+        "machine outside() { }\n"
+    );
+
+    // Missing backup in a later entry must also abort before mutating entry 0.
+    let second = root.join("second.omg");
+    std::fs::write(&second, "machine second() { }\n").unwrap();
+    std::fs::write(
+        journal.join("manifest.txt"),
+        format!(
+            "backup_000000.orig\t{}\nbackup_missing.orig\t{}\n",
+            inside.display(),
+            second.display()
+        ),
+    )
+    .unwrap();
+    assert!(rollback_recovery_journal(&root).is_err());
+    assert_eq!(
+        std::fs::read_to_string(&inside).unwrap(),
+        "machine inside() { }\n"
+    );
+
+    #[cfg(unix)]
+    {
+        let link = root.join("escape_link.omg");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        std::fs::write(
+            journal.join("manifest.txt"),
+            format!("backup_000000.orig\t{}\n", link.display()),
+        )
+        .unwrap();
+        let symlink_error = rollback_recovery_journal(&root)
+            .expect_err("rollback must refuse symbolic link targets");
+        assert!(symlink_error.contains("symbolic link"), "{symlink_error}");
+        assert_eq!(
+            std::fs::read_to_string(&outside).unwrap(),
+            "machine outside() { }\n"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&base);
+}
