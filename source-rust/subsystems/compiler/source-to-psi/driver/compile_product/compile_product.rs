@@ -1506,6 +1506,7 @@ fn compile_product_for_extent_target(
 
     struct PreparedSideTableEntryContract<'a> {
         target_name: &'a str,
+        entry_symbol_id: u32,
         boundary_schema: &'a str,
         semantic_arrival_requirement: &'a str,
         physical_arrival_requirement: Option<String>,
@@ -1552,6 +1553,9 @@ fn compile_product_for_extent_target(
         }
     }
     for binding in &prepared_product.root_bindings {
+        if !extra_root_symbols.contains(&binding.implementation_symbol.raw()) {
+            extra_root_symbols.push(binding.implementation_symbol.raw());
+        }
         let Some((profile, slot)) = source.product.targets.iter().find_map(|profile| {
             profile
                 .entry_slot_for_binding(&binding.slot)
@@ -1609,6 +1613,7 @@ fn compile_product_for_extent_target(
 
         prepared_entry_contracts.push(PreparedSideTableEntryContract {
             target_name: profile.name,
+            entry_symbol_id: binding.implementation_symbol.raw(),
             boundary_schema,
             semantic_arrival_requirement: slot.entry.semantic_arrival_requirement,
             physical_arrival_requirement,
@@ -2066,6 +2071,7 @@ fn compile_product_for_extent_target(
                 .and_then(|symbol| extra_root_machines.machine_for_symbol(symbol));
             prepared_typed_trees_to_lowered_program::SideTableEntryContractInput {
                 target_name: entry.target_name,
+                entry_machine: extra_root_machines.machine_for_symbol(entry.entry_symbol_id),
                 boundary_schema: entry.boundary_schema,
                 semantic_arrival_requirement: entry.semantic_arrival_requirement,
                 physical_arrival_requirement: entry.physical_arrival_requirement.as_deref(),
@@ -2334,6 +2340,39 @@ fn compile_product_for_extent_target(
 
     // Ordinary compilation releases all frontend tables after lowering.
     drop(prepared_side_table);
+    let bound_entry_arrivals: Vec<(
+        String,
+        semantic_vocabulary::MachineId,
+        source_admission::RetainedDeclaration,
+    )> = prepared_product
+        .root_bindings
+        .iter()
+        .filter_map(|binding| {
+            let machine_id = extra_root_machines
+                .machine_for_symbol(binding.implementation_symbol.raw())
+                .or(match elaboration.module.entry {
+                    Some(semantic_vocabulary::TargetMachineCallable::Machine(id))
+                        if prepared_product.root_bindings.len() == 1 =>
+                    {
+                        Some(id)
+                    }
+                    _ => None,
+                })?;
+            let span = binding.source_span?;
+            let file = source.parsed.files.get(span.source_id)?.clone();
+            let retained = source_admission::RetainedDeclaration::from_source_occurrence(
+                file,
+                span.span,
+                symbols::SymbolKind::Machine,
+            );
+            Some((binding.slot.clone(), machine_id, retained))
+        })
+        .collect();
+    let entry_arrivals =
+        prepared_typed_trees_to_lowered_program::build_side_table_entry_arrival_witnesses(
+            &elaboration,
+            &bound_entry_arrivals,
+        );
     if let Some(declarations) = review_declarations {
         extra_root_machines.prepare_inventory(&mut elaboration);
         let (bodies, indexed_helpers, erased_private_machines, service_owners) =
@@ -2360,10 +2399,11 @@ fn compile_product_for_extent_target(
 
     let lowered_instructions = elaboration.lowered_instruction_count();
     let compilation =
-        crate::driver::side_table_pipeline::SideTableLoweredCompilation::with_mathematics_and_forms_and_purpose(
+        crate::driver::side_table_pipeline::SideTableLoweredCompilation::with_mathematics_forms_arrivals_and_purpose(
             elaboration,
             mathematics,
             declaration_forms,
+            entry_arrivals,
             root_purpose,
         );
     let (checked, accepted_advisories) = timings.record_scope(stages::JUDGE_SOURCE, |timings| {

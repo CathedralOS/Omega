@@ -1563,7 +1563,7 @@ impl ResolvedSyntaxProgram {
                     self.ast.statements.statement(stmt_handle)
                 {
                     return Some(format!(
-                        "duplicate local data `{}`",
+                        "duplicate local data `{}`: an earlier local with this name is still visible",
                         local.name.as_str(&self.ast)
                     ));
                 }

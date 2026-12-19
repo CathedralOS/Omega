@@ -420,12 +420,29 @@ impl<'input> SideTableTyper<'input> {
                                 && expected != TypeId::UNTYPED_INT
                                 && actual != expected
                             {
-                                self.record_refusal(
-                                    TypeRefusalKind::TypeMismatch,
-                                    span,
-                                    Some(expected),
-                                    Some(actual),
-                                );
+                                if let (Some(owner), Some(param), Some(exp_desc), Some(act_desc)) = (
+                                    owner_name,
+                                    param_name,
+                                    self.type_description(expected, 0, None),
+                                    self.type_description(actual, 0, None),
+                                ) {
+                                    self.record_diagnostic(
+                                        TypeRefusalKind::TypeMismatch,
+                                        span,
+                                        Some(expected),
+                                        Some(actual),
+                                        format!(
+                                            "const argument for `{param}` of `{owner}` must be a `{exp_desc}`, found `{act_desc}`"
+                                        ),
+                                    );
+                                } else {
+                                    self.record_refusal(
+                                        TypeRefusalKind::TypeMismatch,
+                                        span,
+                                        Some(expected),
+                                        Some(actual),
+                                    );
+                                }
                                 return false;
                             }
                         }
@@ -1185,6 +1202,19 @@ impl<'input> SideTableTyper<'input> {
                     .cloned()
                     .collect();
                 owner_params.sort_by_key(|param| param.param_index);
+                if matches!(base_spelling, "u" | "i")
+                    && arg_handles.len() == 1
+                    && !self.validate_const_generic_argument(
+                        arg_handles[0],
+                        Some(TypeId::U64),
+                        false,
+                        Some(base_spelling),
+                        Some("width"),
+                        base_name.source_span(),
+                    )
+                {
+                    return None;
+                }
                 if !owner_params.is_empty() {
                     if arg_handles.len() != owner_params.len() {
                         self.record_refusal(
@@ -1350,7 +1380,14 @@ impl<'input> SideTableTyper<'input> {
                 base_type,
                 constraints,
             } => {
-                for domain_constraint in self.ast.type_references.constraints(*constraints) {
+                let lowered_base = self.lower_type_reference(*base_type, fallback_span);
+                for (ordinal, domain_constraint) in self
+                    .ast
+                    .type_references
+                    .constraints(*constraints)
+                    .iter()
+                    .enumerate()
+                {
                     for &arg in self
                         .ast
                         .type_references
@@ -1358,8 +1395,39 @@ impl<'input> SideTableTyper<'input> {
                     {
                         let _ = self.lower_type_reference(arg, fallback_span);
                     }
+                    if let Some(base_ty) = lowered_base
+                        && let Some(domain_sym) =
+                            self.resolved
+                                .constraint_domain(self.dense_index, handle, ordinal)
+                        && let Some(domain_def) = self.domain_definition(domain_sym)
+                    {
+                        let dom_name = domain_def.name.as_str(self.ast);
+                        if matches!(dom_name, "Wrapping" | "Saturating" | "Trapping")
+                            && !domain_def.type_parameters.is_empty()
+                        {
+                            let eligible = match self.typed.type_pool.row(base_ty) {
+                                Some(row) if row.kind == TypeKind::Int => row.data_second > 0,
+                                Some(row) if row.kind == TypeKind::GenericParam => true,
+                                Some(row) if row.kind == TypeKind::GenericInstance => {
+                                    self.is_generic_width_integer(base_ty).is_some()
+                                }
+                                _ => false,
+                            };
+                            if !eligible {
+                                self.record_diagnostic(
+                                    TypeRefusalKind::TypeMismatch,
+                                    domain_constraint.name.source_span(),
+                                    None,
+                                    Some(base_ty),
+                                    format!(
+                                        "domain `{dom_name}` requires a fixed-width integer carrier: an ineligible carrier application is rejected"
+                                    ),
+                                );
+                            }
+                        }
+                    }
                 }
-                self.lower_type_reference(*base_type, fallback_span)
+                lowered_base
             }
             TypeReferenceNode::Callable { signature } => {
                 let state_signature = self.ast.items.state_signature(*signature);

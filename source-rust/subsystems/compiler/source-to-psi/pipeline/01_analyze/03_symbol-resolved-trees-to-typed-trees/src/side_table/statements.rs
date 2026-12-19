@@ -178,15 +178,44 @@ impl<'input> SideTableTyper<'input> {
             | ExpressionNode::Boolean(_)
             | ExpressionNode::Membership(_) => Some(None),
             ExpressionNode::Name { .. } => {
-                let binding = self.named_binding(value)?;
-                if self.binding_has_compound_domain(&binding.name_text)
-                    || binding
-                        .domain
-                        .is_some_and(|sym| self.is_compound_domain_symbol(sym))
-                {
-                    None
+                if let Some(binding) = self.named_binding(value) {
+                    if self.binding_has_compound_domain(&binding.name_text)
+                        || binding
+                            .domain
+                            .is_some_and(|sym| self.is_compound_domain_symbol(sym))
+                    {
+                        None
+                    } else {
+                        Some(binding.domain)
+                    }
+                } else if let Some(sym) = self.resolved.expression_symbol(self.dense_index, value) {
+                    let const_def = self.ast.roots.items.iter().find_map(|&item_handle| {
+                        if self.resolved.item_symbol(self.dense_index, item_handle) != Some(sym) {
+                            return None;
+                        }
+                        if let Item::Const(c) = self.ast.items.item(item_handle) {
+                            Some(c)
+                        } else {
+                            None
+                        }
+                    })?;
+                    if const_def.type_reference.is_valid() {
+                        if self.has_compound_domain_constraint(const_def.type_reference) {
+                            None
+                        } else {
+                            Some(self.resolved.constraint_domain(
+                                self.dense_index,
+                                const_def.type_reference,
+                                0,
+                            ))
+                        }
+                    } else if const_def.value().is_valid() {
+                        self.known_supplied_domain(const_def.value())
+                    } else {
+                        None
+                    }
                 } else {
-                    Some(binding.domain)
+                    None
                 }
             }
             ExpressionNode::Match(_)
@@ -252,6 +281,23 @@ impl<'input> SideTableTyper<'input> {
     pub(super) fn type_statement(&mut self, handle: StatementHandle, return_type: TypeId) {
         match self.ast.statements.statement(handle) {
             StatementNode::LocalData(local) => {
+                let local_name = local.name.as_str(self.ast);
+                if local.pattern_fields.is_empty()
+                    && self
+                        .active_generic_params
+                        .iter()
+                        .any(|gp| gp.is_const && gp.param_name == local_name)
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        local.name.source_span(),
+                        None,
+                        None,
+                        format!(
+                            "binding `{local_name}` conflicts with an existing name: a static value with this name is still visible"
+                        ),
+                    );
+                }
                 let annotated_type = if local.type_reference.is_valid() {
                     self.lower_type_reference(local.type_reference, local.name.source_span())
                 } else {
@@ -467,6 +513,17 @@ impl<'input> SideTableTyper<'input> {
                 let _ =
                     self.type_at_destination(*expression, Some(return_type), Destination::Result);
                 self.check_return_reference_lifetime(*expression, return_type);
+                if self.state_return_type_ref.is_valid()
+                    && !self.has_compound_domain_constraint(self.state_return_type_ref)
+                {
+                    let expected_domain = self.binding_domain(self.state_return_type_ref);
+                    self.check_binding_domain(
+                        return_type,
+                        expected_domain,
+                        *expression,
+                        Destination::Result,
+                    );
+                }
             }
             TransitionTargetNode::Named(expression) => {
                 let _ = self.type_expression(*expression, None);

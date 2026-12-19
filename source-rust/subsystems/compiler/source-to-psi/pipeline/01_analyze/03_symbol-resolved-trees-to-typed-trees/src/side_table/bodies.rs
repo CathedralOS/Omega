@@ -171,6 +171,22 @@ impl<'input> SideTableTyper<'input> {
                             let saved_locals = self.local_bindings.len();
                             for &param_handle in self.ast.items.state_parameters(sig.parameters) {
                                 let param = self.ast.items.state_parameter(param_handle);
+                                let param_name = param.name.as_str(self.ast);
+                                if self
+                                    .active_generic_params
+                                    .iter()
+                                    .any(|gp| gp.is_const && gp.param_name == param_name)
+                                {
+                                    self.record_diagnostic(
+                                        TypeRefusalKind::ContractMismatch,
+                                        param.name.source_span(),
+                                        None,
+                                        None,
+                                        format!(
+                                            "binding `{param_name}` conflicts with an existing name: a static value with this name is still visible"
+                                        ),
+                                    );
+                                }
                                 let param_ty = self
                                     .lower_type_reference(
                                         param.type_reference,
