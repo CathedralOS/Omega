@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 // We define operational service surfaces (`ServiceSurface`), receiver applications,
 // method contracts (`ServiceMethod`, claims, domain memberships, progress premises),
 // and the module-local interned string table (`identities::ProviderIdentityTable`)

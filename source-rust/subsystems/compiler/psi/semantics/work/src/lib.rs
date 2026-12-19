@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Target-neutral work schedule and atomic execution meter (`WorkMeter`) for
 // Terminal Psi.
 //
@@ -16,7 +17,6 @@
 // own host billing policy (which plugs in via `WorkPayment`).
 //
 // Provenance: integration tests live in `tests/meter.rs`.
-
 #![forbid(unsafe_code)]
 
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
@@ -988,7 +988,10 @@ impl std::fmt::Display for WorkMeterError {
         match self {
             Self::PaymentRefused { site, reason } => write!(formatter, "{reason} at {site:?}"),
             Self::Exhausted(exhaustion) => exhaustion.fmt(formatter),
-            other => write!(formatter, "{other:?}"),
+            Self::ConditionalEdgeNotSelected
+            | Self::EdgeNotOwnedByTerminator(_)
+            | Self::AccountingOverflow(_)
+            | Self::BudgetOverflow => write!(formatter, "{self:?}"),
         }
     }
 }

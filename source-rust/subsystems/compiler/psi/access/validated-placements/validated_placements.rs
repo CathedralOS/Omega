@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Placement admission and resource-compatibility validation for Terminal Psi access plans.
 //
 // `validate_placement` joins an independently validated `LayoutPlanReport` with complete
@@ -12,7 +13,6 @@
 // authorize live runtime operations (that belongs to the interpreter's `storage_access`
 // module) and does not invent layout, supply, or permissions from raw policy vocabulary.
 // This crate forbids `unsafe` code.
-
 #![forbid(unsafe_code)]
 use crate::plan_policy::normalized_identities::{
     authoritative_access_interpretation, non_authoritative_access_compatibility_fingerprint,

@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // We bind a published Psi artifact to a receiving target (`TerminalTargetContext`
 // and validated `LayoutTargetFacts`) and admit its precomputed target layouts.
 // `admit_target_layouts` walks every `TargetLayoutApplication`, finds the
@@ -14,7 +15,6 @@
 // Scope boundary: this crate validates and overlays precomputed target
 // realizations carried in the artifact. It does not synthesize new layouts from
 // scratch or authorize boundary providers.
-
 #![forbid(unsafe_code)]
 mod target_context;
 pub use layout_plans::LayoutTargetFacts;
@@ -232,25 +232,25 @@ pub fn admit_target_layouts<'artifact>(
             .structural_type(application.record)
             .ok_or_else(stale)?
             .clone();
-        match &mut record.shape {
-            StructuralTypeShape::Record { storage, .. }
-                if *storage == StructuralRecordStorage::TargetLayout(application.id)
-                    && realization.tagged.is_none() =>
-            {
-                *storage = StructuralRecordStorage::Authored(realization.storage);
-            }
-            StructuralTypeShape::TargetSum {
-                storage,
-                fields,
-                cases,
-            } if *storage == terminal_psi::StructuralSumStorage::Target(application.id) => {
-                *storage = terminal_psi::StructuralSumStorage::Resolved(Box::new(
-                    realization
-                        .sum_geometry(fields, cases)
-                        .map_err(|_| stale())?,
-                ));
-            }
-            _ => return Err(stale()),
+        if let StructuralTypeShape::Record { storage, .. } = &mut record.shape
+            && *storage == StructuralRecordStorage::TargetLayout(application.id)
+            && realization.tagged.is_none()
+        {
+            *storage = StructuralRecordStorage::Authored(realization.storage);
+        } else if let StructuralTypeShape::TargetSum {
+            storage,
+            fields,
+            cases,
+        } = &mut record.shape
+            && *storage == terminal_psi::StructuralSumStorage::Target(application.id)
+        {
+            *storage = terminal_psi::StructuralSumStorage::Resolved(Box::new(
+                realization
+                    .sum_geometry(fields, cases)
+                    .map_err(|_| stale())?,
+            ));
+        } else {
+            return Err(stale());
         }
         for field in record
             .shape

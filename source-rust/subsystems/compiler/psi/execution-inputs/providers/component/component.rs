@@ -80,18 +80,25 @@ impl AdmittedComponentProvider {
     pub fn invocation_scope(&self) -> ProgressScope {
         match self.progress {
             ImportProgress::Waiting(_) => ProgressScope::OpenInterface,
-            ImportProgress::Effects(ref effects, ref lock_order)
+            ImportProgress::Effects(ref effects, ref lock_order) => {
                 if effects.requires_progress()
                     || lock_order
                         .as_ref()
-                        .is_some_and(|s| s.has_progress_obligation()) =>
-            {
-                ProgressScope::OpenInterface
+                        .is_some_and(|s| s.has_progress_obligation())
+                {
+                    ProgressScope::OpenInterface
+                } else {
+                    ProgressScope::Executable
+                }
             }
-            ImportProgress::LockOrder(ref summary) if summary.has_progress_obligation() => {
-                ProgressScope::OpenInterface
+            ImportProgress::LockOrder(ref summary) => {
+                if summary.has_progress_obligation() {
+                    ProgressScope::OpenInterface
+                } else {
+                    ProgressScope::Executable
+                }
             }
-            _ => ProgressScope::Executable,
+            ImportProgress::Closed | ImportProgress::Unresolved => ProgressScope::Executable,
         }
     }
 

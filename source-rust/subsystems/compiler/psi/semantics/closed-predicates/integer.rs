@@ -124,7 +124,17 @@ impl ClosedIntegerEvaluator {
                 self.check_scalar_term_size(left, depth + 1)?;
                 self.check_scalar_term_size(right, depth + 1)
             }
-            _ => Ok(()),
+            semantic_vocabulary::ScalarTerm::Value { .. }
+            | semantic_vocabulary::ScalarTerm::Application { .. }
+            | semantic_vocabulary::ScalarTerm::Boolean(_)
+            | semantic_vocabulary::ScalarTerm::Integer { .. }
+            | semantic_vocabulary::ScalarTerm::WideInteger { .. }
+            | semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(_)
+            | semantic_vocabulary::ScalarTerm::BooleanField { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerField { .. }
+            | semantic_vocabulary::ScalarTerm::IeeeFloatField { .. }
+            | semantic_vocabulary::ScalarTerm::ViewExtent { .. }
+            | semantic_vocabulary::ScalarTerm::ByteSequencePredicate { .. } => Ok(()),
         }
     }
 
@@ -208,7 +218,11 @@ impl ClosedIntegerEvaluator {
                     count,
                 )
             }
-            _ => (
+            IntegerMathTerm::MathValue { .. }
+            | IntegerMathTerm::Embed(_)
+            | IntegerMathTerm::IntegerLiteral(_)
+            | IntegerMathTerm::Add(_, _)
+            | IntegerMathTerm::Subtract(_, _) => (
                 left_bits.max(right_bits) + 1,
                 4 * (left_limbs + right_limbs + 1),
                 0,

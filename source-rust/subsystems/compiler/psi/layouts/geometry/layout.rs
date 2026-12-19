@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // We define the target-neutral storage geometry records, layout-plan reports,
 // bit-level materialization validators, and precomputed layout property flags shared
 // across source checking, Psi publication, and native planning:
@@ -23,7 +24,6 @@
 // fingerprinting over caller-supplied sizes, alignments, and target facts. Resolving
 // Omega type declarations, evaluating layout policies, and emitting machine code
 // belong to downstream stages.
-
 #![forbid(unsafe_code)]
 
 macro_rules! numbered_constructor {

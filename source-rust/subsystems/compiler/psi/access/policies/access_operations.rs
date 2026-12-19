@@ -102,7 +102,15 @@ impl AtomicAccessOperation {
         let observation = match self {
             Self::CompareExchangeOnce { .. } => Observation::Observing,
             Self::TryExchangeOnce { .. } => Observation::NonObserving,
-            _ => return None,
+            Self::Load(_)
+            | Self::Store(_)
+            | Self::FetchAdd(_)
+            | Self::FetchSub(_)
+            | Self::FetchXor(_)
+            | Self::FetchOr(_)
+            | Self::FetchAnd(_)
+            | Self::Swap(_)
+            | Self::CompareExchange { .. } => return None,
         };
         Some(
             language_core::atomic::AtomicCompareExchangeOnceResultCustody::for_observation(

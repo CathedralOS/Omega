@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // We define the canonical identity records, codecs, and commitment digests
 // shared between source publishing and Psi artifact verification:
 // - `conformance_identity`: Source-v4 byte framing and commitments for closed
@@ -11,7 +12,6 @@
 
 // Scope boundary: pure, self-contained identity records and codecs only. No
 // source files, mutable symbol tables, or preparation entry points belong here.
-
 #![forbid(unsafe_code)]
 
 pub mod callback_declarations;

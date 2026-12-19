@@ -450,16 +450,21 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
             .scalar_applications
             .conditions
             .observations()
-            .find_map(|row| match row {
-                ScalarRangeObservation::EntryResult {
+            .find_map(|row| {
+                if let ScalarRangeObservation::EntryResult {
                     application: owner,
                     machine: entry,
                     result: observed,
                     scalar_type,
-                } if *owner == application && *entry == machine && *observed == result => {
+                } = row
+                    && *owner == application
+                    && *entry == machine
+                    && *observed == result
+                {
                     Some(*scalar_type)
+                } else {
+                    None
                 }
-                _ => None,
             })
             .ok_or("scalar observation answers no retained entry result")?;
         validate_value(&value, expected)?;
@@ -470,18 +475,18 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
             .handle_of(&applications.storage_slice()[position])
             .ok_or("scalar application storage lost its row")?;
         let row = applications.get_mut(handle);
-        if let Some(previous) = row
-            .results
-            .storage_slice()
-            .iter()
-            .find_map(|row| match row {
-                EntryResult::Observed {
-                    result: observed,
-                    value,
-                } if *observed == result => Some(value),
-                _ => None,
-            })
-        {
+        if let Some(previous) = row.results.storage_slice().iter().find_map(|row| {
+            if let EntryResult::Observed {
+                result: observed,
+                value,
+            } = row
+                && *observed == result
+            {
+                Some(value)
+            } else {
+                None
+            }
+        }) {
             if extending && self.inherited.as_ref().is_some_and(|scope| scope.values.0.storage_slice()[position].results.storage_slice().iter().any(|row| matches!(row,
                 EntryResult::Observed { result: observed, value } if *observed == result && value == previous))) {
                 return (previous == &value).then_some(()).ok_or_else(||
@@ -511,12 +516,17 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
             .results
             .storage_slice()
             .iter()
-            .find_map(|row| match row {
-                EntryResult::Observed {
+            .find_map(|row| {
+                if let EntryResult::Observed {
                     result: observed,
                     value,
-                } if *observed == result => Some(value.clone()),
-                _ => None,
+                } = row
+                    && *observed == result
+                {
+                    Some(value.clone())
+                } else {
+                    None
+                }
             })
             .ok_or("scalar condition has an unobserved entry result")?;
         validate_value(&value, scalar_type)?;
@@ -708,7 +718,14 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
                 value: IntegerValue::Unsigned(value),
                 ..
             } => Ok(BigInt::from_u128(value)),
-            _ => Err("scalar condition requires an integer observation".into()),
+            TerminalScalarValue::Boolean(_)
+            | TerminalScalarValue::WideInteger { .. }
+            | TerminalScalarValue::IeeeFloat(_)
+            | TerminalScalarValue::UndeterminedNaN(_)
+            | TerminalScalarValue::HostAddress { .. }
+            | TerminalScalarValue::Callable { .. } => {
+                Err("scalar condition requires an integer observation".into())
+            }
         }
     }
 
@@ -817,15 +834,21 @@ fn validate_value(value: &TerminalScalarValue, expected: ScalarType) -> Result<(
         return Err("scalar observation has a different carrier".into());
     }
     match value {
-        TerminalScalarValue::Integer { scalar_type, value } if !scalar_type.admits(*value) => {
-            return Err("scalar observation does not fit its integer carrier".into());
+        TerminalScalarValue::Integer { scalar_type, value } => {
+            if !scalar_type.admits(*value) {
+                return Err("scalar observation does not fit its integer carrier".into());
+            }
         }
-        TerminalScalarValue::WideInteger { scalar_type, value }
-            if !scalar_type.admits_big(value) =>
-        {
-            return Err("scalar observation does not fit its integer carrier".into());
+        TerminalScalarValue::WideInteger { scalar_type, value } => {
+            if !scalar_type.admits_big(value) {
+                return Err("scalar observation does not fit its integer carrier".into());
+            }
         }
-        _ => {}
+        TerminalScalarValue::Boolean(_)
+        | TerminalScalarValue::IeeeFloat(_)
+        | TerminalScalarValue::UndeterminedNaN(_)
+        | TerminalScalarValue::HostAddress { .. }
+        | TerminalScalarValue::Callable { .. } => {}
     }
     Ok(())
 }

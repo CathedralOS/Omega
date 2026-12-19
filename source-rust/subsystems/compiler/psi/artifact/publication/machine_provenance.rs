@@ -280,7 +280,8 @@ impl TerminalMachineProvenance {
                             }
                         }
                     }
-                    _ => {}
+                    terminal_psi::UnoptimizedBehaviorOperation::InstructionService { .. }
+                    | terminal_psi::UnoptimizedBehaviorOperation::Crash { .. } => {}
                 }
             }
         }

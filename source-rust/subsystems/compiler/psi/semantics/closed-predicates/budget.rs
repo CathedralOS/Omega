@@ -66,13 +66,17 @@ impl PredicateBudget {
         value: &ScalarTerm,
         depth: usize,
     ) -> Result<(), PredicateSizeLimit> {
-        match value {
+        if matches!(
+            value,
             ScalarTerm::Application { .. }
-            | ScalarTerm::Value { .. }
-            | ScalarTerm::Boolean(_)
-            | ScalarTerm::Integer { .. }
-            | ScalarTerm::IeeeFloatLiteral(_) => self.step(depth),
-            _ => self.scalar(value, depth),
+                | ScalarTerm::Value { .. }
+                | ScalarTerm::Boolean(_)
+                | ScalarTerm::Integer { .. }
+                | ScalarTerm::IeeeFloatLiteral(_)
+        ) {
+            self.step(depth)
+        } else {
+            self.scalar(value, depth)
         }
     }
 
