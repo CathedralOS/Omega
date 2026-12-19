@@ -341,7 +341,7 @@ public data IntegerSite [copy] {
 // are relative to the evidence section and valid only after intact receipt.
 public data GoalLink [copy] {
     psi_operation: u64;
-    // Runtime index SSA value on a projected primitive read. Its
+    // Runtime index SSA value on a projected access. Its
     // bounds depend on the place layout, not the operation result.
     projection_index: u64;
     start: u64;

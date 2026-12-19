@@ -385,7 +385,7 @@ machine build_rich_structural_machine(
     // Field 11: block 2 is the entry. Block 1 takes structural parameters.
     require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
 
-    // Field 12: blocks (4 blocks, 10 operations total)
+    // Field 12: blocks (4 blocks, 11 operations total)
     require_ok(|wire|::write_len(@mutable writer, buffer, 4u64));
 
     // --- Block 1: structural params, erased formals, 9 diverse ops, StructuralCase terminator ---
@@ -651,7 +651,7 @@ machine build_rich_structural_machine(
     require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
     require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
     require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
-    require_ok(|wire|::write_len(@mutable writer, buffer, 1u64)); // 1 op: AtomicAccess (tag 93, CompareExchangeOnce)
+    require_ok(|wire|::write_len(@mutable writer, buffer, 2u64)); // AtomicAccess and a projected store
     require_ok(|wire|::write_id(@mutable writer, buffer, atomic_id));
     require_ok(|wire|::write_bool(@mutable writer, buffer, false));
     require_ok(|wire|::write_bool(@mutable writer, buffer, false));
@@ -668,6 +668,21 @@ machine build_rich_structural_machine(
     require_ok(|wire|::write_u8(@mutable writer, buffer, 4u8)); // ReceivePublish
     require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // Receive
     require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+
+    // Op 11 stores value 4 at runtime index 3. Only the index owns the bound.
+    require_ok(|wire|::write_id(@mutable writer, buffer, 11));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 0)); // Unit
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 90)); // WriteOnlyPrimitiveStoreProjected
+    require_ok(|wire|::write_id(@mutable writer, buffer, 1));
+    require_ok(|wire|::write_len(@mutable writer, buffer, 1));
+    require_ok(|wire|::write_u8(@mutable writer, buffer, |places|::SEG_RUNTIME_INDEX));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 3));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 106));
+    require_ok(|wire|::write_id(@mutable writer, buffer, 4));
+    require_ok(|wire|::write_bool(@mutable writer, buffer, false));
+
     // Jump terminator (tag 14)
     require_ok(|wire|::write_u8(@mutable writer, buffer, 14u8));
     require_ok(|wire|::write_id(@mutable writer, buffer, 21u64));
@@ -774,6 +789,9 @@ machine check_candidates(
     check_candidate(body, 7, 101, 1); // Exact addition
     check_candidate(body, 7, 104, 1); // Reference window
     check_candidate(body, 7, 4294967397, 1); // Runtime index on a call argument
+    check_candidate(body, 7, 106, 1); // Runtime index on a store
+    check_candidate(body, 7, 4294967402, 0); // Same low store obligation bits
+    check_candidate(body, 8, 106, 0); // Different owner
     check_candidate(body, 7, 102, 0); // Receiving field range
     check_candidate(body, 7, 105, 0); // Call requirement
     check_candidate(body, 4294967303, 101, 0); // Same low machine bits
@@ -861,11 +879,11 @@ machine check_candidate_match(
         @mutable values[..]
     ));
     require_true(reader.offset == body.length && !sites.exhausted && sites.ambiguous == ambiguous && sites.matched == expected);
-    match owner == 7 && obligation == 101 && !ambiguous {
-        true -> {
-            require_true(goals[0].psi_operation == 1 && goals[0].site.operation == 24);
-        },
-        false -> {}
+    transition {
+        expected == 0 -> require_true(goals[0].psi_operation == 0 && goals[0].projection_index == 0),
+        owner == 7 && obligation == 106 -> require_true(goals[0].psi_operation == 11 && goals[0].projection_index == 3 && goals[0].site.operation == 0),
+        owner == 7 && obligation == 101 && !ambiguous -> require_true(goals[0].psi_operation == 1 && goals[0].site.operation == 24),
+        _ -> {}
     }
 }
 
@@ -928,7 +946,7 @@ public machine test_rich_structural_machine_and_all_truncations()
             require_true(decoded.row.call_formation_count == 2u64);
             require_true(decoded.row.loan_completion_count == 1u64);
             require_true(decoded.row.block_count == 4u64);
-            require_true(decoded.row.operation_count == 10u64);
+            require_true(decoded.row.operation_count == 11u64);
 
             // Every strict prefix of the encoded machine must fail with CODEC_ERR_UNEXPECTED_END.
             check_every_truncated_prefix(@buffer[..], 0u64, body_length);
