@@ -8036,3 +8036,128 @@ public machine test_scalar_element_view_read_decodes_and_rejects_mismatches()
     pos.offset = 0;
     require_true(!|body|::read_collection(@wire[..31], @mutable pos, @mutable op, @locals));
 }
+
+public machine test_mutable_element_view_write_and_view_call_matching()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0] = |homes|::Place {
+        storage: 3,
+        order: 1,
+        count: 2,
+        element_storage: 2,
+        view_element: |places|::ScalarTypeWire {
+            tag: |places|::SCALAR_INTEGER,
+            sub_tag: |places|::INT_WIRE_SIGNED,
+            width_bits: 32,
+            ..
+        },
+        byte_view: true,
+        view_mutable: true,
+        live: true,
+        ..
+    };
+
+    // OP_ELEMENT_VIEW_WRITE wire: place=1(8B), access=3(1B), dest_path_len=0(4B), elem_path_len=0(4B), index=4(8B), value=7(8B), length=5(8B), obligation=9(8B) = 49B.
+    mutable wire: [u8; 49];
+    wire[0] = 1;
+    wire[8] = |tags|::ACCESS_MUTABLE_BORROW;
+    wire[17] = 4;
+    wire[25] = 7;
+    wire[33] = 5;
+    wire[41] = 9;
+    mutable pos: |cursor|::Cursor;
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+        kind: |structural|::OP_ELEMENT_VIEW_WRITE,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+
+    // Positive: mutable i32 element view decodes stride=4 and captures value/index/length/obligation.
+    require_true(|body|::write_element_view(@wire[..], @mutable pos, @mutable op, @locals));
+    require_true(pos.offset == wire.length && op.left == 1 && op.right == 7 && op.constant == 4);
+    require_true(op.runtime_index.value == 4 && op.runtime_index.measurement == 5 && op.runtime_index.obligation == 9);
+
+    // Negative twins: shared view, shared access tag, non-empty element path, non-unit result all fail closed.
+    locals.slots[0].view_mutable = false;
+    pos.offset = 0;
+    require_true(!|body|::write_element_view(@wire[..], @mutable pos, @mutable op, @locals));
+    locals.slots[0].view_mutable = true;
+    wire[8] = |tags|::ACCESS_SHARED_BORROW;
+    pos.offset = 0;
+    require_true(!|body|::write_element_view(@wire[..], @mutable pos, @mutable op, @locals));
+    wire[8] = |tags|::ACCESS_MUTABLE_BORROW;
+    wire[13] = 1;
+    pos.offset = 0;
+    require_true(!|body|::write_element_view(@wire[..], @mutable pos, @mutable op, @locals));
+    wire[13] = 0;
+    op.result.id = 12;
+    pos.offset = 0;
+    require_true(!|body|::write_element_view(@wire[..], @mutable pos, @mutable op, @locals));
+
+    // View call matching: bare formal (storage=2) and borrowed descriptor (storage=3) match on view_element + access.
+    mutable table: |inputs|::Table;
+    mutable actual_span: |inputs|::Span;
+    mutable formal_span: |inputs|::Span;
+    require_true(|inputs|::append(
+        @mutable table,
+        @mutable actual_span,
+        |inputs|::Input {
+            place: 1,
+            storage: 3,
+            view_element: 2,
+            count: 2,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    ));
+    require_true(|inputs|::append(
+        @mutable table,
+        @mutable formal_span,
+        |inputs|::Input {
+            place: 1,
+            storage: 2,
+            view_element: 2,
+            count: 2,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    ));
+    require_true(|inputs|::matches(@table, actual_span, formal_span));
+    table.rows[1].view_element = 9;
+    require_true(!|inputs|::matches(@table, actual_span, formal_span));
+    table.rows[1].view_element = 2;
+    table.rows[1].access = |tags|::ACCESS_MUTABLE_BORROW;
+    require_true(!|inputs|::matches(@table, actual_span, formal_span));
+
+    // Mutable view borrow invalidates prior static array element facts in field_sources.
+    mutable blocks: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable blocks);
+    blocks.count = 1;
+    blocks.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 2,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
+    };
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult { entry_block: 1, block_count: 1, operation_count: 2, .. };
+    mutable args: [u64; 0];
+    mutable ops: [|body|::ScalarOperation; 2];
+    ops[0] = |body|::ScalarOperation {
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 1,
+        right: 3,
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        kind: |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
+        left: 2,
+        right: 1,
+        constant: 3,
+        ..
+    };
+    require_true(|sources|::source(@blocks, @caller, @args[..], @ops[..2], 1, 0, 0) in |conditions|::Term::Invalid);
+    require_true(|conditions|::same(|sources|::source(@blocks, @caller, @args[..], @ops[..2], 2, 1, 0), |conditions|::Term::Constant { bits: 3 }));
+}
