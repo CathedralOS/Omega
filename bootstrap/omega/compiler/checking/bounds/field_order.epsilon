@@ -624,7 +624,160 @@ machine OmegaScalarCompiler::checked_place_order(@mutable self, state: i32, befo
                 self.place_roots[b], self.place_offsets[b], self.place_fields[b],
                 strict) == 1) ||
             ((strict == 0) && (self.post_match_join_place_order(state, before, a, b) == 1)) ||
-            (self.snapshot_place_order(state, before, left, right, a, b, guard, truth, strict) == 1);
+            (self.snapshot_place_order(state, before, left, right, a, b, guard, truth, strict) == 1) ||
+            ((self.derived_order_depth < 3) &&
+                (self.transitive_place_order_scope(state, before, a, b, guard, truth, strict) == 1));
+    }
+}
+
+machine OmegaScalarCompiler::transitive_place_order_scope(
+    @mutable self, state: i32, before: i32, a: i32, b: i32,
+    guard: i32, truth: i32, strict: i32
+) -> i32 {
+    transition (guard >= 0) &&
+        (self.transitive_guard_place_order(state, before, a, b, guard, truth, guard, truth, strict, 8) == 1) {
+        true -> 1
+        _ -> scan_facts(self.operand_fact_count)
+    }
+    machine scan_facts(count: i32) {
+        transition count > self.first_operand_fact {
+            true -> check_fact(count - 1, self.operand_facts[count - 1])
+            _ -> try_enclosing()
+        }
+    }
+    machine check_fact(idx: i32, fact: OmegaBranchFact) {
+        transition (fact.condition >= 0) && (self.pure_value(fact.condition) == 1) &&
+            (self.transitive_guard_place_order(state, before, a, b, fact.condition, fact.truth, guard, truth, strict, 8) == 1) {
+            true -> 1
+            _ -> scan_facts(idx)
+        }
+    }
+    machine try_enclosing() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(body.first_statement, self.enclosing_match_edges[body.first_statement + before], 12)
+            _ -> 0
+        }
+    }
+    machine enc_next(base_stmt: i32, edge: i32, rem: i32) {
+        transition (rem > 0) && (edge > 0) {
+            true -> enc_check(base_stmt, edge - 1, 1, rem - 1)
+            _ -> enc_neg(base_stmt, edge, rem)
+        }
+    }
+    machine enc_neg(base_stmt: i32, edge: i32, rem: i32) {
+        transition (rem > 0) && (edge < 0) {
+            true -> enc_check(base_stmt, -1 - edge, 0, rem - 1)
+            _ -> 0
+        }
+    }
+    machine enc_check(base_stmt: i32, test: i32, ctruth: i32, rem: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) && (self.stable_predicate(state, cond) == 1) &&
+            (self.transitive_guard_place_order(state, before, a, b, cond, ctruth, guard, truth, strict, 8) == 1) {
+            true -> 1
+            _ -> enc_next(base_stmt, self.enclosing_match_edges[test], rem)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::same_unsigned_place_read(@mutable self, p: i32, q: i32) -> i32 {
+    let a: i32 = self.unsigned_place_read(p);
+    let b: i32 = self.unsigned_place_read(q);
+    return (a >= 0) && (b >= 0) &&
+        (self.place_roots[a] == self.place_roots[b]) &&
+        (self.place_offsets[a] == self.place_offsets[b]) &&
+        (self.place_fields[a] == self.place_fields[b]) &&
+        (self.place_indirect[a] == self.place_indirect[b]);
+}
+
+// One-hop transitive bridge over the active guard: if `(g, gt)` implies `a <= mid`
+// (resp. `<`) and `checked_place_order(mid, b)` holds at `before` in the same guard
+// scope (including active `operand_facts`, enclosing arms, or entry bounds on a
+// mutable field), prove `a <= b` (and symmetrically `a <= mid` + `mid <= b`).
+machine OmegaScalarCompiler::transitive_guard_place_order(
+    @mutable self, state: i32, before: i32, a: i32, b: i32,
+    g: i32, gt: i32, orig_guard: i32, orig_truth: i32, strict: i32, depth: i32
+) -> i32 {
+    transition (g >= 0) && (depth > 0) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[g] {
+            OmegaCheckedValueKind::LogicalNot -> self.transitive_guard_place_order(
+                state, before, a, b,
+                self.value_payloads[g],
+                1 - gt, orig_guard, orig_truth, strict, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> bin(
+                self.parser.binary_expressions[self.value_payloads[g]])
+            OmegaCheckedValueKind::MatchPatternTest -> pat_test(self.parser.expressions[g])
+            _ -> 0
+        }
+    }
+    machine pat_test(row: OmegaExpressionSyntax) {
+        transition (row.payload0 >= 0) && (row.payload1 >= 0) {
+            true -> pat_lit(row.payload0, row.payload1)
+            _ -> 0
+        }
+    }
+    machine pat_lit(subj: i32, pat: i32) {
+        transition self.value_kinds[pat] {
+            OmegaCheckedValueKind::Literal -> pat_val(subj, self.value_payloads[pat])
+            _ -> 0
+        }
+    }
+    machine pat_val(subj: i32, v: i32) {
+        transition v {
+            1 -> self.transitive_guard_place_order(state, before, a, b, subj, gt, orig_guard, orig_truth, strict, depth - 1)
+            0 -> self.transitive_guard_place_order(state, before, a, b, subj, 1 - gt, orig_guard, orig_truth, strict, depth - 1)
+            _ -> 0
+        }
+    }
+    machine bin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> (gt == 1) &&
+                ((self.transitive_guard_place_order(state, before, a, b, row.left, 1, orig_guard, orig_truth, strict, depth - 1) == 1) ||
+                 (self.transitive_guard_place_order(state, before, a, b, row.right, 1, orig_guard, orig_truth, strict, depth - 1) == 1))
+            OmegaBinaryOperatorKind::Or -> (gt == 0) &&
+                ((self.transitive_guard_place_order(state, before, a, b, row.left, 0, orig_guard, orig_truth, strict, depth - 1) == 1) ||
+                 (self.transitive_guard_place_order(state, before, a, b, row.right, 0, orig_guard, orig_truth, strict, depth - 1) == 1))
+            OmegaBinaryOperatorKind::Less -> dir(row.left, row.right, gt == 1, 1)
+            OmegaBinaryOperatorKind::LessEqual -> dir(row.left, row.right, gt == 1, 0)
+            OmegaBinaryOperatorKind::Greater -> dir(row.right, row.left, gt == 1, 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> dir(row.right, row.left, gt == 1, 0)
+            _ -> 0
+        }
+    }
+    machine dir(lo: i32, hi: i32, active: i32, is_strict: i32) {
+        transition active == 1 {
+            true -> check_cmp(lo, hi, is_strict)
+            _ -> check_cmp(hi, lo, 1 - is_strict)
+        }
+    }
+    machine check_cmp(lo: i32, hi: i32, cmp_strict: i32) {
+        let need_strict: i32 = (strict == 1) && (cmp_strict == 0);
+        transition (self.same_unsigned_place_read(lo, a) == 1) &&
+            (self.unsigned_place_read(hi) >= 0) &&
+            (self.same_unsigned_place_read(hi, b) == 0) {
+            true -> bridge(hi, b, need_strict)
+            _ -> check_cmp_right(lo, hi, need_strict)
+        }
+    }
+    machine check_cmp_right(lo: i32, hi: i32, need_strict: i32) {
+        transition (self.same_unsigned_place_read(hi, b) == 1) &&
+            (self.unsigned_place_read(lo) >= 0) &&
+            (self.same_unsigned_place_read(lo, a) == 0) {
+            true -> bridge(a, lo, need_strict)
+            _ -> 0
+        }
+    }
+    machine bridge(p_left: i32, p_right: i32, need_strict: i32) {
+        let prev_depth: i32 = self.derived_order_depth;
+        self.derived_order_depth = 3;
+        let ok: i32 = self.checked_place_order(state, before, p_left, p_right, orig_guard, orig_truth, need_strict);
+        self.derived_order_depth = prev_depth;
+        return ok;
     }
 }
 

@@ -1955,6 +1955,70 @@ machine OmegaScalarCompiler::cond_known_value(
         transition row.operator {
             OmegaBinaryOperatorKind::Equal -> eq_sides(row.left, row.right, 0)
             OmegaBinaryOperatorKind::NotEqual -> eq_sides(row.left, row.right, 1)
+            OmegaBinaryOperatorKind::LessEqual -> ord_sides(row.left, row.right, 0, 0)
+            OmegaBinaryOperatorKind::Less -> ord_sides(row.left, row.right, 1, 0)
+            OmegaBinaryOperatorKind::GreaterEqual -> ord_sides(row.left, row.right, 1, 1)
+            OmegaBinaryOperatorKind::Greater -> ord_sides(row.left, row.right, 0, 1)
+            _ -> -1
+        }
+    }
+    machine ord_sides(lhs: i32, rhs: i32, strict: i32, invert: i32) {
+        let rlit: i32 = self.interval_literal(rhs);
+        transition rlit >= 0 {
+            true -> ord_place(self.immutable_value_source(lhs), rlit, strict, invert)
+            _ -> ord_sides_swap(lhs, rhs, strict, invert, self.interval_literal(lhs))
+        }
+    }
+    machine ord_sides_swap(lhs: i32, rhs: i32, strict: i32, invert: i32, llit: i32) {
+        transition llit >= 0 {
+            true -> ord_place(self.immutable_value_source(rhs), llit, 1 - strict, 1 - invert)
+            _ -> -1
+        }
+    }
+    machine ord_place(place: i32, lit: i32, strict: i32, invert: i32) {
+        transition self.value_kinds[place] {
+            OmegaCheckedValueKind::Place -> ord_bounds(place, lit, strict, invert)
+            _ -> -1
+        }
+    }
+    machine ord_bounds(place: i32, lit: i32, strict: i32, invert: i32) {
+        let root: i32 = self.place_roots[place];
+        let off: i32 = self.place_offsets[place];
+        transition (root >= 0) && (off >= 0) && (self.place_indirect[place] == 0) &&
+            (omega_unsigned_width(self.place_types[place]) > 0) {
+            true -> ord_test_upper(root, off, lit, strict, invert)
+            _ -> -1
+        }
+    }
+    machine ord_test_upper(root: i32, off: i32, lit: i32, strict: i32, invert: i32) {
+        transition lit >= strict {
+            true -> ord_check_upper(root, off, lit, strict, invert,
+                OmegaGuardGoal::Interval(root, off, 0, lit - strict))
+            _ -> ord_test_lower(root, off, lit, strict, invert)
+        }
+    }
+    machine ord_check_upper(root: i32, off: i32, lit: i32, strict: i32, invert: i32, goal: OmegaGuardGoal) {
+        transition ((self.value_guard.condition >= 0) &&
+                (self.guard_implies(goal, self.value_guard.condition, self.value_guard.truth) == 1)) ||
+            (self.statement_arm_direct_stable_goal(state, before, goal) == 1) ||
+            (self.statement_arm_stable_goal(state, before, goal) == 1) {
+            true -> 1 - invert
+            _ -> ord_test_lower(root, off, lit, strict, invert)
+        }
+    }
+    machine ord_test_lower(root: i32, off: i32, lit: i32, strict: i32, invert: i32) {
+        transition lit <= 2147483647 - (1 - strict) {
+            true -> ord_check_lower(root, off, invert,
+                OmegaGuardGoal::Interval(root, off, lit + (1 - strict), -1))
+            _ -> -1
+        }
+    }
+    machine ord_check_lower(root: i32, off: i32, invert: i32, goal: OmegaGuardGoal) {
+        transition ((self.value_guard.condition >= 0) &&
+                (self.guard_implies(goal, self.value_guard.condition, self.value_guard.truth) == 1)) ||
+            (self.statement_arm_direct_stable_goal(state, before, goal) == 1) ||
+            (self.statement_arm_stable_goal(state, before, goal) == 1) {
+            true -> invert
             _ -> -1
         }
     }
@@ -2010,7 +2074,7 @@ machine OmegaScalarCompiler::cond_known_value(
 
 // When an immutable local was initialized from a single-arm guarded match whose condition
 // is stable across the state and known true/false at `use_before`, prove `bound` using
-// only the selected arm evaluated at `init_before`.
+// only the selected arm (evaluated directly at `use_before` when stable, or at `init_before`).
 machine OmegaScalarCompiler::match_meets_bound_at_use(
     @mutable self, source: @[u8], state: i32, use_before: i32, init_before: i32,
     row: OmegaExpressionSyntax, bound: OmegaMatchBound
@@ -2027,9 +2091,17 @@ machine OmegaScalarCompiler::match_meets_bound_at_use(
     }
     machine select(choice: OmegaValueMatchArm, known: i32) {
         transition known {
-            1 -> self.match_result_meets_bound(source, state, init_before, choice.value, bound, choice.condition, 1)
-            0 -> self.match_result_meets_bound(source, state, init_before, row.payload1, bound, choice.condition, 0)
+            1 -> eval_selected(choice.value, choice.condition, 1)
+            0 -> eval_selected(row.payload1, choice.condition, 0)
             _ -> 0
+        }
+    }
+    machine eval_selected(val: i32, cond: i32, arm_truth: i32) {
+        transition (self.stable_predicate(state, val) == 1) &&
+            (self.match_bound_eval(source, state, use_before, val, bound,
+                self.value_guard.condition, self.value_guard.truth) == 1) {
+            true -> 1
+            _ -> self.match_result_meets_bound(source, state, init_before, val, bound, cond, arm_truth)
         }
     }
 }

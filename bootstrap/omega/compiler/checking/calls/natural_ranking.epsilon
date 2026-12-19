@@ -2411,12 +2411,19 @@ machine OmegaScalarCompiler::prove_expr_lt_cell(
     let val: i32 = self.immutable_value_source(expr);
     transition self.value_kinds[val] {
         OmegaCheckedValueKind::Place -> place_lt(val)
-        _ -> 0
+        _ -> slice_lt()
     }
     machine place_lt(val: i32) {
         transition (self.place_indirect[val] == 0) && (self.immutable_integer_place(caller, val) == 1) &&
             (self.parameter_order(source, caller, before, self.place_roots[val], self.place_offsets[val],
                 root, offset, guard, truth, 1) == 1) {
+            true -> 1
+            _ -> slice_lt()
+        }
+    }
+    machine slice_lt() {
+        transition (offset == 8) &&
+            (self.prove_index_at_length(source, caller, before, expr, root, guard, truth, 1) == 1) {
             true -> 1
             _ -> 0
         }
@@ -5395,7 +5402,11 @@ machine OmegaScalarCompiler::base_rank_change(
     }
     machine increasing_slice_add(row: OmegaBinaryExpressionSyntax, current: i32, caller_slice: i32) {
         transition (self.rank_sum_at_least_entry(source, caller, before, row, current, guard, truth, 1, 0) == 1) &&
-            (self.parameter_order(source, caller, before, current, 0, caller_slice, 8, guard, truth, 1) == 1) {
+            ((self.parameter_order(source, caller, before, current, 0, caller_slice, 8, guard, truth, 1) == 1) ||
+             ((self.ordered_scalar_cell(source, caller, before, row.left, 1, 1) == current) &&
+              (self.prove_index_at_length(source, caller, before, row.left, caller_slice, guard, truth, 1) == 1)) ||
+             ((self.ordered_scalar_cell(source, caller, before, row.right, 1, 1) == current) &&
+              (self.prove_index_at_length(source, caller, before, row.right, caller_slice, guard, truth, 1) == 1))) {
             true -> OmegaRankChange::Strict
             _ -> OmegaRankChange::Unknown
         }
@@ -6074,7 +6085,11 @@ machine OmegaScalarCompiler::diff_slice_component_change(
     }
     machine lo_add(row: OmegaBinaryExpressionSyntax) {
         transition (self.rank_sum_at_least_entry(source, caller, before, row, caller_lo, guard, truth, 1, 0) == 1) &&
-            (self.parameter_order(source, caller, before, caller_lo, 0, caller_slice, 8, guard, truth, 1) == 1) {
+            ((self.parameter_order(source, caller, before, caller_lo, 0, caller_slice, 8, guard, truth, 1) == 1) ||
+             ((self.ordered_scalar_cell(source, caller, before, row.left, 1, 1) == caller_lo) &&
+              (self.prove_index_at_length(source, caller, before, row.left, caller_slice, guard, truth, 1) == 1)) ||
+             ((self.ordered_scalar_cell(source, caller, before, row.right, 1, 1) == caller_lo) &&
+              (self.prove_index_at_length(source, caller, before, row.right, caller_slice, guard, truth, 1) == 1))) {
             true -> OmegaRankChange::Strict
             _ -> OmegaRankChange::Unknown
         }
