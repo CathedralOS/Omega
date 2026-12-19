@@ -774,6 +774,55 @@ public machine test_alpha_entry_slice_loop(
     );
 }
 
+public machine test_alpha_entry_five_file_import_chain(
+    bufs: @mutable AlphaEntryTestBufs
+)
+    satisfies AlphaEntryAggregateTests::run
+    crashes? Trap
+{
+    // Five-file import chain (main -> m1 -> m2 -> m3 -> m4) proves alpha_entry scales
+    // beyond the default 3-page MultiFileCompileWorkspace limit.
+    mutable c: u64 = 16u64;
+    c = put_u32_checked(@mutable bufs.request_buffer[..], c, 1u32);
+    c = put_u32_checked(@mutable bufs.request_buffer[..], c, |standalone|::OWNER_ANONYMOUS);
+    c = put_u32_checked(@mutable bufs.request_buffer[..], c, |standalone|::BUILD_DEFAULT);
+    c = put_zeroes_checked(@mutable bufs.request_buffer[..], c, 32u64);
+    c = put_zeroes_checked(@mutable bufs.request_buffer[..], c, 32u64);
+    c = put_u32_checked(@mutable bufs.request_buffer[..], c, |standalone|::ROLE_APPLICATION);
+    c = put_u32_checked(@mutable bufs.request_buffer[..], c, 5u32);
+    c = put_regular_file_snapshot(@mutable bufs.request_buffer[..], c, "m4.omg", 0u32, "public machine leaf() -> u8 { 10u8 }");
+    c = put_regular_file_snapshot(@mutable bufs.request_buffer[..], c, "m3.omg", 0u32, "use m4.omg as m4; public machine step3() -> u8 { |m4|::leaf() +% 8u8 }");
+    c = put_regular_file_snapshot(
+        @mutable bufs.request_buffer[..],
+        c,
+        "m2.omg",
+        0u32,
+        "use m3.omg as m3; public machine step2() -> u8 { |m3|::step3() +% 8u8 }"
+    );
+    c = put_regular_file_snapshot(
+        @mutable bufs.request_buffer[..],
+        c,
+        "m1.omg",
+        0u32,
+        "use m2.omg as m2; public machine step1() -> u8 { |m2|::step2() +% 8u8 }"
+    );
+    c = put_regular_file_snapshot(@mutable bufs.request_buffer[..], c, "main.omg", 0u32, "use m1.omg as m1; machine main() -> u8 { |m1|::step1() +% 8u8 }");
+    c = put_u32_checked(@mutable bufs.request_buffer[..], c, 0u32);
+    c = put_u32_checked(@mutable bufs.request_buffer[..], c, 0u32);
+    c = put_u32_checked(@mutable bufs.request_buffer[..], c, |standalone|::ROLE_APPLICATION);
+    require_ok(c >= 16u64 && c <= 1800u64);
+    let req_len: u64 = put_ocreq_header_and_invocation(@mutable bufs.request_buffer[..], c, "alpha_bootstrap");
+    let out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @bufs.request_buffer[..req_len],
+        false,
+        @mutable bufs.workspace,
+        @mutable bufs.response[..]
+    );
+    require_ok(out.encoded && out.exit_code == |entry|::ALPHA_EXIT_COMPLETE && out.response_length > 31u64);
+    require_ok(bufs.response[0u64] == 1u8 && bufs.response[20u64] == 19u8 && bufs.response[29u64] == 0u8 && bufs.response[30u64] == 0u8);
+    require_ok(contains_byte(@bufs.response[31u64..out.response_length], 20u8, 0u64));
+}
+
 public machine test_alpha_entry_e2e_compile_and_fail_closed()
     satisfies AlphaEntryTests::run
     crashes? Trap
