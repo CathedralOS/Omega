@@ -283,6 +283,9 @@ impl<T: Default + record_storage::Record + 'static> record_storage::Record for O
                     prev_index = arena_index;
                     continue;
                 }
+                let seen_bytes = crate::HandleSet::<T>::allocation_bytes(roots.len())
+                    .ok_or_else(|| input.error("ordered roots validation allocation overflow"))?;
+                input.allocate(seen_bytes)?;
                 let mut seen = crate::HandleSet::with_capacity(roots.len());
                 seen.extend(roots[..index].iter().copied());
                 if !seen.insert(root) {
@@ -399,5 +402,68 @@ mod tests {
         };
         let dup_bytes = record_storage::encode(&dup_arena, limits).unwrap();
         assert!(record_storage::decode::<OrderedRootArena<u32>>(&dup_bytes, limits).is_err());
+    }
+
+    #[test]
+    fn out_of_order_root_validation_charges_handle_set_allocation_budget() {
+        let generous = record_storage::RecordLimits::default();
+        let mut storage = RetainedArena::<u32>::new();
+        let handles: Vec<Handle<u32>> = (0..32u32).map(|value| storage.append(value)).collect();
+
+        let mut ascending_handles = RetainedArena::<Handle<u32>>::new();
+        let ascending_span = ascending_handles.insert_many(handles.iter().copied());
+        let ascending = OrderedRootArena {
+            handles: ascending_handles,
+            roots: ascending_span,
+            storage: storage.clone(),
+            revision: RevisionStamp::unstamped(),
+        };
+
+        let mut reversed_handles = RetainedArena::<Handle<u32>>::new();
+        let reversed_span = reversed_handles.insert_many(handles.iter().copied().rev());
+        let reversed = OrderedRootArena {
+            handles: reversed_handles,
+            roots: reversed_span,
+            storage,
+            revision: RevisionStamp::unstamped(),
+        };
+
+        let ascending_bytes = record_storage::encode(&ascending, generous).unwrap();
+        let reversed_bytes = record_storage::encode(&reversed, generous).unwrap();
+
+        // Measure the exact base decode allocation consumed by ascending roots (zero HandleSet allocation).
+        let mut probe_limits = generous;
+        let _ = record_storage::decode_with_budget::<OrderedRootArena<u32>>(
+            &ascending_bytes,
+            &mut probe_limits,
+        )
+        .unwrap();
+        let base_allocation = generous.allocation - probe_limits.allocation;
+        let handle_set_bytes = crate::HandleSet::<u32>::allocation_bytes(32).unwrap();
+        assert!(handle_set_bytes > 0);
+
+        // With budget just 1 byte short of `base_allocation + handle_set_bytes`, ascending roots
+        // still decode (zero-allocation fast path), while out-of-order roots fail closed.
+        let tight_limits = record_storage::RecordLimits {
+            allocation: base_allocation + handle_set_bytes - 1,
+            ..generous
+        };
+        assert!(
+            record_storage::decode::<OrderedRootArena<u32>>(&ascending_bytes, tight_limits).is_ok()
+        );
+        assert!(
+            record_storage::decode::<OrderedRootArena<u32>>(&reversed_bytes, tight_limits).is_err()
+        );
+
+        // Exact `base_allocation + handle_set_bytes` budget allows out-of-order decoding to succeed.
+        let exact_limits = record_storage::RecordLimits {
+            allocation: base_allocation + handle_set_bytes,
+            ..generous
+        };
+        let decoded: OrderedRootArena<u32> =
+            record_storage::decode(&reversed_bytes, exact_limits).unwrap();
+        assert_eq!(decoded.len(), 32);
+        assert_eq!(decoded.first(), Some(&31));
+        assert_eq!(decoded.last(), Some(&0));
     }
 }

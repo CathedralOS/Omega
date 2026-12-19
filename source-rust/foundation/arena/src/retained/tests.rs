@@ -571,3 +571,55 @@ fn eq_shared_skips_shared_prefix_across_mismatched_splits_and_append_to_span_clo
         HandleSpan::empty()
     );
 }
+
+#[test]
+fn split_serialization_rejects_overflow_out_of_bounds_ranges_and_budget_violations() {
+    let mut rows = RetainedArena::<u32>::new();
+    rows.append(10);
+    rows.finish_append_page();
+    rows.append(20);
+    rows.finish_append_page();
+    rows.append(30);
+
+    let limits = record_storage::RecordLimits::default();
+
+    // Out-of-bounds or inverted split ranges must fail closed instead of emitting
+    // a count prefix that disagrees with the written element count.
+    let mut range_writer = record_storage::RecordWriter::new(limits);
+    assert!(rows.write_split_range(0..4, &mut range_writer).is_err());
+    let mut inverted_writer = record_storage::RecordWriter::new(limits);
+    assert!(
+        rows.write_split_range(std::ops::Range { start: 3, end: 1 }, &mut inverted_writer)
+            .is_err()
+    );
+
+    // `write_split_header` and `write_split_range` enforce depth and element limits
+    // symmetrically with `read_split_header` and `Vec::<T>::read`.
+    let shallow_header_limits = record_storage::RecordLimits { depth: 1, ..limits };
+    let mut shallow_header_writer = record_storage::RecordWriter::new(shallow_header_limits);
+    assert!(rows.write_split_header(&mut shallow_header_writer).is_err());
+
+    let tiny_element_limits = record_storage::RecordLimits {
+        elements: 1,
+        ..limits
+    };
+    let mut tiny_header_writer = record_storage::RecordWriter::new(tiny_element_limits);
+    assert!(rows.write_split_header(&mut tiny_header_writer).is_err());
+    let mut tiny_range_writer = record_storage::RecordWriter::new(tiny_element_limits);
+    assert!(
+        rows.write_split_range(0..2, &mut tiny_range_writer)
+            .is_err()
+    );
+
+    // Overflowing page lengths in a crafted split header must fail closed rather than
+    // wrapping in release builds to match `items.len() == 0`.
+    let overflowing_header = RetainedArenaSplitHeader::<u32> {
+        pages: vec![(0, 0, None, 1, true, usize::MAX), (0, 0, None, 1, true, 1)],
+        appended: (0, None, 1, true, 0),
+        start: 0,
+    };
+    assert_eq!(
+        RetainedArena::from_split_parts(overflowing_header, Vec::new()).unwrap_err(),
+        "retained arena split item count overflow"
+    );
+}

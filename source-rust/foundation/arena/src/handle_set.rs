@@ -96,11 +96,28 @@ impl<T> HandleSet<T> {
         }
     }
 
+    pub(crate) fn allocation_bytes(capacity: usize) -> Option<usize> {
+        if capacity <= INLINE_LIMIT {
+            return Some(0);
+        }
+        let bucket_count = capacity
+            .checked_mul(2)?
+            .checked_next_power_of_two()?
+            .max(64);
+        let item_bytes = capacity.checked_mul(std::mem::size_of::<Handle<T>>())?;
+        let bucket_bytes = bucket_count.checked_mul(std::mem::size_of::<u32>())?;
+        item_bytes.checked_add(bucket_bytes)
+    }
+
     pub fn with_capacity(capacity: usize) -> Self {
         if capacity <= INLINE_LIMIT {
             return Self::new();
         }
-        let bucket_count = capacity.saturating_mul(2).next_power_of_two().max(64);
+        let bucket_count = capacity
+            .checked_mul(2)
+            .and_then(usize::checked_next_power_of_two)
+            .expect("handle set bucket capacity overflow")
+            .max(64);
         Self {
             storage: Storage::Spilled {
                 items: Vec::with_capacity(capacity),
@@ -242,7 +259,11 @@ impl<T> HandleSet<T> {
         };
         let count = len as usize;
         let capacity = target_items.max(count);
-        let bucket_count = capacity.saturating_mul(2).next_power_of_two().max(64);
+        let bucket_count = capacity
+            .checked_mul(2)
+            .and_then(usize::checked_next_power_of_two)
+            .expect("handle set bucket capacity overflow")
+            .max(64);
         let mut items = Vec::with_capacity(capacity);
         let mut buckets = vec![0u32; bucket_count];
         let bucket_mask = bucket_count - 1;
