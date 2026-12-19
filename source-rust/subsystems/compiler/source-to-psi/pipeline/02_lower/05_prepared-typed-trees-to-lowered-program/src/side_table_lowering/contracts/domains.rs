@@ -1642,11 +1642,7 @@ pub(super) fn expand_formal_domain_predicates(
             } else if let Some(Some(place_id)) = scope.formal_places.get(position) {
                 (
                     Some((
-                        ScalarTerm::StructuralRead {
-                            root: *place_id,
-                            path: Vec::new(),
-                            scalar_type,
-                        },
+                        scalar_field_term(scope.place_version, *place_id, Vec::new(), scalar_type),
                         scalar_type,
                     )),
                     None,
