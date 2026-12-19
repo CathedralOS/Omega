@@ -131,11 +131,8 @@ fn scalar_load_info(kind: &SelectedInstructionKind) -> Option<(u32, u32)> {
 
 fn inst_blocks_provenance_transfer_to_terminator(inst: &SelectedInstruction) -> bool {
     inst.kind.is_call_or_barrier()
-        || matches!(
-            inst.kind,
-            SelectedInstructionKind::Crash | SelectedInstructionKind::PrivilegedCrash
-        )
-        || (!inst.provenance.obligations.is_empty() && !is_licm_hoistable_kind(&inst.kind))
+        || inst.kind.effect().may_trap
+        || (inst.provenance.has_any_obligations() && !is_licm_hoistable_kind(&inst.kind))
 }
 
 fn can_transfer_block_provenance_to_terminator(terminator: &SelectedTerminator) -> bool {
@@ -2182,7 +2179,7 @@ fn hoist_invariants(
                     let prov_ok = is_pure_provenance(&inst.provenance)
                         || (can_transfer_to_term
                             && inst.provenance.edges.is_empty()
-                            && inst.provenance.obligations.is_empty()
+                            && !inst.provenance.has_any_obligations()
                             && inst.provenance.work_settles_only_claimed_sites()
                             && last_barrier_idx.is_none_or(|barrier| barrier <= inst_idx));
                     let consumer_meta_ok = prov_ok
@@ -2380,7 +2377,7 @@ fn hoist_invariants(
                             && inst.provenance.edges.is_empty()
                             && inst.provenance.work_settles_only_claimed_sites()
                             && last_barrier_idx.is_none_or(|barrier| barrier <= inst_idx));
-                    let prov_ok = prov_ok_for_pure && inst.provenance.obligations.is_empty();
+                    let prov_ok = prov_ok_for_pure && !inst.provenance.has_any_obligations();
                     let implicit_uses_ok = inst.implicit_uses.is_empty()
                         || matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. });
                     let meta_without_prov_ok = implicit_uses_ok
@@ -2854,7 +2851,7 @@ fn hoist_invariants(
 
                     if header_prefix_non_trapping
                         && !is_licm_hoistable_kind(&inst.kind)
-                        && (!inst.provenance.obligations.is_empty()
+                        && (inst.provenance.has_any_obligations()
                             || register_op_purity(&inst.kind).is_none())
                     {
                         header_prefix_non_trapping = false;
@@ -4715,6 +4712,59 @@ mod tests {
             |_| false
         ));
         assert!(unclaimed.blocks[0].instructions.is_empty());
+
+        // Negative twin 3: later instruction carrying `inlined_obligations` blocks transferring
+        // hoisted work to the terminator.
+        let mut inlined_barred = make_func(false, false);
+        inlined_barred.blocks[1].instructions[1]
+            .provenance
+            .push_inlined_obligation(
+                MachineId::new(9).unwrap(),
+                semantic_vocabulary::ObligationId::new(2).unwrap(),
+            );
+        assert!(!hoist_loop_invariants(
+            &mut inlined_barred,
+            &env,
+            vec_class,
+            |_| 0,
+            |_| false
+        ));
+        assert!(inlined_barred.blocks[0].instructions.is_empty());
+
+        // Negative twin 4: later trapping instruction (`ExactRemainderI64`) blocks transferring
+        // hoisted work to the terminator.
+        let mut trap_barred = make_func(false, false);
+        let add_row = env.constraint(keys.add_i64).unwrap();
+        trap_barred.blocks[1].instructions.insert(
+            1,
+            SelectedInstruction {
+                id: SelectedInstructionId(12),
+                kind: SelectedInstructionKind::ExactRemainderI64 {
+                    obligation: semantic_vocabulary::ObligationId::new(3).unwrap(),
+                    accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                        [1; 32],
+                    ),
+                },
+                constraint: keys.add_i64,
+                operands: vec![
+                    op_from(add_row, 0, VirtualRegisterId(0)),
+                    op_from(add_row, 1, VirtualRegisterId(0)),
+                    op_from(add_row, 2, VirtualRegisterId(0)),
+                ],
+                implicit_uses: add_row.implicit_uses.clone(),
+                implicit_defs: add_row.implicit_defs.clone(),
+                clobbers: add_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        );
+        assert!(!hoist_loop_invariants(
+            &mut trap_barred,
+            &env,
+            vec_class,
+            |_| 0,
+            |_| false
+        ));
+        assert!(trap_barred.blocks[0].instructions.is_empty());
     }
 
     #[test]
@@ -5138,6 +5188,151 @@ mod tests {
                 SelectedInstructionKind::Load64 { byte_offset: 0 }
             )),
             "invariant header parameter pointer must promote preheader Load64"
+        );
+
+        // Case 4: Store carrying `inlined_obligations` must disqualify loop scalar promotion.
+        let mut with_inlined_obl = build_func(false, false, false);
+        let store_inst = with_inlined_obl.blocks[1]
+            .instructions
+            .iter_mut()
+            .find(|inst| matches!(inst.kind, SelectedInstructionKind::Store { .. }))
+            .expect("loop body store");
+        store_inst.provenance.push_inlined_obligation(
+            MachineId::new(9).unwrap(),
+            semantic_vocabulary::ObligationId::new(4).unwrap(),
+        );
+        assert!(
+            !hoist_loop_invariants(&mut with_inlined_obl, &env, vec_class, |_| 8, |_| false),
+            "Store carrying inlined_obligations must disqualify loop scalar promotion"
+        );
+        assert!(with_inlined_obl.blocks[0].instructions.is_empty());
+
+        // Case 5: Store carrying an obligation-bearing write role (`WriteByteSpan`)
+        // must disqualify loop scalar promotion.
+        let mut with_obl_write = build_func(false, false, false);
+        let store_id = with_obl_write.blocks[1]
+            .instructions
+            .iter()
+            .find(|inst| matches!(inst.kind, SelectedInstructionKind::Store { .. }))
+            .expect("loop body store")
+            .id;
+        Arc::make_mut(&mut with_obl_write.contracts)
+            .memory_accesses
+            .push(selected_instructions::SelectedMemoryAccess {
+                instruction: store_id,
+                origin: selected_instructions::SelectedMemoryAccessOrigin::Block(
+                    BlockId::new(2).unwrap(),
+                ),
+                place: PlaceId::new(1).unwrap(),
+                byte_offset: 0,
+                byte_count: 8,
+                role: SelectedMemoryAccessRole::WriteByteSpan {
+                    length: ValueId::new(1).unwrap(),
+                    obligation: semantic_vocabulary::ObligationId::new(5).unwrap(),
+                    accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                        [2; 32],
+                    ),
+                },
+            });
+        assert!(
+            !hoist_loop_invariants(&mut with_obl_write, &env, vec_class, |_| 8, |_| false),
+            "Store with obligation write role must disqualify loop scalar promotion"
+        );
+        assert!(with_obl_write.blocks[0].instructions.is_empty());
+
+        // Case 6: `CopyBytes` touching a tracked local and an untracked pointer must disqualify
+        // the promoted `@mutable` structural parameter rather than ignoring the second endpoint.
+        let mut with_copy_bytes = build_func(false, false, false);
+        let copy_bytes_key = keys
+            .for_semantic(selected_instructions::MachineSemanticKind::CopyBytes)
+            .unwrap();
+        let copy_bytes_row = env.constraint(copy_bytes_key).unwrap();
+        let local_slot = LocalStorageSlotId::Structural {
+            place: PlaceId::new(99).unwrap(),
+            operation: OperationId::new(99).unwrap(),
+        };
+        let v_local_ptr = VirtualRegisterId(50);
+        let v_untracked_ptr = VirtualRegisterId(51);
+        let v_len = VirtualRegisterId(52);
+        let contracts_mut = Arc::make_mut(&mut with_copy_bytes.contracts);
+        contracts_mut
+            .local_storage_slots
+            .push(selected_instructions::SelectedLocalStorageSlot {
+                id: local_slot,
+                byte_size: 8,
+                alignment: 8,
+            });
+        contracts_mut.virtual_registers.extend([
+            VirtualRegister {
+                id: v_local_ptr,
+                class: gpr_class,
+                scalar_type: u64_ty(),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(80),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: v_untracked_ptr,
+                class: gpr_class,
+                scalar_type: u64_ty(),
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(99).unwrap(),
+                    parameter_index: 5,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: v_len,
+                class: gpr_class,
+                scalar_type: u64_ty(),
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(81),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ]);
+        let fa_key = keys.frame_address.unwrap();
+        let fa_row = env.constraint(fa_key).unwrap();
+        with_copy_bytes.blocks[0]
+            .instructions
+            .push(SelectedInstruction {
+                id: SelectedInstructionId(80),
+                kind: SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(local_slot),
+                    byte_offset: 0,
+                },
+                constraint: fa_key,
+                operands: vec![op_from(fa_row, 0, v_local_ptr)],
+                implicit_uses: fa_row.implicit_uses.clone(),
+                implicit_defs: fa_row.implicit_defs.clone(),
+                clobbers: fa_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            });
+        with_copy_bytes.blocks[1]
+            .instructions
+            .push(SelectedInstruction {
+                id: SelectedInstructionId(82),
+                kind: SelectedInstructionKind::CopyBytes,
+                constraint: copy_bytes_key,
+                operands: vec![
+                    op_from(copy_bytes_row, 0, v_untracked_ptr),
+                    op_from(copy_bytes_row, 1, v_local_ptr),
+                    op_from(copy_bytes_row, 2, v_len),
+                ],
+                implicit_uses: copy_bytes_row.implicit_uses.clone(),
+                implicit_defs: copy_bytes_row.implicit_defs.clone(),
+                clobbers: copy_bytes_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            });
+        assert!(
+            !hoist_loop_invariants(&mut with_copy_bytes, &env, vec_class, |_| 8, |_| false),
+            "CopyBytes with an untracked endpoint must disqualify structural parameter promotion"
         );
     }
 }

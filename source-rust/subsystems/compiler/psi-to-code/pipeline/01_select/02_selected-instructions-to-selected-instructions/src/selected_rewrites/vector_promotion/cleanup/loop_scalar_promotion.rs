@@ -27,8 +27,7 @@ use super::super::*;
 use super::{
     FlatBlockGraph, LicmPtrRoot, LoopWriteScratch, PtrOriginInfo, SmallSet, VregStampMap,
     analyze_loop_writes_with_scratch, build_pointer_origins, collect_borrowed_view_places,
-    compute_dominators_if_cyclic, compute_loop_peak_class_live, dominates, is_obligation_read_role,
-    lookup_block_pos,
+    compute_dominators_if_cyclic, compute_loop_peak_class_live, dominates, lookup_block_pos,
 };
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
@@ -384,13 +383,16 @@ pub(super) fn promote_loop_scalar_fields(
         let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
         let view_places = collect_borrowed_view_places(function);
         let ptr_info: PtrOriginInfo = build_pointer_origins(function, is_multi_def_cur);
-        let mut obligation_read_insts = StampSet::new();
-        let mut access_by_inst: StampMap<(PlaceId, SelectedMemoryAccessRole)> = StampMap::new();
+        let mut obligation_mem_insts = StampSet::new();
+        let mut accesses_by_inst: StampMap<Vec<(PlaceId, SelectedMemoryAccessRole)>> =
+            StampMap::new();
         for access in &function.memory_accesses {
-            if is_obligation_read_role(&access.role) {
-                obligation_read_insts.insert(access.instruction.0);
+            if super::external_coalescing::is_obligation_memory_role(&access.role) {
+                obligation_mem_insts.insert(access.instruction.0);
             }
-            access_by_inst.insert(access.instruction.0, (access.place, access.role));
+            accesses_by_inst
+                .get_or_insert_with(access.instruction.0, Vec::new)
+                .push((access.place, access.role));
         }
 
         let mut gpr_vregs: StampMap<usize> = StampMap::new();
@@ -731,15 +733,17 @@ pub(super) fn promote_loop_scalar_fields(
                  disqualified_roots: &mut SmallSet<LicmPtrRoot>,
                  disqualified_places: &mut Vec<PlaceId>,
                  disqualify_all_structural_params: &mut bool| {
-                    if let Some(&(place, role)) = access_by_inst.get(inst_id.0) {
-                        if !disqualified_places.contains(&place) {
-                            disqualified_places.push(place);
-                        }
-                        if let SelectedMemoryAccessRole::ReadLocal { slot }
-                        | SelectedMemoryAccessRole::WriteLocal { slot }
-                        | SelectedMemoryAccessRole::AddressLocal { slot } = role
-                        {
-                            disqualified_roots.insert(LicmPtrRoot::Local(slot));
+                    if let Some(entries) = accesses_by_inst.get(inst_id.0) {
+                        for &(place, role) in entries {
+                            if !disqualified_places.contains(&place) {
+                                disqualified_places.push(place);
+                            }
+                            if let SelectedMemoryAccessRole::ReadLocal { slot }
+                            | SelectedMemoryAccessRole::WriteLocal { slot }
+                            | SelectedMemoryAccessRole::AddressLocal { slot } = role
+                            {
+                                disqualified_roots.insert(LicmPtrRoot::Local(slot));
+                            }
                         }
                     } else {
                         *disqualify_all_structural_params = true;
@@ -789,20 +793,48 @@ pub(super) fn promote_loop_scalar_fields(
                         continue;
                     }
                     if memory_access_is_disqualifying_other_op(&inst.kind) {
-                        let mut matched_root = false;
+                        let mut matched_known_root = false;
+                        let mut saw_external_root = false;
                         for op in &inst.operands {
                             if let Some(&(root, _)) = loop_ptr_origins.get(&op.virtual_register) {
-                                disqualified_roots.insert(root);
-                                matched_root = true;
+                                if matches!(root, LicmPtrRoot::External(_)) {
+                                    saw_external_root = true;
+                                } else {
+                                    disqualified_roots.insert(root);
+                                    matched_known_root = true;
+                                }
                             }
                         }
-                        if !matched_root {
-                            record_untracked_access(
-                                inst.id,
-                                &mut disqualified_roots,
-                                &mut disqualified_places,
-                                &mut disqualify_all_structural_params,
-                            );
+                        let recorded_entries = accesses_by_inst.get(inst.id.0);
+                        if let Some(entries) = recorded_entries {
+                            for &(place, role) in entries {
+                                if !disqualified_places.contains(&place) {
+                                    disqualified_places.push(place);
+                                }
+                                if let SelectedMemoryAccessRole::ReadLocal { slot }
+                                | SelectedMemoryAccessRole::WriteLocal { slot }
+                                | SelectedMemoryAccessRole::AddressLocal { slot } = role
+                                {
+                                    disqualified_roots.insert(LicmPtrRoot::Local(slot));
+                                }
+                            }
+                        }
+                        let is_known_ptr = |vreg: VirtualRegisterId| {
+                            loop_ptr_origins
+                                .get(&vreg)
+                                .is_some_and(|&(root, _)| !matches!(root, LicmPtrRoot::External(_)))
+                        };
+                        let has_untracked_copy_endpoint =
+                            matches!(inst.kind, SelectedInstructionKind::CopyBytes)
+                                && !(inst.operands.len() >= 2
+                                    && is_known_ptr(inst.operands[0].virtual_register)
+                                    && is_known_ptr(inst.operands[1].virtual_register));
+                        if ((!matched_known_root || saw_external_root)
+                            && recorded_entries.is_none())
+                            || (has_untracked_copy_endpoint
+                                && recorded_entries.is_none_or(|entries| entries.len() < 2))
+                        {
+                            disqualify_all_structural_params = true;
                         }
                         continue;
                     }
@@ -821,7 +853,10 @@ pub(super) fn promote_loop_scalar_fields(
                             continue;
                         }
                         let ptr_vreg = inst.operands[0].virtual_register;
-                        let Some(&(root, base_off)) = loop_ptr_origins.get(&ptr_vreg) else {
+                        let Some(&(root, base_off)) = loop_ptr_origins
+                            .get(&ptr_vreg)
+                            .filter(|&&(root, _)| !matches!(root, LicmPtrRoot::External(_)))
+                        else {
                             record_untracked_access(
                                 inst.id,
                                 &mut disqualified_roots,
@@ -845,7 +880,7 @@ pub(super) fn promote_loop_scalar_fields(
                             || !inst.implicit_uses.is_empty()
                             || !inst.implicit_defs.is_empty()
                             || !inst.clobbers.is_empty()
-                            || !inst.provenance.obligations.is_empty()
+                            || inst.provenance.has_any_obligations()
                             || !gpr_vregs.contains_key(value_op.virtual_register.0)
                         {
                             disqualified_roots.insert(root);
@@ -855,7 +890,7 @@ pub(super) fn promote_loop_scalar_fields(
                             disqualified_roots.insert(root);
                             continue;
                         };
-                        if !is_store && obligation_read_insts.contains(inst.id.0) {
+                        if obligation_mem_insts.contains(inst.id.0) {
                             disqualified_roots.insert(root);
                             continue;
                         }
@@ -912,8 +947,9 @@ pub(super) fn promote_loop_scalar_fields(
                                 is_store,
                             });
                         } else {
-                            let (access_place, access_role_is_local) = match access_by_inst
+                            let (access_place, access_role_is_local) = match accesses_by_inst
                                 .get(inst.id.0)
+                                .and_then(|entries| entries.last())
                             {
                                 Some(&(place, SelectedMemoryAccessRole::ReadLocal { slot }))
                                 | Some(&(place, SelectedMemoryAccessRole::WriteLocal { slot })) => {

@@ -2681,12 +2681,13 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
             if removed[load_idx] {
                 continue;
             }
-            let (width, byte_offset, base, loaded, is_protected) = {
+            let (width, byte_offset, base, loaded, is_protected, load_has_work, load_has_obl) = {
                 let load = &block.instructions[load_idx];
                 if load.operands.len() != 2
                     || !load.implicit_uses.is_empty()
                     || !load.implicit_defs.is_empty()
                     || !load.clobbers.is_empty()
+                    || !load.provenance.edges.is_empty()
                     || load
                         .operands
                         .iter()
@@ -2715,6 +2716,8 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                     load.operands[0].virtual_register,
                     load.operands[1].virtual_register,
                     is_prot,
+                    !load.provenance.work.is_empty(),
+                    load.provenance.has_any_obligations(),
                 )
             };
             if is_protected {
@@ -2751,6 +2754,7 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                     .count();
                 if uses_loaded_count > 0 {
                     if uses_loaded_count == 1
+                        && mid.implicit_uses.is_empty()
                         && !mid
                             .operands
                             .iter()
@@ -2766,7 +2770,12 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                     }
                     break;
                 }
-                if !is_trap_and_memory_free(mid) {
+                if !is_trap_and_memory_free(mid)
+                    || mid.kind.effect().may_trap
+                    || ((load_has_work || load_has_obl)
+                        && (mid.provenance.has_any_obligations()
+                            || (load_has_obl && !mid.provenance.work.is_empty())))
+                {
                     safe = false;
                     break;
                 }
@@ -2964,21 +2973,33 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                 _ => None,
             };
 
-            if let Some((new_kind, new_key, new_row, new_vregs, new_vreg_count)) = replacement {
-                let load_id = block.instructions[load_idx].id;
-                let load_prov = std::mem::take(&mut block.instructions[load_idx].provenance);
-                removed[load_idx] = true;
-                block_removed = true;
-                let consumer = &mut block.instructions[use_idx];
-                consumer.kind = new_kind;
-                consumer.constraint = new_key;
-                consumer.operands = make_operands(new_row, &new_vregs[..new_vreg_count]);
-                consumer.implicit_uses.clone_from(&new_row.implicit_uses);
-                consumer.implicit_defs.clone_from(&new_row.implicit_defs);
-                consumer.clobbers.clone_from(&new_row.clobbers);
-                cleanup::merge_provenance_into(&mut consumer.provenance, load_prov);
-                on_mem_remap(load_id, consumer.id);
-                changed = true;
+            if let Some((new_kind, new_key, new_row, new_vregs, new_vreg_count)) = replacement
+                && block.instructions[use_idx]
+                    .implicit_defs
+                    .iter()
+                    .all(|u| new_row.implicit_defs.contains(u))
+            {
+                let mut merged_prov = block.instructions[use_idx].provenance.clone();
+                cleanup::merge_provenance_into(
+                    &mut merged_prov,
+                    block.instructions[load_idx].provenance.clone(),
+                );
+                if merged_prov.work_settles_only_claimed_sites() {
+                    let load_id = block.instructions[load_idx].id;
+                    let _ = std::mem::take(&mut block.instructions[load_idx].provenance);
+                    removed[load_idx] = true;
+                    block_removed = true;
+                    let consumer = &mut block.instructions[use_idx];
+                    consumer.kind = new_kind;
+                    consumer.constraint = new_key;
+                    consumer.operands = make_operands(new_row, &new_vregs[..new_vreg_count]);
+                    consumer.implicit_uses.clone_from(&new_row.implicit_uses);
+                    consumer.implicit_defs.clone_from(&new_row.implicit_defs);
+                    consumer.clobbers.clone_from(&new_row.clobbers);
+                    consumer.provenance = merged_prov;
+                    on_mem_remap(load_id, consumer.id);
+                    changed = true;
+                }
             }
         }
 
@@ -3672,6 +3693,209 @@ mod tests {
         assert_eq!(
             func_plain.blocks[0].instructions[1].kind,
             SelectedInstructionKind::CopyI64
+        );
+    }
+
+    #[test]
+    fn fold_x86_scalar_memory_alu_guards_inlined_obligations_edges_and_unclaimed_work() {
+        use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+        use semantic_vocabulary::{ObligationId, OperationId};
+
+        let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let keys = env.selected_keys();
+        let load64_key = keys.load64.unwrap();
+        let load64_row = env.constraint(load64_key).unwrap();
+        let add_row = env.constraint(keys.add_i64).unwrap();
+        let cmp_row = env.constraint(keys.compare_i64).unwrap();
+        let gpr = load64_row.operands[0].class;
+        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let op1 = OperationId::new(1).unwrap();
+        let op2 = OperationId::new(2).unwrap();
+        let mut claimed_work = SelectedInstructionProvenance::default();
+        claimed_work.operations.push(op1);
+        claimed_work.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(op1),
+            units: 1,
+        });
+        let mut mid_work = SelectedInstructionProvenance::default();
+        mid_work.operations.push(op2);
+        mid_work.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(op2),
+            units: 1,
+        });
+        let mut inlined_obl = SelectedInstructionProvenance::default();
+        inlined_obl
+            .push_inlined_obligation(MachineId::new(9).unwrap(), ObligationId::new(1).unwrap());
+
+        let build = |load_prov: SelectedInstructionProvenance,
+                     mid_prov: SelectedInstructionProvenance| {
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    structural_block_parameters: Vec::new(),
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    virtual_registers: (0..4)
+                        .map(|id| VirtualRegister {
+                            id: VirtualRegisterId(id),
+                            class: gpr,
+                            scalar_type: ty,
+                            origin: if id < 2 {
+                                VirtualRegisterOrigin::EntryParameter {
+                                    source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                                    parameter_index: id as usize,
+                                }
+                            } else {
+                                VirtualRegisterOrigin::InstructionScratch {
+                                    instruction: SelectedInstructionId(id + 20),
+                                    operand: 0,
+                                }
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        })
+                        .collect(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![
+                        SelectedInstruction {
+                            id: SelectedInstructionId(1),
+                            kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+                            constraint: load64_key,
+                            operands: make_operands(
+                                load64_row,
+                                &[VirtualRegisterId(0), VirtualRegisterId(2)],
+                            ),
+                            implicit_uses: load64_row.implicit_uses.clone(),
+                            implicit_defs: load64_row.implicit_defs.clone(),
+                            clobbers: load64_row.clobbers.clone(),
+                            provenance: load_prov,
+                        },
+                        SelectedInstruction {
+                            id: SelectedInstructionId(2),
+                            kind: SelectedInstructionKind::WrappingAddI64,
+                            constraint: keys.add_i64,
+                            operands: make_operands(
+                                add_row,
+                                &[
+                                    VirtualRegisterId(1),
+                                    VirtualRegisterId(1),
+                                    VirtualRegisterId(3),
+                                ],
+                            ),
+                            implicit_uses: add_row.implicit_uses.clone(),
+                            implicit_defs: add_row.implicit_defs.clone(),
+                            clobbers: add_row.clobbers.clone(),
+                            provenance: mid_prov,
+                        },
+                        SelectedInstruction {
+                            id: SelectedInstructionId(3),
+                            kind: SelectedInstructionKind::CompareI64,
+                            constraint: keys.compare_i64,
+                            operands: make_operands(
+                                cmp_row,
+                                &[VirtualRegisterId(2), VirtualRegisterId(1)],
+                            ),
+                            implicit_uses: cmp_row.implicit_uses.clone(),
+                            implicit_defs: cmp_row.implicit_defs.clone(),
+                            clobbers: cmp_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                    ],
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(4),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: keys.return_unit,
+                            operands: Vec::new(),
+                            implicit_uses: Vec::new(),
+                            implicit_defs: Vec::new(),
+                            clobbers: Vec::new(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]
+                .into(),
+            }
+        };
+
+        // Positive baseline: claimed work on Load64 folds across clean WrappingAddI64 into CompareMemI64.
+        let mut ok_fn = build(
+            claimed_work.clone(),
+            SelectedInstructionProvenance::default(),
+        );
+        assert!(
+            fold_x86_scalar_memory_alu_operands(&mut ok_fn, &env, &keys, |_| false, |_, _| {}),
+            "clean work-bearing Load64 should fold into CompareMemI64"
+        );
+        assert!(matches!(
+            ok_fn.blocks[0].instructions.last().unwrap().kind,
+            SelectedInstructionKind::CompareMemI64 { .. }
+        ));
+
+        // Negative 1: work-bearing Load64 must not fold across intervening inlined_obligations.
+        let mut mid_obl_fn = build(claimed_work.clone(), inlined_obl.clone());
+        assert!(
+            !fold_x86_scalar_memory_alu_operands(
+                &mut mid_obl_fn,
+                &env,
+                &keys,
+                |_| false,
+                |_, _| {}
+            ),
+            "work-bearing Load64 must not cross intervening inlined_obligations"
+        );
+
+        // Negative 2: Load64 carrying inlined_obligations must not cross intervening work.
+        let mut load_obl_fn = build(inlined_obl, mid_work);
+        assert!(
+            !fold_x86_scalar_memory_alu_operands(
+                &mut load_obl_fn,
+                &env,
+                &keys,
+                |_| false,
+                |_, _| {}
+            ),
+            "obligation-bearing Load64 must not cross intervening work"
+        );
+
+        // Negative 3: Load64 with unclaimed work settlement site must not merge into consumer.
+        let mut unclaimed_work = SelectedInstructionProvenance::default();
+        unclaimed_work.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(op1),
+            units: 1,
+        });
+        let mut unclaimed_fn = build(unclaimed_work, SelectedInstructionProvenance::default());
+        assert!(
+            !fold_x86_scalar_memory_alu_operands(
+                &mut unclaimed_fn,
+                &env,
+                &keys,
+                |_| false,
+                |_, _| {}
+            ),
+            "Load64 with unclaimed work site must not fold"
+        );
+
+        // Negative 4: Load64 with non-empty provenance.edges must not sink.
+        let mut edge_prov = SelectedInstructionProvenance::default();
+        edge_prov.edges.push(EdgeId::new(7).unwrap());
+        let mut edge_fn = build(edge_prov, SelectedInstructionProvenance::default());
+        assert!(
+            !fold_x86_scalar_memory_alu_operands(&mut edge_fn, &env, &keys, |_| false, |_, _| {}),
+            "Load64 with edge provenance must not sink across instructions"
         );
     }
 }
