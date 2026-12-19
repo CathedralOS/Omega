@@ -63,7 +63,7 @@ impl SelectedCompilerProgramEntry {
         let result = if slot.schema == target::ProgramEntrySchema::UefiPhysicalImage {
             let terminal_psi::TerminalMachineResult::Structural(output) = &body.result else {
                 return Err(refuse(
-                    "the selected UEFI physical entry must return EfiReturn in PreExitReturn"
+                    "the selected `uefi_x86_64::PhysicalEntry` must return EfiReturn in PreExitReturn"
                         .into(),
                 ));
             };
@@ -254,8 +254,17 @@ impl SelectedCompilerProgramEntry {
         let mut selected = None;
         for declaration in declarations {
             let plan = declaration;
+            let target_prefix = format!(
+                "targets::{}::",
+                plans.storage_entry.target_slot().owner.target_name()
+            );
             for row in &plan.rows {
-                if plan.identity_text(row.requirement_identity) != requirement {
+                let row_requirement = plan.identity_text(row.requirement_identity);
+                let matches_requirement = row_requirement == requirement
+                    || requirement
+                        .strip_prefix(target_prefix.as_str())
+                        .is_some_and(|local| row_requirement == local);
+                if !matches_requirement {
                     continue;
                 }
                 let owner = declaration.provider_declaration.as_deref().ok_or_else(|| {

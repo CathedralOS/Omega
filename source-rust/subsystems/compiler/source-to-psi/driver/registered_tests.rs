@@ -866,6 +866,7 @@ pub fn compile_adapted_cohort(
                     conformance_symbol_id: conf_sym,
                     package,
                     custody,
+                    trait_is_toolchain: false,
                     methods: methods.clone(),
                 });
             }

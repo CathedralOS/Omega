@@ -985,6 +985,38 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     signature.crashes = CrashCeiling::DeclaredNone;
                 }
                 let boundary_name = machine_decl.name.as_str(context.syntax).to_owned();
+                let view_lifecycle_carriers = if matches!(intrinsic, Some(Intrinsic::AccessView))
+                    && type_args.len() == 2
+                    && let Some(crate::body::ValueType::Record(extent_carrier, ..)) =
+                        signature.parameters.first().copied()
+                    && let Some(crate::body::ValueType::Record(profile_carrier, ..)) =
+                        signature.parameters.last().copied()
+                {
+                    let extent_carrier =
+                        match context.records.get(extent_carrier).map(|row| &row.shape) {
+                            Some(crate::body::StorageShape::Reference { referent, .. }) => {
+                                *referent
+                            }
+                            _ => extent_carrier,
+                        };
+                    let profile_carrier =
+                        match context.records.get(profile_carrier).map(|row| &row.shape) {
+                            Some(crate::body::StorageShape::Reference { referent, .. }) => {
+                                *referent
+                            }
+                            _ => profile_carrier,
+                        };
+                    if let Some(view_ty_id) = typed_trees::side_table::TypeId::new(type_args[0])
+                        && let Some(crate::body::ValueType::Record(view_carrier, ..)) =
+                            context.lower_type(bootstrap_machine, view_ty_id, &[])?
+                    {
+                        Some((extent_carrier, profile_carrier, view_carrier, type_args[1]))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 let boundary_id = context.allocate_boundary(
                     &boundary_name,
                     signature,
@@ -992,6 +1024,24 @@ pub(super) fn register_specialized_generic_boundary_machines(
                         machine_decl.name.source_span(),
                     ),
                 );
+                if let Some((extent_carrier, profile_carrier, view_carrier, role_type)) =
+                    view_lifecycle_carriers
+                    && !context
+                        .access_lifecycles
+                        .iter()
+                        .any(|existing| existing.boundary == boundary_id)
+                {
+                    context.access_lifecycles.push(
+                        crate::read::access_views::ReadAccessLifecycle {
+                            boundary: boundary_id,
+                            operation: terminal_psi::TerminalAccessLifecycleOperation::View,
+                            extent_carrier,
+                            profile_carrier,
+                            schema: view_carrier,
+                            role_type,
+                        },
+                    );
+                }
                 if let Some(state) = first_state.as_ref() {
                     let syntax = context.syntax;
                     let lifetime_inputs = boundary_result_lifetime_inputs(

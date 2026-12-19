@@ -335,32 +335,58 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
             Some(terminal_psi::TerminalAccessLifecycleOperation::Initialize)
         }
         "extract_resident" => Some(terminal_psi::TerminalAccessLifecycleOperation::MoveOut),
+        "view_from_profile" | "view_mut_from_profile" => {
+            Some(terminal_psi::TerminalAccessLifecycleOperation::View)
+        }
         _ => None,
     };
+    let is_core_access = context
+        .sources
+        .and_then(|sources| sources.bundled_core_file(machine_decl.name.source_span().source_id))
+        == Some(language_core::bundled_files::BundledFile::CoreAccess);
     let lifecycle_info = if let Some(operation) = lifecycle_op
-        && context.sources.and_then(|sources| {
-            sources.bundled_core_file(machine_decl.name.source_span().source_id)
-        }) == Some(language_core::bundled_files::BundledFile::CoreAccess)
-        && spec_type_args.len() == 4
+        && is_core_access
         && let Some(crate::body::ValueType::Record(extent_carrier, ..)) =
             signature.parameters.first().copied()
         && let Some(crate::body::ValueType::Record(profile_carrier, ..)) =
             signature.parameters.last().copied()
-        && let Some(schema_ty_id) = typed_trees::side_table::TypeId::new(spec_type_args[1])
-        && let Some(crate::body::ValueType::Record(schema, ..)) =
-            context.lower_type(machine_id, schema_ty_id, &[])?
     {
+        let extent_carrier = match context.records.get(extent_carrier).map(|row| &row.shape) {
+            Some(StorageShape::Reference { referent, .. }) => *referent,
+            _ => extent_carrier,
+        };
         let profile_carrier = match context.records.get(profile_carrier).map(|row| &row.shape) {
             Some(StorageShape::Reference { referent, .. }) => *referent,
             _ => profile_carrier,
         };
-        Some((
-            operation,
-            extent_carrier,
-            profile_carrier,
-            schema,
-            spec_type_args[3],
-        ))
+        if operation == terminal_psi::TerminalAccessLifecycleOperation::View
+            && spec_type_args.len() == 2
+            && let Some(view_ty_id) = typed_trees::side_table::TypeId::new(spec_type_args[0])
+            && let Some(crate::body::ValueType::Record(view_carrier, ..)) =
+                context.lower_type(machine_id, view_ty_id, &[])?
+        {
+            Some((
+                operation,
+                extent_carrier,
+                profile_carrier,
+                view_carrier,
+                spec_type_args[1],
+            ))
+        } else if spec_type_args.len() == 4
+            && let Some(schema_ty_id) = typed_trees::side_table::TypeId::new(spec_type_args[1])
+            && let Some(crate::body::ValueType::Record(schema, ..)) =
+                context.lower_type(machine_id, schema_ty_id, &[])?
+        {
+            Some((
+                operation,
+                extent_carrier,
+                profile_carrier,
+                schema,
+                spec_type_args[3],
+            ))
+        } else {
+            None
+        }
     } else {
         None
     };

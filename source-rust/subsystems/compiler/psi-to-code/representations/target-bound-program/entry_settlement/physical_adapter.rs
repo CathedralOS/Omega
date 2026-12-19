@@ -49,15 +49,18 @@ impl PhysicalProgramEntry {
         let application = entry
             .physical_calling_application()
             .ok_or("physical adapter selected without a physical arrival contract")?;
+        let target = entry.source().target_slot().owner.target_name();
+        let target_prefix = format!("targets::{target}::");
         let requirement = &application.requirement_identity;
-        let mut rows = adapters
-            .rows()
-            .iter()
-            .filter(|row| &row.requirement_identity == requirement);
+        let mut rows = adapters.rows().iter().filter(|row| {
+            &row.requirement_identity == requirement
+                || requirement
+                    .strip_prefix(target_prefix.as_str())
+                    .is_some_and(|local| row.requirement_identity == local)
+        });
         let (Some(adapter), None) = (rows.next(), rows.next()) else {
             return Err("physical arrival requires exactly one selected checked adapter".into());
         };
-        let target = entry.source().target_slot().owner.target_name();
         if module.program_entry_contract(target)?.entry != entry.checked_entry().terminal_entry() {
             return Err("physical arrival belongs to another program entry".into());
         }

@@ -184,12 +184,14 @@ pub(crate) fn prepare(
     packages: Option<&ReviewedHostPackages>,
     requested: ExecutionProduct,
 ) -> Result<product_publication::CompletedProduct, SavedProgramError> {
+    let default_optimizations =
+        package_compilation::optimization_requests::OptimizationSelections::default_enabled();
     let target = NativeTarget {
         profile,
         installation: installation(&program, profile, packages)?,
         requested_boundaries: Vec::new(),
         application: profile.standalone_application_metadata(),
-        optimizations: &Default::default(),
+        optimizations: &default_optimizations,
         behavior_exclusions: &[],
         x86_features: target::X86FeatureSet::EMPTY,
         x86_scalar_fma_provider: None,

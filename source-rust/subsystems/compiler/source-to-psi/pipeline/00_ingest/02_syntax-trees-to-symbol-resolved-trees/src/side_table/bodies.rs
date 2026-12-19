@@ -3321,6 +3321,42 @@ fn resolve_expression_inner(
                         None
                     }
                     QualifiedNameLookup::NotFound => {
+                        let private_cross_package = (segments.len() >= 2)
+                            .then(|| {
+                                let alias_name =
+                                    semantic_vocabulary::SourceLocator::alias_component(
+                                        segments[0],
+                                    )?;
+                                let alias_entry = symbols.lookup_file_alias(
+                                    sink.side_table,
+                                    source_id,
+                                    alias_name,
+                                )?;
+                                let member_name_id = symbols.names.lookup(segments[1])?;
+                                let child = symbols.find_direct_child_in_namespace(
+                                    alias_entry.target_scope,
+                                    member_name_id,
+                                    NS_VALUE | NS_TYPE,
+                                )?;
+                                let rec = symbols.record(child)?;
+                                (!rec.is_public
+                                    && matches!(
+                                        rec.kind,
+                                        SideTableSymbolKind::Machine | SideTableSymbolKind::Trait
+                                    ))
+                                .then_some(child)
+                            })
+                            .flatten();
+                        if let Some(private_symbol) = private_cross_package {
+                            sink.side_table.record_refusal(ResolveRefusal {
+                                kind: ResolveRefusalKind::PrivateInterface,
+                                span: member_idents[0].source_span(),
+                                existing_symbol: Some(private_symbol),
+                                related_symbol: None,
+                                type_lookup: None,
+                            });
+                            return None;
+                        }
                         let captured = if member_idents.len() == 1 {
                             symbols.enclosing_runtime_binding(scope, member_idents[0].as_str(ast))
                         } else {

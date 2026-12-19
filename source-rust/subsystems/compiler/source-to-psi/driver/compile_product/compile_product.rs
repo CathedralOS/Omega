@@ -1564,6 +1564,7 @@ fn compile_product_for_extent_target(
         }) else {
             continue;
         };
+        source.product.deployment_entry(profile.name)?;
         if !source.product.calling_targets.is_empty()
             && !source.product.calling_targets.contains(&profile.name)
         {
@@ -1748,6 +1749,31 @@ fn compile_product_for_extent_target(
                 }
             }
         }
+    } else {
+        // Check uncalled monomorphic runtime machines authored in the subject
+        // package so unreachable proof/domain violations still fail closed.
+        let user_product_sources: Vec<source_text::SourceId> = source
+            .parsed
+            .files
+            .selected_files()
+            .filter(|file| is_subject_root_file(file, source.product.subject, false))
+            .map(|file| file.source_id)
+            .collect();
+        if !user_product_sources.is_empty() {
+            for &handle in typed.ast.root_item_handles() {
+                if let syntax_trees::item::Item::Machine(machine) = typed.ast.root_item(handle)
+                    && !machine.boundary
+                    && !machine.bodyless
+                    && machine.satisfies.is_empty()
+                    && machine.type_parameters.is_empty()
+                    && user_product_sources.contains(&machine.name.source_span().source_id)
+                    && let Some(sym) = typed.resolved.item_symbol(&typed.dense_index, handle)
+                    && !extra_root_symbols.contains(&sym.raw())
+                {
+                    extra_root_symbols.push(sym.raw());
+                }
+            }
+        }
     }
 
     use prepared_typed_trees_to_lowered_program::side_table_lowering::{
@@ -1921,6 +1947,26 @@ fn compile_product_for_extent_target(
             }) {
                 continue;
             }
+            let trait_file = source
+                .parsed
+                .files
+                .get(trait_def.name.source_span().source_id);
+            let trait_package = trait_file.and_then(|file| file.package_identity);
+            let trait_is_toolchain = prepared_entry_contracts.iter().any(|entry| {
+                entry.target_name == target_name
+                    && match entry.custody {
+                        semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(
+                            owner,
+                        ) => trait_package == Some(owner),
+                        semantic_vocabulary::compiler_evaluation::DeclarationCustody::ToolchainContract
+                        | semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain => {
+                            trait_file.is_some_and(|file| {
+                                !matches!(file.origin, source_files::SourceOrigin::User)
+                            })
+                        }
+                        _ => false,
+                    }
+            });
             prepared_provider_selections.push(PreparedProviderSelection {
                 target_name: target_name.to_owned(),
                 schema_name: schema_name.clone(),
@@ -1930,6 +1976,7 @@ fn compile_product_for_extent_target(
                 package,
                 custody,
                 selected: true,
+                trait_is_toolchain,
                 methods: methods.clone(),
             });
         }
@@ -2143,6 +2190,266 @@ fn compile_product_for_extent_target(
             &source.parsed.files,
         )
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let mut ff_updated_schemas = Vec::new();
+    {
+        let mut ff_updates: Vec<(
+            semantic_vocabulary::BoundaryMachineId,
+            String,
+            usize,
+            Option<String>,
+            Option<String>,
+        )> = Vec::new();
+        for supply in &prepared_product.native_supplies {
+            if let semantic_vocabulary::NativeBindingLocator::FunctionField(ref selector) =
+                supply.selection.locator
+                && let Ok(canonical_app) =
+                    std::str::from_utf8(&selector.table.requirement_application)
+                && !canonical_app.is_empty()
+            {
+                let owner_id = std::str::from_utf8(&selector.field.owner_identity)
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let member_id = std::str::from_utf8(&selector.field.member_identity)
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                for row in lowered_requirements
+                    .iter()
+                    .filter(|row| row.requirement == supply.selection.resolved.requirement)
+                {
+                    if !ff_updates.iter().any(|(id, ..)| *id == row.boundary) {
+                        ff_updates.push((
+                            row.boundary,
+                            canonical_app.to_owned(),
+                            selector.table.declaration_position as usize,
+                            owner_id.clone(),
+                            member_id.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+        if !ff_updates.is_empty() {
+            let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+            let mut schema_renames: Vec<(String, String)> = Vec::new();
+            for (boundary_id, canonical_app, table_pos, owner_id, member_id) in ff_updates {
+                if let Some(boundary) = elaboration
+                    .module
+                    .interfaces
+                    .boundary_machines
+                    .iter_mut()
+                    .find(|row| row.id == boundary_id)
+                {
+                    let table_structural_type = boundary
+                        .parameter_order
+                        .split_at_checked(table_pos)
+                        .filter(|(_, rest)| {
+                            rest.first() == Some(&terminal_psi::BoundaryParameterKind::Structural)
+                        })
+                        .and_then(|(prior, _)| {
+                            let lane = prior
+                                .iter()
+                                .filter(|&&kind| {
+                                    kind == terminal_psi::BoundaryParameterKind::Structural
+                                })
+                                .count();
+                            boundary
+                                .structural_parameters
+                                .get(lane)
+                                .map(|param| param.structural_type)
+                        });
+                    if let (Some(table_type_id), Some(owner_text), Some(member_text)) = (
+                        table_structural_type,
+                        owner_id.as_deref(),
+                        member_id.as_deref(),
+                    ) {
+                        let target_type_id = elaboration
+                            .module
+                            .types
+                            .structural_types
+                            .iter()
+                            .find(|ty| ty.id == table_type_id)
+                            .and_then(|ty| match &ty.shape {
+                                terminal_psi::StructuralTypeShape::Record {
+                                    storage: terminal_psi::StructuralRecordStorage::AccessView(_),
+                                    ..
+                                } => elaboration
+                                    .module
+                                    .access
+                                    .access_view_plans
+                                    .iter()
+                                    .find(|plan| plan.carrier == table_type_id)
+                                    .map(|plan| plan.schema),
+                                _ => Some(table_type_id),
+                            });
+                        if let Some(target_type_id) = target_type_id
+                            && let Some(record) = elaboration
+                                .module
+                                .types
+                                .structural_types
+                                .iter_mut()
+                                .find(|ty| ty.id == target_type_id)
+                        {
+                            let owner_bare = owner_text.rsplit("::").next().unwrap_or(owner_text);
+                            let record_matches_owner =
+                                identities.text(record.identity).is_some_and(|name| {
+                                    if name
+                                        .rsplit("::")
+                                        .next()
+                                        .and_then(|tail| tail.split('@').next())
+                                        == Some(owner_bare)
+                                    {
+                                        return true;
+                                    }
+                                    name.starts_with("generic(name(LayoutStorage@")
+                                        && name.split_once(",named(name(").and_then(|(_, rest)| {
+                                            rest.split(&['@', ')'][..]).next()
+                                        }) == Some(owner_bare)
+                                });
+                            if record_matches_owner {
+                                record.declaration_identity = identities.intern(owner_text);
+                                if let terminal_psi::StructuralTypeShape::Record {
+                                    fields, ..
+                                } = &mut record.shape
+                                {
+                                    let member_bare =
+                                        member_text.rsplit("::").next().unwrap_or(member_text);
+                                    let member_interned = identities.intern(member_text);
+                                    for field in fields.iter_mut() {
+                                        let field_bare = identities
+                                            .text(field.identity)
+                                            .and_then(|name| name.rsplit("::").next())
+                                            .and_then(|name| name.split('#').next());
+                                        if field_bare == Some(member_bare) {
+                                            field.declaration_identity = member_interned;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let old_text = identities.text(boundary.identity).map(str::to_owned);
+                    let new_id = identities.intern(&canonical_app);
+                    boundary.identity = new_id;
+                    if let Some(decl) = boundary.declaration.as_mut() {
+                        decl.source.callable = new_id;
+                    }
+                    if let Some(sig_row) = elaboration
+                        .module
+                        .interfaces
+                        .calling_signatures
+                        .iter_mut()
+                        .find(|row| row.boundary == boundary_id)
+                        && let Ok(old_sig_id) = sig_row.application
+                        && let Some(abi) = elaboration
+                            .module
+                            .interfaces
+                            .calling_abi_signatures
+                            .iter_mut()
+                            .find(|row| row.id == old_sig_id)
+                    {
+                        abi.requirement_identity = new_id;
+                        if let Some(declaring_app) = identities
+                            .text(abi.declaring_application)
+                            .map(str::to_owned)
+                        {
+                            let operands: Vec<_> = abi
+                                .operands
+                                .iter()
+                                .filter_map(|op| {
+                                    Some((
+                                        op.ordinal,
+                                        op.kind,
+                                        identities.text(op.identity)?.to_owned(),
+                                    ))
+                                })
+                                .collect();
+                            let new_sig_id =
+                                semantic_vocabulary::CallingSignatureId::for_application(
+                                    &canonical_app,
+                                    &declaring_app,
+                                    operands
+                                        .iter()
+                                        .map(|(ord, kind, val)| (*ord, *kind, val.as_str())),
+                                );
+                            abi.id = new_sig_id;
+                            sig_row.application = Ok(new_sig_id);
+                            for req in &mut elaboration.module.interfaces.calling_policy_requests {
+                                if let Ok(instances) = req.instances.as_mut() {
+                                    for instance in instances {
+                                        if let Ok(sigs) = instance.signatures.as_mut() {
+                                            for sig in sigs.iter_mut() {
+                                                if *sig == old_sig_id {
+                                                    *sig = new_sig_id;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(old_text) = old_text
+                        && old_text != canonical_app
+                        && !schema_renames.iter().any(|(o, _)| o == &old_text)
+                    {
+                        schema_renames.push((old_text, canonical_app));
+                    }
+                }
+            }
+            if !schema_renames.is_empty() {
+                let mut updated_schemas = Vec::new();
+                for schema in &mut elaboration.module.interfaces.service_schemas {
+                    let needs_update = schema.surface.methods.iter().any(|m| {
+                        let req = schema.surface.identity_text(m.requirement_identity);
+                        schema_renames.iter().any(|(old_text, _)| old_text == req)
+                    });
+                    if needs_update {
+                        let old_commitment = schema.surface.declaration_commitment();
+                        let mut surface = (*schema.surface).clone();
+                        for (old_text, canonical_app) in &schema_renames {
+                            if surface.methods.iter().any(|m| {
+                                surface.identities.text(m.requirement_identity) == old_text
+                            }) {
+                                let new_req_id = surface.identities.intern(canonical_app);
+                                for method in &mut surface.methods {
+                                    if surface.identities.text(method.requirement_identity)
+                                        == old_text
+                                    {
+                                        method.requirement_identity = new_req_id;
+                                    }
+                                }
+                            }
+                        }
+                        surface.receiver_applications.clear();
+                        if let Ok(completed) = prepared_typed_trees_to_lowered_program::side_table_lowering::complete_receiver(surface) {
+                            let new_commitment = completed.declaration_commitment();
+                            let new_surface = Arc::new(completed);
+                            schema.surface = Arc::clone(&new_surface);
+                            updated_schemas.push((old_commitment, new_commitment, new_surface));
+                        }
+                    }
+                }
+                for (old_c, new_c, new_surface) in updated_schemas {
+                    for b in &mut elaboration.module.interfaces.boundary_machines {
+                        if let Some(decl) = b.declaration.as_mut()
+                            && decl.service_declaration == old_c
+                        {
+                            decl.service_declaration = new_c;
+                        }
+                    }
+                    ff_updated_schemas.push((old_c, new_c, new_surface));
+                }
+            }
+            elaboration
+                .module
+                .interfaces
+                .calling_abi_signatures
+                .sort_unstable_by_key(|row| row.id);
+            elaboration.module.identities = identities.build();
+        }
+    }
     // Standalone inspection, entry policies and exports share the same
     // callable headers. Resolve each declaration in its own source before
     // falling back to the product's own custody for root user declarations.
@@ -2195,6 +2502,27 @@ fn compile_product_for_extent_target(
                     purpose: semantic_vocabulary::source_selections::SelectionPurpose::Product,
                 },
             );
+        }
+    }
+    for (old_c, new_c, new_surface) in ff_updated_schemas {
+        for supply in &mut prepared_product.native_supplies {
+            if supply.selection.resolved.service.commitment() == old_c {
+                supply.selection.resolved.service = Arc::new(
+                    supply
+                        .selection
+                        .resolved
+                        .service
+                        .with_surface(Arc::clone(&new_surface)),
+                );
+            }
+            if let native_binding_declarations::NativeBindingOrigin::Captured {
+                service_declaration,
+                ..
+            } = &mut supply.selection.origin
+                && *service_declaration == old_c
+            {
+                *service_declaration = new_c;
+            }
         }
     }
     for sel in &prepared_provider_selections {
@@ -2896,6 +3224,7 @@ pub(super) fn collect_user_providers(
             package,
             custody,
             selected: false,
+            trait_is_toolchain: false,
             methods,
         });
     }
