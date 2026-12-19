@@ -10888,10 +10888,12 @@ machine OmegaScalarCompiler::prove_exit_place_order(
         }
     }
     machine assembly_target(base: i32, cursor: i32, active_edge: i32, tgt: i32) {
-        transition ((self.place_roots[tgt] != lroot) ||
+        transition ((self.immutable_slice_length_cell(state_index, lroot, loff, lfield) == 1) ||
+                (self.place_roots[tgt] != lroot) ||
                 (self.place_offsets[tgt] + self.place_extent[tgt] <= loff) ||
                 (loff + lext <= self.place_offsets[tgt])) &&
-            ((self.place_roots[tgt] != rroot) ||
+            ((self.immutable_slice_length_cell(state_index, rroot, roff, rfield) == 1) ||
+                (self.place_roots[tgt] != rroot) ||
                 (self.place_offsets[tgt] + self.place_extent[tgt] <= roff) ||
                 (roff + rext <= self.place_offsets[tgt])) {
             true -> step(base, cursor - 1, active_edge)
@@ -10900,7 +10902,8 @@ machine OmegaScalarCompiler::prove_exit_place_order(
     }
     machine assignment(base: i32, cursor: i32, active_edge: i32, row: OmegaAssignmentStatementSyntax) {
         let tgt: i32 = row.target;
-        transition (self.place_roots[tgt] == rroot) &&
+        transition (self.immutable_slice_length_cell(state_index, rroot, roff, rfield) == 0) &&
+            (self.place_roots[tgt] == rroot) &&
             (self.place_offsets[tgt] + self.place_extent[tgt] > roff) &&
             (roff + rext > self.place_offsets[tgt]) {
             true -> 0
@@ -10908,7 +10911,8 @@ machine OmegaScalarCompiler::prove_exit_place_order(
         }
     }
     machine check_left(base: i32, cursor: i32, active_edge: i32, tgt: i32, rhs: i32) {
-        transition (self.place_roots[tgt] != lroot) ||
+        transition (self.immutable_slice_length_cell(state_index, lroot, loff, lfield) == 1) ||
+            (self.place_roots[tgt] != lroot) ||
             (self.place_offsets[tgt] + self.place_extent[tgt] <= loff) ||
             (loff + lext <= self.place_offsets[tgt]) {
             true -> step(base, cursor - 1, active_edge)
@@ -10919,69 +10923,331 @@ machine OmegaScalarCompiler::prove_exit_place_order(
         transition (self.place_roots[tgt] == lroot) && (self.place_offsets[tgt] == loff) &&
             (self.place_extent[tgt] == lext) && (self.place_types[tgt] == kind) &&
             (self.enclosing_match_edges[base + cursor] == active_edge) &&
-            (self.call_effects.preserves_since(state_index, cursor + 1, before - 1, lroot, loff) == 1) &&
-            (self.call_effects.preserves_since(state_index, cursor + 1, before - 1, rroot, roff) == 1) {
-            true -> prove_rhs(cursor, rhs)
-            _ -> 0
-        }
-    }
-    machine prove_rhs(cursor: i32, rhs: i32) {
-        transition self.value_kinds[rhs] {
-            OmegaCheckedValueKind::Literal -> (strict == 0) && (self.value_payloads[rhs] == 0)
-            OmegaCheckedValueKind::ExactAddition -> prove_add(cursor, self.parser.binary_expressions[self.value_payloads[rhs]])
-            OmegaCheckedValueKind::ExactWordArithmetic -> prove_word(cursor, self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
-            OmegaCheckedValueKind::WidthBoundArithmetic -> prove_word(cursor, self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
-            _ -> 0
-        }
-    }
-    machine prove_word(cursor: i32, arow: OmegaBinaryExpressionSyntax) {
-        transition arow.operator {
-            OmegaBinaryOperatorKind::Add -> prove_add(cursor, arow)
-            _ -> 0
-        }
-    }
-    machine prove_add(cursor: i32, arow: OmegaBinaryExpressionSyntax) {
-        let mid: i32 = self.midpoint_upper_operand(source, state_index, cursor,
-            arow.left, arow.right, -1, 0, strict, 1);
-        transition mid >= 0 {
-            true -> prove_add_mid_kind(cursor, arow, mid)
-            _ -> prove_add_guard(cursor, arow)
-        }
-    }
-    machine prove_add_mid_kind(cursor: i32, arow: OmegaBinaryExpressionSyntax, mid: i32) {
-        transition self.value_kinds[mid] {
-            OmegaCheckedValueKind::Place -> prove_add_mid_place(cursor, arow, mid)
-            _ -> prove_add_guard(cursor, arow)
-        }
-    }
-    machine prove_add_mid_place(cursor: i32, arow: OmegaBinaryExpressionSyntax, mid: i32) {
-        transition (self.place_roots[mid] == rroot) && (self.place_offsets[mid] == roff) &&
-            (self.place_fields[mid] == rfield) {
-            true -> 1
-            _ -> prove_add_guard(cursor, arow)
-        }
-    }
-    machine prove_add_guard(cursor: i32, arow: OmegaBinaryExpressionSyntax) {
-        let hi: i32 = self.guard_diff_upper_operand(state_index, cursor,
-            arow.left, arow.right, -1, 0, strict, 1);
-        transition hi >= 0 {
-            true -> prove_add_guard_kind(hi)
-            _ -> 0
-        }
-    }
-    machine prove_add_guard_kind(hi: i32) {
-        transition self.value_kinds[hi] {
-            OmegaCheckedValueKind::Place -> (self.place_roots[hi] == rroot) &&
-                (self.place_offsets[hi] == roff) && (self.place_fields[hi] == rfield)
+            ((self.immutable_slice_length_cell(state_index, lroot, loff, lfield) == 1) ||
+             (self.call_effects.preserves_since(state_index, cursor + 1, before - 1, lroot, loff) == 1)) &&
+            ((self.immutable_slice_length_cell(state_index, rroot, roff, rfield) == 1) ||
+             (self.call_effects.preserves_since(state_index, cursor + 1, before - 1, rroot, roff) == 1)) {
+            true -> self.prove_exit_place_expr_at(source, state_index, base, cursor, rhs,
+                rroot, roff, rext, rfield, strict, 8)
             _ -> 0
         }
     }
     machine from_entry() {
-        return (self.call_effects.preserves_since(state_index, 0, before - 1, lroot, loff) == 1) &&
-            (self.call_effects.preserves_since(state_index, 0, before - 1, rroot, roff) == 1) &&
+        return ((self.immutable_slice_length_cell(state_index, lroot, loff, lfield) == 1) ||
+                (self.call_effects.preserves_since(state_index, 0, before - 1, lroot, loff) == 1)) &&
+            ((self.immutable_slice_length_cell(state_index, rroot, roff, rfield) == 1) ||
+             (self.call_effects.preserves_since(state_index, 0, before - 1, rroot, roff) == 1)) &&
             ((self.entry_field_pair_order(state_index, before, lroot, loff, lfield, rroot, roff, rfield, strict) == 1) ||
              (self.parameter_order(source, state_index, before, lroot, loff, rroot, roff,
                  self.value_guard.condition, self.value_guard.truth, strict) == 1));
+    }
+}
+
+// Prove `val <=/< (rroot, roff, rfield)` at statement offset `at` inside
+// `state_index` (handling +0/+1 from strict guards, midpoint/guard-diff
+// additions, unsigned ExactSubtraction, enclosing unchanged guards, entry
+// bounds, and immutable locals whose RHS place `(rroot, roff)` stays stable).
+machine OmegaScalarCompiler::prove_exit_place_expr_at(
+    @mutable self, source: @[u8], state_index: i32, base: i32, at: i32, val: i32,
+    rroot: i32, roff: i32, rext: i32, rfield: i32, want_strict: i32, depth: i32
+) -> i32 {
+    transition (depth > 0) && (val >= 0) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[val] {
+            OmegaCheckedValueKind::Literal -> (want_strict == 0) && (self.value_payloads[val] == 0)
+            OmegaCheckedValueKind::ExactAddition -> prove_add(self.parser.binary_expressions[self.value_payloads[val]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> prove_word(self.parser.binary_expressions[self.parser.expressions[val].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> prove_word(self.parser.binary_expressions[self.parser.expressions[val].payload0])
+            OmegaCheckedValueKind::ExactSubtraction -> prove_sub(self.parser.binary_expressions[self.value_payloads[val]])
+            OmegaCheckedValueKind::Place -> prove_place(self.unwrap_unchanged_local_place(state_index, at, val))
+            _ -> 0
+        }
+    }
+    machine prove_word(arow: OmegaBinaryExpressionSyntax) {
+        transition arow.operator {
+            OmegaBinaryOperatorKind::Add -> prove_add(arow)
+            _ -> 0
+        }
+    }
+    machine prove_sub(srow: OmegaBinaryExpressionSyntax) {
+        transition (want_strict == 0) || (self.interval_literal(srow.right) >= 1) {
+            true -> self.prove_exit_place_expr_at(source, state_index, base, at, srow.left,
+                rroot, roff, rext, rfield, 0, depth - 1)
+            _ -> self.prove_exit_place_expr_at(source, state_index, base, at, srow.left,
+                rroot, roff, rext, rfield, 1, depth - 1)
+        }
+    }
+    machine prove_add(arow: OmegaBinaryExpressionSyntax) {
+        let mid: i32 = self.midpoint_upper_operand(source, state_index, at,
+            arow.left, arow.right, -1, 0, want_strict, 1);
+        transition mid >= 0 {
+            true -> prove_add_mid_kind(arow, mid)
+            _ -> prove_add_guard(arow)
+        }
+    }
+    machine prove_add_mid_kind(arow: OmegaBinaryExpressionSyntax, mid: i32) {
+        transition self.value_kinds[mid] {
+            OmegaCheckedValueKind::Place -> prove_add_mid_place(arow, mid)
+            _ -> prove_add_guard(arow)
+        }
+    }
+    machine prove_add_mid_place(arow: OmegaBinaryExpressionSyntax, mid: i32) {
+        transition (self.place_roots[mid] == rroot) && (self.place_offsets[mid] == roff) &&
+            (self.place_fields[mid] == rfield) {
+            true -> 1
+            _ -> prove_add_guard(arow)
+        }
+    }
+    machine prove_add_guard(arow: OmegaBinaryExpressionSyntax) {
+        let hi: i32 = self.guard_diff_upper_operand(state_index, at,
+            arow.left, arow.right, -1, 0, want_strict, 1);
+        transition hi >= 0 {
+            true -> prove_add_guard_kind(arow, hi)
+            _ -> prove_add_const_right(arow, self.interval_literal(arow.right))
+        }
+    }
+    machine prove_add_guard_kind(arow: OmegaBinaryExpressionSyntax, hi: i32) {
+        transition self.value_kinds[hi] {
+            OmegaCheckedValueKind::Place -> prove_add_guard_place(arow, hi)
+            _ -> prove_add_const_right(arow, self.interval_literal(arow.right))
+        }
+    }
+    machine prove_add_guard_place(arow: OmegaBinaryExpressionSyntax, hi: i32) {
+        transition (self.place_roots[hi] == rroot) && (self.place_offsets[hi] == roff) &&
+            (self.place_fields[hi] == rfield) {
+            true -> 1
+            _ -> prove_add_const_right(arow, self.interval_literal(arow.right))
+        }
+    }
+    machine prove_add_const_right(arow: OmegaBinaryExpressionSyntax, rc: i32) {
+        transition rc == 0 {
+            true -> self.prove_exit_place_expr_at(source, state_index, base, at, arow.left,
+                rroot, roff, rext, rfield, want_strict, depth - 1)
+            _ -> prove_add_one_right(arow, rc)
+        }
+    }
+    machine prove_add_one_right(arow: OmegaBinaryExpressionSyntax, rc: i32) {
+        transition (want_strict == 0) && (rc == 1) {
+            true -> prove_add_one_right_try(arow)
+            _ -> prove_add_const_left(arow, self.interval_literal(arow.left))
+        }
+    }
+    machine prove_add_one_right_try(arow: OmegaBinaryExpressionSyntax) {
+        transition self.prove_exit_place_expr_at(source, state_index, base, at, arow.left,
+            rroot, roff, rext, rfield, 1, depth - 1) {
+            1 -> 1
+            _ -> prove_add_const_left(arow, self.interval_literal(arow.left))
+        }
+    }
+    machine prove_add_const_left(arow: OmegaBinaryExpressionSyntax, lc: i32) {
+        transition lc == 0 {
+            true -> self.prove_exit_place_expr_at(source, state_index, base, at, arow.right,
+                rroot, roff, rext, rfield, want_strict, depth - 1)
+            _ -> prove_add_one_left(arow, lc)
+        }
+    }
+    machine prove_add_one_left(arow: OmegaBinaryExpressionSyntax, lc: i32) {
+        transition (want_strict == 0) && (lc == 1) {
+            true -> self.prove_exit_place_expr_at(source, state_index, base, at, arow.right,
+                rroot, roff, rext, rfield, 1, depth - 1)
+            _ -> 0
+        }
+    }
+    machine prove_place(uval: i32) {
+        transition true { true -> enc_next(self.enclosing_match_edges[base + at], uval) }
+    }
+    machine enc_next(edge: i32, uval: i32) {
+        transition edge > 0 { true -> enc_check(edge - 1, 1, uval) _ -> enc_neg(edge, uval) }
+    }
+    machine enc_neg(edge: i32, uval: i32) {
+        transition edge < 0 { true -> enc_check(-1 - edge, 0, uval) _ -> try_entry_place(uval) }
+    }
+    machine enc_check(test: i32, ctruth: i32, uval: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.expr_unchanged_between(state_index, test - base, at, cond) == 1) &&
+            ((self.guard_implies_expr_place_order(val, rroot, roff, rfield, cond, ctruth, want_strict, 8) == 1) ||
+             ((uval != val) &&
+              (self.guard_implies_expr_place_order(uval, rroot, roff, rfield, cond, ctruth, want_strict, 8) == 1))) {
+            true -> 1
+            _ -> enc_next(self.enclosing_match_edges[test], uval)
+        }
+    }
+    machine try_entry_place(uval: i32) {
+        transition self.value_kinds[uval] {
+            OmegaCheckedValueKind::Place -> check_entry_place(uval,
+                self.place_roots[uval], self.place_offsets[uval],
+                self.place_extent[uval], self.place_fields[uval])
+            _ -> try_unwrap_local()
+        }
+    }
+    machine check_entry_place(uval: i32, xroot: i32, xoff: i32, xext: i32, xfield: i32) {
+        transition (want_strict == 0) && (xroot == rroot) && (xoff == roff) &&
+            (xfield == rfield) && (self.index_plans[uval].schema == 0) {
+            true -> 1
+            _ -> check_entry_param(uval, xroot, xoff, xext, xfield)
+        }
+    }
+    machine check_entry_param(uval: i32, xroot: i32, xoff: i32, xext: i32, xfield: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (xroot >= first) && (xroot < first + self.state_parameter_count(state_index)) &&
+            (xoff >= 0) && (xext == rext) && (self.index_plans[uval].schema == 0) &&
+            ((self.immutable_slice_length_cell(state_index, xroot, xoff, xfield) == 1) ||
+             (self.place_unchanged_between(state_index, 0, at, xroot, xoff, xext) == 1)) &&
+            ((self.immutable_slice_length_cell(state_index, rroot, roff, rfield) == 1) ||
+             (self.place_unchanged_between(state_index, 0, at, rroot, roff, rext) == 1)) &&
+            ((self.entry_field_pair_order(state_index, at, xroot, xoff, xfield, rroot, roff, rfield, want_strict) == 1) ||
+             (self.parameter_order(source, state_index, at, xroot, xoff, rroot, roff, -1, 0, want_strict) == 1)) {
+            true -> 1
+            _ -> try_unwrap_local()
+        }
+    }
+    machine try_unwrap_local() {
+        let lroot: i32 = self.place_roots[val];
+        transition (lroot >= 65536) && (lroot < 81920) &&
+            (self.place_fields[val] < 0) && (self.place_offsets[val] == 0) &&
+            (self.place_indirect[val] == 0) {
+            true -> check_local(lroot - 65536, self.parser.local_data_statements[lroot - 65536])
+            _ -> 0
+        }
+    }
+    machine check_local(lidx: i32, local: OmegaLocalDataStatementSyntax) {
+        let lbefore: i32 = self.local_befores[lidx];
+        transition (local.is_mutable == 0) && (local.has_initial_value == 1) && (local.initial_value >= 0) &&
+            (lbefore >= 0) && (lbefore <= at) &&
+            ((self.immutable_slice_length_cell(state_index, rroot, roff, rfield) == 1) ||
+             (self.place_unchanged_between(state_index, lbefore, at, rroot, roff, rext) == 1)) {
+            true -> self.prove_exit_place_expr_at(source, state_index, base, lbefore, local.initial_value,
+                rroot, roff, rext, rfield, want_strict, depth - 1)
+            _ -> 0
+        }
+    }
+}
+
+// Check whether pure boolean guard `(g, t)` implies `e <=/< (rroot, roff, rfield)`.
+// Callers must verify `g` is unchanged between its test and the use point.
+machine OmegaScalarCompiler::guard_implies_expr_place_order(
+    @mutable self, e: i32, rroot: i32, roff: i32, rfield: i32,
+    g: i32, t: i32, want_strict: i32, depth: i32
+) -> i32 {
+    transition (g >= 0) && (depth > 0) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[g] {
+            OmegaCheckedValueKind::LogicalNot -> self.guard_implies_expr_place_order(
+                e, rroot, roff, rfield,
+                self.parser.unary_expressions[self.parser.expressions[g].payload0].operand,
+                1 - t, want_strict, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> bin(
+                self.parser.binary_expressions[self.parser.expressions[g].payload0])
+            _ -> 0
+        }
+    }
+    machine bin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> both_and(row)
+            OmegaBinaryOperatorKind::Or -> both_or(row)
+            OmegaBinaryOperatorKind::Less -> cmp_lt(row)
+            OmegaBinaryOperatorKind::LessEqual -> cmp_le(row)
+            OmegaBinaryOperatorKind::Greater -> cmp_gt(row)
+            OmegaBinaryOperatorKind::GreaterEqual -> cmp_ge(row)
+            OmegaBinaryOperatorKind::Equal -> cmp_eq(row)
+            _ -> 0
+        }
+    }
+    machine both_and(row: OmegaBinaryExpressionSyntax) {
+        transition t == 1 {
+            true -> (self.guard_implies_expr_place_order(e, rroot, roff, rfield, row.left, 1, want_strict, depth - 1) == 1) ||
+                (self.guard_implies_expr_place_order(e, rroot, roff, rfield, row.right, 1, want_strict, depth - 1) == 1)
+            _ -> 0
+        }
+    }
+    machine both_or(row: OmegaBinaryExpressionSyntax) {
+        transition t == 0 {
+            true -> (self.guard_implies_expr_place_order(e, rroot, roff, rfield, row.left, 0, want_strict, depth - 1) == 1) ||
+                (self.guard_implies_expr_place_order(e, rroot, roff, rfield, row.right, 0, want_strict, depth - 1) == 1)
+            _ -> 0
+        }
+    }
+    machine match_rhs_place(expr: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Place -> (self.place_roots[expr] == rroot) &&
+                (self.place_offsets[expr] == roff) && (self.place_fields[expr] == rfield) &&
+                (self.index_plans[expr].schema == 0)
+            _ -> 0
+        }
+    }
+    machine match_pair(lo_expr: i32, hi_expr: i32) {
+        transition self.same_unsigned_or_place(e, lo_expr) {
+            1 -> match_rhs_place(hi_expr)
+            _ -> 0
+        }
+    }
+    machine cmp_lt(row: OmegaBinaryExpressionSyntax) {
+        transition t == 1 {
+            true -> match_pair(row.left, row.right)
+            _ -> cmp_le_rev(row)
+        }
+    }
+    machine cmp_le_rev(row: OmegaBinaryExpressionSyntax) {
+        transition want_strict == 0 {
+            true -> match_pair(row.right, row.left)
+            _ -> 0
+        }
+    }
+    machine cmp_le(row: OmegaBinaryExpressionSyntax) {
+        transition t == 1 {
+            true -> cmp_le_fwd(row)
+            _ -> match_pair(row.right, row.left)
+        }
+    }
+    machine cmp_le_fwd(row: OmegaBinaryExpressionSyntax) {
+        transition want_strict == 0 {
+            true -> match_pair(row.left, row.right)
+            _ -> 0
+        }
+    }
+    machine cmp_gt(row: OmegaBinaryExpressionSyntax) {
+        transition t == 1 {
+            true -> match_pair(row.right, row.left)
+            _ -> cmp_le_fwd(row)
+        }
+    }
+    machine cmp_ge(row: OmegaBinaryExpressionSyntax) {
+        transition t == 1 {
+            true -> cmp_le_rev(row)
+            _ -> match_pair(row.left, row.right)
+        }
+    }
+    machine cmp_eq(row: OmegaBinaryExpressionSyntax) {
+        transition (t == 1) && (want_strict == 0) {
+            true -> cmp_eq_left(row)
+            _ -> 0
+        }
+    }
+    machine cmp_eq_left(row: OmegaBinaryExpressionSyntax) {
+        transition self.same_unsigned_or_place(e, row.left) {
+            1 -> cmp_eq_left_rhs(row)
+            _ -> match_pair(row.right, row.left)
+        }
+    }
+    machine cmp_eq_left_rhs(row: OmegaBinaryExpressionSyntax) {
+        transition self.value_kinds[row.right] {
+            OmegaCheckedValueKind::Place -> cmp_eq_left_check(row)
+            _ -> match_pair(row.right, row.left)
+        }
+    }
+    machine cmp_eq_left_check(row: OmegaBinaryExpressionSyntax) {
+        transition (self.place_roots[row.right] == rroot) && (self.place_offsets[row.right] == roff) &&
+            (self.place_fields[row.right] == rfield) && (self.index_plans[row.right].schema == 0) {
+            true -> 1
+            _ -> match_pair(row.right, row.left)
+        }
     }
 }
 

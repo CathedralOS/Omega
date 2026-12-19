@@ -1,0 +1,17 @@
+data State { count: u64; }
+
+machine insert_bad(state: @mutable State, buf: @mutable [u64]) -> bool
+    requires state.count <= 100u64 && state.count <= buf.length
+    ensures state.count <= buf.length
+{
+    match state.count <= buf.length {
+        true -> {
+            let current: u64 = state.count;
+            state.count = current + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine main() -> u8 { 42u8 }

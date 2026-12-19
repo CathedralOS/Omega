@@ -1230,6 +1230,7 @@ data OmegaMatchExpressionFrame {
     saved_local_name_start: i32;
     saved_local_name_end: i32;
     saved_local_is_mutable: i32;
+    saved_local_has_initial_value: i32;
     saved_local_type_reference: i32;
     saved_assignment_target: i32;
     saved_statement_start: i32;

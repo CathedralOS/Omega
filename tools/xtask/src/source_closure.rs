@@ -739,8 +739,8 @@ mod tests {
             ),
             (
                 "bootstrap/omega/compiler/omega_compiler.epsilon.sources",
-                5765453,
-                "d418c465991a8bd4217ab3caf1ecdc96ea3878d2c34b0e70d230c138625e8052",
+                5787746,
+                "950ba433654f6a16dd7cf69dfd5b4ebb90bfb56e0241e7fde301a818a3b0166c",
                 None,
             ),
             (
