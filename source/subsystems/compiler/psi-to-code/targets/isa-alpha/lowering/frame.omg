@@ -174,7 +174,7 @@ public machine enter(
 {
     let func: |bound|::BoundFunctionEntry = program.functions[index];
     transition {
-        func.parameter_count > |bound|::MAX_PARAMETERS || func.spill_slot_count > 1024 || func.callee_saved_count > 8 || (func.callee_saved_mask & 16777215u32) != 0 ->
+        func.parameter_count > |bound|::MAX_PARAMETERS || func.spill_slot_count > |bound|::MAX_FRAME_SLOTS || func.callee_saved_count > 8 || (func.callee_saved_mask & 16777215u32) != 0 ->
             false,
         (func.spill_slot_count +% func.callee_saved_count) *% 8 > func.frame_size_bytes || (func.frame_size_bytes & 15u64) != 0 -> false,
         _ -> {

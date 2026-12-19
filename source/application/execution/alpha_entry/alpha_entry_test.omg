@@ -655,6 +655,125 @@ machine check_cross_package_and_refusals(
     require_ok(local_build_out.encoded && local_build_out.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE);
 }
 
+public data AlphaEntryTestBufs {
+    workspace: |entry|::AlphaCompileWorkspace;
+    response: [u8; |entry|::ALPHA_RESPONSE_CAPACITY];
+    request_buffer: [u8; 2048];
+}
+
+public data AlphaEntryAggregateTestFn = machine(bufs: @mutable AlphaEntryTestBufs) crashes? Trap;
+
+public machine with_alpha_entry_bufs<const Test: AlphaEntryAggregateTestFn>()
+    crashes? Trap
+{
+    mutable bufs: AlphaEntryTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait AlphaEntryAggregateTests {
+    machine run(
+        bufs: @mutable AlphaEntryTestBufs
+    )
+        crashes? Trap;
+}
+
+machine assert_alpha_tape_compiles(
+    bufs: @mutable AlphaEntryTestBufs,
+    source_bytes: @[u8]
+)
+    requires source_bytes.length <= 512u64
+    crashes? Trap
+{
+    let req_len: u64 = build_single_file_ocreq(@mutable bufs.request_buffer[..], true, source_bytes, "alpha_bootstrap");
+    let out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @bufs.request_buffer[..req_len],
+        false,
+        @mutable bufs.workspace,
+        @mutable bufs.response[..]
+    );
+    require_ok(out.encoded && out.exit_code == |entry|::ALPHA_EXIT_COMPLETE && out.response_length > 31u64);
+    require_ok(bufs.response[0u64] == 1u8 && bufs.response[20u64] == 19u8 && bufs.response[29u64] == 0u8 && bufs.response[30u64] == 0u8);
+    require_ok(contains_byte(@bufs.response[31u64..out.response_length], 20u8, 0u64));
+}
+
+public machine test_alpha_entry_record_two_word_return(
+    bufs: @mutable AlphaEntryTestBufs
+)
+    satisfies AlphaEntryAggregateTests::run
+    crashes? Trap
+{
+    // Records: construction, field read/write, passing & 2-word direct return (R0/R9) -> exit 44.
+    assert_alpha_tape_compiles(
+        bufs,
+        "data Pair [copy] { a: u64; b: u64; }\nmachine swap_add(p: Pair) -> Pair { Pair { a: p.b +% 1u64, b: p.a +% 2u64 } }\nmachine main() -> u64 { mutable p: Pair = Pair { a: 10u64, b: 30u64 }; p.a = p.a +% 1u64; let q: Pair = swap_add(p); q.a +% q.b }"
+    );
+}
+
+public machine test_alpha_entry_record_three_word_sret(
+    bufs: @mutable AlphaEntryTestBufs
+)
+    satisfies AlphaEntryAggregateTests::run
+    crashes? Trap
+{
+    // Records: 3-word indirect sret return (> 16 bytes via R0) -> exit 42.
+    assert_alpha_tape_compiles(
+        bufs,
+        "data Triple [copy] { a: u64; b: u64; c: u64; }\nmachine make_triple(x: u64) -> Triple { Triple { a: x, b: x +% 10u64, c: x +% 20u64 } }\nmachine main() -> u64 { let t: Triple = make_triple(4u64); t.a +% t.b +% t.c }"
+    );
+}
+
+public machine test_alpha_entry_record_mutable_borrow(
+    bufs: @mutable AlphaEntryTestBufs
+)
+    satisfies AlphaEntryAggregateTests::run
+    crashes? Trap
+{
+    // Mutable record borrow across machine call -> exit 42.
+    assert_alpha_tape_compiles(
+        bufs,
+        "data Counter { n: u8; }\nmachine bump(c: @mutable Counter, delta: u8) { c.n = c.n +% delta; }\nmachine main() -> u8 { mutable c: Counter = Counter { n: 12u8 }; bump(@mutable c, 30u8); c.n }"
+    );
+}
+
+public machine test_alpha_entry_tagged_sum_dispatch(
+    bufs: @mutable AlphaEntryTestBufs
+)
+    satisfies AlphaEntryAggregateTests::run
+    crashes? Trap
+{
+    // Tagged sum: case construction, match discriminant dispatch, payload reads -> exit 42.
+    assert_alpha_tape_compiles(
+        bufs,
+        "data Choice [copy] { case Small(value: u8); case Large(first: u8, second: u8); }\nmachine eval(c: Choice) -> u8 { match c { Choice::Small { value } -> value +% 1u8, Choice::Large { first, second } -> first +% second } }\nmachine main() -> u8 { let a: Choice = Choice::Small { value: 9u8 }; let b: Choice = Choice::Large { first: 20u8, second: 12u8 }; eval(a) +% eval(b) }"
+    );
+}
+
+public machine test_alpha_entry_fixed_array(
+    bufs: @mutable AlphaEntryTestBufs
+)
+    satisfies AlphaEntryAggregateTests::run
+    crashes? Trap
+{
+    // Fixed array [u8; 4]: construction, .length, and indexed reads -> exit 42.
+    assert_alpha_tape_compiles(
+        bufs,
+        "machine main() -> u8 { let a: [u8; 4] = [10u8, 12u8, 8u8, 12u8]; transition a.length == 4u64 { true -> a[0u64] +% a[1u64] +% a[2u64] +% a[3u64], false -> 0u8 } }"
+    );
+}
+
+public machine test_alpha_entry_slice_loop(
+    bufs: @mutable AlphaEntryTestBufs
+)
+    satisfies AlphaEntryAggregateTests::run
+    crashes? Trap
+{
+    // Slice @[u8]: view creation, .length, and indexed reads -> exit 42.
+    assert_alpha_tape_compiles(
+        bufs,
+        "machine sum_head(s: @[u8]) -> u8 { transition s.length == 4u64 { true -> s[0u64] +% s[1u64] +% s[2u64] +% s[3u64], false -> 0u8 } }\nmachine main() -> u8 { let arr: [u8; 4] = [10u8, 11u8, 12u8, 9u8]; sum_head(@arr[..]) }"
+    );
+}
+
 public machine test_alpha_entry_e2e_compile_and_fail_closed()
     satisfies AlphaEntryTests::run
     crashes? Trap

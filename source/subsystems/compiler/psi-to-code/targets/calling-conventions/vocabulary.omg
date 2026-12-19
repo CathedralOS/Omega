@@ -924,7 +924,7 @@ public machine integer_result(
     let policy: u8 = policy_native_for_target(|tp|::profile_native_target(profile, unresolved));
     transition {
         byte_size == 0 || byte_size > 4294967295 -> IntegerResult { .. },
-        policy == POLICY_SYSTEM_V_AMD64 || policy_is_aapcs64(policy) || policy == POLICY_RISCV_LP64D ->
+        policy == POLICY_SYSTEM_V_AMD64 || policy_is_aapcs64(policy) || policy == POLICY_RISCV_LP64D || policy == POLICY_ALPHA ->
             match {
                 byte_size <= 8 -> IntegerResult { words: 1, .. },
                 byte_size <= 16 -> IntegerResult { words: 2, .. },

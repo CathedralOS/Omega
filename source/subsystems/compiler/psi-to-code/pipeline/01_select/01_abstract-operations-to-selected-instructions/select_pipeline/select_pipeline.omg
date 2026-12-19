@@ -966,7 +966,7 @@ machine select_single_operation(
         !register_class_valid(operation.register_class) -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS, operation_index),
         projection != |selected_ir|::SELECT_OK -> record_select_refusal(out_selected, projection, operation_index),
         operation.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS -> {
-            let supported: bool = target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
+            let supported: bool = target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 || target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
             transition {
                 !supported || operation.local_storage_bytes == 0 || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 ->
                     record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),

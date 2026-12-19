@@ -1772,8 +1772,17 @@ public machine read_collection(
     locals: @|local_records|::Locals
 ) -> bool {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    let element_view_read: bool = op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ;
+    let descriptor_ok: bool = match element_view_read {
+        false -> true,
+        true -> {
+            let desc_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+            desc_tag.status == |err|::CODEC_OK && desc_tag.value == 0u8
+        }
+    };
     mutable source: |operands|::StructuralArgument;
     transition {
+        !descriptor_ok -> false,
         |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source) != |err|::CODEC_OK -> false,
         source.access != |tags|::ACCESS_SHARED_BORROW || source.path.len != 0 -> false,
         source.place == 0 || source.place > locals.count || source.place > locals.slots.length -> false,
@@ -1781,7 +1790,7 @@ public machine read_collection(
             let home: |local_records|::Place = locals.slots[source.place - 1];
             transition {
                 !home.live -> false,
-                op.kind == |structural|::OP_BYTE_SEQUENCE_READ -> {
+                op.kind == |structural|::OP_BYTE_SEQUENCE_READ || element_view_read -> {
                     let index: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     let obligation: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
@@ -1791,6 +1800,7 @@ public machine read_collection(
                             false,
                         _ -> {
                             pos.offset = reader.offset;
+                            op.kind = |structural|::OP_BYTE_SEQUENCE_READ;
                             op.left = source.place;
                             op.runtime_index = RuntimeIndex {
                                 value: index.value,
@@ -1803,7 +1813,7 @@ public machine read_collection(
                     }
                 },
                 !same_type(op.result.scalar_type, unsigned_type(64)) -> false,
-                op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH && home.byte_view && home.count == 2 -> {
+                (op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) && home.byte_view && home.count == 2 -> {
                     pos.offset = reader.offset;
                     op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
                     op.left = source.place;
@@ -2265,7 +2275,7 @@ machine read_operands(
             }
         },
         direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR -> call_operands(bytes, pos, op, site, records, arguments, locals, entry),
-        op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH ->
+        op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH ->
             read_collection(bytes, pos, op, locals),
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP -> read_membership(bytes, pos, op, locals),
         op.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE -> {

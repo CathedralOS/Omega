@@ -780,7 +780,7 @@ machine finish(
             }
         },
         |selected|::SEL_TERM_RETURN_VALUE -> {
-            transition func.indirect_result {
+            transition func.indirect_result && term.high_result.present {
                 true -> false,
                 false -> {
                     let high_ok: bool = match term.high_result.present {

@@ -1247,6 +1247,12 @@ public machine test_saturating_div_rem_and_memory_load_store()
     check_mem_pair(@func, 1u8, 8u32, 8u8, 8u32, 64u64, u64_max, 255u64, @mutable code[..]);
     check_mem_pair(@func, 2u8, 8u32, 8u8, 8u32, 64u64, pattern, 52719u64, @mutable code[..]); // 0xcdef
     check_mem_pair(@func, 4u8, 8u32, 8u8, 8u32, 64u64, pattern, 2309737967u64, @mutable code[..]); // 0x89ab_cdef
+    // Packed aggregate widths (3, 5, 6, 7 bytes) round-trip and truncate high bits cleanly.
+    check_mem_pair(@func, 3u8, 8u32, 3u8, 8u32, 64u64, pattern, 11259375u64, @mutable code[..]); // 0xab_cdef
+    check_mem_pair(@func, 5u8, 8u32, 5u8, 8u32, 64u64, pattern, 444691369455u64, @mutable code[..]); // 0x67_89ab_cdef
+    check_mem_pair(@func, 6u8, 8u32, 6u8, 8u32, 64u64, pattern, 76310993685999u64, @mutable code[..]); // 0x4567_89ab_cdef
+    check_mem_pair(@func, 7u8, 8u32, 7u8, 8u32, 64u64, u64_max, 72057594037927935u64, @mutable code[..]); // 0x00ff_ffff_ffff_ffff
+    check_mem_pair(@func, 7u8, 8u32, 8u8, 8u32, 64u64, u64_max, 72057594037927935u64, @mutable code[..]);
 
     // 3. Fail-closed checks for invalid widths and operand/destination contracts.
     mutable bad_load: |bound|::BoundInstructionEntry;
@@ -1255,7 +1261,7 @@ public machine test_saturating_div_rem_and_memory_load_store()
     bad_load.source_right_preg = |bound|::PHYS_REG_NONE;
     bad_load.source_right_spill_slot = |bound|::SPILL_SLOT_NONE;
     bad_load.destination_preg = 17;
-    bad_load.memory_width_bytes = 3u8;
+    bad_load.memory_width_bytes = 9u8;
     mutable t_bad: |tape|::Tape;
     require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @bad_load));
     bad_load.memory_width_bytes = 8u8;
@@ -7683,10 +7689,30 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     prog.instructions[1u64].high_result.preg = 24u8;
     require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
     prog.instructions[1u64].high_result.preg = 25u8;
-    // 7. Return value in indirect-result function
+    // 7a. Positive: allocated indirect-result function (SEL_OP_COPY_I64 from R0 + SEL_TERM_RETURN_VALUE returning sret ptr)
+    prog.instructions[17u64].opcode = |selected|::SEL_OP_COPY_I64;
+    prog.instructions[17u64].source_left_preg = 0u8;
     prog.terminators[2u64].terminator_kind = |selected|::SEL_TERM_RETURN_VALUE;
     prog.terminators[2u64].condition_preg = 16u8;
+    let sret_outcome: |encoding|::Outcome = |encoding|::encode(@prog, @mutable code[..]);
+    let sret_len: u64 = match sret_outcome {
+        |encoding|::Outcome::Ready { length } -> length,
+        _ -> 0u64
+    };
+    match sret_len > 0u64 && sret_len <= code.length {
+        false -> require_true(false),
+        true -> {
+            let empty_in_sret: [u8; 0] = [];
+            let run_sret_ret: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], sret_len, @empty_in_sret[..]);
+            require_true(run_sret_ret.halted && !run_sret_ret.trapped && run_sret_ret.exit_code == 253u64);
+        }
+    };
+    // 7b. Negative: Return value with high_result in indirect-result function fails closed
+    prog.terminators[2u64].high_result = |bound|::ResultHome { present: true, preg: 17u8, spill_slot: 0u16 };
     require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+    prog.terminators[2u64].high_result = |bound|::ResultHome { .. };
+    prog.instructions[17u64].opcode = |selected|::SEL_OP_RESULT_POINTER;
+    prog.instructions[17u64].source_left_preg = 0u8;
     prog.terminators[2u64].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
     // 8. Return unit with high_result set
     prog.terminators[2u64].high_result = |bound|::ResultHome { present: true, preg: 16u8, spill_slot: 0u16 };
