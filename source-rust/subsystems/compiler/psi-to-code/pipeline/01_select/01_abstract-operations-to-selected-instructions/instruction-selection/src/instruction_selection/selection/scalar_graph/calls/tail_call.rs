@@ -115,6 +115,22 @@ fn is_pure_identity_copy(inst: &SelectedInstruction) -> bool {
     ) && inst.operands.len() == 2
         && inst.operands[0].access == RegisterOperandAccess::Use
         && inst.operands[1].access == RegisterOperandAccess::Def
+        && inst.implicit_uses.is_empty()
+        && inst.implicit_defs.is_empty()
+        && inst.clobbers.is_empty()
+}
+
+fn can_host_relocated_provenance(prev: &SelectedInstruction) -> bool {
+    prev.kind.call_target().is_none()
+        && !prev.kind.is_call_or_barrier()
+        && !prev.kind.effect().may_trap
+        && !prev.provenance.has_any_obligations()
+        && !matches!(
+            prev.kind,
+            SelectedInstructionKind::NormalizedForeignCall { .. }
+                | SelectedInstructionKind::SaveFloatingControl { .. }
+                | SelectedInstructionKind::RestoreFloatingControl { .. }
+        )
 }
 
 struct PartitionedTailProvenance {
@@ -128,33 +144,28 @@ fn partition_tail_provenance<'a>(
     owner_op: OperationId,
     extras: impl IntoIterator<Item = &'a SelectedInstructionProvenance>,
 ) -> Option<PartitionedTailProvenance> {
-    let mut tail_data = call_provenance.clone().into_data();
+    let mut tail = call_provenance.clone();
     let mut relocated_ops = Vec::new();
     let mut relocated_work = Vec::new();
     for extra in extras {
-        let extra_data = extra.as_data();
-        tail_data.values.extend(extra_data.values.iter().copied());
-        tail_data.edges.extend(extra_data.edges.iter().copied());
-        tail_data
-            .obligations
-            .extend(extra_data.obligations.iter().copied());
-        for &operation in &extra_data.operations {
+        tail.values.extend(extra.values.iter().copied());
+        tail.edges.extend(extra.edges.iter().copied());
+        tail.obligations.extend(extra.obligations.iter().copied());
+        tail.extend_inlined_obligations(extra.inlined_obligations().iter().copied());
+        for &operation in &extra.operations {
             if operation != owner_op {
                 relocated_ops.push(operation);
             }
         }
-        for settlement in &extra_data.work {
+        for settlement in &extra.work {
             match settlement.site {
                 PsiProvenance::Operation(operation) if operation != owner_op => {
                     relocated_work.push(*settlement);
                 }
-                PsiProvenance::Operation(_) | PsiProvenance::Edge(_) => {
-                    tail_data.work.push(*settlement)
-                }
+                PsiProvenance::Operation(_) | PsiProvenance::Edge(_) => tail.work.push(*settlement),
             }
         }
     }
-    let tail = SelectedInstructionProvenance::from_data(tail_data);
     if !tail.work_settles_only_claimed_sites() {
         return None;
     }
@@ -170,10 +181,9 @@ fn attach_relocated_provenance(
     relocated_ops: Vec<OperationId>,
     relocated_work: Vec<WorkSettlement>,
 ) -> Option<SelectedInstructionProvenance> {
-    let mut data = target.clone().into_data();
-    data.operations.extend(relocated_ops);
-    data.work.extend(relocated_work);
-    let updated = SelectedInstructionProvenance::from_data(data);
+    let mut updated = target.clone();
+    updated.operations.extend(relocated_ops);
+    updated.work.extend(relocated_work);
     updated.work_settles_only_claimed_sites().then_some(updated)
 }
 
@@ -295,6 +305,7 @@ pub(crate) fn promote_with_register_flags(
     let catalog = environment.constraints();
     let physical = environment.physical();
     let mut use_counts = None;
+    let mut origin_index = None;
     let has_mem_access = if function.memory_accesses.is_empty() {
         Vec::new()
     } else {
@@ -376,6 +387,11 @@ pub(crate) fn promote_with_register_flags(
                     continue;
                 };
                 let use_counts = use_counts.get_or_insert_with(|| count_vreg_uses(function));
+                let origin_index = origin_index.get_or_insert_with(|| {
+                    selected_instructions::compaction::OriginInstructionIndex::from_function(
+                        function,
+                    )
+                });
                 let mut cur_reg = ret_op.virtual_register;
                 let mut cursor = insts.len();
                 let mut single_use_ok = true;
@@ -383,6 +399,7 @@ pub(crate) fn promote_with_register_flags(
                     let prev = &insts[cursor - 1];
                     if is_pure_identity_copy(prev)
                         && prev.operands[1].virtual_register == cur_reg
+                        && !origin_index.has_other(prev.id, cur_reg)
                         && !has_mem_access
                             .get(prev.id.0 as usize)
                             .copied()
@@ -464,14 +481,7 @@ pub(crate) fn promote_with_register_flags(
                     continue;
                 }
                 let prev = &insts[call_idx - 1];
-                if prev.kind.call_target().is_some()
-                    || matches!(
-                        prev.kind,
-                        SelectedInstructionKind::NormalizedForeignCall { .. }
-                            | SelectedInstructionKind::SaveFloatingControl { .. }
-                            | SelectedInstructionKind::RestoreFloatingControl { .. }
-                    )
-                {
+                if !can_host_relocated_provenance(prev) {
                     continue;
                 }
                 if !prev.provenance.operations.is_empty() {
@@ -760,5 +770,115 @@ mod tests {
         assert!(!super::parallel_inputs(&inputs, model));
         inputs[1].fixed_view = None;
         assert!(!super::parallel_inputs(&inputs, model));
+    }
+
+    #[test]
+    fn partition_and_attach_preserve_inlined_provenance_metadata() {
+        let owner_op = OperationId::new(1).expect("nonzero op");
+        let relocated_op = OperationId::new(2).expect("nonzero op");
+        let prev_op = OperationId::new(3).expect("nonzero op");
+        let machine_a = semantic_vocabulary::MachineId::new(11).expect("nonzero machine");
+        let machine_b = semantic_vocabulary::MachineId::new(12).expect("nonzero machine");
+        let ob_a = semantic_vocabulary::ObligationId::new(21).expect("nonzero obligation");
+        let ob_b = semantic_vocabulary::ObligationId::new(22).expect("nonzero obligation");
+        let ob_prev = semantic_vocabulary::ObligationId::new(23).expect("nonzero obligation");
+
+        let mut call_prov =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![owner_op],
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Operation(owner_op),
+                    units: 1,
+                }],
+                ..Default::default()
+            });
+        call_prov.set_inlined_machine(machine_a);
+        call_prov.push_inlined_obligation(machine_a, ob_a);
+
+        let mut ret_prov =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![relocated_op],
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Operation(relocated_op),
+                    units: 1,
+                }],
+                ..Default::default()
+            });
+        ret_prov.push_inlined_obligation(machine_b, ob_b);
+
+        let partitioned =
+            partition_tail_provenance(&call_prov, owner_op, std::iter::once(&ret_prov))
+                .expect("partition should succeed");
+        assert_eq!(partitioned.tail.inlined_machine(), Some(machine_a));
+        assert_eq!(
+            partitioned.tail.inlined_obligations(),
+            &[(machine_a, ob_a), (machine_b, ob_b)]
+        );
+
+        let mut prev_prov =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![prev_op],
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Operation(prev_op),
+                    units: 1,
+                }],
+                ..Default::default()
+            });
+        prev_prov.set_inlined_machine(machine_b);
+        prev_prov.push_inlined_obligation(machine_b, ob_prev);
+
+        let updated_prev = attach_relocated_provenance(
+            &prev_prov,
+            partitioned.relocated_ops,
+            partitioned.relocated_work,
+        )
+        .expect("attach should succeed");
+        assert_eq!(updated_prev.inlined_machine(), Some(machine_b));
+        assert_eq!(updated_prev.inlined_obligations(), &[(machine_b, ob_prev)]);
+    }
+
+    #[test]
+    fn relocated_provenance_host_rejects_trapping_barrier_and_obligation_instructions() {
+        let make_inst = |kind, provenance| super::SelectedInstruction {
+            id: selected_instructions::SelectedInstructionId(0),
+            kind,
+            constraint: register_model::RegisterConstraintKey::instruction(0),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance,
+        };
+
+        let plain = make_inst(
+            super::SelectedInstructionKind::CopyI64,
+            SelectedInstructionProvenance::default(),
+        );
+        assert!(super::can_host_relocated_provenance(&plain));
+
+        let trapping = make_inst(
+            super::SelectedInstructionKind::ExactDivideI64 {
+                obligation: semantic_vocabulary::ObligationId::new(1).expect("nonzero obligation"),
+                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                    [1; 32],
+                ),
+            },
+            SelectedInstructionProvenance::default(),
+        );
+        assert!(!super::can_host_relocated_provenance(&trapping));
+
+        let barrier = make_inst(
+            super::SelectedInstructionKind::AtomicFence,
+            SelectedInstructionProvenance::default(),
+        );
+        assert!(!super::can_host_relocated_provenance(&barrier));
+
+        let mut inlined_ob_prov = SelectedInstructionProvenance::default();
+        inlined_ob_prov.push_inlined_obligation(
+            semantic_vocabulary::MachineId::new(1).expect("nonzero machine"),
+            semantic_vocabulary::ObligationId::new(1).expect("nonzero obligation"),
+        );
+        let with_inlined_ob = make_inst(super::SelectedInstructionKind::CopyI64, inlined_ob_prov);
+        assert!(!super::can_host_relocated_provenance(&with_inlined_ob));
     }
 }
