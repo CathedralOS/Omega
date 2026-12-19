@@ -412,6 +412,13 @@ machine type_signatures(
                                 false -> {
                                     type_signature(roots, resolved, declaration, machine_sym, headers_only, typed);
                                     let id: u64 = machine_sym as u64;
+                                    match declaration.boundary && declaration.bodyless && machine_sym != 0 && machine_sym == resolved.process_exit_primitive
+                                            && resolved.process_exit_service != 0 && id > 0 && id <= typed.boundary_owner.length {
+                                        true -> {
+                                            typed.boundary_owner[id - 1] = resolved.process_exit_service;
+                                        },
+                                        false -> {}
+                                    };
                                     match !headers_only && id > 0 && id <= typed.result_lifetime_deps.length && declaration.generics.lifetime_parameters.count > 0 {
                                         true -> {
                                             typed.result_lifetime_deps[id - 1] = result_lifetime_deps(source, roots, declaration);

@@ -5597,6 +5597,72 @@ public machine test_boundary_scalar_declarations_follow_the_signature()
     require_primitive(bufs.workspace.input.structural_types[1], @bufs.workspace.input.name_pool[..], "named(name(u8))");
 }
 
+public machine test_process_exit_primitive_and_requirement_publication_and_refusal()
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable bufs: CanonicalPsiartTestBufs;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "ProcessExit");
+    require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length);
+    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    resolved.process_exit_service = owner;
+
+    let primitive: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "ProcessExitPrimitive");
+    require_ok(primitive > 0 && (primitive as u64) <= typed.boundary_owner.length && (primitive as u64) <= typed.sym_types.length);
+    resolved.process_exit_primitive = primitive;
+    typed.boundary_owner[(primitive - 1) as u64] = owner;
+
+    let first: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_I32));
+    let sig: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, first, 1, |typed_table|::TYPE_UNIT);
+    typed.sym_types[(primitive - 1) as u64] = sig;
+    let prim_app: u32 = |typed_table|::retain_boundary_application(@mutable typed, primitive, 0, 0, sig, 0, 0);
+    let req_app: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "exit_process", first, |typed_table|::TYPE_UNIT);
+    let code_arg: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CONST_INT, |typed_table|::TYPE_I32, 0, 0, 10);
+    require_ok(prim_app > 0 && req_app > 0 && code_arg > 0 && |lowered_ir|::append_arg(@mutable program, code_arg));
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_UNIT, prim_app, 0, 1);
+    require_ok(|lowered_ir|::append_arg(@mutable program, code_arg));
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_UNIT, req_app, 1, 1);
+
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    let publication: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(publication.result.ok && bufs.workspace.input.boundary_machine_count == 2);
+    let prim_spec: |canonical_publish|::PublishedBoundaryMachineSpec = bufs.workspace.input.boundary_machines[0];
+    let req_spec: |canonical_publish|::PublishedBoundaryMachineSpec = bufs.workspace.input.boundary_machines[1];
+    require_ok(prim_spec.kind == |calling|::BOUNDARY_REQUIREMENT_MACHINE && prim_spec.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT
+        && !prim_spec.has_owning_service && prim_spec.owning_service == 0 && prim_spec.fixed_reach_count == 1 && prim_spec.service_ceiling_count == 1);
+    require_ok(req_spec.kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT && req_spec.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT && req_spec.has_owning_service
+        && req_spec.owning_service == 1);
+
+    // Negative control: unauthenticated standalone boundary machine refuses fail-closed.
+    resolved.process_exit_primitive = |resolved_table|::SYMBOL_NONE;
+    let refused: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!refused.result.ok);
+}
+
 public machine test_boundary_calls_reuse_the_declared_signature()
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap
