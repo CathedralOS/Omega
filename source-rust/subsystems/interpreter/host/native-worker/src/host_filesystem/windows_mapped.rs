@@ -100,9 +100,12 @@ const STATUS_OBJECT_PATH_NOT_FOUND: i32 = -1073741766; // 0xC000003A
 const STATUS_NOT_SAME_DEVICE: i32 = -1073741612; // 0xC00000D4
 
 const FILE_BASIC_INFO_CLASS: i32 = 0;
+const FILE_STANDARD_INFO_CLASS: u32 = 1;
 const FILE_DISPOSITION_INFO_CLASS: i32 = 4;
 const FILE_END_OF_FILE_INFO_CLASS: i32 = 6;
 const FILE_ATTRIBUTE_TAG_INFO_CLASS: i32 = 9;
+const FILE_FULL_DIRECTORY_INFO_CLASS: u32 = 14;
+const FILE_ID_INFO_CLASS: u32 = 18;
 
 const MOVEFILE_REPLACE_EXISTING: u32 = 0x0000_0001;
 const MOVEFILE_WRITE_THROUGH: u32 = 0x0000_0008;
@@ -747,6 +750,10 @@ impl WindowsFilesystem {
         share_mode: u32,
         flags: u32,
     ) -> i64 {
+        if flags & FILE_FLAG_OVERLAPPED != 0 {
+            self.record_error(ERROR_INVALID_PARAMETER);
+            return -1;
+        }
         let (native, access, guest_path, root) = match self.lookup(guest) {
             Ok(issued) => (
                 issued.handle.as_raw_handle() as HANDLE,
@@ -759,18 +766,36 @@ impl WindowsFilesystem {
                 return -1;
             }
         };
-        if desired_access & WRITE_ACCESS_MASK != 0 && access == DirectoryAccess::ReadOnly {
+        let requests_write =
+            desired_access & WRITE_ACCESS_MASK != 0 || flags & FILE_FLAG_DELETE_ON_CLOSE != 0;
+        if requests_write && (access == DirectoryAccess::ReadOnly || root) {
             self.record_error(ERROR_ACCESS_DENIED);
             return -1;
         }
+        let allow_reparse_metadata =
+            desired_access == FILE_READ_ATTRIBUTES && flags & FILE_FLAG_OPEN_REPARSE_POINT != 0;
+        // Include `FILE_READ_ATTRIBUTES` so `verify_opened_object` can inspect the
+        // reopened handle, and force `FILE_FLAG_OPEN_REPARSE_POINT` so a metadata-only
+        // reparse handle can never be escalated into a regular file handle.
         // SAFETY: `native` is a live owned handle.
-        let reopened = unsafe { ReOpenFile(native, desired_access, share_mode, flags) };
+        let reopened = unsafe {
+            ReOpenFile(
+                native,
+                desired_access | FILE_READ_ATTRIBUTES,
+                share_mode,
+                flags | FILE_FLAG_OPEN_REPARSE_POINT,
+            )
+        };
         if reopened.is_null() || reopened == INVALID_HANDLE_VALUE {
             self.record_os_error();
             return -1;
         }
         // SAFETY: `reopened` was just returned by `ReOpenFile`.
         let owned = unsafe { OwnedHandle::from_raw_handle(reopened as _) };
+        if let Err(code) = verify_opened_object(&owned, allow_reparse_metadata) {
+            self.record_error(code);
+            return -1;
+        }
         match self.issue(IssuedHandle {
             handle: owned,
             access,
@@ -917,6 +942,17 @@ impl WindowsFilesystem {
         let Some(native) = self.lookup_raw(guest) else {
             return 0;
         };
+        // Only admit non-host-path-revealing information classes (refuse `FileNameInfo`,
+        // `FileNormalizedNameInfo`, and any unknown classes).
+        let allowed_class = class == FILE_BASIC_INFO_CLASS as u32
+            || class == FILE_STANDARD_INFO_CLASS
+            || class == FILE_ATTRIBUTE_TAG_INFO_CLASS as u32
+            || class == FILE_FULL_DIRECTORY_INFO_CLASS
+            || class == FILE_ID_INFO_CLASS;
+        if !allowed_class {
+            self.record_error(ERROR_ACCESS_DENIED);
+            return 0;
+        }
         let Ok(bytes) = u32::try_from(output.len()) else {
             self.record_error(ERROR_INVALID_PARAMETER);
             return 0;
@@ -932,7 +968,13 @@ impl WindowsFilesystem {
         let Some((native, root)) = self.lookup_writable_raw(guest) else {
             return 0;
         };
-        if class == FILE_DISPOSITION_INFO_CLASS as u32 && root {
+        // Only admit handle-local metadata/size/disposition classes; reject rename
+        // classes (`FileRenameInfo` / `FileRenameInfoEx` carry raw host handles and
+        // paths) and extended disposition classes (`FileDispositionInfoEx`).
+        let allowed_class = class == FILE_BASIC_INFO_CLASS as u32
+            || class == FILE_END_OF_FILE_INFO_CLASS as u32
+            || (class == FILE_DISPOSITION_INFO_CLASS as u32 && !root);
+        if !allowed_class {
             self.record_error(ERROR_ACCESS_DENIED);
             return 0;
         }
@@ -1074,7 +1116,9 @@ impl WindowsFilesystem {
         if entry.root {
             return nt_open_error(STATUS_ACCESS_DENIED);
         }
-        if access & WRITE_ACCESS_MASK != 0 && entry.mapping.access() == DirectoryAccess::ReadOnly {
+        if (access & WRITE_ACCESS_MASK != 0 || options & FILE_DELETE_ON_CLOSE != 0)
+            && entry.mapping.access() == DirectoryAccess::ReadOnly
+        {
             return nt_open_error(STATUS_ACCESS_DENIED);
         }
         let Ok(resolved_parent_id) = platform_custody::filesystem_handle_identity(&entry.parent)
@@ -1111,7 +1155,7 @@ impl WindowsFilesystem {
                 &attrs,
                 &mut iosb,
                 share,
-                options | FILE_OPEN_REPARSE_POINT,
+                options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
             )
         };
         let iosb_status = unsafe { iosb.u.status };
@@ -1120,6 +1164,10 @@ impl WindowsFilesystem {
         }
         // SAFETY: `out_handle` was just returned by `NtOpenFile` on status 0.
         let owned = unsafe { OwnedHandle::from_raw_handle(out_handle as _) };
+        // SAFETY: `owned` is a live freshly opened handle; reject non-disk devices.
+        if unsafe { GetFileType(owned.as_raw_handle() as HANDLE) } != FILE_TYPE_DISK {
+            return nt_open_error(STATUS_ACCESS_DENIED);
+        }
         match self.issue(IssuedHandle {
             handle: owned,
             access: entry.mapping.access(),
@@ -1821,6 +1869,49 @@ mod tests {
 
         assert_eq!(fs.remove_directory(&wide("/")), 0);
         assert_eq!(fs.last_error(), ERROR_ACCESS_DENIED);
+
+        // Opening the mount root read-only cannot be escalated via `ReOpenFile`
+        // or extended disposition/rename info classes.
+        let root_handle = fs.create_file(
+            &wide("/"),
+            GENERIC_READ,
+            7,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+        );
+        assert!(root_handle >= 3, "last_error={}", fs.last_error());
+        assert_eq!(
+            fs.reopen_file(root_handle, DELETE_ACCESS, 7, FILE_FLAG_DELETE_ON_CLOSE),
+            -1
+        );
+        assert_eq!(fs.last_error(), ERROR_ACCESS_DENIED);
+        assert_eq!(
+            fs.reopen_file(root_handle, GENERIC_READ, 7, FILE_FLAG_OVERLAPPED),
+            -1
+        );
+        assert_eq!(fs.last_error(), ERROR_INVALID_PARAMETER);
+        // FileDispositionInfoEx (21) and FileRenameInfo (3) / FileRenameInfoEx (22) are refused.
+        for forbidden_set_class in [3u32, 21, 22] {
+            assert_eq!(
+                fs.set_file_information_by_handle(root_handle, forbidden_set_class, &[1, 0, 0, 0]),
+                0
+            );
+            assert_eq!(fs.last_error(), ERROR_ACCESS_DENIED);
+        }
+        // FileNameInfo (2) and FileNormalizedNameInfo (24) are refused so host paths never leak.
+        let mut leak_buf = [0u8; 64];
+        for forbidden_query_class in [2u32, 24] {
+            assert_eq!(
+                fs.get_file_information_by_handle_ex(
+                    root_handle,
+                    forbidden_query_class,
+                    &mut leak_buf
+                ),
+                0
+            );
+            assert_eq!(fs.last_error(), ERROR_ACCESS_DENIED);
+        }
+        assert_eq!(fs.close_handle(root_handle), 1);
 
         let handle = fs.create_file(&wide("note.txt"), GENERIC_READ, 7, OPEN_EXISTING, 0);
         assert!(handle >= 3);
