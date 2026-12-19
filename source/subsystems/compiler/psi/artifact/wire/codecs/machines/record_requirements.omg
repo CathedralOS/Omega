@@ -63,7 +63,7 @@ public machine field_range(
 ) -> |ranges|::ScalarInterval {
     let full: |ranges|::ScalarInterval = |ranges|::full_range(ty);
     mutable fields: [|predicates|::Field; 1];
-    fields[0] = |predicates|::Field { id: id, value: full };
+    fields[0] = |predicates|::Field { id: id, value: full, .. };
     mutable reader: |wire|::WireReader;
     let fact: Fact = evaluate(@mutable reader, clauses, subject, numbered, @fields[..], full);
     transition id != 0 && fact.possible {
@@ -266,12 +266,15 @@ machine atom(
         _ -> {
             let a: @[u8] = @bytes[operands.left..operands.right];
             let b: @[u8] = @bytes[operands.right..];
-            let left: |ranges|::ScalarInterval = |predicates|::evaluate(a, subject, fields);
-            let right: |ranges|::ScalarInterval = |predicates|::evaluate(b, subject, fields);
+            let lhs: |predicates|::Field = |predicates|::evaluate(a, subject, fields);
+            let rhs: |predicates|::Field = |predicates|::evaluate(b, subject, fields);
+            let left: |ranges|::ScalarInterval = lhs.value;
+            let right: |ranges|::ScalarInterval = rhs.value;
+            let same: bool = lhs.source != 0 && lhs.source == rhs.source;
             transition {
                 !left.valid || !right.valid || !|scalar|::same_type(left.ty, right.ty) -> unknown,
                 !full.valid -> Fact {
-                        proved: |ranges|::satisfy(left, right, false, tag),
+                        proved: |ranges|::satisfy(left, right, same, tag),
                         possible: true,
                         bounds: full
                     },

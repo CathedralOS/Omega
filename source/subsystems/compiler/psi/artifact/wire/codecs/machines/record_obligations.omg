@@ -11,6 +11,7 @@ use codecs/machines/scalar_intervals.omg as ranges;
 use codecs/structural/structural_operation_encode.omg as structural;
 
 public data Obligation [copy] {
+    preceding_stores: u64;
     clauses: |inputs|::RequirementSpan;
     first: u64;
     count: u64;
@@ -42,9 +43,33 @@ public machine retain(
                 (home.case_count != 0) != tagged || (tagged && op.right == 0) -> false,
                 offset > home.count || count > home.count - offset -> false,
                 _ -> {
-                    op.data_domain = Obligation { clauses: home.requirements, first: first, count: count };
+                    op.data_domain = Obligation { clauses: home.requirements, first: first, count: count, .. };
                     true
                 }
+            }
+        }
+    }
+}
+
+// Only consecutive non-observing stores to one owner in this block
+// share a window. The final operation carries the obligation for all
+// of them. A read, call, other owner or block exit closes the window.
+public machine join_stores(
+    rows: @mutable [|scalar|::ScalarOperation],
+    start: u64,
+    index: u64,
+    op: @mutable |scalar|::ScalarOperation
+) {
+    transition {
+        start >= index || index > rows.length || op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || op.data_domain.clauses.end == 0 -> {},
+        _ -> {
+            let last: |scalar|::ScalarOperation = rows[index - 1];
+            match last.kind == op.kind && last.left == op.left && last.data_domain.clauses.end != 0 {
+                true -> {
+                    op.data_domain.preceding_stores = last.data_domain.preceding_stores +| 1;
+                    rows[index - 1].data_domain = Obligation { .. };
+                },
+                false -> {}
             }
         }
     }
@@ -69,10 +94,46 @@ public machine proves(
     transition {
         span.end == 0 -> true,
         span.start >= span.end || span.end > bytes.length || check.count > fields.length -> false,
-        op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE ->
-            restores(bytes, body, check, op.constant, |operand_ranges|::of_value(body, table, arguments, params, prior, op.right)),
+        op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> {
+            let clauses: @[u8] = @bytes[span.start..span.end];
+            check.preceding_stores <= prior.length && standing(clauses, body, @mutable fields[..check.count], check.first, 0) && writes(
+                body,
+                table,
+                arguments,
+                params,
+                prior,
+                op,
+                @mutable fields[..check.count],
+                check.preceding_stores
+            ) && |rules|::proves(clauses, 0, @fields[..check.count])
+        },
         !bind(body, table, arguments, params, prior, op, @mutable fields[..check.count], 0) -> false,
         _ -> |rules|::proves(@bytes[span.start..span.end], selected, @fields[..check.count])
+    }
+
+    machine writes(
+        body: @|scalar|::ScalarBodyResult,
+        table: @|scalar|::ScalarBlocks,
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        last: |scalar|::ScalarOperation,
+        fields: @mutable [|predicates|::Field],
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        let at: u64 = prior.length -| remaining;
+        let store: |scalar|::ScalarOperation = match at < prior.length {
+            true -> prior[at],
+            false -> last
+        };
+        transition {
+            store.kind != last.kind || store.left != last.left || store.right == 0 -> false,
+            !replace(fields, store.constant, store.right, |operand_ranges|::of_value(body, table, arguments, params, @prior[..at], store.right)) -> false,
+            remaining == 0 -> true,
+            _ -> writes(body, table, arguments, params, prior, last, fields, remaining - 1)
+        }
     }
 
     machine bind(
@@ -97,11 +158,16 @@ public machine proves(
             !zero && (arg >= arguments.length || index >= op.argument_count) -> false,
             _ -> {
                 let ty: |scalar|::ScalarType = body.layout.fields[slot];
-                let value: |ranges|::ScalarInterval = match {
-                    zero -> |scalar|::literal_range(0, ty),
-                    _ -> |operand_ranges|::of_value(body, table, arguments, params, prior, arguments[arg])
+                let id: u64 = body.layout.field_ids[slot];
+                fields[index] = match zero {
+                    true -> |predicates|::Field { id: id, value: |scalar|::literal_range(0, ty), .. },
+                    false ->
+                        |predicates|::Field {
+                            id: id,
+                            source: arguments[arg],
+                            value: |operand_ranges|::of_value(body, table, arguments, params, prior, arguments[arg])
+                        }
                 };
-                fields[index] = |predicates|::Field { id: body.layout.field_ids[slot], value: value };
                 bind(body, table, arguments, params, prior, op, fields, index + 1)
             }
         }
@@ -125,38 +191,51 @@ public machine restores(
         !value.valid || value.lo > value.hi -> false,
         _ -> {
             let clauses: @[u8] = @bytes[span.start..span.end];
-            bind(clauses, body, @mutable fields[..check.count], check.first, changed, value, 0) && |rules|::proves(clauses, 0, @fields[..check.count])
+            standing(clauses, body, @mutable fields[..check.count], check.first, 0) && replace(@mutable fields[..check.count], changed, 0, value)
+                && |rules|::proves(clauses, 0, @fields[..check.count])
         }
     }
+}
 
-    machine bind(
-        clauses: @[u8],
-        body: @|scalar|::ScalarBodyResult,
-        fields: @mutable [|predicates|::Field],
-        first: u64,
-        changed: u64,
-        replacement: |ranges|::ScalarInterval,
-        index: u64
-    ) -> bool
-        requires index <= fields.length
-        terminates by fields.length - index
-    {
-        let slot: u64 = first +| index;
-        transition {
-            index == fields.length -> true,
-            slot >= body.layout.field_ids.length || slot >= body.layout.fields.length || body.layout.field_ids[slot] == 0 -> false,
-            _ -> {
-                let ty: |scalar|::ScalarType = body.layout.fields[slot];
-                let id: u64 = body.layout.field_ids[slot];
-                let current: |ranges|::ScalarInterval = match index == changed {
-                    true -> replacement,
-                    false -> |rules|::field_range(clauses, |predicates|::Subject { root: 1,.. }, false, id, ty)
-                };
-                fields[index] = |predicates|::Field { id: id, value: current };
-                transition |scalar|::same_type(current.ty, ty) {
-                    true -> bind(clauses, body, fields, first, changed, replacement, index + 1),
-                    false -> false
-                }
+machine replace(
+    fields: @mutable [|predicates|::Field],
+    changed: u64,
+    source: u64,
+    value: |ranges|::ScalarInterval
+) -> bool {
+    transition {
+        changed >= fields.length || !value.valid || value.lo > value.hi -> false,
+        !|scalar|::same_type(fields[changed].value.ty, value.ty) -> false,
+        _ -> {
+            fields[changed].source = source;
+            fields[changed].value = value;
+            true
+        }
+    }
+}
+
+machine standing(
+    clauses: @[u8],
+    body: @|scalar|::ScalarBodyResult,
+    fields: @mutable [|predicates|::Field],
+    first: u64,
+    index: u64
+) -> bool
+    requires index <= fields.length
+    terminates by fields.length - index
+{
+    let slot: u64 = first +| index;
+    transition {
+        index == fields.length -> true,
+        slot >= body.layout.field_ids.length || slot >= body.layout.fields.length || body.layout.field_ids[slot] == 0 -> false,
+        _ -> {
+            let ty: |scalar|::ScalarType = body.layout.fields[slot];
+            let id: u64 = body.layout.field_ids[slot];
+            let current: |ranges|::ScalarInterval = |rules|::field_range(clauses, |predicates|::Subject { root: 1,.. }, false, id, ty);
+            fields[index] = |predicates|::Field { id: id, value: current, .. };
+            transition |scalar|::same_type(current.ty, ty) {
+                true -> standing(clauses, body, fields, first, index + 1),
+                false -> false
             }
         }
     }

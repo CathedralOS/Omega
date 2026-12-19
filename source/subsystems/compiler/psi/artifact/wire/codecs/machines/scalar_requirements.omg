@@ -180,7 +180,7 @@ machine term(
         },
         _ -> {
             mutable none: [|predicates|::Field; 0];
-            let value: |ranges|::ScalarInterval = |predicates|::evaluate(bytes, |predicates|::Subject { .. }, @none[..]);
+            let value: |ranges|::ScalarInterval = |predicates|::evaluate(bytes, |predicates|::Subject { .. }, @none[..]).value;
             match value.valid && value.lo == value.hi && |scalar|::same_type(value.ty, ty) {
                 true -> Term::Constant { bits: |ranges|::word(value.lo) },
                 false -> Term::Invalid

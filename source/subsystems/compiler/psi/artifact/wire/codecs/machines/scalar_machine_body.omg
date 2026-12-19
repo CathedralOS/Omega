@@ -1468,6 +1468,7 @@ machine read_operations(
                         !|obligations|::retain(locals, @mutable op) -> false,
                         !admit_operation(body, op, arguments.length, boundary) -> false,
                         _ -> {
+                            |obligations|::join_stores(rows, body.operation_count, op_index, @mutable op);
                             rows[op_index] = op;
                             read_operations(qualifications, locals, bytes, pos, rows, sites, block_id, body, records, arguments, count, op_index + 1)
                         }
@@ -6285,7 +6286,8 @@ machine projected_loans(
                     let check: |obligations|::Obligation = |obligations|::Obligation {
                         clauses: projection.requirements,
                         first: caller.layout.first[row.place - 1] as u64,
-                        count: projection.owner_width
+                        count: projection.owner_width,
+                        ..
                     };
                     let subject: |conditions|::Term = |conditions|::Term::Field { place: remaining, slot: 0 };
                     let output: |ranges|::ScalarInterval = match recursive {

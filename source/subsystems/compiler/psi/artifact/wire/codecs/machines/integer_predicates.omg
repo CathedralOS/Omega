@@ -15,6 +15,9 @@ public data Subject [copy] {
 }
 
 public data Field [copy] {
+    // Nonzero only for a direct SSA operand of this construction or
+    // mutation. Arithmetic produces a new value and drops its identity.
+    source: u64;
     id: u64;
     value: |ranges|::ScalarInterval;
 }
@@ -23,10 +26,10 @@ public machine evaluate(
     bytes: @[u8],
     subject: Subject,
     fields: @[Field]
-) -> |ranges|::ScalarInterval {
+) -> Field {
     mutable reader: |wire|::WireReader;
     let count: u32 = |wire|::read_u32(@mutable reader, bytes).value;
-    mutable stack: [|ranges|::ScalarInterval; 256];
+    mutable stack: [Field; 256];
     rows(bytes, @mutable reader, subject, fields, @mutable stack[..], 0, count)
 
     machine rows(
@@ -34,13 +37,13 @@ public machine evaluate(
         reader: @mutable |wire|::WireReader,
         subject: Subject,
         fields: @[Field],
-        stack: @mutable [|ranges|::ScalarInterval],
+        stack: @mutable [Field],
         live: u64,
         remaining: u32
-    ) -> |ranges|::ScalarInterval
+    ) -> Field
         terminates by remaining
     {
-        let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+        let invalid: Field = Field { .. };
         transition {
             remaining == 0 && reader.offset == bytes.length && live == 1 && stack.length != 0 -> stack[0],
             remaining == 0 || live > stack.length -> invalid,
@@ -57,23 +60,24 @@ public machine evaluate(
                 transition {
                     kind != 0 && live >= 2 -> {
                         let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
-                        let left: |ranges|::ScalarInterval = stack[live - 2];
-                        let right: |ranges|::ScalarInterval = stack[live - 1];
+                        let left: |ranges|::ScalarInterval = stack[live - 2].value;
+                        let right: |ranges|::ScalarInterval = stack[live - 1].value;
                         _ = |wire|::read_u32(reader, bytes);
                         _ = |wire|::read_u32(reader, bytes);
                         let value: |ranges|::ScalarInterval = exact(kind, ty, left, right);
                         transition value.valid {
                             false -> invalid,
                             true -> {
-                                stack[live - 2] = value;
+                                stack[live - 2] = Field { value: value, .. };
                                 rows(bytes, reader, subject, fields, stack, live - 1, remaining - 1)
                             }
                         }
                     },
                     live >= stack.length -> invalid,
                     _ -> {
-                        let value: |ranges|::ScalarInterval = leaf(bytes, reader, subject, fields, tag);
-                        stack[live] = value;
+                        let field: Field = leaf(bytes, reader, subject, fields, tag);
+                        let value: |ranges|::ScalarInterval = field.value;
+                        stack[live] = field;
                         transition value.valid && value.lo <= value.hi {
                             false -> invalid,
                             true -> rows(bytes, reader, subject, fields, stack, live + 1, remaining - 1)
@@ -116,11 +120,11 @@ machine leaf(
     subject: Subject,
     fields: @[Field],
     tag: u8
-) -> |ranges|::ScalarInterval {
-    let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+) -> Field {
+    let invalid: Field = Field { .. };
     transition {
         tag == 3 -> {
-            literal(bytes, reader)
+            Field { value: literal(bytes, reader), .. }
         },
         tag == 35 -> {
             let root: u64 = |wire|::read_id(reader, bytes).value;
@@ -144,12 +148,12 @@ machine leaf(
         fields: @[Field],
         id: u64,
         ty: |scalar|::ScalarType
-    ) -> |ranges|::ScalarInterval
+    ) -> Field
         terminates by fields.length
     {
         transition {
-            fields.length == 0 -> |ranges|::ScalarInterval { .. },
-            fields[0].id == id && |scalar|::same_type(fields[0].value.ty, ty) -> fields[0].value,
+            fields.length == 0 -> Field { .. },
+            fields[0].id == id && |scalar|::same_type(fields[0].value.ty, ty) -> fields[0],
             _ -> lookup(@fields[1..], id, ty)
         }
     }

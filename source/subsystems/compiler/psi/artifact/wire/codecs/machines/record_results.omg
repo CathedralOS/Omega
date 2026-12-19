@@ -94,7 +94,7 @@ machine bind(
             let ty: |scalar|::ScalarType = |scalar|::local_field_type(@body.layout, source, index);
             let term: |conditions|::Term = |sources|::source(table, body, arguments, prior, source, index, block);
             let value: |ranges|::ScalarInterval = |scalar|::term_range(term, ty, table, body, arguments, params, prior);
-            fields[index] = |predicates|::Field { id: body.layout.field_ids[slot], value: value };
+            fields[index] = |predicates|::Field { source: 0, id: body.layout.field_ids[slot], value: value };
             transition value.valid && |scalar|::same_type(ty, value.ty) {
                 true -> bind(locals, table, params, prior, arguments, body, fields, block, source, index + 1),
                 false -> false
