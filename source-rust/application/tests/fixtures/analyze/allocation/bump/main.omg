@@ -1,4 +1,4 @@
-use {allocation_bump}/bump/bump.omg;
+use {allocation}/bump/bump.omg;
 
 public machine repeat(
     strategy: @mutable |bump|::Bump,

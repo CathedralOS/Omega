@@ -306,8 +306,7 @@ fn relocated_installation_builds_standalone_popcount_and_bundled_libraries_offli
         command
     };
 
-    // 1. Standalone consumer selects the relocated bundle's custom package and bundled `allocation`
-    //    (which transitively resolves `allocation_bump` inside the same bundle).
+    // 1. Select the relocated probe and open the bundled allocation strategy offline.
     let bundled_client = temp.path().join("bundled-client");
     fs::create_dir(&bundled_client).unwrap();
     project::write(
@@ -320,22 +319,17 @@ machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: "bundled_client" };
     _ = |dependency|::add(plan, |dependency|::from_source(Source::Bundled { name: "relocated_probe" }));
     _ = |dependency|::add(plan, |dependency|::from_source(Source::Bundled { name: "allocation" }));
-    _ = |dependency|::add(plan, |dependency|::from_source(Source::Bundled { name: "allocation_bump" }));
 }"#,
             ),
             (
                 "main.omg",
                 r#"use {relocated_probe}/value.omg as probe;
-use {allocation}/bump/bump.omg as full_bump;
-use {allocation_bump}/bump/bump.omg as standalone_bump;
+use {allocation}/bump/bump.omg;
 use {omega}/language/core/memory/extent.omg as range;
 
 public machine probe_answer() -> u32 { |probe|::answer() }
-public machine open_full(whole: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant) -> |full_bump|::Bump {
-    |full_bump|::open(whole)
-}
-public machine open_standalone(whole: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant) -> |standalone_bump|::Bump {
-    |standalone_bump|::open(whole)
+public machine open_bump(whole: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant) -> |bump|::Bump {
+    |bump|::open(whole)
 }"#,
             ),
         ],

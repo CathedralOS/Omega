@@ -9,8 +9,7 @@
 // entries (`successor_inputs.rs`), and joins independent registrations of the
 // same source (`dependency_executions.rs`) into one `ResolvedProject`.
 //
-// For immutable bundled toolchain packages (`{system}`, `{core}`, `{allocation}`,
-// `{allocation_bump}`), we check the custody-verified `bundled-build-store/v1`
+// For immutable bundled packages, we check the custody-verified `bundled-build-store/v1`
 // (`bundled_store.rs`) before running a live Build. Restored entries skip Build
 // execution until a caller needs a live planning stage (for example, on a
 // `bundled-review-store/v1` miss or when a lockfile/validation pass requires

@@ -3052,31 +3052,45 @@ impl<'a> Scope<'a> {
             return Err(unavailable("the complete predicate tree"));
         }
         match ast.expressions.expression(handle) {
-            ExpressionNode::Call(call) if declarations.is_integer_embed(handle) => {
+            ExpressionNode::Name { .. } if declarations.is_address_bound(handle) => Ok((
+                Expression::BuiltinTypeMember(symbols::BuiltinTypeMember::AddressBound),
+                OperandType::MathematicalInteger,
+            )),
+            ExpressionNode::Call(call)
+                if declarations.is_integer_embed(handle) || declarations.is_old(handle) =>
+            {
                 let [argument] = ast.expressions.expression_handles(call.arguments) else {
-                    return Err(unavailable("the integer embedding operand"));
+                    return Err(unavailable("the unary proof intrinsic operand"));
                 };
                 if call.receiver.is_valid()
                     || !call.lifetime_arguments.is_empty()
                     || !call.machine_arguments.is_empty()
                     || !call.evidence_arguments.is_empty()
                 {
-                    return Err(unavailable("the integer embedding signature"));
+                    return Err(unavailable("the unary proof intrinsic signature"));
                 }
                 let (value, carrier) =
                     self.arithmetic_operand(declarations, *argument, depth + 1)?;
-                if !matches!(carrier, OperandType::Integer(_) | OperandType::Address) {
-                    return Err(unavailable("a checked integer to embed"));
-                }
+                let (builtin, result_type) = if declarations.is_old(handle) {
+                    (symbols::BuiltinFunction::ContentOld, carrier)
+                } else {
+                    if !matches!(carrier, OperandType::Integer(_) | OperandType::Address) {
+                        return Err(unavailable("a checked integer to embed"));
+                    }
+                    (
+                        symbols::BuiltinFunction::IntegerEmbed,
+                        OperandType::MathematicalInteger,
+                    )
+                };
                 Ok((Expression::Call {
                     receiver: None,
                     target: review_evidence::record::PackageReviewContractCallTarget::BuiltinFunction(
-                        symbols::BuiltinFunction::IntegerEmbed,
+                        builtin,
                     ),
                     static_arguments: Vec::new(),
                     evidence_arguments: Vec::new(),
                     arguments: vec![value],
-                }, OperandType::MathematicalInteger))
+                }, result_type))
             }
             ExpressionNode::Binary(binary) => {
                 if binary.negation
@@ -3667,22 +3681,6 @@ impl<'a> Scope<'a> {
                         payload_field.type_reference,
                     )
                 } else {
-                    if fields.is_empty()
-                        && dereferenced.is_none()
-                        && let ExpressionNode::Name {
-                            members,
-                            application: None,
-                        } = ast.expressions.expression(root)
-                        && let [owner_ident, member_ident] =
-                            ast.expressions.identifier_path_members(*members)
-                        && owner_ident.as_str(ast) == "address"
-                        && member_ident.as_str(ast) == "Bound"
-                    {
-                        return Ok((
-                            Expression::BuiltinTypeMember(symbols::BuiltinTypeMember::AddressBound),
-                            OperandType::MathematicalInteger,
-                        ));
-                    }
                     if dereferenced.is_none()
                         && let ExpressionNode::Indexed(indexed) = ast.expressions.expression(root)
                     {

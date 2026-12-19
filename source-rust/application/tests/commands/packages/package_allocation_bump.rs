@@ -1,4 +1,4 @@
-// Verifies that a UEFI package can depend on the bundled `allocation_bump` strategy, retain custody of carved extents, and reject callers that drop the required length contract without modifying `omega.lock`.
+// Verifies that a UEFI package can depend on the bundled `allocation` strategy, retain custody of carved extents, and reject callers that drop the required length contract without modifying `omega.lock`.
 use super::project;
 
 #[test]
@@ -10,12 +10,12 @@ fn uefi_package_can_partition_backing_with_the_bundled_bump_strategy() {
                 "build.omg",
                 r#"machine build(plan: @mutable BuildPlan) {
                     plan.product = BuildProduct::Package { name: "allocator_consumer" };
-                    _ = Build::dependency(plan, Source::Bundled { name: "allocation_bump" });
+                    _ = Build::dependency(plan, Source::Bundled { name: "allocation" });
                 }"#,
             ),
             (
                 "allocator.omg",
-                r#"use {allocation_bump}/bump/bump.omg as bump;
+                r#"use {allocation}/bump/bump.omg as bump;
                 use {omega}/language/core/memory/extent.omg as range;
                 public data Partition {
                     issued: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant;

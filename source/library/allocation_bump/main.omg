@@ -1,4 +1,0 @@
-use {omega}/language/core/memory/extent.omg as range;
-
-// The strategy carves already granted, vacant backing.
-public data VacantStorage = |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant;
