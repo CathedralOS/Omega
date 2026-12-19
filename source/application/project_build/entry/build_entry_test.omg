@@ -1,5 +1,6 @@
 use {syntax_trees_text}/expressions/values.omg;
 use build_entry.omg as entry;
+use profiles.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decls;
@@ -160,4 +161,74 @@ public machine test_successor_capture_uses_the_literal_field_on_its_own_page()
         application: |values|::StaticSymbolApplication { .. }
     };
     require_true(|entry|::successor_literal(source, decoded, @tables.expressions, 1, 1) in |entry|::SuccessorLiteral::Absent);
+}
+
+public machine test_profiles_follow_free_declarations_in_source_order()
+    satisfies BuildEntryTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "build_profile_Zed build_helper build build_profile_ci";
+    let members: [|ids|::Identifier; 4] = [
+        make_source_ident(0, 17),
+        make_source_ident(18, 30),
+        make_source_ident(31, 36),
+        make_source_ident(37, 53)
+    ];
+    mutable names: [|reloc|::SyntaxSpan; 4];
+    mutable catalog: |profiles|::Catalog = |profiles|::Catalog { .. };
+    let attached: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1, 2), .. };
+    let qualified: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1, 1), file_qualifier: members[1], .. };
+    require_true(|profiles|::record(source, @members[..], attached, @mutable names[..], @mutable catalog));
+    require_true(|profiles|::record(source, @members[..], qualified, @mutable names[..], @mutable catalog));
+    require_true(|profiles|::record(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
+    require_true(|profiles|::record(source, @members[..], free_machine(2), @mutable names[..], @mutable catalog));
+    // A prefix alone never changes an implicit Build.
+    require_true(listed(@catalog, 0));
+    require_true(|profiles|::record(source, @members[..], free_machine(3), @mutable names[..], @mutable catalog));
+    require_true(|profiles|::record(source, @members[..], free_machine(4), @mutable names[..], @mutable catalog));
+    require_true(listed(@catalog, 2));
+    require_true(names[0].start == 14 && names[0].end == 17);
+    require_true(names[1].start == 51 && names[1].end == 53);
+    require_true(|profiles|::record(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
+    require_true(|profiles|::finish(@catalog) in |profiles|::Listing::InvalidProfile);
+    require_true(|profiles|::record(source, @members[..], free_machine(3), @mutable names[..], @mutable catalog));
+    require_true(|profiles|::finish(@catalog) in |profiles|::Listing::DuplicateBuild);
+}
+
+public machine test_profile_suffix_is_checked_only_in_an_authored_build()
+    satisfies BuildEntryTests::run
+    crashes? Trap
+{
+    reject_suffix("build build_profile_");
+    reject_suffix("build build_profile_default");
+}
+
+machine reject_suffix(
+    source: @[u8]
+)
+    crashes? Trap
+{
+    let members: [|ids|::Identifier; 2] = [make_source_ident(0, 5), make_source_ident(6, source.length)];
+    mutable names: [|reloc|::SyntaxSpan; 2];
+    mutable catalog: |profiles|::Catalog = |profiles|::Catalog { .. };
+    require_true(|profiles|::record(source, @members[..], free_machine(2), @mutable names[..], @mutable catalog));
+    require_true(listed(@catalog, 0));
+    require_true(|profiles|::record(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
+    require_true(|profiles|::finish(@catalog) in |profiles|::Listing::InvalidProfile);
+}
+
+machine free_machine(
+    slot: u32
+) -> |machine_decls|::Machine {
+    |machine_decls|::Machine { path: make_handle_span(slot, 1), .. }
+}
+
+machine listed(
+    catalog: @|profiles|::Catalog,
+    expected: u64
+) -> bool {
+    match |profiles|::finish(catalog) {
+        |profiles|::Listing::Ready { count } -> count == expected,
+        _ -> false
+    }
 }

@@ -1,0 +1,101 @@
+// Like build/inputs/source/entry.rs::build_profiles, inspect only the initial
+// file's free machines. Keep suffix spans in declaration order until we know
+// whether this is an authored Build. In an implicit Build they are helpers.
+use build_entry.omg as entry;
+use {backend_target}/target_profile.omg as text;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/machine_declarations.omg as declarations;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+
+public data Catalog {
+    authored: bool;
+    duplicate_build: bool;
+    count: u64;
+    invalid: bool;
+    rejected: |spans|::SyntaxSpan;
+}
+
+public data Listing [copy] {
+    case Ready(count: u64);
+    case DuplicateBuild;
+    case InvalidProfile(name: |spans|::SyntaxSpan);
+}
+
+public machine finish(
+    catalog: @Catalog
+) -> Listing {
+    transition {
+        catalog.duplicate_build -> Listing::DuplicateBuild,
+        !catalog.authored -> Listing::Ready { count: 0 },
+        catalog.invalid -> Listing::InvalidProfile { name: catalog.rejected },
+        _ -> Listing::Ready { count: catalog.count }
+    }
+}
+
+// Each root contributes at most one name. The caller provides one slot per
+// root, so the list has the same capacity as the syntax page.
+public machine record(
+    source: @[u8],
+    members: @[|ids|::Identifier],
+    declaration: |declarations|::Machine,
+    names: @mutable [|spans|::SyntaxSpan],
+    catalog: @mutable Catalog
+) -> bool {
+    let slot: u64 = declaration.path.start.arena_index as u64;
+    transition {
+        !|entry|::is_free_machine(declaration) -> true,
+        slot == 0 || slot > members.length -> false,
+        _ -> {
+            let name: |ids|::Identifier = members[slot - 1];
+            let start: u64 = name.source_span.span.start;
+            let end: u64 = name.source_span.span.end;
+            let prefix: @[u8] = "build_profile_";
+            transition {
+                name.kind != |ids|::IDENT_KIND_SOURCE_BACKED || start > end || end > source.length -> false,
+                |text|::bytes_eq(@source[start..end], "build") -> {
+                    catalog.duplicate_build = catalog.authored;
+                    catalog.authored = true;
+                    true
+                },
+                catalog.invalid || prefix.length > end - start || !|text|::bytes_eq(@source[start..start + prefix.length], prefix) -> true,
+                catalog.count >= names.length -> false,
+                _ -> {
+                    let suffix: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: start + prefix.length, end: end };
+                    let value: @[u8] = @source[start + prefix.length..end];
+                    match value.length == 0 || |text|::bytes_eq(value, "default") || already_listed(source, names, catalog.count, value) {
+                        true -> {
+                            catalog.invalid = true;
+                            catalog.rejected = suffix;
+                        },
+                        false -> {
+                            names[catalog.count] = suffix;
+                            catalog.count = catalog.count + 1;
+                        }
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine already_listed(
+    source: @[u8],
+    names: @[|spans|::SyntaxSpan],
+    remaining: u64,
+    value: @[u8]
+) -> bool
+    requires remaining <= names.length
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> false,
+        false -> {
+            let prior: |spans|::SyntaxSpan = names[remaining - 1];
+            transition prior.start <= prior.end && prior.end <= source.length && |text|::bytes_eq(@source[prior.start..prior.end], value) {
+                true -> true,
+                false -> already_listed(source, names, remaining - 1, value)
+            }
+        }
+    }
+}
