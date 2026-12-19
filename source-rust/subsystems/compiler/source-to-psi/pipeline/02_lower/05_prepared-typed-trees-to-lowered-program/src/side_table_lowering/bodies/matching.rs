@@ -1309,9 +1309,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .effective_expression_symbol(self.active_spec, pattern_expr)
                     .and_then(|symbol| self.context.resolved.variant_owner(symbol))
                 {
-                    if metadata.owner == Some(owner)
-                        && (ordinal as usize) < metadata.case_names.len()
-                    {
+                    let owner_matches = metadata.owner == Some(owner)
+                        || self.context.layout_storage_records.iter().any(|row| {
+                            row.record_id == record_id && row.value_symbol_id == owner.raw()
+                        });
+                    if owner_matches && (ordinal as usize) < metadata.case_names.len() {
                         return Ok(ordinal as usize);
                     }
                     return Err(refuse(

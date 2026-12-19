@@ -632,7 +632,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     expr.result = Some(target_ty);
                 }
             }
-            (ExpressionNode::StructLiteral(_), ValueType::Record(dst_rec, _, _)) => {
+            (
+                ExpressionNode::StructLiteral(_) | ExpressionNode::Name { .. },
+                ValueType::Record(dst_rec, _, _),
+            ) => {
                 if let ExpressionKind::Record {
                     mutable_omission,
                     fields,
@@ -654,6 +657,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .is_some_and(|dst_field| {
                                 field_expr.result == Some(dst_field.value_type)
                             })
+                    })
+                {
+                    expr.result = Some(target_ty);
+                } else if let ExpressionKind::Case {
+                    mutable_omission,
+                    case,
+                    fields,
+                    ..
+                } = &expr.kind
+                    && let Some(ValueType::Record(src_rec, _, _)) = expr.result
+                    && src_rec != dst_rec
+                    && let (Some(src_record), Some(dst_record)) = (
+                        self.context.records.get(src_rec),
+                        self.context.records.get(dst_rec),
+                    )
+                    && self.context.specializes_literal(src_rec, dst_rec)
+                    && src_record.cases().len() == dst_record.cases().len()
+                    && let Some(dst_case) = dst_record.cases().get(*case)
+                    && (dst_case.fields.len() == fields.len() || mutable_omission.is_some())
+                    && fields.iter().all(|(field_index, field_expr)| {
+                        dst_case.fields.get(*field_index).is_some_and(|dst_field| {
+                            field_expr.result == Some(dst_field.value_type)
+                        })
                     })
                 {
                     expr.result = Some(target_ty);

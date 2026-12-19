@@ -660,6 +660,13 @@ impl OuterSpecTypeArgsStack {
 /// Shared lowering context spanning frozen syntax trees, Stage 02–04 side-tables,
 /// and Stage 05 dense declaration/specialization/type index maps.
 #[derive(Debug, Clone)]
+pub(super) struct LoweredLayoutStorageCasePair {
+    pub record_case: StructuralCaseId,
+    pub schema_case: StructuralCaseId,
+    pub payload_field_pairs: Vec<(StructuralFieldId, StructuralFieldId)>,
+}
+
+#[derive(Debug, Clone)]
 pub(super) struct LoweredLayoutStorageRecord {
     pub record_id: StructuralTypeId,
     pub schema_record_id: StructuralTypeId,
@@ -667,6 +674,7 @@ pub(super) struct LoweredLayoutStorageRecord {
     pub policy_symbol_id: u32,
     pub policy_const_args: Vec<u64>,
     pub field_pairs: Vec<(StructuralFieldId, StructuralFieldId)>,
+    pub case_pairs: Vec<LoweredLayoutStorageCasePair>,
 }
 
 pub(crate) struct SideTableContext<'a> {

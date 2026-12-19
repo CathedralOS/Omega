@@ -8499,6 +8499,7 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
                 }],
                 is_overlay: false,
                 overlay_members: Vec::new(),
+                tagged: None,
             });
     }
 

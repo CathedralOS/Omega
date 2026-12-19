@@ -704,6 +704,27 @@ pub struct PreparedFixedLayoutEntry {
     pub field_storages: Vec<PreparedFieldStorage>,
     pub is_overlay: bool,
     pub overlay_members: Vec<(u32, u64)>,
+    pub tagged: Option<PreparedTaggedLayout>,
+}
+
+/// Validated per-case tagged-sum layout payload for one `PreparedFixedLayoutEntry`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedTaggedCase {
+    pub key: u64,
+    pub identity: Option<u64>,
+    pub ordinal: u32,
+    pub tag: u64,
+    pub fields: Vec<typed_trees::PlanLaidSchemaField>,
+    pub retired_payload_identities: Vec<u64>,
+    pub field_storages: Vec<PreparedFieldStorage>,
+}
+
+/// Validated tagged-sum layout metadata for one `PreparedFixedLayoutEntry`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedTaggedLayout {
+    pub tag_byte_offset: u64,
+    pub tag_byte_size: u64,
+    pub cases: Vec<PreparedTaggedCase>,
 }
 
 /// Additive zero-copy Stage 04 prepared side-table.
