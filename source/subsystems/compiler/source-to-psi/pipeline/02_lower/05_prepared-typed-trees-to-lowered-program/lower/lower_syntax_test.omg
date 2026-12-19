@@ -5068,3 +5068,315 @@ public machine test_file_selected_bounded_distance_and_proof_only_inductive_twin
     |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, boundary_decl, runtime_boundary_sym, @mutable program);
     require_ok(|lpir|::is_ok(@program) && program.machine_count == 0u32);
 }
+
+public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "transitivity a b c ZeroTail self premise kept";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+
+    let fn_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "transitivity"),
+        false,
+        0,
+        0,
+        12
+    );
+    let a_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_PARAMETER,
+        fn_sym,
+        |rside|::intern_name(@mutable resolved.names, "a"),
+        false,
+        0,
+        13,
+        14
+    );
+    let b_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_PARAMETER,
+        fn_sym,
+        |rside|::intern_name(@mutable resolved.names, "b"),
+        false,
+        1,
+        15,
+        16
+    );
+    let c_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_PARAMETER,
+        fn_sym,
+        |rside|::intern_name(@mutable resolved.names, "c"),
+        false,
+        2,
+        17,
+        18
+    );
+    let dom_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DOMAIN,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "ZeroTail"),
+        false,
+        0,
+        19,
+        27
+    );
+    let self_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_PARAMETER,
+        dom_sym,
+        |rside|::intern_name(@mutable resolved.names, "self"),
+        false,
+        0,
+        28,
+        32
+    );
+    let pred_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "premise"),
+        false,
+        1,
+        33,
+        40
+    );
+    let kept_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_PARAMETER,
+        pred_sym,
+        |rside|::intern_name(@mutable resolved.names, "kept"),
+        false,
+        0,
+        41,
+        45
+    );
+    let held_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DOMAIN,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "Held"),
+        false,
+        1,
+        19,
+        23
+    );
+    let held_self: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_PARAMETER,
+        held_sym,
+        |rside|::intern_name(@mutable resolved.names, "self"),
+        false,
+        0,
+        28,
+        32
+    );
+
+    let arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U16, |tside|::FixedArrayLength::Literal { value: 4u64 });
+    set_sym_type(@mutable typed, a_sym, |tside|::TYPE_U64);
+    set_sym_type(@mutable typed, b_sym, |tside|::TYPE_U64);
+    set_sym_type(@mutable typed, c_sym, |tside|::TYPE_U64);
+    set_sym_type(@mutable typed, dom_sym, arr_ty);
+    set_sym_type(@mutable typed, self_sym, arr_ty);
+    set_sym_type(@mutable typed, held_sym, |tside|::TYPE_BOOL);
+    set_sym_type(@mutable typed, held_self, |tside|::TYPE_BOOL);
+
+    // Expressions: 0=a, 1=c, 2=(a < c), 3=self(arr), 4=3u64, 5=self[3], 6=0u16, 7=(self[3]==0),
+    // 8=kept, 9=false, 10=held_self, 11=premise(held_self)
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { members: make_span(0, 1), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { members: make_span(0, 1), .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Less,
+            left: make_handle(0),
+            right: make_handle(1),
+            ..
+        }
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name { members: make_span(0, 1), .. };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Integer { .. };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Indexed {
+        expression: |exprs|::TableIndexedExpression { collection: make_handle(3), index: make_handle(4) }
+    };
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Integer { .. };
+    tables.expressions.nodes[7] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Equal,
+            left: make_handle(5),
+            right: make_handle(6),
+            ..
+        }
+    };
+    tables.expressions.nodes[8] = |exprs|::ExpressionNode::Name { members: make_span(0, 1), .. };
+    tables.expressions.nodes[9] = |exprs|::ExpressionNode::Boolean { value: false };
+    tables.expressions.nodes[10] = |exprs|::ExpressionNode::Name { members: make_span(0, 1), .. };
+    tables.expressions.expression_handles[0] = make_handle(10);
+    tables.expressions.handle_count = 1u32;
+    tables.expressions.nodes[11] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+    };
+    tables.expressions.count = 12u64;
+
+    resolved.expr_syms[0] = a_sym;
+    resolved.expr_syms[1] = c_sym;
+    resolved.expr_syms[3] = self_sym;
+    resolved.expr_syms[8] = kept_sym;
+    resolved.expr_syms[10] = held_self;
+    resolved.expr_syms[11] = pred_sym;
+    typed.expr_types[0] = |tside|::TYPE_U64;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    typed.expr_types[2] = |tside|::TYPE_BOOL;
+    typed.expr_types[3] = arr_ty;
+    typed.expr_types[4] = |tside|::TYPE_U64;
+    typed.expr_types[5] = |tside|::TYPE_U16;
+    typed.expr_types[6] = |tside|::TYPE_U16;
+    typed.expr_types[7] = |tside|::TYPE_BOOL;
+    typed.expr_types[8] = |tside|::TYPE_BOOL;
+    typed.expr_types[9] = |tside|::TYPE_BOOL;
+    typed.expr_types[10] = |tside|::TYPE_BOOL;
+    typed.expr_types[11] = |tside|::TYPE_BOOL;
+    typed.call_targets[11] = pred_sym;
+    prepared.expr_const[4] = |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: 3u64, .. };
+    prepared.expr_const[6] = |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: 0u64, .. };
+    prepared.expr_const[9] = |pside|::ConstValue { kind: |pside|::CONST_BOOL, bool_val: false, .. };
+
+    mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    clauses.facts[0] = |machines|::ProofFact::Expression { value: make_handle(2) };
+    clauses.facts[1] = |machines|::ProofFact::Expression { value: make_handle(7) };
+    clauses.facts[2] = |machines|::ProofFact::Expression { value: make_handle(11) };
+    clauses.fact_count = 3u32;
+    typed.fact_values[0] = make_handle(2);
+    typed.fact_values[1] = make_handle(7);
+    typed.fact_values[2] = make_handle(11);
+    resolved.scalar_guarantee_owner[0] = fn_sym;
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let pa: u32 = |lpir|::append_local(@mutable program, a_sym, |tside|::TYPE_U64, true, false);
+    let pb: u32 = |lpir|::append_local(@mutable program, b_sym, |tside|::TYPE_U64, true, false);
+    let pc: u32 = |lpir|::append_local(@mutable program, c_sym, |tside|::TYPE_U64, true, false);
+    require_ok(pa == 1u32 && pb == 2u32 && pc == 3u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: fn_sym,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 3u32,
+        return_type: |tside|::TYPE_UNIT,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    // 1. Postcondition parameter comparison `ensures a < c` lowers cleanly without residual_ensures.
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(0, 1),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+        @mutable program
+    );
+    require_ok(!program.residual_ensures[0] && program.ensures_comparison_count == 1u64);
+    require_ok(program.ensures_comparisons[0].left == pa && program.ensures_comparisons[0].right == pc && program.ensures_comparisons[0].relation in |lpir|::ParameterRelation::Less);
+
+    // 2. Fixed-array domain element bound `domain [u16; 4]::ZeroTail requires self[3] == 0` lowers cleanly.
+    require_ok(dom_sym > 0u32 && (dom_sym as u64) <= program.domain_bounds.length);
+    program.domain_bounds[(dom_sym - 1u32) as u64] = |lpir|::DomainBounds {
+        carrier: arr_ty,
+        complete: true,
+        interval: |lpir|::EntryRange::Unrestricted
+    };
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(1, 1),
+        |pbounds|::Target::Domain { symbol: dom_sym, subject: self_sym },
+        @mutable program
+    );
+    require_ok(program.domain_bounds[(dom_sym - 1u32) as u64].complete && program.domain_element_bound_count == 1u64);
+    require_ok(program.domain_element_bounds[0].domain_symbol == dom_sym && program.domain_element_bounds[0].element_index == 3u64 && program.domain_element_bounds[0].endpoint == 0i128);
+
+    // Negative twin: out-of-range array index `self[4] == 0` stays incomplete (fail-closed).
+    prepared.expr_const[4] = |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: 4u64, .. };
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(1, 1),
+        |pbounds|::Target::Domain { symbol: dom_sym, subject: self_sym },
+        @mutable program
+    );
+    require_ok(!program.domain_bounds[(dom_sym - 1u32) as u64].complete);
+
+    // 3. Domain predicate call `domain bool::Held requires premise(self);` positive & negative twins.
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(8) };
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+    let pred_decl: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 1), .. };
+    |pbounds|::record_predicate_summary(@tables, @resolved, @typed, @prepared, pred_decl, pred_sym, @mutable program);
+    require_ok(program.predicate_summary_count == 1u64 && program.predicate_summaries[0].kind == |lpir|::PRED_KIND_BOOL_PARAM);
+    require_ok(held_sym > 0u32 && (held_sym as u64) <= program.domain_bounds.length);
+    program.domain_bounds[(held_sym - 1u32) as u64] = |lpir|::DomainBounds {
+        carrier: |tside|::TYPE_BOOL,
+        complete: true,
+        interval: |lpir|::EntryRange::Unrestricted
+    };
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(2, 1),
+        |pbounds|::Target::Domain { symbol: held_sym, subject: held_self },
+        @mutable program
+    );
+    require_ok(program.domain_bounds[(held_sym - 1u32) as u64].complete);
+    let held_is_true: bool = match program.domain_bounds[(held_sym - 1u32) as u64].interval {
+        |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 1i128 && maximum == 1i128,
+        _ -> false
+    };
+    require_ok(held_is_true);
+
+    // Negative twin: `premise(kept) { false }` marks `Held` incomplete (fail-closed).
+    program.predicate_summary_count = 0u64;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(9) };
+    |pbounds|::record_predicate_summary(@tables, @resolved, @typed, @prepared, pred_decl, pred_sym, @mutable program);
+    require_ok(program.predicate_summary_count == 1u64 && program.predicate_summaries[0].kind == |lpir|::PRED_KIND_ALWAYS_FALSE);
+    program.domain_bounds[(held_sym - 1u32) as u64] = |lpir|::DomainBounds {
+        carrier: |tside|::TYPE_BOOL,
+        complete: true,
+        interval: |lpir|::EntryRange::Unrestricted
+    };
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(2, 1),
+        |pbounds|::Target::Domain { symbol: held_sym, subject: held_self },
+        @mutable program
+    );
+    require_ok(!program.domain_bounds[(held_sym - 1u32) as u64].complete);
+}
