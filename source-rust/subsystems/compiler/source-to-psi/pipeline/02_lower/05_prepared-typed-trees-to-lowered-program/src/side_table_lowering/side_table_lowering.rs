@@ -3843,6 +3843,78 @@ fn lower_from_side_tables_internal(
         declarations::qualify_cleanup_owners(&mut context, sources, entry)?;
     }
     access::separate_boundary_grants(&domains, &mut signatures)?;
+    let mut unused_domain_checks: Vec<(MachineId, &str, source_text::SourceSpan)> = Vec::new();
+    for &item_handle in input.syntax.root_item_handles() {
+        let syntax_trees::item::Item::Domain(domain_def) = input.syntax.items.item(item_handle)
+        else {
+            continue;
+        };
+        if domain_def.facts.is_empty()
+            || domain_def.alias.is_some()
+            || !domain_def.index_arguments.is_empty()
+        {
+            continue;
+        }
+        let type_params = input
+            .syntax
+            .items
+            .type_parameters(domain_def.type_parameters);
+        if type_params.len() != 1
+            || !matches!(
+                type_params[0].kind,
+                syntax_trees::item::TypeParameterKind::Type
+            )
+        {
+            continue;
+        }
+        let param_name = type_params[0].name.as_str(input.syntax);
+        let is_carrier_generic = matches!(
+            input.syntax.type_references.type_reference(domain_def.target_type),
+            syntax_trees::types::TypeReferenceNode::Named(ident)
+                if ident.as_str(input.syntax) == param_name
+        );
+        if !is_carrier_generic {
+            continue;
+        }
+        let dummy_scalar = semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .expect("u8"),
+        );
+        if let Ok(clauses) = contracts::lower_domain_entry_clauses(
+            &context,
+            entry,
+            &[],
+            domain_def,
+            dummy_scalar,
+            Vec::new(),
+        ) && !clauses.is_empty()
+        {
+            let mut signature = crate::Signature::unread();
+            signature.requires = clauses;
+            signature.crashes = crate::body::CrashCeiling::DeclaredNone;
+            signature.reaches = crate::Ceiling::Authored(Vec::new());
+            signature.invokes = crate::Ceiling::Authored(Vec::new());
+            signature.operational.suspension = Some(false);
+            signature.operational.blocking = Some(false);
+            signature.termination = crate::Termination::Promised;
+            let check_id = signatures.push(signature);
+            bodies.push(crate::body::Body {
+                assembly_target_requirement: Default::default(),
+                slots: Vec::new(),
+                statements: Vec::new(),
+            });
+            let full_name = domain_def.name.as_str(input.syntax);
+            let short_name = full_name.rsplit("::").next().unwrap_or(full_name);
+            names.push(crate::MachineNames {
+                machine: short_name.to_owned(),
+                state: String::from("entry"),
+                declared: Some(domain_def.name.source_span()),
+                ..Default::default()
+            });
+            unused_domain_checks.push((check_id, short_name, domain_def.name.source_span()));
+        }
+    }
+
     let mut declarations = Vec::with_capacity(signatures.len());
     for plan in &context.machine_plans {
         let machine = context.machine_decl(plan.source).ok_or_else(|| {
@@ -3934,6 +4006,16 @@ fn lower_from_side_tables_internal(
             origin: None,
             name,
             state: "initializer",
+            scalar: None,
+            nominal: None,
+        });
+    }
+    for (check_id, short_name, span) in unused_domain_checks {
+        declarations.push(PlannedDeclaration {
+            machine: check_id,
+            origin: Some(crate::SourceOrigin::of(span)),
+            name: short_name,
+            state: "entry",
             scalar: None,
             nominal: None,
         });

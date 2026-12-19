@@ -1690,8 +1690,25 @@ impl ResolvedSyntaxProgram {
         if missing.is_empty() || label.is_empty() {
             return None;
         }
+        let domain_hint = missing
+            .contains("::")
+            .then(|| {
+                self.ast.roots.items.iter().find_map(|&item| {
+                    if let Item::Domain(domain) = self.ast.items.item(item)
+                        && domain.name.as_str(&self.ast) == missing
+                    {
+                        let short = missing.rsplit("::").next().unwrap_or(missing);
+                        Some(format!(
+                            " (to add this domain in a cast, write `as +{short}`)"
+                        ))
+                    } else {
+                        None
+                    }
+                })
+            })
+            .flatten();
         let prefix = "this type name has no visible declaration in its source scope, and an unknown type name is an error wherever it appears: `";
-        Some(if context.is_empty() {
+        let mut message = if context.is_empty() {
             [prefix, missing, "`"].concat()
         } else {
             [
@@ -1704,7 +1721,11 @@ impl ResolvedSyntaxProgram {
                 "`",
             ]
             .concat()
-        })
+        };
+        if let Some(hint) = domain_hint {
+            message.push_str(&hint);
+        }
+        Some(message)
     }
 
     /// Moves a frozen [`SyntaxTrees`] into a [`ResolvedSyntaxProgram`] without copying

@@ -2000,11 +2000,12 @@ impl<'a> SideTableContext<'a> {
             TypeKind::Bool => Ok(Some(ValueType::plain(ScalarType::Boolean))),
             TypeKind::Int => {
                 let scalar = self.integer_type(type_id).ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("unsupported integer carrier in TypePool"),
-                    )
+                    let message = if row.data_second > u32::from(u16::MAX) {
+                        "fixed-width integer width exceeds the compiler resource limit"
+                    } else {
+                        "unsupported integer carrier in TypePool"
+                    };
+                    refuse(machine_id, Construct::Machine, Unserved::Type(message))
                 })?;
                 Ok(Some(ValueType::plain(ScalarType::Integer(scalar))))
             }
@@ -2311,10 +2312,15 @@ impl<'a> SideTableContext<'a> {
                         IntegerSign::Unsigned
                     };
                     let Ok(int_ty) = IntegerType::new(sign, width_bits) else {
+                        let message = if row.data_second > u32::from(u16::MAX) {
+                            "fixed-width integer width exceeds the compiler resource limit"
+                        } else {
+                            "fixed-width integer type has invalid bit width"
+                        };
                         return Err(refuse(
                             machine_id,
                             Construct::Machine,
-                            Unserved::Type("fixed-width integer type has invalid bit width"),
+                            Unserved::Type(message),
                         ));
                     };
                     return Ok(Some(ValueType::plain(ScalarType::Integer(int_ty))));

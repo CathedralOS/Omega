@@ -243,6 +243,554 @@ impl<'input> SideTableTyper<'input> {
         self.known_supplied_domain(value).flatten()
     }
 
+    pub(super) fn is_policy_domain(&self, domain_sym: SymbolId) -> bool {
+        self.domain_definition(domain_sym).is_some_and(|domain| {
+            let short = domain
+                .name
+                .as_str(self.ast)
+                .rsplit("::")
+                .next()
+                .unwrap_or("");
+            matches!(short, "Wrapping" | "Saturating" | "Trapping")
+                && !domain.type_parameters.is_empty()
+        })
+    }
+
+    pub(super) fn domain_short_name(&self, domain_sym: SymbolId) -> &str {
+        self.domain_definition(domain_sym)
+            .map(|domain| {
+                let full = domain.name.as_str(self.ast);
+                full.rsplit("::").next().unwrap_or(full)
+            })
+            .unwrap_or("<domain>")
+    }
+
+    fn find_domain_symbol_by_name_and_carrier(
+        &self,
+        name: &str,
+        carrier_prefix: &str,
+    ) -> Option<SymbolId> {
+        let qualified = if name.contains("::") || carrier_prefix.is_empty() {
+            None
+        } else {
+            Some(format!("{carrier_prefix}::{name}"))
+        };
+        self.ast.roots.items.iter().find_map(|&item| {
+            if let Item::Domain(domain) = self.ast.items.item(item) {
+                let dname = domain.name.as_str(self.ast);
+                if dname == name
+                    || qualified.as_deref() == Some(dname)
+                    || (!carrier_prefix.is_empty()
+                        && dname.starts_with(carrier_prefix)
+                        && dname.ends_with(&format!("::{name}")))
+                {
+                    return self.resolved.item_symbol(self.dense_index, item);
+                }
+            }
+            None
+        })
+    }
+
+    fn domain_ancestors(&self, domain_sym: SymbolId, out: &mut Vec<SymbolId>) {
+        let Some(domain) = self.domain_definition(domain_sym) else {
+            return;
+        };
+        let mut current_name = domain.name.as_str(self.ast);
+        while let Some((prefix, _)) = current_name.rsplit_once("::") {
+            if !prefix.contains("::") {
+                break;
+            }
+            if let Some(parent_sym) = self.find_domain_symbol_by_name_and_carrier(prefix, "")
+                && !out.contains(&parent_sym)
+            {
+                out.push(parent_sym);
+            }
+            current_name = prefix;
+        }
+    }
+
+    fn expand_domain_alias_leaves(
+        &self,
+        sym: SymbolId,
+        out: &mut Vec<SymbolId>,
+        seen: &mut Vec<SymbolId>,
+    ) {
+        if seen.contains(&sym) {
+            return;
+        }
+        seen.push(sym);
+        let Some(domain) = self.domain_definition(sym) else {
+            out.push(sym);
+            return;
+        };
+        if let Some(alias) = domain.alias.as_ref() {
+            let carrier_prefix = domain
+                .name
+                .as_str(self.ast)
+                .split("::")
+                .next()
+                .unwrap_or("");
+            for constituent in &alias.constituents {
+                let parts = self.ast.items.identifier_path_members(*constituent);
+                let joined = parts
+                    .iter()
+                    .map(|segment| segment.as_str(self.ast))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                if let Some(next_sym) =
+                    self.find_domain_symbol_by_name_and_carrier(&joined, carrier_prefix)
+                {
+                    self.expand_domain_alias_leaves(next_sym, out, seen);
+                }
+            }
+        } else {
+            out.push(sym);
+        }
+    }
+
+    pub(super) fn expand_domain_symbol_full(&self, sym: SymbolId, out: &mut Vec<SymbolId>) {
+        let mut leaves = Vec::new();
+        let mut seen = Vec::new();
+        self.expand_domain_alias_leaves(sym, &mut leaves, &mut seen);
+        for leaf in leaves {
+            if !out.contains(&leaf) {
+                out.push(leaf);
+            }
+            self.domain_ancestors(leaf, out);
+        }
+        out.sort_by_key(|s| s.raw());
+        out.dedup();
+    }
+
+    pub(super) fn binding_domains(&self, reference: TypeReferenceHandle) -> Option<Vec<SymbolId>> {
+        if !reference.is_valid() {
+            return Some(Vec::new());
+        }
+        match self.ast.type_references.type_reference(reference) {
+            TypeReferenceNode::Constrained { constraints, .. } => {
+                let mut out = Vec::new();
+                let count = self.ast.type_references.constraints(*constraints).len();
+                for ordinal in 0..count {
+                    let sym = self
+                        .resolved
+                        .constraint_domain(self.dense_index, reference, ordinal)
+                        .or_else(|| {
+                            (ordinal == 0)
+                                .then(|| self.resolved.type_symbol(self.dense_index, reference))
+                                .flatten()
+                        });
+                    let sym = sym?;
+                    if !self.is_tracked_domain(sym) {
+                        return None;
+                    }
+                    self.expand_domain_symbol_full(sym, &mut out);
+                }
+                Some(out)
+            }
+            TypeReferenceNode::Reference { referee, .. } => self.binding_domains(*referee),
+            TypeReferenceNode::Generic { arguments, .. } => {
+                if self
+                    .resolved
+                    .type_symbol(self.dense_index, reference)
+                    .and_then(|symbol| self.resolved.intrinsic(symbol.raw()))
+                    == Some(IntrinsicDeclaration::Atomic)
+                    && let [inner] = self.ast.type_references.type_reference_handles(*arguments)
+                {
+                    self.binding_domains(*inner)
+                } else {
+                    Some(Vec::new())
+                }
+            }
+            TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => Some(Vec::new()),
+        }
+    }
+
+    // A domain Stage 03 can account for exactly: a declared, non-policy, non-const-indexed domain.
+    fn is_tracked_domain(&self, sym: SymbolId) -> bool {
+        self.domain_definition(sym).is_some_and(|domain| {
+            self.ast
+                .items
+                .type_parameters(domain.type_parameters)
+                .iter()
+                .all(|param| matches!(param.kind, TypeParameterKind::Type))
+                && domain.index_arguments.is_empty()
+                && domain.access_policy.is_none()
+                && domain.cleanup_selection.is_none()
+        }) && !self.is_policy_domain(sym)
+    }
+
+    pub(super) fn known_policy_domain(&self, value: ExpressionHandle) -> Option<SymbolId> {
+        if !value.is_valid() {
+            return None;
+        }
+        if let Some(binding) = self.named_binding(value)
+            && let Some((_, type_ref)) = self
+                .state_binding_type_refs
+                .iter()
+                .rev()
+                .find(|(name, _)| *name == binding.name_text)
+            && type_ref.is_valid()
+            && let TypeReferenceNode::Constrained { constraints, .. } =
+                self.ast.type_references.type_reference(*type_ref)
+        {
+            let count = self.ast.type_references.constraints(*constraints).len();
+            for ordinal in 0..count {
+                let sym = self
+                    .resolved
+                    .constraint_domain(self.dense_index, *type_ref, ordinal)
+                    .or_else(|| {
+                        (ordinal == 0)
+                            .then(|| self.resolved.type_symbol(self.dense_index, *type_ref))
+                            .flatten()
+                    });
+                if let Some(sym) = sym
+                    && self.is_policy_domain(sym)
+                {
+                    return Some(sym);
+                }
+            }
+        }
+        None
+    }
+
+    pub(super) fn known_supplied_domains(&self, value: ExpressionHandle) -> Option<Vec<SymbolId>> {
+        use language_core::cast_form::{CastEntryKind, CastForm};
+
+        if !value.is_valid() {
+            return None;
+        }
+        match self.ast.expressions.expression(value) {
+            ExpressionNode::Integer(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Membership(_) => Some(Vec::new()),
+            ExpressionNode::Name { .. } => {
+                if let Some(binding) = self.named_binding(value) {
+                    if let Some((_, type_ref)) = self
+                        .state_binding_type_refs
+                        .iter()
+                        .rev()
+                        .find(|(name, _)| *name == binding.name_text)
+                        && type_ref.is_valid()
+                    {
+                        return self.binding_domains(*type_ref);
+                    }
+                    return None;
+                }
+                None
+            }
+            ExpressionNode::Cast(cast) => match cast.form {
+                CastForm::Value => Some(Vec::new()),
+                CastForm::Entry(entry) if !entry.slice_element => {
+                    let mut set = self.known_supplied_domains(cast.value)?;
+                    let sym = self.resolved.expression_symbol(self.dense_index, value)?;
+                    if !self.is_tracked_domain(sym) {
+                        return None;
+                    }
+                    match entry.kind {
+                        CastEntryKind::Add => {
+                            self.expand_domain_symbol_full(sym, &mut set);
+                        }
+                        CastEntryKind::Remove => {
+                            let mut leaves = Vec::new();
+                            let mut seen = Vec::new();
+                            self.expand_domain_alias_leaves(sym, &mut leaves, &mut seen);
+                            set.retain(|existing| !leaves.contains(existing));
+                        }
+                        CastEntryKind::Keep => {}
+                    }
+                    Some(set)
+                }
+                CastForm::Recast(_) | CastForm::Entry(_) => None,
+            },
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
+        }
+    }
+
+    pub(super) fn check_cast_run(&mut self, handle: ExpressionHandle) {
+        use language_core::cast_form::CastForm;
+
+        let mut entries = Vec::new();
+        let mut cursor = handle;
+        while let ExpressionNode::Cast(cast) = self.ast.expressions.expression(cursor) {
+            let CastForm::Entry(entry) = cast.form else {
+                break;
+            };
+            entries.push((cursor, entry));
+            cursor = cast.value;
+            if entry.first {
+                break;
+            }
+        }
+        if entries.is_empty() {
+            return;
+        }
+        entries.reverse();
+        let base = cursor;
+        let first_entry = entries[0].1;
+
+        if first_entry.slice_element {
+            let base_ty = self
+                .dense_index
+                .expression_slot(base)
+                .and_then(|slot| self.typed.expression_type(slot));
+            let is_borrowed_slice = base_ty.is_some_and(|ty| {
+                self.typed.type_pool.row(ty).is_some_and(|row| {
+                    row.kind == TypeKind::Reference
+                        && TypeId::new(row.data_first)
+                            .and_then(|inner| self.typed.type_pool.kind(inner))
+                            == Some(TypeKind::Slice)
+                })
+            });
+            if !is_borrowed_slice {
+                self.record_diagnostic(
+                    TypeRefusalKind::InvalidCast,
+                    self.ast.expressions.source_span(handle),
+                    None,
+                    base_ty,
+                    "slice-element domain cast requires a borrowed slice".to_owned(),
+                );
+                return;
+            }
+            if let Some(binding) = self.named_binding(base)
+                && let Some((_, type_ref)) = self
+                    .state_binding_type_refs
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| *name == binding.name_text)
+                && let TypeReferenceNode::Reference { referee, .. } =
+                    self.ast.type_references.type_reference(*type_ref)
+                && let TypeReferenceNode::Slice {
+                    element_type: element,
+                } = self.ast.type_references.type_reference(*referee)
+                && let Some(base_domains) = self.binding_domains(*element)
+            {
+                self.check_domain_run_accounting(handle, &base_domains, &entries);
+            }
+            return;
+        }
+
+        if let Some(base_domains) = self.known_supplied_domains(base) {
+            self.check_domain_run_accounting(handle, &base_domains, &entries);
+        }
+    }
+
+    fn check_domain_run_accounting(
+        &mut self,
+        handle: ExpressionHandle,
+        base_domains: &[SymbolId],
+        entries: &[(ExpressionHandle, language_core::cast_form::CastEntry)],
+    ) {
+        use language_core::cast_form::CastEntryKind;
+
+        let mut seen_written: Vec<SymbolId> = Vec::new();
+        let mut added: Vec<SymbolId> = Vec::new();
+        let mut removed: Vec<SymbolId> = Vec::new();
+        let mut kept: Vec<SymbolId> = Vec::new();
+
+        for &(entry_handle, entry) in entries {
+            let Some(dom_sym) = self
+                .resolved
+                .expression_symbol(self.dense_index, entry_handle)
+            else {
+                return;
+            };
+            if !self.is_tracked_domain(dom_sym) {
+                return;
+            }
+            let span = self.ast.expressions.source_span(entry_handle);
+            let mut leaves = Vec::new();
+            let mut seen = Vec::new();
+            self.expand_domain_alias_leaves(dom_sym, &mut leaves, &mut seen);
+            for &leaf in &leaves {
+                if seen_written.contains(&leaf) {
+                    let name = self.domain_short_name(leaf).to_owned();
+                    self.record_diagnostic(
+                        TypeRefusalKind::InvalidCast,
+                        span,
+                        None,
+                        None,
+                        format!("domain `{name}` is mentioned more than once in this cast"),
+                    );
+                    return;
+                }
+                seen_written.push(leaf);
+            }
+            match entry.kind {
+                CastEntryKind::Add => {
+                    for &leaf in &leaves {
+                        if base_domains.contains(&leaf) {
+                            let name = self.domain_short_name(leaf).to_owned();
+                            self.record_diagnostic(
+                                TypeRefusalKind::InvalidCast,
+                                span,
+                                None,
+                                None,
+                                format!(
+                                    "domain `{name}` is already present; use `={name}` to keep it"
+                                ),
+                            );
+                            return;
+                        }
+                        added.push(leaf);
+                        let mut ancestors = Vec::new();
+                        self.domain_ancestors(leaf, &mut ancestors);
+                        for anc in ancestors {
+                            if base_domains.contains(&anc) && !kept.contains(&anc) {
+                                kept.push(anc);
+                            }
+                        }
+                    }
+                }
+                CastEntryKind::Remove => {
+                    for &leaf in &leaves {
+                        if !base_domains.contains(&leaf) {
+                            let name = self.domain_short_name(leaf).to_owned();
+                            self.record_diagnostic(
+                                TypeRefusalKind::InvalidCast,
+                                span,
+                                None,
+                                None,
+                                format!("cannot remove absent domain `{name}`"),
+                            );
+                            return;
+                        }
+                        removed.push(leaf);
+                    }
+                }
+                CastEntryKind::Keep => {
+                    for &leaf in &leaves {
+                        if !base_domains.contains(&leaf) {
+                            let name = self.domain_short_name(leaf).to_owned();
+                            self.record_diagnostic(
+                                TypeRefusalKind::InvalidCast,
+                                span,
+                                None,
+                                None,
+                                format!("cannot keep absent domain `{name}`"),
+                            );
+                            return;
+                        }
+                        kept.push(leaf);
+                        let mut ancestors = Vec::new();
+                        self.domain_ancestors(leaf, &mut ancestors);
+                        for anc in ancestors {
+                            if base_domains.contains(&anc) && !kept.contains(&anc) {
+                                kept.push(anc);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Reject removing an ancestor while keeping or adding a descendant.
+        for &sym in kept.iter().chain(added.iter()) {
+            let mut ancestors = Vec::new();
+            self.domain_ancestors(sym, &mut ancestors);
+            for anc in ancestors {
+                if removed.contains(&anc) {
+                    let child_name = self.domain_short_name(sym).to_owned();
+                    let anc_name = self.domain_short_name(anc).to_owned();
+                    self.record_diagnostic(
+                        TypeRefusalKind::InvalidCast,
+                        self.ast.expressions.source_span(handle),
+                        None,
+                        None,
+                        format!(
+                            "cannot keep or add `{child_name}` while removing its ancestor `{anc_name}`"
+                        ),
+                    );
+                    return;
+                }
+            }
+        }
+
+        // Every domain present on the operand must be accounted for (`=D` or `-D`).
+        for &present in base_domains {
+            if !kept.contains(&present) && !removed.contains(&present) {
+                let name = self.domain_short_name(present).to_owned();
+                self.record_diagnostic(
+                    TypeRefusalKind::InvalidCast,
+                    self.ast.expressions.source_span(handle),
+                    None,
+                    None,
+                    format!("domain `{name}` is present on the operand and must be accounted for with `={name}` or `-{name}`"),
+                );
+                return;
+            }
+        }
+    }
+
+    pub(super) fn check_binding_domains(
+        &mut self,
+        carrier: TypeId,
+        expected_ref: TypeReferenceHandle,
+        value: ExpressionHandle,
+        destination: Destination,
+    ) {
+        if !matches!(
+            self.typed.type_pool.kind(carrier),
+            Some(TypeKind::Int | TypeKind::Bool | TypeKind::Float)
+        ) {
+            return;
+        }
+        let Some(expected) = self.binding_domains(expected_ref) else {
+            return;
+        };
+        let Some(supplied) = self.known_supplied_domains(value) else {
+            return;
+        };
+        if expected != supplied {
+            let kind = TypeRefusalKind::DomainConstraint;
+            let expected_first = expected.first().copied();
+            let supplied_first = supplied.first().copied();
+            let message = self
+                .binding_domain_message(expected_first, supplied_first, destination)
+                .unwrap_or_else(|| {
+                    self.refusal_message(
+                        kind,
+                        Some(carrier),
+                        Some(carrier),
+                        destination,
+                        Some(value),
+                    )
+                });
+            self.record_diagnostic(
+                kind,
+                self.ast.expressions.source_span(value),
+                Some(carrier),
+                Some(carrier),
+                message,
+            );
+        }
+    }
+
     pub(super) fn check_binding_domain(
         &mut self,
         carrier: TypeId,
@@ -409,12 +957,10 @@ impl<'input> SideTableTyper<'input> {
                     }
                     let domain = if local.type_reference.is_valid() {
                         let expected = self.binding_domain(local.type_reference);
-                        if initializer_type.is_some()
-                            && !self.has_compound_domain_constraint(local.type_reference)
-                        {
-                            self.check_binding_domain(
+                        if initializer_type.is_some() {
+                            self.check_binding_domains(
                                 local_type,
-                                expected,
+                                local.type_reference,
                                 local.initial_value,
                                 Destination::Local(local.type_reference),
                             );
@@ -592,13 +1138,10 @@ impl<'input> SideTableTyper<'input> {
                 let _ =
                     self.type_at_destination(*expression, Some(return_type), Destination::Result);
                 self.check_return_reference_lifetime(*expression, return_type);
-                if self.state_return_type_ref.is_valid()
-                    && !self.has_compound_domain_constraint(self.state_return_type_ref)
-                {
-                    let expected_domain = self.binding_domain(self.state_return_type_ref);
-                    self.check_binding_domain(
+                if self.state_return_type_ref.is_valid() {
+                    self.check_binding_domains(
                         return_type,
-                        expected_domain,
+                        self.state_return_type_ref,
                         *expression,
                         Destination::Result,
                     );

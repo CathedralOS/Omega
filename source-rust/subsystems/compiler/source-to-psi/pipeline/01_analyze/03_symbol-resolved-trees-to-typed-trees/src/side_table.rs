@@ -342,6 +342,7 @@ fn new_typer<'input>(
         operator_machines: Vec::new(),
         signature_generic_owners: FlatFnvMap::new(),
         in_contract: false,
+        in_cast_run: false,
     }
 }
 
@@ -382,6 +383,7 @@ struct DataFieldEntry<'input> {
     field_index: u32,
     field_name: &'input str,
     field_type: TypeId,
+    field_type_ref: TypeReferenceHandle,
 }
 
 #[derive(Debug, Clone)]
@@ -676,6 +678,7 @@ struct SideTableTyper<'input> {
     operator_machines: Vec<(language_core::OperatorSpelling, TypeId)>,
     signature_generic_owners: FlatFnvMap<u32, u32>,
     in_contract: bool, // True while typing requires/ensures/invariant clauses where contract-only forms are allowed.
+    in_cast_run: bool, // True while typing inner entries of a simultaneous domain-cast run.
 }
 
 impl<'input> SideTableTyper<'input> {

@@ -1804,8 +1804,18 @@ pub(super) fn resolve_record_identity_owner(
     {
         let concrete = substitute_generic_param_type(context, raw_type, scope.spec_type_args);
         let type_row = context.typed.type_pool.row(concrete)?;
-        return matches!(type_row.kind, TypeKind::Data | TypeKind::GenericInstance)
-            .then_some(type_row.data_first);
+        if matches!(type_row.kind, TypeKind::Data | TypeKind::GenericInstance) {
+            return Some(type_row.data_first);
+        }
+        if type_row.kind == TypeKind::GenericParam
+            && let Some((_, _, record_id)) = scope.self_structural
+            && let Some(owner) = context
+                .record_metadata_for(record_id)
+                .and_then(|metadata| metadata.owner)
+        {
+            return Some(owner.raw());
+        }
+        return None;
     }
     let symbol = context
         .resolved
@@ -1819,6 +1829,14 @@ pub(super) fn resolve_record_identity_owner(
         let type_row = context.typed.type_pool.row(concrete)?;
         return matches!(type_row.kind, TypeKind::Data | TypeKind::GenericInstance)
             .then_some(type_row.data_first);
+    }
+    if context.item_for_symbol(symbol.raw()).is_none()
+        && let Some((_, _, record_id)) = scope.self_structural
+        && let Some(owner) = context
+            .record_metadata_for(record_id)
+            .and_then(|metadata| metadata.owner)
+    {
+        return Some(owner.raw());
     }
     Some(symbol.raw())
 }

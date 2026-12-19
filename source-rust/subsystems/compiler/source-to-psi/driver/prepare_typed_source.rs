@@ -151,6 +151,9 @@ pub(crate) fn settle_stage04_side_table_constants_with_providers(
     // Stage 04 records `NonConstExpression` for `const` initializers that call
     // helper machines; we lift those out while compile-time evaluation runs and
     // restore any whose symbol still lacks a settled constant afterward.
+    let deferred_details: Vec<Option<String>> = (0..prepared.prepare_refusals.len())
+        .map(|index| prepared.refusal_detail(index).map(str::to_owned))
+        .collect();
     let deferred_non_const = std::mem::take(&mut prepared.prepare_refusals);
     if !compile_time_requests.is_empty() {
         crate::compile_time_invocations::side_table::settle_side_table_demands(
@@ -171,13 +174,17 @@ pub(crate) fn settle_stage04_side_table_constants_with_providers(
             prepared,
             provider_inputs,
         );
-    for refusal in deferred_non_const {
+    for (refusal, detail) in deferred_non_const.into_iter().zip(deferred_details) {
         if refusal.related_symbol_id == 0
             || prepared
                 .symbol_const_value(refusal.related_symbol_id)
                 .is_none()
         {
-            prepared.prepare_refusals.push(refusal);
+            if let Some(detail) = detail {
+                prepared.record_detailed_refusal(refusal, detail);
+            } else {
+                prepared.prepare_refusals.push(refusal);
+            }
         }
     }
     const_result?;
@@ -185,11 +192,44 @@ pub(crate) fn settle_stage04_side_table_constants_with_providers(
         let diagnostics = prepared
             .refusals()
             .iter()
-            .map(|refusal| {
-                Diagnostic::error(format!(
-                    "side-table preparation refused ({:?})",
-                    refusal.kind
-                ))
+            .enumerate()
+            .map(|(index, refusal)| {
+                let message = prepared.refusal_detail(index).map_or_else(
+                    || format!("side-table preparation refused ({:?})", refusal.kind),
+                    str::to_owned,
+                );
+                let mut diagnostic = Diagnostic::error(message);
+                if refusal.span_start < refusal.span_end {
+                    let source_id = (refusal.related_symbol_id != 0)
+                        .then(|| {
+                            typed.ast.roots.items.iter().find_map(|&item| {
+                                (typed
+                                    .resolved
+                                    .item_symbol(&typed.dense_index, item)
+                                    .map(|s| s.raw())
+                                    == Some(refusal.related_symbol_id))
+                                .then(|| match typed.ast.items.item(item) {
+                                    syntax_trees::item::Item::Machine(m) => {
+                                        m.name.source_span().source_id
+                                    }
+                                    syntax_trees::item::Item::Const(c) => {
+                                        c.name.source_span().source_id
+                                    }
+                                    _ => source_text::SourceId::default(),
+                                })
+                            })
+                        })
+                        .flatten()
+                        .unwrap_or_default();
+                    diagnostic = diagnostic.with_source_span(source_text::SourceSpan::new(
+                        source_id,
+                        source_text::Span::new(
+                            refusal.span_start as usize,
+                            refusal.span_end as usize,
+                        ),
+                    ));
+                }
+                diagnostic
             })
             .collect();
         return Err(diagnostics::DiagnosticStage::Preparation.attribute(diagnostics));

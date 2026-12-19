@@ -425,6 +425,52 @@ impl<'input> SideTableTyper<'input> {
                 | Item::TypeAlias(_) => {}
             }
         }
+
+        // Type-check mathematical definition bodies so opaque quotient field accesses
+        // and ill-typed terms inside top-level `let f(...): T = body;` are diagnosed.
+        for &(symbol, handle) in &self.resolved.mathematical_definitions {
+            let definition = self.ast.root_mathematical_definition(handle);
+            let syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) =
+                definition.body
+            else {
+                continue;
+            };
+            if !body_expr.is_valid() {
+                continue;
+            }
+            let saved_generics = self.push_existing_owner_generic_params(symbol.raw());
+            let saved_locals = self.local_bindings.len();
+            let saved_in_contract = self.in_contract;
+            self.in_contract = true;
+            for &param_handle in self
+                .ast
+                .items
+                .mathematical_parameters(definition.parameters)
+            {
+                let param = self.ast.items.mathematical_parameter(param_handle);
+                let param_ty = if param.ty.is_valid()
+                    && let syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) =
+                        self.ast.items.mathematical_type(param.ty)
+                    && type_ref.is_valid()
+                {
+                    self.lower_type_reference(*type_ref, param.name.source_span())
+                        .unwrap_or(TypeId::UNIT)
+                } else {
+                    TypeId::UNIT
+                };
+                self.local_bindings.push(LocalBindingEntry {
+                    symbol_id: None,
+                    name_text: param.name.as_str(self.ast).to_owned(),
+                    type_id: param_ty,
+                    domain: None,
+                    is_parameter: true,
+                });
+            }
+            let _ = self.type_expression(body_expr, None);
+            self.in_contract = saved_in_contract;
+            self.local_bindings.truncate(saved_locals);
+            self.active_generic_params.truncate(saved_generics);
+        }
     }
 
     pub(super) fn type_machine_body(&mut self, machine: &'input Machine, symbol: Option<SymbolId>) {

@@ -196,18 +196,20 @@ pub(super) fn integer_landing_refusal(
         return None;
     }
     let width = u64::from(integer_carrier_bit_width(coercion.target_type, typed)?);
-    if fractional {
-        return Some((
-            PrepareRefusalKind::NonConstExpression,
-            "implicit integer conversion requires integral arithmetic at every step. Use an explicit cast for an integral final value.".to_owned(),
-        ));
-    }
     let row = unwrap_carrier_type_row(coercion.target_type, typed)?;
     let carrier = if row.data_first == 1 {
         FixedInteger::signed(width)
     } else {
         FixedInteger::unsigned(width)
     };
+    if fractional {
+        return Some((
+            PrepareRefusalKind::NonConstExpression,
+            format!(
+                "this part of an anonymous calculation is fractional, and the calculation lands its exact value {value} in `{carrier}` without `as`. Use an explicit cast for an integral final value."
+            ),
+        ));
+    }
     let fits = match carrier.bounds_i128() {
         Some((minimum, maximum)) => (minimum..=maximum).contains(&value),
         None => carrier.admits(&bignum::BigInt::from_i128(value)),
@@ -226,6 +228,7 @@ pub(super) fn evaluate_exact_rational_const(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,
     fractional: &mut bool,
+    fractional_expr: &mut Option<ExpressionHandle>,
 ) -> Option<(i128, i128)> {
     match syntax.expressions.expression(expression) {
         ExpressionNode::Integer(literal) => {
@@ -236,11 +239,13 @@ pub(super) fn evaluate_exact_rational_const(
             Some((value, 1))
         }
         ExpressionNode::Block(block) if block.statements.is_empty() && block.tail.is_valid() => {
-            evaluate_exact_rational_const(syntax, block.tail, fractional)
+            evaluate_exact_rational_const(syntax, block.tail, fractional, fractional_expr)
         }
         ExpressionNode::Binary(binary) if binary.policy == ArithmeticDomain::Exact => {
-            let (l_num, l_den) = evaluate_exact_rational_const(syntax, binary.left, fractional)?;
-            let (r_num, r_den) = evaluate_exact_rational_const(syntax, binary.right, fractional)?;
+            let (l_num, l_den) =
+                evaluate_exact_rational_const(syntax, binary.left, fractional, fractional_expr)?;
+            let (r_num, r_den) =
+                evaluate_exact_rational_const(syntax, binary.right, fractional, fractional_expr)?;
             match binary.operator {
                 BinaryOperator::Add => {
                     let num = l_num
@@ -268,7 +273,10 @@ pub(super) fn evaluate_exact_rational_const(
                     let num = l_num.checked_mul(r_den)?;
                     let den = l_den.checked_mul(r_num)?;
                     let reduced = reduce_rational(num, den)?;
-                    *fractional |= reduced.1 != 1;
+                    if reduced.1 != 1 {
+                        *fractional = true;
+                        fractional_expr.get_or_insert(expression);
+                    }
                     Some(reduced)
                 }
                 BinaryOperator::And
@@ -622,6 +630,10 @@ pub(super) fn evaluate_binary_const(
         owner_symbol_id,
         require_const,
     } = site;
+    // 64-bit constant folding cannot accurately wrap, saturate, or shift wide (>64-bit) integers.
+    if bit_width.is_some_and(|width| width > 64) {
+        return None;
+    }
     // Normalize mixed Uint/Int operands when one side fits cleanly in the other's domain.
     let (left, right) = match (left, right) {
         (PreparedConstValue::Uint(lhs), PreparedConstValue::Int(rhs)) => {

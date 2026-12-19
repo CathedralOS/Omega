@@ -1033,6 +1033,7 @@ impl<'input> SideTableTyper<'input> {
                             field_index,
                             field_name,
                             field_type,
+                            field_type_ref: field.type_reference,
                         });
                     }
                     field_index = field_index.saturating_add(1);
@@ -1147,6 +1148,7 @@ impl<'input> SideTableTyper<'input> {
                     field_index: trait_field_index as u32,
                     field_name: field.name.as_str(self.ast),
                     field_type,
+                    field_type_ref: field.type_reference,
                 });
             }
         }
