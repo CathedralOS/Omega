@@ -32405,6 +32405,415 @@ public machine main() -> u8 { 42u8 }
     ]
     return positives, negatives
 
+def lex_tuple_and_multi_diff_rank_cases():
+    def neg_case(name, src, status, needle):
+        off = src.index(needle)
+        return (name, src, status, off)
+
+    pos_lex_tuple_mutual = """
+machine walk_node(depth: u64, acc: u64) -> u64
+    requires acc <= 1000u64
+    terminates by (depth, 0u64)
+{
+    match depth > 0u64 {
+        false -> acc,
+        true -> walk_fields(3u64, 0u64, depth - 1u64, acc)
+    }
+}
+
+machine walk_fields(count: u64, idx: u64, depth: u64, acc: u64) -> u64
+    requires idx <= count
+    requires acc <= 1000u64
+    terminates by (depth, count - idx)
+{
+    match idx < count {
+        false -> match depth > 0u64 {
+            true -> walk_fields(3u64, 0u64, depth - 1u64, acc),
+            false -> acc
+        },
+        true -> {
+            let next_acc: u64 = match acc <= 990u64 {
+                true -> acc + 7u64,
+                false -> acc
+            };
+            match idx + 1u64 == count {
+                true -> walk_node(depth, next_acc),
+                false -> walk_fields(count, idx + 1u64, depth, next_acc)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let total: u64 = walk_fields(3u64, 0u64, 1u64, 0u64);
+    match total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    pos_diff_triple_match = """
+machine merge3(
+    a_len: u64, ai: u64,
+    b_len: u64, bi: u64,
+    c_len: u64, ci: u64,
+    acc: u64
+) -> u64
+    requires ai <= a_len && bi <= b_len && ci <= c_len
+    requires a_len <= 1000u64 && b_len <= 1000u64 && c_len <= 1000u64
+    requires acc <= 10000u64
+    terminates by a_len - ai + (b_len - bi) + (c_len - ci)
+{
+    match ai < a_len {
+        true -> {
+            let next_ci: u64 = match ci < c_len {
+                true -> ci + 1u64,
+                false -> ci
+            };
+            let next_acc: u64 = match acc <= 9990u64 {
+                true -> acc + 10u64,
+                false -> acc
+            };
+            merge3(a_len, ai + 1u64, b_len, bi, c_len, next_ci, next_acc)
+        },
+        false -> match bi < b_len {
+            true -> {
+                let next_acc: u64 = match acc <= 9990u64 {
+                    true -> acc + 6u64,
+                    false -> acc
+                };
+                merge3(a_len, ai, b_len, bi + 1u64, c_len, ci, next_acc)
+            },
+            false -> match ci < c_len {
+                true -> {
+                    let next_acc: u64 = match acc <= 9990u64 {
+                        true -> acc + 1u64,
+                        false -> acc
+                    };
+                    merge3(a_len, ai, b_len, bi, c_len, ci + 1u64, next_acc)
+                },
+                false -> acc
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let total: u64 = merge3(3u64, 0u64, 2u64, 0u64, 3u64, 0u64, 0u64);
+    match total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    pos_diff_pair_mixed_and_unparen = """
+machine mix_slice(dst_len: u64, d_idx: u64, src: @[u8], s_idx: u64, acc: u64) -> u64
+    requires dst_len <= 1000u64 && src.length <= 1000u64
+    requires d_idx <= dst_len && s_idx <= src.length
+    requires acc <= 10000u64
+    terminates by dst_len - d_idx + (src.length - s_idx)
+{
+    match d_idx < dst_len {
+        true -> {
+            let next_acc: u64 = match acc <= 9990u64 {
+                true -> acc + 5u64,
+                false -> acc
+            };
+            mix_slice(dst_len, d_idx + 1u64, src, s_idx, next_acc)
+        },
+        false -> match s_idx < src.length {
+            true -> {
+                let next_acc: u64 = match acc <= 9990u64 {
+                    true -> acc + 4u64,
+                    false -> acc
+                };
+                mix_slice(dst_len, d_idx, src, s_idx + 1u64, next_acc)
+            },
+            false -> acc
+        }
+    }
+}
+
+machine unparen_wide(l_len: u64, l_idx: u64, r_len: u64, r_idx: u64, acc: u64) -> u64
+    requires l_len <= 4611686018427387903u64 && r_len <= 4611686018427387903u64
+    requires l_idx <= l_len && r_idx <= r_len
+    requires acc <= 10000u64
+    terminates by l_len - l_idx + r_len - r_idx
+{
+    match l_idx < l_len {
+        true -> {
+            let next_acc: u64 = match acc <= 9990u64 {
+                true -> acc + 3u64,
+                false -> acc
+            };
+            unparen_wide(l_len, l_idx + 1u64, r_len, r_idx, next_acc)
+        },
+        false -> match r_idx < r_len {
+            true -> {
+                let next_acc: u64 = match acc <= 9990u64 {
+                    true -> acc + 2u64,
+                    false -> acc
+                };
+                unparen_wide(l_len, l_idx, r_len, r_idx + 1u64, next_acc)
+            },
+            false -> acc
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = mix_slice(4u64, 0u64, "abc", 0u64, 0u64);
+    let b: u64 = unparen_wide(2u64, 0u64, 2u64, 0u64, 0u64);
+    match a == 32u64 && b == 10u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    pos_const_sub_pair = """
+machine walk_const_sub(a: u64, b: u64, acc: u64) -> u64
+    requires a <= 8u64 && b <= 8u64 && acc <= 1000u64
+    terminates by 16u64 - a - b
+{
+    match a < 6u64 {
+        true -> {
+            let next_acc: u64 = match acc <= 990u64 {
+                true -> acc + 5u64,
+                false -> acc
+            };
+            walk_const_sub(a + 1u64, b, next_acc)
+        },
+        false -> match b < 4u64 {
+            true -> {
+                let next_acc: u64 = match acc <= 990u64 {
+                    true -> acc + 3u64,
+                    false -> acc
+                };
+                walk_const_sub(a, b + 1u64, next_acc)
+            },
+            false -> acc
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let total: u64 = walk_const_sub(0u64, 0u64, 0u64);
+    match total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    pos_neg_shifted_param = """
+machine walk_count_minus_one(count: u64, idx: u64, acc: u64) -> u64
+    requires count > 1u64 && idx <= count - 1u64 && acc <= 1000u64
+    terminates by count - 1u64 - idx
+{
+    match idx < count - 1u64 {
+        false -> acc,
+        true -> {
+            let next_acc: u64 = match acc <= 990u64 {
+                true -> acc + 7u64,
+                false -> acc
+            };
+            walk_count_minus_one(count, idx + 1u64, next_acc)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let total: u64 = walk_count_minus_one(7u64, 0u64, 0u64);
+    match total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    pos_descending_minus_const = """
+machine walk_rem_minus_20(rem: u64, acc: u64) -> u64
+    requires rem >= 20u64 && rem <= 40u64 && acc <= 1000u64
+    terminates by rem - 20u64
+{
+    match rem > 20u64 {
+        false -> acc,
+        true -> {
+            let next_acc: u64 = match acc <= 990u64 {
+                true -> acc + 7u64,
+                false -> acc
+            };
+            walk_rem_minus_20(rem - 1u64, next_acc)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let total: u64 = walk_rem_minus_20(26u64, 0u64);
+    match total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_lex_second_non_decreasing = """
+machine stalled_lex(count: u64, idx: u64, depth: u64) -> u64
+    requires idx <= count
+    terminates by (depth, count - idx)
+{
+    match idx < count {
+        false -> 0u64,
+        true -> stalled_lex(count, idx, depth)
+    }
+}
+
+public machine main() -> u8 {
+    let x: u64 = stalled_lex(2u64, 0u64, 1u64);
+    match x == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_lex_zero_to_nonzero_same_depth = """
+machine walk_fields(count: u64, idx: u64, depth: u64) -> u64
+    requires idx <= count
+    terminates by (depth, count - idx)
+{
+    match idx < count {
+        false -> 0u64,
+        true -> walk_node(depth)
+    }
+}
+
+machine walk_node(depth: u64) -> u64
+    terminates by (depth, 0u64)
+{
+    match depth > 0u64 {
+        false -> 0u64,
+        true -> walk_fields(2u64, 0u64, depth)
+    }
+}
+
+public machine main() -> u8 {
+    let x: u64 = walk_node(1u64);
+    match x == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_lex_entry_underflow = """
+machine bad_lex_entry(count: u64, idx: u64, depth: u64) -> u64
+    terminates by (depth, count - idx)
+{
+    match idx < count {
+        false -> 0u64,
+        true -> bad_lex_entry(count, idx + 1u64, depth)
+    }
+}
+
+public machine main() -> u8 {
+    let x: u64 = bad_lex_entry(2u64, 0u64, 1u64);
+    match x == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_diff_triple_all_equal = """
+machine stalled_triple(a_len: u64, ai: u64, b_len: u64, bi: u64, c_len: u64, ci: u64) -> u64
+    requires ai <= a_len && bi <= b_len && ci <= c_len
+    requires a_len <= 100u64 && b_len <= 100u64 && c_len <= 100u64
+    terminates by a_len - ai + (b_len - bi) + (c_len - ci)
+{
+    match ai < a_len {
+        false -> 0u64,
+        true -> stalled_triple(a_len, ai, b_len, bi, c_len, ci)
+    }
+}
+
+public machine main() -> u8 {
+    let x: u64 = stalled_triple(2u64, 0u64, 2u64, 0u64, 2u64, 0u64);
+    match x == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_diff_triple_overflow = """
+machine unbounded_triple(a_len: u64, ai: u64, b_len: u64, bi: u64, c_len: u64, ci: u64) -> u64
+    requires ai <= a_len && bi <= b_len && ci <= c_len
+    terminates by a_len - ai + (b_len - bi) + (c_len - ci)
+{
+    match ai < a_len {
+        false -> 0u64,
+        true -> unbounded_triple(a_len, ai + 1u64, b_len, bi, c_len, ci)
+    }
+}
+
+public machine main() -> u8 {
+    let x: u64 = unbounded_triple(2u64, 0u64, 2u64, 0u64, 2u64, 0u64);
+    match x == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_const_sub_pair_underflow = """
+machine bad_const_sub(a: u64, b: u64) -> u64
+    requires a <= 10u64 && b <= 10u64
+    terminates by 16u64 - a - b
+{
+    match a < 10u64 {
+        false -> 0u64,
+        true -> bad_const_sub(a + 1u64, b)
+    }
+}
+
+public machine main() -> u8 {
+    let x: u64 = bad_const_sub(0u64, 0u64);
+    match x == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_descending_minus_const_underflow = """
+machine bad_rem_minus_20(rem: u64) -> u64
+    requires rem >= 19u64 && rem <= 40u64
+    terminates by rem - 20u64
+{
+    match rem > 20u64 {
+        false -> 0u64,
+        true -> bad_rem_minus_20(rem - 1u64)
+    }
+}
+
+public machine main() -> u8 {
+    let x: u64 = bad_rem_minus_20(25u64);
+    match x == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    positives = [
+        ("pr159_lex_tuple_mutual_recursion", pos_lex_tuple_mutual, 42),
+        ("pr159_diff_triple_with_match_equal", pos_diff_triple_match, 42),
+        ("pr159_diff_pair_mixed_slice_and_unparen", pos_diff_pair_mixed_and_unparen, 42),
+        ("pr159_const_sub_pair_rank", pos_const_sub_pair, 42),
+        ("pr159_neg_shifted_param_rank", pos_neg_shifted_param, 42),
+        ("pr159_descending_minus_const_rank", pos_descending_minus_const, 42),
+    ]
+    negatives = [
+        neg_case("pr159_neg_lex_tuple_second_non_decreasing", neg_lex_second_non_decreasing,
+                 2, "stalled_lex(count, idx, depth)"),
+        neg_case("pr159_neg_lex_tuple_zero_to_nonzero_same_depth", neg_lex_zero_to_nonzero_same_depth,
+                 2, "walk_fields(2u64, 0u64, depth)"),
+        neg_case("pr159_neg_lex_tuple_entry_underflow", neg_lex_entry_underflow,
+                 1, "machine bad_lex_entry"),
+        neg_case("pr159_neg_diff_triple_all_equal", neg_diff_triple_all_equal,
+                 2, "stalled_triple(a_len, ai, b_len, bi, c_len, ci)"),
+        neg_case("pr159_neg_diff_triple_overflow", neg_diff_triple_overflow,
+                 1, "machine unbounded_triple"),
+        neg_case("pr159_neg_const_sub_pair_underflow", neg_const_sub_pair_underflow,
+                 1, "machine bad_const_sub"),
+        neg_case("pr159_neg_descending_minus_const_underflow", neg_descending_minus_const_underflow,
+                 1, "machine bad_rem_minus_20"),
+    ]
+    return positives, negatives
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -32888,6 +33297,9 @@ if __name__ == "__main__":
     cb_pr157_pos, cb_pr157_neg = contracts_bool_arith_and_ensures_propagation_cases()
     programs.extend(cb_pr157_pos)
     refusals.extend(cb_pr157_neg)
+    lt_pr159_pos, lt_pr159_neg = lex_tuple_and_multi_diff_rank_cases()
+    programs.extend(lt_pr159_pos)
+    refusals.extend(lt_pr159_neg)
     run_cases(__doc__, programs, refusals)
 
 

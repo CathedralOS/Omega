@@ -457,6 +457,10 @@ data OmegaScalarCompiler {
     rank_offsets: [i32; 32768];
     rank_extra_slots: [i32; 32768];
     rank_extra_scales: [i32; 32768];
+    rank_tmp_lo: i32;
+    rank_tmp_hi: i32;
+    rank_tmp_slice: i32;
+    rank_tmp_kind: i32;
     // -1 = omitted, 0 = blocks false, 1 = blocks. A private omitted
     // bound infers. The published envelope is distinct from its call marker.
     block_bounds: [i32; 16384];

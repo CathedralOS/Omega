@@ -803,6 +803,7 @@ data OmegaMachineClauseSyntax {
     first_member: i32;
     member_count: i32;
     subject_expression: i32;
+    second_subject_expression: i32;
     trait_type: i32;
     first_view_member: i32;
     view_member_count: i32;
@@ -2049,6 +2050,7 @@ data OmegaParser {
     struct_field_value_end: i32;
     transition_has_subject: i32;
     transition_subject_expression: i32;
+    termination_tuple_first: i32;
     transition_guard: OmegaPatternSyntax;
     transition_pattern_member_start: i32;
     transition_pattern_member_end: i32;
