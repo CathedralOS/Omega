@@ -1,3 +1,10 @@
+// Package entry point for `shared_parameters`.
+// Two-tier shared-parameter root lattice and slot-sharing analysis.
+//
+// Directory map:
+// - `shared_parameters.omg`: package entry point defining root lattice and worklist solver.
+// - `dissolve_and_slot_sharing.omg`: owned copy dissolution and Euler-tour slot sharing planner.
+// - `shared_parameters_test.omg`: Psi + native verification suite.
 /*
 shared_parameters.omg:
 1:1 Omega port of the core two-tier structural block-parameter sharing,

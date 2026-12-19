@@ -1,10 +1,17 @@
-// Canonical Stage 02 `02_selected-instructions-to-selected-instructions`
-// optimization orchestration module composing all 37 modular Stage 02
-// sub-packages (address CSE/fold/mode, aegraph bridge/DP/egraph/rewrites,
-// block promotion/state, call inlining, ccmp, cleanup, condition/copy/literal
-// rewrites, dead-compare, encoded-scalar, external-coalescing, flag-reuse,
-// if-convert, LICM, load-forwarding, packed/pair/scalar/vec256/vector
-// promotions, pressure-order, slot-analysis, strength-reduce, structural).
+// Stage 02 entry point for `02_selected-instructions-to-selected-instructions`.
+// Optimization orchestration composing the modular Stage 02 rewrite sub-packages
+// (address CSE/fold/mode, aegraph bridge/DP/egraph/rewrites, block promotion/state,
+// call inlining, ccmp, cleanup, condition/copy/literal rewrites, dead-compare,
+// encoded-scalar, external-coalescing, flag-reuse, if-convert, LICM, load-forwarding,
+// packed/pair/scalar/vec256/vector promotions, pressure-order, slot-analysis,
+// strength-reduce, and structural passes).
+//
+// Directory map:
+// - `selected_rewrites.omg`: Stage 02 entry point orchestrating selected-instruction rewrites.
+// - `progress_measure.omg`: termination progress measure for rewrite fixed-point iterations.
+// - `aegraph/`: aegraph range analysis and equality-saturation subpackages.
+// - `selected_rewrites/`: rewrite subpackages and local analysis helpers.
+// - `selected_rewrites_test.omg`: Psi + native verification suite.
 
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use aegraph/aegraph_ranges.omg as s2_aer;

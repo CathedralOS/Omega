@@ -1,9 +1,12 @@
-// Canonical Stage 04 (`04_bound-framed-machine-to-image`) executable pipeline:
-// consumes a Stage 03 `BoundFramedMachineProgram` and target profile, encodes
-// real x86-64 or AArch64 machine code from bound physical registers via
-// `{backend_isa_x86_64}` / `{backend_isa_aarch64}`, and emits a complete
-// ELF64 (`{native_image_elf}`), PE64 (`{image_pe}`), or ad-hoc signed Mach-O
-// (`{image_macho}`) executable image with zero heap allocations.
+// Package entry point for `emit_pipeline` (Stage 04 executable emission).
+// Consumes a Stage 03 `BoundFramedMachineProgram` and target profile, encodes
+// x86-64 or AArch64 machine code from bound physical registers, and emits a
+// complete ELF64, PE64, or ad-hoc signed Mach-O executable image with zero heap allocations.
+//
+// Directory map:
+// - `emit_pipeline.omg`: package entry point orchestrating machine-code encoding and image emission.
+// - `x86_flags.omg`: x86-64 condition-flag event and dead-flag analysis.
+// - `emit_pipeline_test.omg`: Psi + native verification suite.
 
 use x86_flags.omg;
 use {backend_image_emission}/image_emission.omg;

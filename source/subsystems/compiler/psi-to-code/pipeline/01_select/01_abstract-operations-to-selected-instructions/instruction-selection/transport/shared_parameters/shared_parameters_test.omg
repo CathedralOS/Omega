@@ -1,6 +1,5 @@
 use dissolve_and_slot_sharing.omg as dss;
 use shared_parameters.omg as sp;
-use shared_parameters_entrypoints.omg as ep;
 
 public trait SharedParametersTests {
     machine run()
@@ -535,7 +534,7 @@ machine expect_copy_decision(
     crashes? Trap
 {
     mutable accesses: [|dss|::MemoryAccessRow; 1];
-    require_true(|ep|::shared_params_check_owned_copy_dissolvable(
+    require_true(|dss|::check_owned_copy_dissolvable(
         true,
         byte_size,
         byte_size,
@@ -559,7 +558,7 @@ machine reject_exposure(
     crashes? Trap
 {
     mutable accesses: [|dss|::MemoryAccessRow; 1];
-    require_true(!|ep|::shared_params_check_owned_copy_dissolvable(
+    require_true(!|dss|::check_owned_copy_dissolvable(
         true,
         96u32,
         96u32,
@@ -669,12 +668,12 @@ public machine test_wired_shared_parameters_entrypoints()
     satisfies SharedParametersTests::run
     crashes? Trap
 {
-    let top: |sp|::RootLatticeValue = |ep|::shared_params_lattice_top();
-    let bottom: |sp|::RootLatticeValue = |ep|::shared_params_lattice_bottom();
+    let top: |sp|::RootLatticeValue = |sp|::lattice_top();
+    let bottom: |sp|::RootLatticeValue = |sp|::lattice_bottom();
     require_true(top.tag == |sp|::LATTICE_TOP && bottom.tag == |sp|::LATTICE_BOTTOM);
     mutable insts: [|dss|::CopyInstRow; 1];
     mutable mem: [|dss|::MemoryAccessRow; 1];
-    require_true(!|ep|::shared_params_check_owned_copy_dissolvable(
+    require_true(!|dss|::check_owned_copy_dissolvable(
         false,
         8u32,
         8u32,
@@ -689,7 +688,7 @@ public machine test_wired_shared_parameters_entrypoints()
         @insts[..],
         @mem[..]
     ));
-    require_true(!|ep|::shared_params_check_owned_copy_dissolvable(
+    require_true(!|dss|::check_owned_copy_dissolvable(
         true,
         8u32,
         16u32,
@@ -1341,7 +1340,7 @@ public machine test_slot_sharing_euler_nlogn_canonical_index_above_64_slots()
     mutable promoted_out: [bool; 160];
     mutable renames_out: [|dss|::SlotRenamePair; 160];
 
-    let plan: |dss|::SharePlanResult = |ep|::shared_params_plan_slot_sharing_and_promotions_euler(
+    let plan: |dss|::SharePlanResult = |dss|::plan_slot_sharing_and_promotions_euler(
         @slots[..],
         @roots[..],
         @dom_tin[..],
@@ -1390,7 +1389,7 @@ public machine test_two_tier_roots_worklist_1100_slots_above_1024()
     mutable worklist: [u64; 4400];
     mutable in_worklist: [bool; 1100];
 
-    |ep|::shared_params_solve_two_tier_roots_worklist(
+    |sp|::solve_two_tier_roots_worklist(
         @slots[..],
         @edge_pool[..],
         @mutable pass1_out[..],

@@ -1,12 +1,13 @@
-// Scalar instruction selection policies from `selection/scalar_graph/arithmetic/`:
-//   - `conversion_policy.rs`: IntegerWiden / IntegerExactCast carrier reuse vs
-//     ScalarRepresentationView carrier re-extension classification.
-//   - `float_result_policy.rs`: FloatResultPolicy Trapping/Saturating form
-//     selection and operand type admission.
-//   - `saturation.rs`: branchless clamping of saturated 64-bit machine words
-//     to narrower signed/unsigned integer intervals.
-//   - `ieee_comparison.rs`: exact bitwise IEEE-754 Binary32 / Binary64
-//     comparison lowering (handling NaN, signed zero, infinities).
+// Package entry point for `arithmetic_policies_and_shifts`.
+// Scalar integer arithmetic policies, shift normalization, and carrier rules.
+//
+// Directory map:
+// - `arithmetic_policies_and_shifts.omg`: package entry point defining scalar arithmetic policies and shift rules.
+// - `conversion_alias_plan.omg`: value conversion aliasing planner.
+// - `immediate_folding.omg`: immediate integer constant decoding and folding.
+// - `integer_arithmetic_lowering.omg`: integer arithmetic lowering status and operations.
+// - `integer_carrier.omg`: integer carrier normalization helpers.
+// - `arithmetic_policies_and_shifts_test.omg`: Psi + native verification suite.
 
 public const SCALAR_BOOL: u64 = 0u64;
 public const SCALAR_INT: u64 = 1u64;
