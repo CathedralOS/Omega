@@ -173,7 +173,8 @@ fn collect_protected_sets(function: &SelectedFunction) -> ProtectedSets {
 }
 
 fn is_inst_unprotected(inst: &SelectedInstruction, protected: &ProtectedSets) -> bool {
-    if !inst.provenance.obligations.is_empty()
+    if inst.provenance.has_any_obligations()
+        || !inst.implicit_uses.is_empty()
         || !inst.implicit_defs.is_empty()
         || !inst.clobbers.is_empty()
         || (!protected.structural_obs_insts.is_empty()
@@ -661,7 +662,6 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
     let mut seen: super::FlatMap<PureKey, (VirtualRegisterId, usize)> = super::FlatMap::new();
     let mut repl_map: StampMap<VirtualRegisterId> = StampMap::new();
     let mut delete: Vec<bool> = Vec::new();
-    let mut prov_moves: Vec<(usize, usize)> = Vec::new();
 
     for (b_idx, block) in function.blocks.iter_mut().enumerate() {
         let len = block.instructions.len();
@@ -674,18 +674,17 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
         let mut block_replaced = false;
         delete.clear();
         delete.resize(len, false);
-        prov_moves.clear();
 
         for i in 0..len {
-            let inst = &block.instructions[i];
-            if is_call_like_inst(&inst.kind) {
+            if is_call_like_inst(&block.instructions[i].kind) {
                 seen.clear();
                 continue;
             }
 
-            if (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
-                && is_inst_unprotected(inst, &protected)
+            if (!has_mem_accesses || !mem_access_insts.contains(block.instructions[i].id.0))
+                && is_inst_unprotected(&block.instructions[i], &protected)
             {
+                let inst = &block.instructions[i];
                 #[allow(clippy::wildcard_enum_match_arm)]
                 // Targeted address/constant CSE key extraction; other instructions are skipped.
                 let (key, dst, max_dist) = match inst.kind {
@@ -743,7 +742,8 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
                 };
 
                 if let (Some(k), Some(dst)) = (key, dst) {
-                    if let Some(entry) = seen.get_mut(&k) {
+                    let inst_id = inst.id;
+                    if let Some(&(prev_vreg, prev_idx)) = seen.get(&k) {
                         let local_only = b_idx < USE_SCOPE_NONLOCAL as usize
                             && use_scope.get(dst.0 as usize).copied() == Some(b_idx as u32);
                         let exact_provenance_compatible = !used_by_exact_arithmetic
@@ -751,20 +751,47 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
                             .copied()
                             .unwrap_or(false)
                             || source_value_of(dst).is_none()
-                            || source_value_of(dst) == source_value_of(entry.0);
+                            || source_value_of(dst) == source_value_of(prev_vreg);
+                        let prov_ok = block.instructions[i].provenance.edges.is_empty()
+                            && (block.instructions[i].provenance.work.is_empty()
+                                || !(prev_idx + 1..i).any(|mid_idx| {
+                                    !delete[mid_idx]
+                                        && (block.instructions[mid_idx]
+                                            .provenance
+                                            .has_any_obligations()
+                                            || block.instructions[mid_idx]
+                                                .kind
+                                                .is_call_or_barrier()
+                                            || block.instructions[mid_idx].kind.effect().may_trap)
+                                }))
+                            && {
+                                let mut trial = block.instructions[prev_idx].provenance.clone();
+                                merge_provenance_into(
+                                    &mut trial,
+                                    block.instructions[i].provenance.clone(),
+                                );
+                                trial.work_settles_only_claimed_sites()
+                            };
                         if local_only
                             && (dst.0 as usize) <= max_vreg
-                            && i - entry.1 <= max_dist
-                            && !other_origin_depends(inst.id, dst)
+                            && i - prev_idx <= max_dist
+                            && !other_origin_depends(inst_id, dst)
                             && exact_provenance_compatible
+                            && prov_ok
                         {
-                            repl_map.insert(dst.0, entry.0);
+                            let dead_prov = std::mem::take(&mut block.instructions[i].provenance);
+                            merge_provenance_into(
+                                &mut block.instructions[prev_idx].provenance,
+                                dead_prov,
+                            );
+                            repl_map.insert(dst.0, prev_vreg);
                             block_replaced = true;
                             delete[i] = true;
-                            prov_moves.push((i, entry.1));
                             continue;
                         }
-                        *entry = (dst, i);
+                        if let Some(entry) = seen.get_mut(&k) {
+                            *entry = (dst, i);
+                        }
                     } else {
                         seen.insert(k, (dst, i));
                     }
@@ -776,11 +803,6 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
             continue;
         }
         any_changed = true;
-
-        for &(src_idx, dst_idx) in &prov_moves {
-            let dead_prov = std::mem::take(&mut block.instructions[src_idx].provenance);
-            merge_provenance_into(&mut block.instructions[dst_idx].provenance, dead_prov);
-        }
 
         for (i, inst) in block.instructions.iter_mut().enumerate() {
             if delete[i] {
@@ -1007,6 +1029,70 @@ mod tests {
             "should deduplicate MaterializeI64 when neither spill nor settlement blocks it"
         );
         assert_eq!(func_plain.blocks[0].instructions.len(), 2);
+
+        // Negative twin: duplicate MaterializeI64 with inlined_obligations must not be deleted.
+        let mut func_inlined_obl = make_func(false, false);
+        func_inlined_obl.blocks[0].instructions[1]
+            .provenance
+            .push_inlined_obligation(
+                MachineId::new(2).unwrap(),
+                semantic_vocabulary::ObligationId::new(1).unwrap(),
+            );
+        assert!(
+            !cse_same_block_address_offsets_and_immediates(&mut func_inlined_obl),
+            "must not eliminate duplicate MaterializeI64 carrying inlined_obligations"
+        );
+
+        // Negative twin: duplicate MaterializeI64 carrying work must not hoist across an obligation barrier.
+        let mut func_work_barrier = make_func(false, false);
+        let op_id = semantic_vocabulary::OperationId::new(1).unwrap();
+        func_work_barrier.blocks[0].instructions[1]
+            .provenance
+            .operations
+            .push(op_id);
+        func_work_barrier.blocks[0].instructions[1]
+            .provenance
+            .work
+            .push(operation_evidence::provenance::WorkSettlement {
+                site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
+                units: 1,
+            });
+        let mut barrier_prov = SelectedInstructionProvenance::default();
+        barrier_prov.push_inlined_obligation(
+            MachineId::new(2).unwrap(),
+            semantic_vocabulary::ObligationId::new(1).unwrap(),
+        );
+        func_work_barrier.blocks[0].instructions.insert(
+            1,
+            SelectedInstruction {
+                id: SelectedInstructionId(99),
+                kind: SelectedInstructionKind::CopyI64,
+                constraint: keys.copy_i64,
+                operands: vec![],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: barrier_prov,
+            },
+        );
+        assert!(
+            !cse_same_block_address_offsets_and_immediates(&mut func_work_barrier),
+            "must not hoist provenance.work backward across an inlined_obligations barrier"
+        );
+
+        // Negative twin: duplicate MaterializeI64 with unclaimed work site must not be merged.
+        let mut func_unclaimed_work = make_func(false, false);
+        func_unclaimed_work.blocks[0].instructions[1]
+            .provenance
+            .work
+            .push(operation_evidence::provenance::WorkSettlement {
+                site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
+                units: 1,
+            });
+        assert!(
+            !cse_same_block_address_offsets_and_immediates(&mut func_unclaimed_work),
+            "must not merge duplicate MaterializeI64 with unclaimed provenance.work site"
+        );
 
         // Positive/negative twin for split_aarch64_large_address_offsets with SpillAddress.
         let make_split_func = |with_spill: bool| SelectedFunction {

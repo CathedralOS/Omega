@@ -451,3 +451,68 @@ fn repeated_descriptor_loads_must_come_from_the_same_untouched_slot() {
         }
     ));
 }
+
+#[test]
+fn guards_sparse_vreg_ids_intervening_obligations_and_unclaimed_work() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let original = big_endian_stores(&environment, 4);
+
+    // Negative twin 1: intervening ExtractBitsU64 carrying inlined_obligations must block fusion.
+    {
+        let mut with_inlined_obl = original.clone();
+        with_inlined_obl.blocks[0].instructions[2]
+            .provenance
+            .push_inlined_obligation(MachineId::new(2).unwrap(), ObligationId::new(1).unwrap());
+        let before = with_inlined_obl.clone();
+        assert!(!fuse(&mut with_inlined_obl, &environment, &keys));
+        assert_eq!(with_inlined_obl, before);
+    }
+
+    // Negative twin 2: byte store with unclaimed work settlement site must block fusion.
+    {
+        let mut with_unclaimed_work = original.clone();
+        with_unclaimed_work.blocks[0].instructions[1]
+            .provenance
+            .work
+            .push(operation_evidence::provenance::WorkSettlement {
+                site: operation_evidence::provenance::PsiProvenance::Operation(
+                    OperationId::new(99).unwrap(),
+                ),
+                units: 1,
+            });
+        let before = with_unclaimed_work.clone();
+        assert!(!fuse(&mut with_unclaimed_work, &environment, &keys));
+        assert_eq!(with_unclaimed_work, before);
+    }
+
+    // Positive twin: sparse virtual_registers with an existing ID equal to len() must allocate
+    // a strictly fresh SwapBytes result vreg without colliding.
+    {
+        let mut sparse = original;
+        let colliding_id = VirtualRegisterId(sparse.virtual_registers.len() as u32);
+        let mut extra = sparse.virtual_registers[0].clone();
+        extra.id = colliding_id;
+        extra.origin = VirtualRegisterOrigin::EntryParameter {
+            source_value: ValueId::new(99).unwrap(),
+            parameter_index: 9,
+        };
+        sparse.virtual_registers.push(extra);
+        let mut existing_ids: Vec<u32> = sparse.virtual_registers.iter().map(|v| v.id.0).collect();
+        existing_ids.sort_unstable();
+        assert!(fuse(&mut sparse, &environment, &keys));
+        let swap = sparse.blocks[0]
+            .instructions
+            .iter()
+            .find(|inst| inst.kind == Kind::SwapBytesU32)
+            .expect("expected fused SwapBytesU32");
+        let new_vreg = swap.operands[1].virtual_register;
+        assert!(
+            existing_ids.binary_search(&new_vreg.0).is_err(),
+            "allocated SwapBytes result vreg {:?} must not collide with sparse existing vreg IDs",
+            new_vreg
+        );
+    }
+}

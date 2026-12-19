@@ -50,8 +50,11 @@ fn classify_candidate(inst: &SelectedInstruction) -> Option<PairCandidate> {
             .operands
             .iter()
             .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+        || !inst.implicit_uses.is_empty()
+        || !inst.implicit_defs.is_empty()
+        || !inst.clobbers.is_empty()
         || !inst.provenance.edges.is_empty()
-        || !inst.provenance.obligations.is_empty()
+        || inst.provenance.has_any_obligations()
     {
         return None;
     }
@@ -270,6 +273,19 @@ impl<'a> BlockDisjointInfo<'a> {
                 }
             }
             for succ in terminator_successors(&block.terminator) {
+                for binding in &succ.structural_bindings {
+                    if let selected_instructions::SelectedStructuralTransport::Address {
+                        base: selected_instructions::SelectedAddressBase::Local(local),
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        base: selected_instructions::SelectedAddressBase::Local(local),
+                        ..
+                    } = binding.transport
+                    {
+                        mark_escaped(&mut escaped, local);
+                    }
+                }
                 successor_registers(succ, |role, reg| {
                     if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
                         && let Some(&local) = ptr_slot.get(reg.0)
@@ -326,19 +342,24 @@ impl<'a> BlockDisjointInfo<'a> {
                             | FrameStorageSlotId::ActivationBase
                             | FrameStorageSlotId::Incoming { .. } => {}
                         }
+                    } else if let FrameStorageSlotId::Outgoing(out) = slot {
+                        self.outgoing_escape_idx.insert(out, 0);
                     }
                 }
                 SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
-                    if !multi_def.contains(dst.0) {
-                        let origin = self.vreg_slot.get(src.0).copied().or_else(|| {
-                            self.global_local_ptrs
-                                .get(src.0)
-                                .map(|&(l, o)| (FrameStorageSlotId::Local(l), o))
-                        });
-                        if let Some(entry) = origin {
+                    let origin = self.vreg_slot.get(src.0).copied().or_else(|| {
+                        self.global_local_ptrs
+                            .get(src.0)
+                            .map(|&(l, o)| (FrameStorageSlotId::Local(l), o))
+                    });
+                    if let Some(entry) = origin {
+                        if !multi_def.contains(dst.0) {
                             self.vreg_slot.insert(dst.0, entry);
+                        } else if let FrameStorageSlotId::Outgoing(out) = entry.0 {
+                            let esc = self.outgoing_escape_idx.entry(out).or_insert(usize::MAX);
+                            *esc = (*esc).min(idx);
                         }
                     }
                 }
@@ -347,16 +368,19 @@ impl<'a> BlockDisjointInfo<'a> {
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
-                    if !multi_def.contains(dst.0) {
-                        let origin = self.vreg_slot.get(src.0).copied().or_else(|| {
-                            self.global_local_ptrs
-                                .get(src.0)
-                                .map(|&(l, o)| (FrameStorageSlotId::Local(l), o))
-                        });
-                        if let Some((slot, off)) = origin
+                    let origin = self.vreg_slot.get(src.0).copied().or_else(|| {
+                        self.global_local_ptrs
+                            .get(src.0)
+                            .map(|&(l, o)| (FrameStorageSlotId::Local(l), o))
+                    });
+                    if let Some((slot, off)) = origin {
+                        if !multi_def.contains(dst.0)
                             && let Some(sum) = off.checked_add(byte_offset)
                         {
                             self.vreg_slot.insert(dst.0, (slot, sum));
+                        } else if let FrameStorageSlotId::Outgoing(out) = slot {
+                            let esc = self.outgoing_escape_idx.entry(out).or_insert(usize::MAX);
+                            *esc = (*esc).min(idx);
                         }
                     }
                 }
@@ -898,9 +922,9 @@ pub(super) fn pair_aarch64_loads_and_stores(
                     && c2.kind == c1.kind
                     && c2.base == c1.base
                 {
-                    let adjacent = if c2.byte_offset == c1.byte_offset.wrapping_add(stride) {
+                    let adjacent = if c1.byte_offset.checked_add(stride) == Some(c2.byte_offset) {
                         Some((c1.byte_offset, c1.val_or_dst, c2.val_or_dst, true))
-                    } else if c1.byte_offset == c2.byte_offset.wrapping_add(stride) {
+                    } else if c2.byte_offset.checked_add(stride) == Some(c1.byte_offset) {
                         Some((c2.byte_offset, c2.val_or_dst, c1.val_or_dst, false))
                     } else {
                         None
@@ -910,6 +934,11 @@ pub(super) fn pair_aarch64_loads_and_stores(
                         && low_off <= max_off
                         && (!c1.kind.is_load() || rt1 != rt2)
                     {
+                        let moved_has_work = if c1.kind.is_load() {
+                            !block.instructions[i2].provenance.work.is_empty()
+                        } else {
+                            !block.instructions[i1].provenance.work.is_empty()
+                        };
                         // Verify all intervening surviving instructions between i1 and i2.
                         let mut safe = true;
                         for k in (i1 + 1)..i2 {
@@ -918,7 +947,10 @@ pub(super) fn pair_aarch64_loads_and_stores(
                             }
                             let mid = &block.instructions[k];
                             let eff = mid.kind.effect();
-                            if eff.call_or_barrier || eff.may_trap || inst_writes_vreg(mid, c1.base)
+                            if eff.call_or_barrier
+                                || eff.may_trap
+                                || inst_writes_vreg(mid, c1.base)
+                                || (moved_has_work && mid.provenance.has_any_obligations())
                             {
                                 safe = false;
                                 break;
@@ -962,6 +994,24 @@ pub(super) fn pair_aarch64_loads_and_stores(
                                     safe = false;
                                     break;
                                 }
+                            }
+                        }
+                        if safe {
+                            let (surviving_prov, moved_prov) = if c1.kind.is_load() {
+                                (
+                                    &block.instructions[i1].provenance,
+                                    &block.instructions[i2].provenance,
+                                )
+                            } else {
+                                (
+                                    &block.instructions[i2].provenance,
+                                    &block.instructions[i1].provenance,
+                                )
+                            };
+                            let mut trial_prov = surviving_prov.clone();
+                            merge_provenance_into(&mut trial_prov, moved_prov.clone());
+                            if !trial_prov.work_settles_only_claimed_sites() {
+                                safe = false;
                             }
                         }
                         if safe {
@@ -1140,5 +1190,331 @@ mod local_ptr_worklist_tests {
         assert_eq!(map.get(4), Some(&(slot, 24)));
         assert_eq!(map.get(5), Some(&(slot, 40)));
         assert_eq!(map.get(6), None);
+    }
+
+    #[test]
+    fn pair_memory_guards_inlined_obligations_work_barriers_and_outgoing_multi_def_escapes() {
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_arm64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let gpr = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let load_key = keys.load64.unwrap();
+        let store_key = keys.store.unwrap();
+        let frame_key = keys.frame_address.unwrap();
+        let mk_op = |operand, reg, access| SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(reg),
+            access,
+            class: gpr,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst = |id, kind, constraint, operands, provenance| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint,
+            operands,
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance,
+        };
+        let entry_vreg = |id: u32| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr,
+            scalar_type: ty,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: semantic_vocabulary::ValueId::new(u64::from(id) + 1).unwrap(),
+                parameter_index: id as usize,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let scratch_vreg = |id: u32, inst: u32, operand: u16| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr,
+            scalar_type: ty,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(inst),
+                operand,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let build_func = |insts, vregs, outgoing| SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: vec![],
+                outgoing_arguments: outgoing,
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                structural_block_parameters: vec![],
+                virtual_registers: vregs,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
+                instructions: insts,
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(
+                        99,
+                        SelectedInstructionKind::ReturnUnit,
+                        keys.return_unit,
+                        vec![],
+                        SelectedInstructionProvenance::default(),
+                    ),
+                    psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                },
+            }]),
+        };
+
+        // Positive twin: clean adjacent Load64(0) + Load64(8) pair into Load64Pair(0).
+        {
+            let mut func = build_func(
+                vec![
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::Load64 { byte_offset: 0 },
+                        load_key,
+                        vec![
+                            mk_op(0, 0, RegisterOperandAccess::Use),
+                            mk_op(1, 1, RegisterOperandAccess::Def),
+                        ],
+                        SelectedInstructionProvenance::default(),
+                    ),
+                    mk_inst(
+                        2,
+                        SelectedInstructionKind::Load64 { byte_offset: 8 },
+                        load_key,
+                        vec![
+                            mk_op(0, 0, RegisterOperandAccess::Use),
+                            mk_op(1, 2, RegisterOperandAccess::Def),
+                        ],
+                        SelectedInstructionProvenance::default(),
+                    ),
+                ],
+                vec![entry_vreg(0), scratch_vreg(1, 1, 1), scratch_vreg(2, 2, 1)],
+                vec![],
+            );
+            assert!(pair_aarch64_loads_and_stores(&mut func, &env, &keys));
+            assert_eq!(func.blocks[0].instructions.len(), 1);
+            assert!(matches!(
+                func.blocks[0].instructions[0].kind,
+                SelectedInstructionKind::Load64Pair { byte_offset: 0 }
+            ));
+        }
+
+        // Negative twin 1: Load64(8) carrying inlined_obligations must not pair.
+        {
+            let mut inlined_prov = SelectedInstructionProvenance::default();
+            inlined_prov.push_inlined_obligation(
+                semantic_vocabulary::MachineId::new(2).unwrap(),
+                semantic_vocabulary::ObligationId::new(1).unwrap(),
+            );
+            let mut func = build_func(
+                vec![
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::Load64 { byte_offset: 0 },
+                        load_key,
+                        vec![
+                            mk_op(0, 0, RegisterOperandAccess::Use),
+                            mk_op(1, 1, RegisterOperandAccess::Def),
+                        ],
+                        SelectedInstructionProvenance::default(),
+                    ),
+                    mk_inst(
+                        2,
+                        SelectedInstructionKind::Load64 { byte_offset: 8 },
+                        load_key,
+                        vec![
+                            mk_op(0, 0, RegisterOperandAccess::Use),
+                            mk_op(1, 2, RegisterOperandAccess::Def),
+                        ],
+                        inlined_prov,
+                    ),
+                ],
+                vec![entry_vreg(0), scratch_vreg(1, 1, 1), scratch_vreg(2, 2, 1)],
+                vec![],
+            );
+            assert!(
+                !pair_aarch64_loads_and_stores(&mut func, &env, &keys),
+                "Load64 carrying inlined_obligations must not be paired"
+            );
+        }
+
+        // Negative twin 2: hoisting Load64(8) work across an intervening inlined_obligations barrier.
+        {
+            let op_id = semantic_vocabulary::OperationId::new(1).unwrap();
+            let mut work_prov = SelectedInstructionProvenance::default();
+            work_prov.operations.push(op_id);
+            work_prov
+                .work
+                .push(operation_evidence::provenance::WorkSettlement {
+                    site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
+                    units: 1,
+                });
+            let mut barrier_prov = SelectedInstructionProvenance::default();
+            barrier_prov.push_inlined_obligation(
+                semantic_vocabulary::MachineId::new(2).unwrap(),
+                semantic_vocabulary::ObligationId::new(1).unwrap(),
+            );
+            let mut func = build_func(
+                vec![
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::Load64 { byte_offset: 0 },
+                        load_key,
+                        vec![
+                            mk_op(0, 0, RegisterOperandAccess::Use),
+                            mk_op(1, 1, RegisterOperandAccess::Def),
+                        ],
+                        SelectedInstructionProvenance::default(),
+                    ),
+                    mk_inst(
+                        3,
+                        SelectedInstructionKind::CopyI64,
+                        keys.copy_i64,
+                        vec![
+                            mk_op(0, 3, RegisterOperandAccess::Use),
+                            mk_op(1, 4, RegisterOperandAccess::Def),
+                        ],
+                        barrier_prov,
+                    ),
+                    mk_inst(
+                        2,
+                        SelectedInstructionKind::Load64 { byte_offset: 8 },
+                        load_key,
+                        vec![
+                            mk_op(0, 0, RegisterOperandAccess::Use),
+                            mk_op(1, 2, RegisterOperandAccess::Def),
+                        ],
+                        work_prov,
+                    ),
+                ],
+                vec![
+                    entry_vreg(0),
+                    entry_vreg(3),
+                    scratch_vreg(1, 1, 1),
+                    scratch_vreg(2, 2, 1),
+                    scratch_vreg(4, 3, 1),
+                ],
+                vec![],
+            );
+            assert!(
+                !pair_aarch64_loads_and_stores(&mut func, &env, &keys),
+                "must not hoist provenance.work across an intervening inlined_obligations barrier"
+            );
+        }
+
+        // Negative twin 3: Outgoing slot pointer copied into a multi-def alias and read between stores.
+        {
+            let out_slot = selected_instructions::OutgoingArgumentSlotId {
+                invocation_site: semantic_vocabulary::InvocationSite::Operation(
+                    semantic_vocabulary::OperationId::new(1).unwrap(),
+                ),
+                argument_index: 0,
+                role: selected_instructions::OutgoingArgumentSlotRole::Argument,
+            };
+            let mut func = build_func(
+                vec![
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Outgoing(out_slot),
+                            byte_offset: 0,
+                        },
+                        frame_key,
+                        vec![mk_op(0, 10, RegisterOperandAccess::Def)],
+                        SelectedInstructionProvenance::default(),
+                    ),
+                    // Copy Outgoing pointer into multi-def vreg 11 (defined twice).
+                    mk_inst(
+                        2,
+                        SelectedInstructionKind::CopyI64,
+                        keys.copy_i64,
+                        vec![
+                            mk_op(0, 10, RegisterOperandAccess::Use),
+                            mk_op(1, 11, RegisterOperandAccess::Def),
+                        ],
+                        SelectedInstructionProvenance::default(),
+                    ),
+                    mk_inst(
+                        3,
+                        SelectedInstructionKind::CopyI64,
+                        keys.copy_i64,
+                        vec![
+                            mk_op(0, 10, RegisterOperandAccess::Use),
+                            mk_op(1, 11, RegisterOperandAccess::Def),
+                        ],
+                        SelectedInstructionProvenance::default(),
+                    ),
+                    mk_inst(
+                        4,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 0,
+                            byte_size: 8,
+                        },
+                        store_key,
+                        vec![
+                            mk_op(0, 10, RegisterOperandAccess::Use),
+                            mk_op(1, 0, RegisterOperandAccess::Use),
+                        ],
+                        SelectedInstructionProvenance::default(),
+                    ),
+                    // Intervening Load64 through the multi-def alias reads byte 0 written above!
+                    mk_inst(
+                        5,
+                        SelectedInstructionKind::Load64 { byte_offset: 0 },
+                        load_key,
+                        vec![
+                            mk_op(0, 11, RegisterOperandAccess::Use),
+                            mk_op(1, 12, RegisterOperandAccess::Def),
+                        ],
+                        SelectedInstructionProvenance::default(),
+                    ),
+                    mk_inst(
+                        6,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 8,
+                            byte_size: 8,
+                        },
+                        store_key,
+                        vec![
+                            mk_op(0, 10, RegisterOperandAccess::Use),
+                            mk_op(1, 1, RegisterOperandAccess::Use),
+                        ],
+                        SelectedInstructionProvenance::default(),
+                    ),
+                ],
+                vec![
+                    entry_vreg(0),
+                    entry_vreg(1),
+                    scratch_vreg(10, 1, 0),
+                    scratch_vreg(11, 2, 1),
+                    scratch_vreg(12, 5, 1),
+                ],
+                vec![selected_instructions::SelectedOutgoingArgumentSlot {
+                    id: out_slot,
+                    byte_size: 16,
+                    alignment: 8,
+                    abi_stack_byte_offset: 0,
+                }],
+            );
+            assert!(
+                !pair_aarch64_loads_and_stores(&mut func, &env, &keys),
+                "must not sink Store(0) past a load through a multi-def Outgoing pointer alias"
+            );
+        }
     }
 }
