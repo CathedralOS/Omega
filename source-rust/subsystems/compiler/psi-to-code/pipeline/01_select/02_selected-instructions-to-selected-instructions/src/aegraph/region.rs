@@ -167,13 +167,19 @@ pub(super) fn optimize_pure_region(
         }
     }
     if scratch.live_out_vregs.is_empty() {
-        // Only a pure region with no live clobbers or demanded results can
-        // be replaced by the empty sequence. Edge and memory operations
-        // have already been excluded by the region boundary.
+        // Only a pure region with no live clobbers, provenance obligations/work,
+        // or demanded results can be replaced by the empty sequence. Edge and
+        // memory operations have already been excluded by the region boundary.
         if region.iter().all(|row| {
-            row.clobbers
-                .iter()
-                .all(|unit| !scratch.region_live_units.contains(unit))
+            row.provenance.work.is_empty()
+                && row.provenance.obligations.is_empty()
+                && row.provenance.operations.is_empty()
+                && row.provenance.edges.is_empty()
+                && row.provenance.inlined_obligations().is_empty()
+                && row
+                    .clobbers
+                    .iter()
+                    .all(|unit| !scratch.region_live_units.contains(unit))
         }) {
             #[cfg(feature = "dag-bytes")]
             if let Some(capture) = capture {

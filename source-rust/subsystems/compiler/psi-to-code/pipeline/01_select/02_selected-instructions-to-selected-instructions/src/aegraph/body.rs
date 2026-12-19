@@ -7,7 +7,7 @@ use super::dp_extract::TargetCostModel;
 use super::egraph;
 use super::emit_rows::{EmitRows, integer_value_to_u64};
 use super::entry_ranges::EntryRanges;
-use super::liveness::LiveImplicitUnits;
+use super::liveness::{FunctionImplicitLiveness, LiveImplicitUnits};
 use super::region::{RegionScratch, optimize_pure_region};
 #[cfg(feature = "dag-trial")]
 use super::trial;
@@ -19,11 +19,47 @@ use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterOperandAccess};
 use selected_instructions::compaction::{EdgeRegister, successor_registers};
 use selected_instructions::{
-    SelectedConstraintKeys, SelectedFunction, SelectedInstruction, SelectedInstructionId,
-    SelectedInstructionKind, VirtualRegister, VirtualRegisterOrigin, terminator_instruction,
-    terminator_successors,
+    LocalStorageSlotId, SelectedConstraintKeys, SelectedFunction, SelectedInstruction,
+    SelectedInstructionId, SelectedInstructionKind, SelectedMemoryAccessRole, VirtualRegister,
+    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_successors,
 };
 use target::Architecture;
+
+fn spill_register_of_memory_access(role: SelectedMemoryAccessRole) -> Option<VirtualRegisterId> {
+    match role {
+        SelectedMemoryAccessRole::ReadLocal {
+            slot: LocalStorageSlotId::Spill { register },
+        }
+        | SelectedMemoryAccessRole::WriteLocal {
+            slot: LocalStorageSlotId::Spill { register },
+        }
+        | SelectedMemoryAccessRole::AddressLocal {
+            slot: LocalStorageSlotId::Spill { register },
+        } => Some(register),
+        SelectedMemoryAccessRole::ReadLocal { .. }
+        | SelectedMemoryAccessRole::WriteLocal { .. }
+        | SelectedMemoryAccessRole::AddressLocal { .. }
+        | SelectedMemoryAccessRole::ReadReturnedView { .. }
+        | SelectedMemoryAccessRole::ReadByteSpan { .. }
+        | SelectedMemoryAccessRole::WriteByteSpan { .. }
+        | SelectedMemoryAccessRole::WriteByteSequence { .. }
+        | SelectedMemoryAccessRole::ReadByteSequence { .. }
+        | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+        | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+        | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+        | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+        | SelectedMemoryAccessRole::ReadElementView { .. }
+        | SelectedMemoryAccessRole::WriteElementView { .. }
+        | SelectedMemoryAccessRole::ReadPlace
+        | SelectedMemoryAccessRole::WritePlace
+        | SelectedMemoryAccessRole::ReadBacking
+        | SelectedMemoryAccessRole::WriteBacking
+        | SelectedMemoryAccessRole::ReadBackingSpan
+        | SelectedMemoryAccessRole::WriteBackingSpan
+        | SelectedMemoryAccessRole::WriteOutgoing { .. }
+        | SelectedMemoryAccessRole::AddressOutgoing { .. } => None,
+    }
+}
 
 pub(super) fn optimize_graph_body(
     function: &mut SelectedFunction,
@@ -94,6 +130,34 @@ pub(super) fn optimize_graph_body(
     }
 
     let mut total_uses = vec![0u32; vreg_cap];
+    for vr in &function.virtual_registers {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vr.origin {
+            let vr_idx = vr.id.0 as usize;
+            if vr_idx < vreg_cap {
+                total_uses[vr_idx] = total_uses[vr_idx].saturating_add(1);
+            }
+            let target_idx = register.0 as usize;
+            if target_idx < vreg_cap {
+                total_uses[target_idx] = total_uses[target_idx].saturating_add(1);
+            }
+        }
+    }
+    for slot in &function.local_storage_slots {
+        if let LocalStorageSlotId::Spill { register } = slot.id {
+            let idx = register.0 as usize;
+            if idx < vreg_cap {
+                total_uses[idx] = total_uses[idx].saturating_add(1);
+            }
+        }
+    }
+    for access in &function.memory_accesses {
+        if let Some(register) = spill_register_of_memory_access(access.role) {
+            let idx = register.0 as usize;
+            if idx < vreg_cap {
+                total_uses[idx] = total_uses[idx].saturating_add(1);
+            }
+        }
+    }
     let mut is_edge_transfer_arg = vec![false; vreg_cap];
     let mut initial_def_inst: Vec<Option<SelectedInstructionId>> = vec![None; vreg_cap];
     let mut next_inst_id = 0u32;
@@ -250,6 +314,7 @@ pub(super) fn optimize_graph_body(
     let mut next_vreg_id = vreg_cap as u32;
     let mut new_scratch_vregs: Vec<VirtualRegister> = Vec::new();
     let mut region_scratch: Option<RegionScratch> = None;
+    let mut fn_implicit_liveness: Option<FunctionImplicitLiveness> = None;
     let mut live_implicit = LiveImplicitUnits::default();
     let mut saved_ranges = Vec::new();
     let mut any_changed = false;
@@ -331,8 +396,10 @@ pub(super) fn optimize_graph_body(
         let scratch = region_scratch.get_or_insert_with(|| RegionScratch::new(vreg_cap));
 
         // Backward scan for live implicit register units (e.g. NZCV / RFLAGS /
-        // ABI-preserved units) at each instruction using hoisted bitmasks.
-        live_implicit.populate(&function.blocks[block_idx]);
+        // ABI-preserved units) across successor blocks and within this block.
+        let fn_liveness = fn_implicit_liveness
+            .get_or_insert_with(|| FunctionImplicitLiveness::compute(&function.blocks));
+        live_implicit.populate(&function.blocks[block_idx], fn_liveness);
 
         // Partition block into maximal pure regions separated by barriers.
         // Allocate `new_block_insts` lazily on the first rewritten region so
@@ -703,5 +770,141 @@ impl Drop for GraphScope {
 pub(super) fn graph_event(event: std::fmt::Arguments<'_>) {
     if let Some(machine) = GRAPH_MACHINE.get() {
         worker_budget::record_event(machine, event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use register_environment::baseline_target_register_environment;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks,
+        SelectedFunctionContracts, SelectedInstructionProvenance, SelectedLocalStorageSlot,
+        SelectedOperand, SelectedTerminator,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, OperationId, ScalarType,
+    };
+    use std::sync::Arc;
+    use target::NativeTarget;
+    use target_vocabulary::TerminalPsiProvenance;
+
+    #[test]
+    fn optimize_graph_body_preserves_spill_slot_vregs_and_dead_region_work() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let gpr_class = mat_row.operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let model = TargetCostModel::for_architecture(Architecture::Aarch64);
+
+        let build = |with_spill_slot: bool, with_work: bool| {
+            let mut prov = SelectedInstructionProvenance::default();
+            if with_work {
+                let op_id = OperationId::new(1).unwrap();
+                prov.operations.push(op_id);
+                prov.work.push(WorkSettlement {
+                    site: PsiProvenance::Operation(op_id),
+                    units: 1,
+                });
+            }
+            let local_storage_slots = if with_spill_slot {
+                vec![SelectedLocalStorageSlot {
+                    id: LocalStorageSlotId::Spill {
+                        register: VirtualRegisterId(0),
+                    },
+                    byte_size: 8,
+                    alignment: 8,
+                }]
+            } else {
+                Vec::new()
+            };
+            SelectedFunction {
+                contracts: Arc::new(SelectedFunctionContracts {
+                    structural_block_parameters: Vec::new(),
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots,
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    virtual_registers: vec![VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        class: gpr_class,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    }],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(42),
+                        },
+                        constraint: keys.materialize_i64,
+                        operands: vec![SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(0),
+                            access: RegisterOperandAccess::Def,
+                            class: gpr_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        }],
+                        implicit_uses: mat_row.implicit_uses.clone(),
+                        implicit_defs: mat_row.implicit_defs.clone(),
+                        clobbers: mat_row.clobbers.clone(),
+                        provenance: prov,
+                    }],
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(2),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: keys.return_unit,
+                            operands: Vec::new(),
+                            implicit_uses: Vec::new(),
+                            implicit_defs: Vec::new(),
+                            clobbers: Vec::new(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]),
+            }
+        };
+
+        let mut dead_plain = build(false, false);
+        assert!(
+            optimize_graph_body(&mut dead_plain, &env, &keys, gpr_class, None, &model),
+            "unreferenced dead pure instruction with empty provenance should be eliminated"
+        );
+        assert!(dead_plain.blocks[0].instructions.is_empty());
+
+        let mut spill_pinned = build(true, false);
+        assert!(
+            !optimize_graph_body(&mut spill_pinned, &env, &keys, gpr_class, None, &model),
+            "register referenced by LocalStorageSlotId::Spill must not be treated as dead"
+        );
+        assert_eq!(spill_pinned.blocks[0].instructions.len(), 1);
+
+        let mut with_work = build(false, true);
+        assert!(
+            !optimize_graph_body(&mut with_work, &env, &keys, gpr_class, None, &model),
+            "dead pure region carrying work/operation provenance must not be silently dropped"
+        );
+        assert_eq!(with_work.blocks[0].instructions.len(), 1);
     }
 }

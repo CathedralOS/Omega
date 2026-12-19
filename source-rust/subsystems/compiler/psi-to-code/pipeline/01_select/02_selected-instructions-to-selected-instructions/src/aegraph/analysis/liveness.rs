@@ -1,7 +1,206 @@
-// Compute per-instruction live implicit register units (flags and ABI units) within a block so `aegraph` never emits a clobbering form across a live implicit read.
+// Compute per-instruction live implicit register units (flags and ABI units)
+// across blocks and within each block so `aegraph` never emits a clobbering or
+// implicitly-defining form across a live implicit read.
 
 use register_model::{RegisterInstructionConstraint, RegisterUnitId};
-use selected_instructions::{SelectedInstruction, terminator_instruction};
+use selected_instructions::scratch::StampMap;
+use selected_instructions::{
+    SelectedBlock, SelectedBlocks, SelectedInstruction, terminator_instruction,
+    terminator_successors,
+};
+
+/// Whole-function live-on-entry implicit register units for every block in a
+/// `SelectedFunction`. Keeps the common case (units `< 128` and no cross-block
+/// live implicit units) allocation-minimal.
+pub(in crate::aegraph) struct FunctionImplicitLiveness {
+    live_in_masks: Vec<u128>,
+    live_in_overflow: Vec<Vec<RegisterUnitId>>,
+    block_index_by_id: Option<StampMap<usize>>,
+}
+
+impl FunctionImplicitLiveness {
+    pub(in crate::aegraph) fn compute(blocks: &SelectedBlocks) -> Self {
+        let block_count = blocks.len();
+        if block_count == 0 {
+            return Self {
+                live_in_masks: Vec::new(),
+                live_in_overflow: Vec::new(),
+                block_index_by_id: None,
+            };
+        }
+
+        let dense_ids = blocks
+            .iter()
+            .enumerate()
+            .all(|(idx, block)| block.id.0 as usize == idx);
+        let block_index_by_id = (!dense_ids).then(|| {
+            let mut map = StampMap::with_capacity(block_count);
+            for (idx, block) in blocks.iter().enumerate() {
+                map.insert(block.id.0, idx);
+            }
+            map
+        });
+
+        let mut live_in_masks = vec![0u128; block_count];
+        let mut kill_masks = vec![0u128; block_count];
+        let mut live_in_overflow: Vec<Vec<RegisterUnitId>> = Vec::new();
+        let mut kill_overflow: Vec<Vec<RegisterUnitId>> = Vec::new();
+        let mut any_live_in = false;
+
+        for (idx, block) in blocks.iter().enumerate() {
+            let mut use_mask = 0u128;
+            let mut kill_mask = 0u128;
+            let mut use_ov: Vec<RegisterUnitId> = Vec::new();
+            let mut kill_ov: Vec<RegisterUnitId> = Vec::new();
+
+            for inst in block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+            {
+                for &unit in &inst.implicit_uses {
+                    if unit.0 < 128 {
+                        let bit = 1u128 << unit.0;
+                        if (kill_mask & bit) == 0 {
+                            use_mask |= bit;
+                        }
+                    } else if !kill_ov.contains(&unit) && !use_ov.contains(&unit) {
+                        use_ov.push(unit);
+                    }
+                }
+                for &unit in inst.implicit_defs.iter().chain(inst.clobbers.iter()) {
+                    if unit.0 < 128 {
+                        kill_mask |= 1u128 << unit.0;
+                    } else if !kill_ov.contains(&unit) {
+                        kill_ov.push(unit);
+                    }
+                }
+            }
+
+            live_in_masks[idx] = use_mask;
+            kill_masks[idx] = kill_mask;
+            if use_mask != 0 || !use_ov.is_empty() {
+                any_live_in = true;
+            }
+            if !use_ov.is_empty() {
+                if live_in_overflow.is_empty() {
+                    live_in_overflow.resize_with(block_count, Vec::new);
+                }
+                live_in_overflow[idx] = use_ov;
+            }
+            if !kill_ov.is_empty() {
+                if kill_overflow.is_empty() {
+                    kill_overflow.resize_with(block_count, Vec::new);
+                }
+                kill_overflow[idx] = kill_ov;
+            }
+        }
+
+        if any_live_in {
+            let mut preds: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+            for (pred_idx, block) in blocks.iter().enumerate() {
+                for succ in terminator_successors(&block.terminator) {
+                    let succ_idx = match &block_index_by_id {
+                        Some(map) => map.get(succ.block.0).copied(),
+                        None => {
+                            let raw = succ.block.0 as usize;
+                            (raw < block_count).then_some(raw)
+                        }
+                    };
+                    if let Some(succ_idx) = succ_idx {
+                        preds[succ_idx].push(pred_idx);
+                    }
+                }
+            }
+
+            let mut worklist: Vec<usize> = (0..block_count)
+                .filter(|&idx| {
+                    live_in_masks[idx] != 0
+                        || live_in_overflow
+                            .get(idx)
+                            .is_some_and(|units| !units.is_empty())
+                })
+                .collect();
+            let mut in_worklist = vec![false; block_count];
+            for &idx in &worklist {
+                in_worklist[idx] = true;
+            }
+
+            while let Some(succ_idx) = worklist.pop() {
+                in_worklist[succ_idx] = false;
+                let succ_mask = live_in_masks[succ_idx];
+                let has_succ_ov = live_in_overflow
+                    .get(succ_idx)
+                    .is_some_and(|units| !units.is_empty());
+
+                for &pred_idx in &preds[succ_idx] {
+                    let mut changed = false;
+                    let propagated_mask = succ_mask & !kill_masks[pred_idx];
+                    if (live_in_masks[pred_idx] | propagated_mask) != live_in_masks[pred_idx] {
+                        live_in_masks[pred_idx] |= propagated_mask;
+                        changed = true;
+                    }
+                    if has_succ_ov {
+                        if live_in_overflow.is_empty() {
+                            live_in_overflow.resize_with(block_count, Vec::new);
+                        }
+                        // Snapshot successor overflow units before mutating `pred_idx`.
+                        let succ_units: Vec<RegisterUnitId> = live_in_overflow[succ_idx].clone();
+                        for unit in succ_units {
+                            let killed = kill_overflow
+                                .get(pred_idx)
+                                .is_some_and(|killed| killed.contains(&unit));
+                            if !killed && !live_in_overflow[pred_idx].contains(&unit) {
+                                live_in_overflow[pred_idx].push(unit);
+                                changed = true;
+                            }
+                        }
+                    }
+                    if changed && !in_worklist[pred_idx] {
+                        in_worklist[pred_idx] = true;
+                        worklist.push(pred_idx);
+                    }
+                }
+            }
+        }
+
+        Self {
+            live_in_masks,
+            live_in_overflow,
+            block_index_by_id,
+        }
+    }
+
+    fn live_out_for_block(
+        &self,
+        block: &SelectedBlock,
+        out_overflow: &mut Vec<RegisterUnitId>,
+    ) -> u128 {
+        out_overflow.clear();
+        let mut mask = 0u128;
+        let block_count = self.live_in_masks.len();
+        for succ in terminator_successors(&block.terminator) {
+            let succ_idx = match &self.block_index_by_id {
+                Some(map) => map.get(succ.block.0).copied(),
+                None => {
+                    let raw = succ.block.0 as usize;
+                    (raw < block_count).then_some(raw)
+                }
+            };
+            if let Some(succ_idx) = succ_idx {
+                mask |= self.live_in_masks[succ_idx];
+                if let Some(units) = self.live_in_overflow.get(succ_idx) {
+                    for &unit in units {
+                        if !out_overflow.contains(&unit) {
+                            out_overflow.push(unit);
+                        }
+                    }
+                }
+            }
+        }
+        mask
+    }
+}
 
 /// Per-instruction live implicit register units (e.g. NZCV / RFLAGS / ABI
 /// units) after each instruction in a block. Stores units `< 128` in a hoisted
@@ -15,16 +214,38 @@ pub(in crate::aegraph) struct LiveImplicitUnits {
 }
 
 impl LiveImplicitUnits {
-    pub(in crate::aegraph) fn populate(&mut self, block: &selected_instructions::SelectedBlock) {
+    pub(in crate::aegraph) fn populate(
+        &mut self,
+        block: &SelectedBlock,
+        function_liveness: &FunctionImplicitLiveness,
+    ) {
         let instruction_count = block.instructions.len();
         self.masks.clear();
         self.masks.resize(instruction_count, 0);
         self.overflow_offsets.clear();
         self.overflow_units.clear();
 
-        let term = terminator_instruction(&block.terminator);
-        let mut live_mask = 0u128;
         let mut live_overflow: Vec<RegisterUnitId> = Vec::new();
+        let mut live_mask = function_liveness.live_out_for_block(block, &mut live_overflow);
+
+        let term = terminator_instruction(&block.terminator);
+        if live_mask != 0 || !live_overflow.is_empty() {
+            let mut term_kill_mask = 0u128;
+            let mut has_high_kill = false;
+            for &unit in term.implicit_defs.iter().chain(term.clobbers.iter()) {
+                if unit.0 < 128 {
+                    term_kill_mask |= 1u128 << unit.0;
+                } else {
+                    has_high_kill = true;
+                }
+            }
+            live_mask &= !term_kill_mask;
+            if has_high_kill && !live_overflow.is_empty() {
+                live_overflow.retain(|unit| {
+                    !term.implicit_defs.contains(unit) && !term.clobbers.contains(unit)
+                });
+            }
+        }
         for &unit in &term.implicit_uses {
             if unit.0 < 128 {
                 live_mask |= 1u128 << unit.0;
@@ -175,5 +396,151 @@ pub(in crate::aegraph) fn row_safe_for_live_units(
     row: &RegisterInstructionConstraint,
     live_units: &[RegisterUnitId],
 ) -> bool {
-    !row.clobbers.iter().any(|u| live_units.contains(u))
+    !row.clobbers
+        .iter()
+        .chain(row.implicit_defs.iter())
+        .any(|u| live_units.contains(u))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_model::RegisterConstraintKey;
+    use selected_instructions::{
+        SelectedBlockId, SelectedBlockOrigin, SelectedInstructionId, SelectedInstructionKind,
+        SelectedInstructionProvenance, SelectedSuccessor, SelectedSuccessorRole,
+        SelectedTerminator,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId};
+
+    fn mk_inst(
+        id: u32,
+        kind: SelectedInstructionKind,
+        implicit_uses: Vec<RegisterUnitId>,
+        implicit_defs: Vec<RegisterUnitId>,
+    ) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: RegisterConstraintKey::instruction(1),
+            operands: Vec::new(),
+            implicit_uses,
+            implicit_defs,
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    fn jump_to(id: u32, target: u32) -> SelectedTerminator {
+        SelectedTerminator::Jump {
+            instruction: mk_inst(id, SelectedInstructionKind::Jump, Vec::new(), Vec::new()),
+            successor: SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                psi_edge: Some(EdgeId::new(1).unwrap()),
+                block: SelectedBlockId(target),
+                source_target: BlockId::new(u64::from(target) + 1).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn cross_block_liveness_propagates_low_and_high_units_across_passthrough_blocks() {
+        let low_flag = RegisterUnitId(7);
+        let high_flag = RegisterUnitId(131);
+
+        let b0 = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![mk_inst(
+                1,
+                SelectedInstructionKind::CopyI64,
+                Vec::new(),
+                Vec::new(),
+            )],
+            terminator: jump_to(2, 1),
+        };
+        let b1_pass = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![mk_inst(
+                3,
+                SelectedInstructionKind::CopyI64,
+                Vec::new(),
+                Vec::new(),
+            )],
+            terminator: jump_to(4, 2),
+        };
+        let b1_kill = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![mk_inst(
+                3,
+                SelectedInstructionKind::CompareI64Zero,
+                Vec::new(),
+                vec![low_flag, high_flag],
+            )],
+            terminator: jump_to(4, 2),
+        };
+        let b2_reader = SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: vec![mk_inst(
+                5,
+                SelectedInstructionKind::MaterializeBooleanEqual,
+                vec![low_flag, high_flag],
+                Vec::new(),
+            )],
+            terminator: SelectedTerminator::Return {
+                instruction: mk_inst(
+                    6,
+                    SelectedInstructionKind::ReturnUnit,
+                    Vec::new(),
+                    Vec::new(),
+                ),
+                psi_return_edge: EdgeId::new(2).unwrap(),
+            },
+        };
+
+        let blocks_live = SelectedBlocks::from(vec![b0.clone(), b1_pass, b2_reader.clone()]);
+        let fn_live = FunctionImplicitLiveness::compute(&blocks_live);
+        let mut live_units = LiveImplicitUnits::default();
+        live_units.populate(&blocks_live[0], &fn_live);
+        let mut collected = Vec::new();
+        live_units.collect_region_units(0, 1, &blocks_live[0].instructions, &mut collected);
+        assert!(
+            collected.contains(&low_flag) && collected.contains(&high_flag),
+            "both low and overflow implicit units live in successor must propagate into predecessor"
+        );
+        assert!(live_units.clobbers_live_at(0, &[low_flag]));
+        assert!(live_units.clobbers_live_at(0, &[high_flag]));
+
+        let blocks_killed = SelectedBlocks::from(vec![b0, b1_kill, b2_reader]);
+        let fn_killed = FunctionImplicitLiveness::compute(&blocks_killed);
+        live_units.populate(&blocks_killed[0], &fn_killed);
+        live_units.collect_region_units(0, 1, &blocks_killed[0].instructions, &mut collected);
+        assert!(
+            collected.is_empty(),
+            "overwriting implicit units in successor before read kills cross-block liveness"
+        );
+    }
+
+    #[test]
+    fn row_safe_for_live_units_rejects_implicit_defs_as_well_as_clobbers() {
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_arm64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let cmp_row = env.constraint(keys.compare_i64).unwrap();
+        let flag = cmp_row.implicit_defs[0];
+        assert!(
+            !row_safe_for_live_units(cmp_row, &[flag]),
+            "row defining a live implicit unit via implicit_defs must not be treated as safe"
+        );
+        assert!(row_safe_for_live_units(cmp_row, &[RegisterUnitId(999)]));
+    }
 }
