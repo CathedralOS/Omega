@@ -93,7 +93,7 @@ impl Selector<'_> {
                 self.code.push(Instruction::Halt(Value(source)));
             }
             Terminator::Crash {
-                cause: CrashCause::Trap,
+                cause: CrashCause::Trap | CrashCause::Abort,
                 ..
             }
             | Terminator::EliminateEmpty { .. } => self.code.push(Instruction::Trap),
@@ -456,10 +456,21 @@ impl Selector<'_> {
             || call
                 .crash_continuations
                 .iter()
-                .any(|route| route.cause != CrashCause::Trap)
+                .any(|route| !matches!(route.cause, CrashCause::Trap | CrashCause::Abort))
             || call.stored_plan_placements(CallingPolicy::Alpha).is_none()
         {
-            return Err("unsupported Alpha call contract".into());
+            return Err(format!(
+                "unsupported Alpha call contract in {:?}: suspension={} both_results={} claims={} crash_causes={:?} has_alpha_plan={}",
+                self.machine,
+                call.suspension_crossing.is_some(),
+                result.is_some() && call.structural_result.is_some(),
+                !call.claim_transfers.is_empty(),
+                call.crash_continuations
+                    .iter()
+                    .map(|route| route.cause)
+                    .collect::<Vec<_>>(),
+                call.stored_plan_placements(CallingPolicy::Alpha).is_some(),
+            ));
         }
         let call_result = alpha_result_passing(call.result_placement.as_ref())?;
         let mut max_stack_end = 0u64;
