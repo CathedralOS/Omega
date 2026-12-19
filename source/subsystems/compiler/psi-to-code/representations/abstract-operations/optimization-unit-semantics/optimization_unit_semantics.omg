@@ -1,6 +1,8 @@
-// Unified entrypoints for all 5 `native_optimization_unit_semantics` modules:
-// `cleanup_and_callable_contracts`, `results_and_case_conditions`,
-// `storage_and_access`, `unit_flow_adapter`, and `unit_flow_operations_and_calls`.
+// Optimization unit semantics entry point (`native_optimization_unit_semantics`).
+//
+// Directory map:
+// - `optimization_unit_semantics.omg`: entry facade
+// - `cleanup_and_callable_contracts.omg`, `results_and_case_conditions.omg`, `storage_and_access.omg`, `unit_flow_adapter.omg`, `unit_flow_operations_and_calls.omg`
 
 use cleanup_and_callable_contracts.omg as ccc;
 use results_and_case_conditions.omg as rc;

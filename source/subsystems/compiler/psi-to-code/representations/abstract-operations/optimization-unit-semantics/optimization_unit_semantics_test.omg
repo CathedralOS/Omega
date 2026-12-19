@@ -1,7 +1,7 @@
 use storage_and_access.omg as sa;
 use results_and_case_conditions.omg as rc;
 use cleanup_and_callable_contracts.omg as ccc;
-use optimization_unit_semantics_entrypoints.omg as ouse;
+use optimization_unit_semantics.omg as ouse;
 use unit_flow_operations_and_calls.omg as ufoc;
 
 public data OusTestBufs {

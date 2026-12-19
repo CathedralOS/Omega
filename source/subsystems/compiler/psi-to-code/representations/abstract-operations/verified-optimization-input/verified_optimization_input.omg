@@ -1,3 +1,11 @@
+// Verified optimization input entry point (`verified_optimization_input`).
+//
+// Directory map:
+// - `verified_optimization_input.omg`: verified optimization input state and native scope checks
+// - `borrowed_storage.omg`: borrowed storage resolution and admission
+// - `emission_admission.omg`: emission admission ownership facts
+// - `private_entries.omg`: root machine selection and private entry roots
+//
 // VerifiedPsiOptimizationInput and AdmittedLoweringFacts: single-owner custody
 // over lowered cleanup rosters, borrowed storage, target selection, native
 // execution scope, and evidence seals.

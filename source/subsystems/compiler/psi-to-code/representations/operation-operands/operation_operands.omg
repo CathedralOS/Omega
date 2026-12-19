@@ -1,6 +1,8 @@
-// Canonical entrypoint facade for `operation_operands`, wiring all 6 direct
-// modules (`access_lifecycles`, `access_references`, `calls`,
-// `integer_arithmetic`, `structural_stores`, and `values`).
+// Operation operands representation entry point (`operation_operands`).
+//
+// Directory map:
+// - `operation_operands.omg`: entry facade
+// - `access_lifecycles.omg`, `access_references.omg`, `calls.omg`, `integer_arithmetic.omg`, `structural_stores.omg`, `values.omg`
 
 use access_lifecycles.omg as oo_al;
 use access_references.omg as oo_ar;

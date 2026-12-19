@@ -4,7 +4,7 @@
 use budget.omg as bg;
 use emission.omg as em;
 use identities.omg as id;
-use optimization_records_entrypoints.omg as ore;
+use optimization_records.omg as ore;
 
 public trait OptimizationRecordsTests {
     machine run()

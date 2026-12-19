@@ -5,7 +5,7 @@ use integer_arithmetic.omg as ia;
 use structural_stores.omg as ss;
 use access_references.omg as ar;
 use access_lifecycles.omg as al;
-use operation_operands_entrypoints.omg as oo_ep;
+use operation_operands.omg as oo_ep;
 
 public trait OperationOperandsTests {
     machine run()

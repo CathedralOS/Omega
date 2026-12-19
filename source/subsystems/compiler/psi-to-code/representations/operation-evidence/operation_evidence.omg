@@ -1,6 +1,8 @@
-// Unified parent facade wiring `boundary-applications` (`boundary_applications`)
-// and all 4 direct `operation_evidence` modules (`completion_claims`,
-// `fact_transport`, `provenance`, and `value_ranges`).
+// Operation evidence representation entry point (`operation_evidence`).
+//
+// Directory map:
+// - Root: `operation_evidence.omg` (entry facade), `completion_claims.omg`, `fact_transport.omg`, `provenance.omg`, `value_ranges.omg`
+// - `boundary-applications/`: boundary applications subpackage
 
 use {boundary_applications}/realization.omg as real;
 use completion_claims.omg as cc;

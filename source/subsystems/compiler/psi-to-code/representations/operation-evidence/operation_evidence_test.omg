@@ -4,7 +4,7 @@
 
 use {boundary_applications}/realization.omg as real;
 use completion_claims.omg as cc;
-use operation_evidence_entrypoints.omg as oee;
+use operation_evidence.omg as oee;
 use provenance.omg as prov;
 use value_ranges.omg as vr;
 
