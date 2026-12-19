@@ -1,6 +1,12 @@
-// Unified entrypoints for all 4 `selected_analyses_admission` modules:
-// `allocation_legality`, `allocator_availability`, `fixed_views`, and
-// `legality_policies`.
+// Package entry point for `selected_analyses_admission`.
+//
+// Directory map:
+// - `admission.omg`: package entry point wiring the admission analysis modules.
+// - `allocation_legality.omg`: architectural unit activity and early-clobber legality checks.
+// - `allocator_availability.omg`: allocator physical-register availability lookup.
+// - `fixed_views.omg`: fixed register view lookup and membership checks.
+// - `legality_policies.omg`: architectural unit bitset policies.
+// - `admission_test.omg`: Psi + native verification suite.
 
 use allocation_legality.omg as leg;
 use allocator_availability.omg as avail;

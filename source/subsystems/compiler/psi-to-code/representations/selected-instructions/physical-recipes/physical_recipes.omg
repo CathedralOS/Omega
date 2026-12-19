@@ -1,5 +1,12 @@
-// Unified entrypoints for all 4 `physical_recipes` modules:
-// `bridges_and_entry`, `fixed_activation`, `frame_and_imports`, and `hosted_entry`.
+// Package entry point for `physical_recipes`.
+//
+// Directory map:
+// - `physical_recipes.omg`: package entry point wiring the physical recipe modules.
+// - `bridges_and_entry.omg`: call stack bias and native entry parameter recipes.
+// - `fixed_activation.omg`: target-specific fixed activation and control layout recipes.
+// - `frame_and_imports.omg`: frame and import bridge recipe construction.
+// - `hosted_entry.omg`: hosted target entry recipe helpers.
+// - `physical_recipes_test.omg`: Psi + native verification suite.
 
 use bridges_and_entry.omg as be;
 use fixed_activation.omg as fa;

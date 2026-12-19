@@ -1,6 +1,12 @@
-// Unified entrypoints for all 4 `selected_analyses_recovery` modules:
-// `allocation_recovery_catalog`, `recovery_classification`, `rewriting`,
-// and `spill_choice`.
+// Package entry point for `selected_analyses_recovery`.
+//
+// Directory map:
+// - `recovery.omg`: package entry point wiring the allocation recovery analysis modules.
+// - `allocation_recovery_catalog.omg`: recovery catalog lookup by allocation phase.
+// - `recovery_classification.omg`: scalar and recovery eligibility classification.
+// - `rewriting.omg`: pre-allocation rewrite policy and settlement records.
+// - `spill_choice.omg`: interference and spill candidate choice helpers.
+// - `recovery_test.omg`: Psi + native verification suite.
 
 use allocation_recovery_catalog.omg as cat;
 use recovery_classification.omg as rc;

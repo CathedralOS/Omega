@@ -1,6 +1,11 @@
-// Canonical facade entrypoints for the selected_analyses_precolored package.
-// Wires all 3 direct sibling modules (fixed_precolored_intervals,
-// fixed_precolored_segment_homes, fixed_precolored_split_requirements).
+// Package entry point for `selected_analyses_precolored`.
+//
+// Directory map:
+// - `precolored.omg`: package entry point wiring the precolored interval analyses.
+// - `fixed_precolored_intervals.omg`: fixed constraint point resolution over live fragments.
+// - `fixed_precolored_segment_homes.omg`: segment home view selection for precolored ranges.
+// - `fixed_precolored_split_requirements.omg`: split-requirement lookup and slice queries.
+// - `precolored_test.omg`: Psi + native verification suite.
 
 use fixed_precolored_intervals.omg as fpi;
 use fixed_precolored_segment_homes.omg as fpsh;

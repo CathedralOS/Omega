@@ -2,7 +2,7 @@ use allocator_availability.omg as avail;
 use fixed_views.omg as fv;
 use allocation_legality.omg as leg;
 use legality_policies.omg as pol;
-use admission_entrypoints.omg as aep;
+use admission.omg as aep;
 
 public data AdmissionTestBufs {
     all_units: [u16; 8];
