@@ -5619,20 +5619,20 @@ public machine test_release_of_view_copy_keeps_original_borrow_live()
     require_true(!|homes|::bind_copy(@mutable locals, 1, 2, view));
     locals.slots[0].byte_view = true;
     require_true(|homes|::bind_copy(@mutable locals, 1, 2, view));
-    require_true(locals.open_reference == 2 && locals.slots[1].origin == 1);
+    require_true(|homes|::is_open_view(@locals, 2) && locals.slots[1].origin == 1);
     require_true(!|homes|::finish_reference(@mutable locals, 1, false));
     // A subslice borrows the live descriptor until its own release.
     locals.count = 3;
     locals.slots[2] = view;
     locals.slots[2].origin = 2;
-    locals.open_reference = 3;
+    require_true(|homes|::add_open_view(@mutable locals, 3));
     require_true(!|homes|::finish_reference(@mutable locals, 2, false));
     require_true(!|homes|::finish_reference(@mutable locals, 3, true));
     require_true(|homes|::finish_reference(@mutable locals, 3, false));
-    require_true(locals.open_reference == 2 && locals.slots[1].live && !locals.slots[2].live);
+    require_true(|homes|::is_open_view(@locals, 2) && !|homes|::is_open_view(@locals, 3) && locals.slots[1].live && !locals.slots[2].live);
     require_true(|homes|::finish_reference(@mutable locals, 2, false));
     require_true(!|homes|::finish_reference(@mutable locals, 2, false));
-    require_true(locals.slots[0].live && !locals.slots[1].live && locals.open_reference == 0);
+    require_true(locals.slots[0].live && !locals.slots[1].live && !|homes|::has_open_views(@locals));
 }
 
 public machine test_only_shared_view_lengths_survive_unrelated_operations()
@@ -8363,10 +8363,10 @@ public machine test_affine_mutable_element_view_local_place_lifecycle()
     };
     require_true(|homes|::establish(@good_res, 7u64, @mutable locals).live);
     require_true(|sets|::contains (locals.roots, 1u64));
-    locals.open_reference = 1u64;
+    require_true(|homes|::add_open_view(@mutable locals, 1u64));
     locals.slots[0].origin = 2u64;
     require_true(|homes|::finish_reference(@mutable locals, 1u64, false));
-    require_true(|sets|::empty(locals.roots) && !locals.slots[0].live);
+    require_true(|sets|::empty(locals.roots) && !|homes|::has_open_views(@locals) && !locals.slots[0].live);
 }
 
 public machine test_projected_record_array_and_record_array_element_stores()
@@ -8594,7 +8594,7 @@ public machine test_establish_element_view_from_embedded_record_array()
     pos.offset = 0;
     require_true(|body|::establish_byte_view(@wire[..], @mutable pos, @mutable op, @mutable locals, @produced, @layout, true, @mutable records));
     require_true(pos.offset == wire.length && op.left == 2 && op.right == 1 && op.constant == 4 && op.runtime_index.field == 2);
-    require_true(locals.open_reference == 2 && locals.slots[1].origin == 1 && locals.slots[1].live);
+    require_true(|homes|::is_open_view(@locals, 2) && locals.slots[1].origin == 1 && locals.slots[1].live);
 }
 
 public machine test_mutable_element_view_subslice()
@@ -8672,14 +8672,14 @@ public machine test_mutable_element_view_subslice()
     op.kind = |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
     require_true(!|body|::subslice(@wire[..], @mutable pos, @mutable op, @mutable locals, @produced));
 
-    // Positive: mutable element-view subslice of mutable u32 slice parameter succeeds with stride 4 and tracks open_reference.
+    // Positive: mutable element-view subslice of mutable u32 slice parameter succeeds with stride 4 and tracks open_views.
     pos.offset = 0;
     op.kind = |structural|::OP_ELEMENT_VIEW_SUBSLICE;
     require_true(|body|::subslice(@wire[..], @mutable pos, @mutable op, @mutable locals, @produced));
     require_true(pos.offset == wire.length && op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE);
     require_true(op.left == 2 && op.right == 1 && op.constant == 4);
     require_true(op.runtime_index.value == 10 && op.runtime_index.end == 11 && op.runtime_index.measurement == 12 && op.runtime_index.obligation == 13);
-    require_true(locals.open_reference == 2 && locals.slots[1].origin == 1 && locals.slots[1].live);
+    require_true(|homes|::is_open_view(@locals, 2) && locals.slots[1].origin == 1 && locals.slots[1].live);
 }
 
 public machine test_zeroed_scalar_array_record_field_initializer()
@@ -9086,7 +9086,7 @@ public machine test_record_view_declarations_read_write_subslice_and_borrow()
     require_true(sub_pos.offset == sub_wire.length && sub_op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE && sub_op.constant == 12u64);
 
     // 4. OP_ESTABLISH_MUTABLE_ELEMENT_VIEW borrowing a 1D [Mix; 2] record array (place 4) into @mutable [Mix] (place 3).
-    locals.open_reference = 0;
+    locals.open_views = |sets|::PlaceSet { .. };
     locals.count = 4;
     locals.slots[3] = |homes|::Place {
         live: true,
@@ -9150,7 +9150,6 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
     mutable locals: |homes|::Locals;
     locals.count = 6;
     locals.established = 4;
-    locals.open_reference = 3;
     locals.slots[0] = |homes|::Place {
         live: true,
         storage: 10u64,
@@ -9210,6 +9209,8 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
         multiplicity: |tags|::MULTIPLICITY_AFFINE,
         ..
     };
+    require_true(|homes|::add_open_view(@mutable locals, 2u64));
+    require_true(|homes|::add_open_view(@mutable locals, 3u64));
 
     mutable layout: |body|::FieldLayout;
     layout.first[4] = 0u8;
@@ -9265,9 +9266,9 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
         @mutable layout,
         true
     ));
-    require_true(locals.open_reference == 3u64 && !locals.slots[4].live);
+    require_true(|homes|::is_open_view(@locals, 3u64) && !locals.slots[4].live);
 
-    // Negative twin 2: returning a reference while open_reference != 0 fails closed.
+    // Negative twin 2: returning a reference while an open element view exists fails closed.
     call_wire[25] = 4u8;
     let ref_site: |body|::CallSite = |body|::CallSite {
         location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 41u64 },
@@ -9297,10 +9298,10 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
         @mutable layout,
         true
     ));
-    require_true(locals.open_reference == 3u64);
+    require_true(|homes|::is_open_view(@locals, 3u64));
 
     // Positive: record-returning call with open byte view + disjoint @mutable Cursor succeeds
-    // and keeps open_reference intact until release.
+    // and keeps open_views intact until release.
     pos.offset = 0;
     mutable ok_call_op: |body|::ScalarOperation = |body|::ScalarOperation { id: 40u64, kind: |structural|::OP_CALL_STRUCTURAL, .. };
     require_true(|body|::read_operands(
@@ -9315,7 +9316,7 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
         @mutable layout,
         true
     ));
-    require_true(pos.offset == call_wire.length && locals.open_reference == 3u64 && locals.slots[4].live);
+    require_true(pos.offset == call_wire.length && |homes|::is_open_view(@locals, 3u64) && locals.slots[4].live);
     require_true(ok_call_op.record_result.place == 5u64 && ok_call_op.record_result.storage == 30u64);
     require_true(ok_call_op.record_arguments.count == 2u16);
 
@@ -9352,4 +9353,331 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
     affine_locals.closed = false;
     affine_locals.writable_parameters = |sets|::set(affine_locals.writable_parameters, 1u64, true);
     require_true(|homes|::array_field_position(@affine_locals, 1u64, 10u64, 2u64) == affine_locals.scalars.length);
+}
+
+public machine test_concurrent_open_element_views_and_aliasing()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Place 1: src [u8; 4], Place 2: dst [u8; 4],
+    // Place 3: shared @[u8] from place 1, Place 4: mutable @mutable [u8] from place 2,
+    // Place 5: mutable subslice of place 4, Place 6: conflicting mutable view of place 1,
+    // Place 7: second shared view of place 1.
+    let u8_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(8));
+    mutable locals: |homes|::Locals;
+    locals.count = 7;
+    locals.established = 2;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 10u64,
+        element_storage: 1u64,
+        element: u8_wire,
+        extent: 4u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        storage: 10u64,
+        element_storage: 1u64,
+        element: u8_wire,
+        extent: 4u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[2] = |homes|::Place {
+        live: false,
+        byte_view: true,
+        view_mutable: false,
+        storage: 11u64,
+        element_storage: 1u64,
+        view_element: u8_wire,
+        count: 2u64,
+        producer: 30u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[3] = |homes|::Place {
+        live: false,
+        byte_view: true,
+        view_mutable: true,
+        storage: 12u64,
+        element_storage: 1u64,
+        view_element: u8_wire,
+        count: 2u64,
+        producer: 31u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[4] = |homes|::Place {
+        live: false,
+        byte_view: true,
+        view_mutable: true,
+        storage: 12u64,
+        element_storage: 1u64,
+        view_element: u8_wire,
+        count: 2u64,
+        producer: 32u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[5] = |homes|::Place {
+        live: false,
+        byte_view: true,
+        view_mutable: true,
+        storage: 12u64,
+        element_storage: 1u64,
+        view_element: u8_wire,
+        count: 2u64,
+        producer: 33u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[6] = |homes|::Place {
+        live: false,
+        byte_view: true,
+        view_mutable: false,
+        storage: 11u64,
+        element_storage: 1u64,
+        view_element: u8_wire,
+        count: 2u64,
+        producer: 34u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+
+    mutable layout: |body|::FieldLayout;
+    mutable records: |inputs|::Table;
+    mutable scalar_args: [u64; 4];
+    let empty_site: |body|::CallSite = |body|::CallSite { .. };
+
+    // 1. Establish shared view place 3 from place 1.
+    mutable w1: [u8; 30];
+    w1[0] = 3u8;
+    w1[8] = 1u8;
+    w1[16] = |tags|::ACCESS_SHARED_BORROW;
+    w1[21] = 1u8;
+    w1[29] = |structural|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION;
+    let p3: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 3u64,
+            structural_type: 11u64,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE
+        },
+        ..
+    };
+    mutable pos: |cursor|::Cursor;
+    mutable op1: |body|::ScalarOperation = |body|::ScalarOperation { id: 30u64, kind: |structural|::OP_ESTABLISH_ELEMENT_VIEW, .. };
+    require_true(|body|::read_operands(
+        @w1[..],
+        @mutable pos,
+        @mutable op1,
+        empty_site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @p3,
+        @mutable layout,
+        true
+    ));
+    require_true(|homes|::is_open_view(@locals, 3u64));
+
+    // Negative twin 1: mutable view of place 1 while shared view place 3 is open fails closed.
+    mutable bad_mut_w: [u8; 30];
+    bad_mut_w[0] = 6u8;
+    bad_mut_w[8] = 1u8;
+    bad_mut_w[16] = |tags|::ACCESS_MUTABLE_BORROW;
+    bad_mut_w[21] = 1u8;
+    bad_mut_w[29] = |structural|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION;
+    let p6: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 6u64,
+            structural_type: 12u64,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE
+        },
+        ..
+    };
+    pos.offset = 0;
+    mutable bad_mut_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 33u64,
+        kind: |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
+        ..
+    };
+    require_true(!|body|::read_operands(
+        @bad_mut_w[..],
+        @mutable pos,
+        @mutable bad_mut_op,
+        empty_site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @p6,
+        @mutable layout,
+        true
+    ));
+    require_true(!|homes|::is_open_view(@locals, 6u64));
+
+    // Positive: second shared view place 7 of place 1 succeeds alongside shared view place 3.
+    mutable w7: [u8; 30];
+    w7[0] = 7u8;
+    w7[8] = 1u8;
+    w7[16] = |tags|::ACCESS_SHARED_BORROW;
+    w7[21] = 1u8;
+    w7[29] = |structural|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION;
+    let p7: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 7u64,
+            structural_type: 11u64,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE
+        },
+        ..
+    };
+    pos.offset = 0;
+    mutable op7: |body|::ScalarOperation = |body|::ScalarOperation { id: 34u64, kind: |structural|::OP_ESTABLISH_ELEMENT_VIEW, .. };
+    require_true(|body|::read_operands(
+        @w7[..],
+        @mutable pos,
+        @mutable op7,
+        empty_site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @p7,
+        @mutable layout,
+        true
+    ));
+    require_true(|homes|::is_open_view(@locals, 3u64) && |homes|::is_open_view(@locals, 7u64));
+
+    // 2. Establish mutable view place 4 from disjoint place 2 while places 3 & 7 are open.
+    mutable w2: [u8; 30];
+    w2[0] = 4u8;
+    w2[8] = 2u8;
+    w2[16] = |tags|::ACCESS_MUTABLE_BORROW;
+    w2[21] = 1u8;
+    w2[29] = |structural|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION;
+    let p4: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 4u64,
+            structural_type: 12u64,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE
+        },
+        ..
+    };
+    pos.offset = 0;
+    mutable op2: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 31u64,
+        kind: |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
+        ..
+    };
+    require_true(|body|::read_operands(
+        @w2[..],
+        @mutable pos,
+        @mutable op2,
+        empty_site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @p4,
+        @mutable layout,
+        true
+    ));
+    require_true(|homes|::is_open_view(@locals, 4u64));
+
+    // 3. Mutable subslice place 5 of place 4 succeeds while places 3, 7, 4 are open.
+    mutable sub_w: [u8; 45];
+    sub_w[0] = 4u8;
+    sub_w[8] = |tags|::ACCESS_MUTABLE_BORROW;
+    sub_w[13] = 10u8;
+    sub_w[21] = 11u8;
+    sub_w[29] = 12u8;
+    sub_w[37] = 13u8;
+    let p5: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 5u64,
+            structural_type: 12u64,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE
+        },
+        ..
+    };
+    pos.offset = 0;
+    mutable sub_op: |body|::ScalarOperation = |body|::ScalarOperation { id: 32u64, kind: |structural|::OP_ELEMENT_VIEW_SUBSLICE, .. };
+    require_true(|body|::read_operands(
+        @sub_w[..],
+        @mutable pos,
+        @mutable sub_op,
+        empty_site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @p5,
+        @mutable layout,
+        true
+    ));
+    require_true(|homes|::is_open_view(@locals, 5u64));
+
+    // Negative twin 2: releasing parent view place 4 while child subslice place 5 is open fails closed.
+    require_true(!|homes|::finish_reference(@mutable locals, 4u64, false));
+
+    // Negative twin 3: passing parent mutable view place 4 directly to a call while mutable child place 5 is open fails closed.
+    // Wire for OP_CALL_STRUCTURAL_SCALAR:
+    //   target_id=88(8B), scalar_arg_count=0(4B), list_a=0(4B), list_b=0(4B), rec_arg_count=2(4B),
+    //   arg0=(place=3, SHARED, path=0)(13B), arg1=(place=4, MUTABLE, path=0)(13B),
+    //   tail_list=0(4B), obligations=0(4B), crash_routes=0(4B) = 62B.
+    mutable call_w: [u8; 62];
+    call_w[0] = 88u8;
+    call_w[20] = 2u8;
+    call_w[24] = 3u8;
+    call_w[32] = |tags|::ACCESS_SHARED_BORROW;
+    call_w[37] = 4u8;
+    call_w[45] = |tags|::ACCESS_MUTABLE_BORROW;
+    let call_site: |body|::CallSite = |body|::CallSite {
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 35u64 },
+        callee: 88u64,
+        ..
+    };
+    let empty_prod: |results|::DecodeOperationResult = |results|::DecodeOperationResult { code: |results|::OK, .. };
+    pos.offset = 0;
+    mutable bad_parent_call: |body|::ScalarOperation = |body|::ScalarOperation { id: 35u64, kind: |structural|::OP_CALL_STRUCTURAL_SCALAR, .. };
+    require_true(!|body|::read_operands(
+        @call_w[..],
+        @mutable pos,
+        @mutable bad_parent_call,
+        call_site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @empty_prod,
+        @mutable layout,
+        true
+    ));
+
+    // Positive: passing shared view place 3 + leaf mutable subslice place 5 succeeds.
+    call_w[37] = 5u8;
+    pos.offset = 0;
+    mutable ok_call: |body|::ScalarOperation = |body|::ScalarOperation { id: 35u64, kind: |structural|::OP_CALL_STRUCTURAL_SCALAR, .. };
+    require_true(|body|::read_operands(
+        @call_w[..],
+        @mutable pos,
+        @mutable ok_call,
+        call_site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @empty_prod,
+        @mutable layout,
+        true
+    ));
+    require_true(pos.offset == call_w.length && ok_call.record_arguments.count == 2u16);
+
+    // Release in arbitrary per-chain order (5 then 4, 7 then 3) drains open_views completely.
+    require_true(|homes|::finish_reference(@mutable locals, 5u64, false));
+    require_true(|homes|::finish_reference(@mutable locals, 4u64, false));
+    require_true(|homes|::finish_reference(@mutable locals, 7u64, false));
+    require_true(|homes|::finish_reference(@mutable locals, 3u64, false));
+    require_true(!|homes|::has_open_views(@locals));
 }

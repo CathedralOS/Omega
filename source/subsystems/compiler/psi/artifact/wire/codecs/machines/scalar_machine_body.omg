@@ -1678,8 +1678,10 @@ public machine read_scalar_projection(
         locals.slots[place - 1].element.tag != 0 && !|local_records|::live_array(locals, place) -> false,
         |places|::decode_structural_path(@mutable reader, bytes, @mutable projection) != |err|::CODEC_OK -> false,
         // Evaluating a later scalar argument can read another home
-        // while a shared byte descriptor is waiting for the call.
-        (locals.open_reference != 0 && (store || locals.open_reference > locals.slots.length || !locals.slots[locals.open_reference - 1].byte_view)) || locals.slots[place - 1].referent != 0 -> {
+        // while element views are waiting for the call, unless a
+        // mutable open view aliases that home.
+        |local_records|::has_open_views(locals) && (store || |local_records|::open_view_aliases(locals, place, true)) -> false,
+        locals.open_reference != 0 || locals.slots[place - 1].referent != 0 -> {
             let home: |local_records|::Place = locals.slots[place - 1];
             transition {
                 observe || place != locals.open_reference || home.referent == 0 || projection.len != 1 || projection.segments[0].tag != |places|::SEG_REFERENT ->
@@ -2223,33 +2225,23 @@ machine record_arguments(
     }
 }
 
-machine aliases_open_view(
-    locals: @|local_records|::Locals,
-    current: u64,
-    place: u64,
-    remaining: u64
-) -> bool
-    terminates by remaining
-{
-    transition {
-        remaining == 0 -> true,
-        current == 0 || current > locals.slots.length -> false,
-        current == place -> true,
-        !locals.slots[current - 1].byte_view -> false,
-        _ -> aliases_open_view(locals, locals.slots[current - 1].origin, place, remaining - 1)
-    }
-}
-
 machine pass_argument(
     locals: @mutable |local_records|::Locals,
     source: @|operands|::StructuralArgument,
     input: @mutable |inputs|::Input
 ) -> bool {
     let place: u64 = source.place;
-    let disjoint_from_open_view: bool = locals.open_reference == 0 || (locals.open_reference <= locals.slots.length && locals.slots[locals.open_reference - 1].byte_view
-        && !aliases_open_view(locals, locals.open_reference, place, locals.slots.length));
+    let open_view: bool = place > 0 && place <= locals.slots.length && |local_records|::is_open_view(locals, place);
+    let disjoint_from_open_views: bool = locals.open_reference == 0 && !open_view && !|local_records|::open_view_aliases(
+        locals,
+        place,
+        source.access == |tags|::ACCESS_SHARED_BORROW
+    );
     transition {
-        disjoint_from_open_view && source.path.len != 0 -> {
+        open_view ->
+            locals.open_reference == 0 && source.path.len == 0 && locals.slots[place - 1].live && !|local_records|::has_child_view(locals, place, true)
+                && (source.access == |tags|::ACCESS_SHARED_BORROW || (locals.slots[place - 1].view_mutable && source.access == |tags|::ACCESS_MUTABLE_BORROW)),
+        disjoint_from_open_views && source.path.len != 0 -> {
             mutable path: |local_records|::FieldPath;
             let status: u8 = |local_records|::operand_field_path(@source.path, @mutable path);
             transition {
@@ -2295,11 +2287,8 @@ machine pass_argument(
                 }
             }
         },
-        disjoint_from_open_view -> |local_records|::pass_record(locals, place, source.access),
-        place == 0 || place > locals.slots.length || locals.open_reference != place -> false,
-        locals.slots[place - 1].byte_view ->
-            source.path.len == 0 && locals.slots[place - 1].live && (source.access == |tags|::ACCESS_SHARED_BORROW || (locals.slots[place - 1].view_mutable
-                && source.access == |tags|::ACCESS_MUTABLE_BORROW)),
+        disjoint_from_open_views -> |local_records|::pass_record(locals, place, source.access),
+        place == 0 || place > locals.slots.length || locals.open_reference != place || |local_records|::has_open_views(locals) -> false,
         _ -> {
             let home: |local_records|::Place = locals.slots[place - 1];
             let field: u64 = home.first;
@@ -2459,7 +2448,7 @@ machine establish_reference(
                 false -> {}
             };
             transition {
-                !home.live || home.referent == 0 || source.access != home.access -> false,
+                !home.live || home.referent == 0 || source.access != home.access || |local_records|::has_open_views(locals) -> false,
                 position == 0 && home.referent != locals.slots[place - 1].storage -> false,
                 position != 0 && (home.count != 1 || !same_qualified_type(projected, local_field_type(layout, result, 0))) -> false,
                 home.record_loan && (position != 0 || home.count != locals.slots[place - 1].count) -> false,
@@ -2510,8 +2499,12 @@ public machine subslice(
             let source_home: |local_records|::Place = locals.slots[place - 1];
             let target_home: |local_records|::Place = locals.slots[result - 1];
             let writable: bool = target_home.view_mutable;
-            let source_allowed: bool = place == locals.open_reference || (locals.open_reference == 0 && (|local_records|::is_shared(locals, place)
-                || (source_home.view_mutable && !|local_records|::is_write_only(locals, place))));
+            let source_allowed: bool = locals.open_reference == 0 && (|local_records|::is_open_view(locals, place) || |local_records|::is_shared(locals, place)
+                || (source_home.view_mutable && !|local_records|::is_write_only(locals, place))) && !|local_records|::open_view_conflicts_borrow(
+                locals,
+                place,
+                writable
+            );
             let access_ok: bool = match {
                 byte_only -> !writable && source.access == |tags|::ACCESS_SHARED_BORROW,
                 writable -> source.access == |tags|::ACCESS_MUTABLE_BORROW && source_home.view_mutable,
@@ -2531,9 +2524,9 @@ public machine subslice(
                 !record_view && !same_type(source_element, target_element) -> false,
                 byte_only && (record_view || !same_type(target_element, unsigned_type(8))) -> false,
                 !|local_records|::establish(produced, op.id, locals).live -> false,
+                !|local_records|::add_open_view(locals, result) -> false,
                 _ -> {
                     locals.slots[result - 1].origin = place;
-                    locals.open_reference = result;
                     op.kind = |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
                     op.left = result;
                     op.right = place;
@@ -2585,6 +2578,7 @@ public machine establish_byte_view(
         element.status != |err|::CODEC_OK || source.access != expected_access -> false,
         !byte_is(bytes, pos, |structural|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION) -> false,
         place == 0 || place > locals.slots.length -> false,
+        locals.open_reference != 0 || |local_records|::open_view_conflicts_borrow(locals, place, writable) -> false,
         source.path.len > 0 -> {
             let record: |local_records|::Place = locals.slots[place - 1];
             let target: |local_records|::Place = locals.slots[result - 1];
@@ -2599,8 +2593,8 @@ public machine establish_byte_view(
                 writable && (|local_records|::is_shared(locals, place) || record.requirements.end != 0) -> false,
                 !mark_address(locals, layout, records, place, entry) -> false,
                 !|local_records|::establish(produced, op.id, locals).live -> false,
+                !|local_records|::add_open_view(locals, result) -> false,
                 _ -> {
-                    locals.open_reference = result;
                     locals.slots[result - 1].origin = place;
                     op.left = result;
                     op.right = place;
@@ -2624,8 +2618,8 @@ public machine establish_byte_view(
                                     false,
                                 writable && !array.view_mutable -> false,
                                 !|local_records|::establish(produced, op.id, locals).live -> false,
+                                !|local_records|::add_open_view(locals, result) -> false,
                                 _ -> {
-                                    locals.open_reference = result;
                                     locals.slots[result - 1].origin = place;
                                     op.kind = |structural|::OP_STRUCTURAL_LEAF_COPY;
                                     op.left = result;
@@ -2642,8 +2636,8 @@ public machine establish_byte_view(
                                 writable && (|local_records|::is_shared(locals, place) || array.requirements.end != 0) -> false,
                                 !mark_address(locals, layout, records, place, entry) -> false,
                                 !|local_records|::establish(produced, op.id, locals).live -> false,
+                                !|local_records|::add_open_view(locals, result) -> false,
                                 _ -> {
-                                    locals.open_reference = result;
                                     locals.slots[result - 1].origin = place;
                                     op.left = result;
                                     op.right = place;
@@ -2670,8 +2664,8 @@ public machine establish_byte_view(
                         writable && !array.byte_view && |local_records|::is_shared(locals, place) -> false,
                         !array.byte_view && (!|local_records|::live_array(locals, place) || array.extent == 0) -> false,
                         !|local_records|::establish(produced, op.id, locals).live -> false,
+                        !|local_records|::add_open_view(locals, result) -> false,
                         _ -> {
-                            locals.open_reference = result;
                             locals.slots[result - 1].origin = place;
                             op.left = result;
                             op.right = place;
@@ -2719,7 +2713,7 @@ public machine read_operands(
             locals.ordered = true;
             let loan: u64 = locals.open_reference;
             transition {
-                !home.live || home.byte_view || home.extent != 0 -> false,
+                !home.live || home.byte_view || home.extent != 0 || |local_records|::has_open_views(locals) -> false,
                 loan != 0 ->
                     loan <= locals.slots.length && (!locals.closed || locals.slots[loan - 1].joined_loan) && home.referent != 0 && locals.slots[loan - 1].storage == home.storage,
                 home.referent != 0 -> false,
@@ -2728,26 +2722,31 @@ public machine read_operands(
             }
         },
         op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE -> {
-            mutable store: |stores|::StructuralStore;
-            transition |local_records|::read_store(bytes, pos, locals, @mutable store) && store.destination > 0 && store.destination <= locals.slots.length {
-                false -> false,
-                true -> {
-                    op.left = store.destination;
-                    op.right = store.value.place;
-                    transition op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE {
-                        false -> true,
+            transition |local_records|::has_open_views(locals) {
+                true -> false,
+                false -> {
+                    mutable store: |stores|::StructuralStore;
+                    transition |local_records|::read_store(bytes, pos, locals, @mutable store) && store.destination > 0 && store.destination <= locals.slots.length {
+                        false -> false,
                         true -> {
-                            let target: |local_records|::Place = locals.slots[store.destination - 1];
-                            let indexed: bool = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_FIXED_INDEX;
-                            op.constant = match indexed {
-                                true -> target.fields_per_element,
-                                false -> target.count
-                            };
-                            op.constant_high = match indexed {
-                                true -> store.path.segments[0].u64_a *| target.fields_per_element,
-                                false -> 0
-                            };
-                            entry || |sets|::contains (locals.addressed, store.destination)
+                            op.left = store.destination;
+                            op.right = store.value.place;
+                            transition op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE {
+                                false -> true,
+                                true -> {
+                                    let target: |local_records|::Place = locals.slots[store.destination - 1];
+                                    let indexed: bool = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_FIXED_INDEX;
+                                    op.constant = match indexed {
+                                        true -> target.fields_per_element,
+                                        false -> target.count
+                                    };
+                                    op.constant_high = match indexed {
+                                        true -> store.path.segments[0].u64_a *| target.fields_per_element,
+                                        false -> 0
+                                    };
+                                    entry || |sets|::contains (locals.addressed, store.destination)
+                                }
+                            }
                         }
                     }
                 }
@@ -2765,15 +2764,25 @@ public machine read_operands(
             ok
         },
         op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || op.kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE -> subslice(bytes, pos, op, locals, produced),
-        op.kind == |structural|::OP_ELEMENT_VIEW_WRITE ->
-            write_element_view(bytes, pos, op, locals) && (locals.open_reference == 0 || op.left == locals.open_reference),
-        locals.open_reference != 0 && (op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) && locals.open_reference <= locals.slots.length && locals.slots[locals.open_reference - 1].byte_view ->
-            read_collection(bytes, pos, op, locals) && op.left == locals.open_reference,
-        locals.open_reference != 0 && ((storage_operation(op.kind) && !returns_record(op.kind)) || (unit_operation(op.kind) && op.kind != UNIT_CALL)) -> false,
-        locals.open_reference != 0 && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (local_record_operation(op.kind) || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
-            false,
         op.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || op.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW ->
             establish_byte_view(bytes, pos, op, locals, produced, layout, entry, records),
+        op.kind == |structural|::OP_ELEMENT_VIEW_WRITE ->
+            locals.open_reference == 0 && write_element_view(bytes, pos, op, locals) && (!|local_records|::has_open_views(locals) || (|local_records|::is_open_view(
+                locals,
+                op.left
+            ) && !|local_records|::has_child_view(locals, op.left, false)) || !|local_records|::open_view_aliases(locals, op.left, false)),
+        |local_records|::has_open_views(locals) && locals.open_reference == 0 && (op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) ->
+            read_collection(bytes, pos, op, locals) && (op.left == 0 || (|local_records|::is_open_view(locals, op.left) && !|local_records|::has_child_view(
+                locals,
+                op.left,
+                true
+            )) || !|local_records|::open_view_aliases(locals, op.left, true)),
+        (locals.open_reference != 0 || |local_records|::has_open_views(locals)) && ((storage_operation(op.kind) && !returns_record(op.kind)) || (unit_operation(op.kind) && op.kind != UNIT_CALL)) ->
+            false,
+        locals.open_reference != 0 && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (local_record_operation(op.kind) || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
+            false,
+        |local_records|::has_open_views(locals) && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && local_record_operation(op.kind) ->
+            false,
         produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].byte_view && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY ->
             false,
         op.kind == |storage_ops|::OP_ESTABLISH_REFERENCE -> establish_reference(bytes, pos, op, locals, produced, layout, entry, records),
@@ -2787,7 +2796,7 @@ public machine read_operands(
                     let place: u64 = produced.prefix.slot_id;
                     let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
                     let record: |inputs|::RecordResult = record_result(layout, place, place, home);
-                    transition locals.open_reference != 0 && record.reference {
+                    transition (locals.open_reference != 0 || |local_records|::has_open_views(locals)) && record.reference {
                         true -> false,
                         false -> {
                             locals.ordered = locals.ordered || !entry;
@@ -2823,15 +2832,11 @@ public machine read_operands(
             op.argument_count = target.count;
             // The four lists precede the same proof and crash tail used
             // for direct calls. Only ordinary scalar arguments here.
-            value.ok && value.value != 0 && target.id != 0 && locals.open_reference == 0 && empty_lists(bytes, pos, 4) && call_evidence(
+            value.ok && value.value != 0 && target.id != 0 && locals.open_reference == 0 && !|local_records|::has_open_views(locals) && empty_lists(
                 bytes,
                 pos,
-                op,
-                locals,
-                false,
-                false,
-                0
-            )
+                4
+            ) && call_evidence(bytes, pos, op, locals, false, false, 0)
         },
         direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR -> call_operands(bytes, pos, op, site, records, arguments, locals, entry),
         op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH ->
@@ -2913,6 +2918,7 @@ public machine read_operands(
                     op.right = source_id;
                     let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
                     transition {
+                        !home.byte_view && |local_records|::open_view_aliases(locals, source_id, true) -> false,
                         home.byte_view && path.len != 0 -> false,
                         path.len == 0 && home.element.tag != 0 -> {
                             op.constant = home.extent;
@@ -3323,7 +3329,7 @@ machine edge_cleanup(
             let result: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, pos, locals, count.value as u64, jump);
             locals.ordered = locals.ordered || !|sets|::empty(locals.roots);
             transition {
-                !result.ok -> false,
+                !result.ok || |local_records|::has_open_views(locals) -> false,
                 locals.open_reference != 0 && !jump -> false,
                 !straight -> |local_records|::record_arrival(locals, successor.target, result.roots),
                 // ordered_homes verifies each jump in the entry chain.
@@ -3386,7 +3392,7 @@ machine edge_arguments(
 ) -> bool {
     let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     transition {
-        !n.ok || n.value > 64 -> false,
+        !n.ok || n.value > 64 || |local_records|::has_open_views(locals) -> false,
         locals.open_reference != 0 && n.value != 0 -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
             mutable argument: |operands|::StructuralArgument;
@@ -3634,6 +3640,7 @@ machine read_blocks(
                                         match locals.closed {
                                             true -> {
                                                 locals.open_reference = 0;
+                                                locals.open_views = |sets|::PlaceSet { .. };
                                                 locals.roots = |sets|::PlaceSet { .. };
                                             },
                                             false -> {}
@@ -3778,7 +3785,7 @@ machine read_exit(
     let offset: u64 = pos.offset;
     let index: u64 = body.site_count;
     transition {
-        offset >= bytes.length || end > ops.length -> false,
+        offset >= bytes.length || end > ops.length || |local_records|::has_open_views(locals) -> false,
         bytes[offset] == |terminator|::TAG_CRASH -> |sets|::empty(locals.roots) && locals.discard == 0 && read_crash_exit(bytes, pos, body, row, guards),
         bytes[offset] == |terminator|::TAG_STRUCTURAL_CASE -> {
             // Payload projections do not create ArrivalInvariant obligations.
