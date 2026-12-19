@@ -352,6 +352,9 @@ impl Filesystem {
                 })
             }
             (Op::Unlinkat, [Directory(dir), Path(path), Value(flags)]) => {
+                if *flags & !i64::from(libc::AT_REMOVEDIR) != 0 {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
                 let entry = self.entry(fs, *dir, path)?;
                 entry.mutable_name()?;
                 status(unsafe { libc::unlinkat(entry.fd(), entry.leaf.as_ptr(), *flags as i32) })
@@ -701,6 +704,7 @@ mod tests {
             std::fs::read(directory.join("tree/shadow")).unwrap(),
             b"hidden"
         );
+        assert_eq!(unlink(c"leaf", 0x1000), -i64::from(libc::EINVAL));
         assert_eq!(unlink(c"leaf", 0), 0);
         let moved = temp.path().join("moved");
         std::fs::rename(directory.join("tree"), &moved).unwrap();
