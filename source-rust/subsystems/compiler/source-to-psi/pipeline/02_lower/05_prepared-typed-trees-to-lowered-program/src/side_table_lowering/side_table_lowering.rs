@@ -4004,18 +4004,33 @@ fn lower_from_side_tables_internal(
                                         &name,
                                     )
                                 });
-                                let parent_refs: Vec<_> = context
+                                let trait_param_names: Vec<&str> = context
+                                    .syntax
+                                    .items
+                                    .type_parameters(definition.type_parameters)
+                                    .iter()
+                                    .map(|param| param.name.as_str(context.syntax))
+                                    .collect();
+                                let parent_keys: Vec<_> = context
                                     .syntax
                                     .type_references
                                     .type_reference_handles(definition.parents)
-                                    .to_vec();
+                                    .iter()
+                                    .filter_map(|&parent_ref| {
+                                        context.parent_service_key(
+                                            parent_ref,
+                                            &trait_param_names,
+                                            &[],
+                                        )
+                                    })
+                                    .collect();
                                 let package_owner = context
                                     .sources
                                     .and_then(|sources| {
                                         sources.get(definition.name.source_span().source_id)
                                     })
                                     .and_then(|file| file.package_identity);
-                                Some((name, revision, parent_refs, package_owner))
+                                Some((name, revision, parent_keys, package_owner))
                             }
                             _ => None,
                         }
@@ -4031,18 +4046,33 @@ fn lower_from_side_tables_internal(
                                     .collect::<Vec<_>>()
                                     .join(",");
                                 let name = format!("{base_name}<{args_suffix}>");
-                                let parent_refs: Vec<_> = context
+                                let trait_param_names: Vec<&str> = context
+                                    .syntax
+                                    .items
+                                    .type_parameters(definition.type_parameters)
+                                    .iter()
+                                    .map(|param| param.name.as_str(context.syntax))
+                                    .collect();
+                                let parent_keys: Vec<_> = context
                                     .syntax
                                     .type_references
                                     .type_reference_handles(definition.parents)
-                                    .to_vec();
+                                    .iter()
+                                    .filter_map(|&parent_ref| {
+                                        context.parent_service_key(
+                                            parent_ref,
+                                            &trait_param_names,
+                                            type_args,
+                                        )
+                                    })
+                                    .collect();
                                 let package_owner = context
                                     .sources
                                     .and_then(|sources| {
                                         sources.get(definition.name.source_span().source_id)
                                     })
                                     .and_then(|file| file.package_identity);
-                                Some((name, None, parent_refs, package_owner))
+                                Some((name, None, parent_keys, package_owner))
                             }
                             _ => None,
                         }
@@ -4052,7 +4082,7 @@ fn lower_from_side_tables_internal(
                     }
                     context::ServiceKey::Unresolved(_) => None,
                 });
-            if let Some((ref name, Some(revision), ref parent_refs, _)) = service_decl_info {
+            if let Some((ref name, Some(revision), ref parent_keys, _)) = service_decl_info {
                 use application_identity::type_identity::encoding::{
                     CoordinateTag, atom, byte_atom, compound,
                 };
@@ -4069,23 +4099,17 @@ fn lower_from_side_tables_internal(
                 let declaration_id = identities.intern(&decl_str);
                 let mut parents = Vec::new();
                 let mut parent_names: Vec<String> = Vec::new();
-                for &parent_ref in parent_refs {
-                    if let Some(parent_sym) = context
-                        .resolved
-                        .type_symbol(context.dense_index, parent_ref)
+                for (parent_sym, parent_key) in parent_keys {
+                    let parent_id = context.intern_service_key(parent_key.clone());
+                    parents.push(parent_id);
+                    if !service_queue.contains(&parent_id) {
+                        service_queue.push(parent_id);
+                    }
+                    if let Some(parent_item) = context.item_for_symbol(parent_sym.raw())
+                        && let syntax_trees::item::Item::Trait(parent_trait) =
+                            context.syntax.items.item(parent_item)
                     {
-                        let parent_id = context
-                            .intern_service_key(context::ServiceKey::Declaration(parent_sym));
-                        parents.push(parent_id);
-                        if !service_queue.contains(&parent_id) {
-                            service_queue.push(parent_id);
-                        }
-                        if let Some(parent_item) = context.item_for_symbol(parent_sym.raw())
-                            && let syntax_trees::item::Item::Trait(parent_trait) =
-                                context.syntax.items.item(parent_item)
-                        {
-                            parent_names.push(parent_trait.name.as_str(context.syntax).to_owned());
-                        }
+                        parent_names.push(parent_trait.name.as_str(context.syntax).to_owned());
                     }
                 }
                 parents.sort_unstable();
@@ -4163,18 +4187,12 @@ fn lower_from_side_tables_internal(
                         identities.intern(&format!("side_table::service#{}", service_id.get()))
                     });
                 let mut parents = Vec::new();
-                if let Some((_, _, ref parent_refs, _)) = service_decl_info {
-                    for &parent_ref in parent_refs {
-                        if let Some(parent_sym) = context
-                            .resolved
-                            .type_symbol(context.dense_index, parent_ref)
-                        {
-                            let parent_id = context
-                                .intern_service_key(context::ServiceKey::Declaration(parent_sym));
-                            parents.push(parent_id);
-                            if !service_queue.contains(&parent_id) {
-                                service_queue.push(parent_id);
-                            }
+                if let Some((_, _, ref parent_keys, _)) = service_decl_info {
+                    for (_, parent_key) in parent_keys {
+                        let parent_id = context.intern_service_key(parent_key.clone());
+                        parents.push(parent_id);
+                        if !service_queue.contains(&parent_id) {
+                            service_queue.push(parent_id);
                         }
                     }
                 }

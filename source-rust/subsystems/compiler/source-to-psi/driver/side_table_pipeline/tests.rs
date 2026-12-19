@@ -7930,6 +7930,7 @@ fn package_review_delegates_only_the_named_boundary_input() {
     let directory =
         std::env::temp_dir().join(format!("omega-review-member-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
+    let directory = std::fs::canonicalize(&directory).unwrap();
     let entry = directory.join("main.omg");
     let review = |source: &str| {
         std::fs::write(&entry, source).unwrap();
