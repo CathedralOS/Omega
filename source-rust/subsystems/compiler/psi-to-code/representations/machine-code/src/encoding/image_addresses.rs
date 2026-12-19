@@ -106,7 +106,12 @@ impl PlacedImageAddress {
                 place,
                 ..
             } => Some(ByteLiteralReference { operation, place }),
-            _ => None,
+            selected_instructions::SelectedImageAddressReference::PrivateFunction { .. }
+            | selected_instructions::SelectedImageAddressReference::NativeCodeLayout { .. }
+            | selected_instructions::SelectedImageAddressReference::RetainedEntryStorageStart
+            | selected_instructions::SelectedImageAddressReference::MachineDescriptor { .. } => {
+                None
+            }
         }
     }
 
@@ -118,7 +123,13 @@ impl PlacedImageAddress {
                 owner,
                 ..
             } => owner,
-            _ => self.machine,
+            selected_instructions::SelectedImageAddressReference::PrivateFunction { .. }
+            | selected_instructions::SelectedImageAddressReference::NativeCodeLayout { .. }
+            | selected_instructions::SelectedImageAddressReference::RetainedEntryStorageStart
+            | selected_instructions::SelectedImageAddressReference::ByteLiteral { .. }
+            | selected_instructions::SelectedImageAddressReference::MachineDescriptor { .. } => {
+                self.machine
+            }
         }
     }
 
@@ -134,7 +145,13 @@ impl PlacedImageAddress {
             selected_instructions::SelectedImageAddressReference::MachineDescriptor {
                 descriptor,
             } => Some(descriptor),
-            _ => None,
+            selected_instructions::SelectedImageAddressReference::PrivateFunction { .. }
+            | selected_instructions::SelectedImageAddressReference::NativeCodeLayout { .. }
+            | selected_instructions::SelectedImageAddressReference::RetainedEntryStorageStart
+            | selected_instructions::SelectedImageAddressReference::ByteLiteral { .. }
+            | selected_instructions::SelectedImageAddressReference::InlinedByteLiteral { .. } => {
+                None
+            }
         }
     }
 

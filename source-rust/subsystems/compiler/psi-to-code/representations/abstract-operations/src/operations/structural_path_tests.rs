@@ -61,17 +61,16 @@ fn byte_accesses_visit_the_descriptor_index_without_substituting_the_byte_index(
         );
         operation.for_each_runtime_index_mut(|selector| *selector = replacement);
         assert_eq!(operation.runtime_indices(), [(replacement, outer)]);
-        match operation {
-            AbstractOperation::ByteSequenceRead {
-                index, obligation, ..
-            }
-            | AbstractOperation::ByteSequenceWrite {
-                index, obligation, ..
-            } => {
-                assert_eq!((index, obligation), (byte, bound));
-            }
-            _ => unreachable!(),
+        let (AbstractOperation::ByteSequenceRead {
+            index, obligation, ..
         }
+        | AbstractOperation::ByteSequenceWrite {
+            index, obligation, ..
+        }) = operation
+        else {
+            unreachable!()
+        };
+        assert_eq!((index, obligation), (byte, bound));
     }
 }
 

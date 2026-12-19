@@ -483,15 +483,15 @@ impl PhysicalCarrier {
     /// `BoundaryDisposition::RetainedAsProvenance`. Returns `UNASSIGNED_CARRIER_ID`
     /// if the raw handle exceeds the 30-bit payload budget.
     pub const fn encoded_carrier_id(self) -> u32 {
-        match self {
-            Self::VirtualRegister(handle) if handle <= MAX_CARRIER_HANDLE => {
-                VIRTUAL_REGISTER_TAG_BITS | handle
-            }
-            Self::SelectedInstruction(handle) if handle <= MAX_CARRIER_HANDLE => {
-                SELECTED_INSTRUCTION_TAG_BITS | handle
-            }
-            Self::EClass(handle) if handle <= MAX_CARRIER_HANDLE => ECLASS_TAG_BITS | handle,
-            _ => UNASSIGNED_CARRIER_ID,
+        let (tag_bits, handle) = match self {
+            Self::VirtualRegister(handle) => (VIRTUAL_REGISTER_TAG_BITS, handle),
+            Self::SelectedInstruction(handle) => (SELECTED_INSTRUCTION_TAG_BITS, handle),
+            Self::EClass(handle) => (ECLASS_TAG_BITS, handle),
+        };
+        if handle <= MAX_CARRIER_HANDLE {
+            tag_bits | handle
+        } else {
+            UNASSIGNED_CARRIER_ID
         }
     }
 }

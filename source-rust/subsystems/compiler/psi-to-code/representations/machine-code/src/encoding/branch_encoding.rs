@@ -127,7 +127,10 @@ impl EncodedControlIndex {
                 crate::SelectedFormEncodingState::DeferredControl { alternatives, .. } => {
                     Some((row.instruction, std::sync::Arc::clone(alternatives)))
                 }
-                _ => None,
+                crate::SelectedFormEncodingState::Encoded
+                | crate::SelectedFormEncodingState::UnresolvedInternalMachineCall { .. }
+                | crate::SelectedFormEncodingState::UnresolvedNormalizedForeignCall { .. }
+                | crate::SelectedFormEncodingState::UnresolvedImageAddress { .. } => None,
             })
             .collect::<Vec<_>>();
         if controls.len() > 1 && !controls.windows(2).all(|pair| pair[0].0 < pair[1].0) {
@@ -202,7 +205,7 @@ impl EncodedBranchAlternative {
         let start = usize::try_from(self.field_offset).ok()?;
         let width = match self.field {
             Field::Relative8 => 1,
-            _ => 4,
+            Field::Relative32 | Field::Aarch64Conditional19 | Field::Aarch64Branch26 => 4,
         };
         let end = start.checked_add(width)?;
         if bytes.len() != self.bytes.len()
@@ -226,7 +229,7 @@ impl EncodedBranchAlternative {
                 let (mask, shift, bits) = match self.field {
                     Field::Aarch64Conditional19 => (0x00ff_ffe0, 5, 19),
                     Field::Aarch64Branch26 => (0x03ff_ffff, 0, 26),
-                    _ => return None,
+                    Field::Relative8 | Field::Relative32 => return None,
                 };
                 if word & !mask != fixed {
                     return None;

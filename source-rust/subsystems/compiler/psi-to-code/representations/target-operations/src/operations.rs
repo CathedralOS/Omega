@@ -694,9 +694,10 @@ pub enum TargetUnitOperation {
 
 impl TargetUnitOperation {
     pub const fn installation_operation(&self) -> Option<OperationId> {
-        match self {
-            Self::InstallStaticInterrupt { psi_operation, .. } => Some(*psi_operation),
-            _ => None,
+        if let Self::InstallStaticInterrupt { psi_operation, .. } = self {
+            Some(*psi_operation)
+        } else {
+            None
         }
     }
 
@@ -744,7 +745,88 @@ impl TargetUnitOperation {
                 result: crate::TargetCallResult::Structural { result, .. },
                 ..
             } => Some((*psi_operation, result)),
-            _ => {
+            Self::InstallStaticInterrupt { .. }
+            | Self::StaticInterrupt { .. }
+            | Self::AccessLifecycle { .. }
+            | Self::EstablishActivationClaim { .. }
+            | Self::ReleaseActivationClaim { .. }
+            | Self::SplitActivationClaim { .. }
+            | Self::MergeActivationClaim { .. }
+            | Self::SplitRun { .. }
+            | Self::MergeRun { .. }
+            | Self::InitializeByteRun { .. }
+            | Self::EstablishRunSlice { .. }
+            | Self::EstablishNativeCodeLayout { .. }
+            | Self::AccessorScalarAccess { .. }
+            | Self::AtomicFence { .. }
+            | Self::SelectMachine { .. }
+            | Self::FloatResultPolicy { .. }
+            | Self::AtomicAccess { .. }
+            | Self::IeeeFloatCompare { .. }
+            | Self::ScalarRepresentationView { .. }
+            | Self::IeeeFloatClassify { .. }
+            | Self::ProgramImageAddress { .. }
+            | Self::MachineAddress { .. }
+            | Self::NearestIeeeFloatArithmetic { .. }
+            | Self::PrimitiveLocalStore { .. }
+            | Self::ObserveStorageLocation { .. }
+            | Self::PrimitiveScalarRead { .. }
+            | Self::StructuralCaseMembership { .. }
+            | Self::StructuralScalarFieldRead { .. }
+            | Self::StructuralLeafCopy { .. }
+            | Self::StoreStructuralField { .. }
+            | Self::StructuralByteSequenceFieldRead { .. }
+            | Self::StructuralByteSequenceFieldLength { .. }
+            | Self::ScalarDefinition { .. }
+            | Self::ByteSequenceStore { .. }
+            | Self::StructuralByteSequenceFieldStore { .. }
+            | Self::StructuralByteViewFieldStore { .. }
+            | Self::StructuralByteSequenceFieldByteStore { .. }
+            | Self::ByteSequenceSubslice { .. }
+            | Self::EstablishElementView { .. }
+            | Self::ElementViewSubslice { .. }
+            | Self::ByteSequenceWrite { .. }
+            | Self::ElementViewWrite { .. }
+            | Self::EstablishByteSequenceLiteral { .. }
+            | Self::IntegerConstant { .. }
+            | Self::BooleanConstant { .. }
+            | Self::WriteOnlyPrimitiveStore { .. }
+            | Self::StructuralScalarFieldStore { .. }
+            | Self::IeeeFloatConstant { .. }
+            | Self::DecomposeStructuralValue { .. }
+            | Self::EstablishTrivialAffineLocal { .. }
+            | Self::EstablishZeroedStructural { .. }
+            | Self::EstablishStructuralLocal { .. }
+            | Self::EstablishRecord { .. }
+            | Self::EstablishAccessReference { .. }
+            | Self::BorrowAt { .. }
+            | Self::UpgradeMutability { .. }
+            | Self::EstablishReference { .. }
+            | Self::ElementViewFixedArray { .. }
+            | Self::ReleaseReference { .. }
+            | Self::CleanupCall { .. }
+            | Self::Call { .. }
+            | Self::PackedIntegerUnary { .. }
+            | Self::PackedIntegerBinary { .. }
+            | Self::PackedFloatUnary { .. }
+            | Self::PackedFloatBinary { .. }
+            | Self::PackedIntegerTernary { .. }
+            | Self::PackedFloatTernary { .. }
+            | Self::EstablishScalarArray { .. }
+            | Self::EstablishStructuralArray { .. }
+            | Self::EstablishCase { .. }
+            | Self::NormalizedForeignCall { .. }
+            | Self::PortWrite { .. }
+            | Self::ActivateTaskRegister { .. }
+            | Self::ReloadSegmentDescriptors { .. }
+            | Self::ReadSegmentSelector { .. }
+            | Self::ReadTaskRegister { .. }
+            | Self::GlobalDescriptorTable { .. }
+            | Self::FxState { .. }
+            | Self::RegisterAccess { .. }
+            | Self::BoundarySettlement { .. }
+            | Self::Continue { .. }
+            | Self::Return { .. } => {
                 let (producer, home) = self.structural_result_home()?;
                 let (origin, result) = home.operation_result()?;
                 // Classification uses the classifying operation's identity
@@ -937,7 +1019,60 @@ impl TargetUnitOperation {
                 result,
                 ..
             } => result.structural_home().map(|home| (*psi_operation, home)),
-            _ => None,
+            Self::InstallStaticInterrupt { .. }
+            | Self::StaticInterrupt { .. }
+            | Self::ReleaseActivationClaim { .. }
+            | Self::AccessorScalarAccess { .. }
+            | Self::AtomicFence { .. }
+            | Self::SelectMachine { .. }
+            | Self::FloatResultPolicy { .. }
+            | Self::AtomicAccess { .. }
+            | Self::IeeeFloatCompare { .. }
+            | Self::ScalarRepresentationView { .. }
+            | Self::ProgramImageAddress { .. }
+            | Self::MachineAddress { .. }
+            | Self::NearestIeeeFloatArithmetic { .. }
+            | Self::EstablishPrimitiveLocal { .. }
+            | Self::PrimitiveLocalStore { .. }
+            | Self::ObserveStorageLocation { .. }
+            | Self::PrimitiveScalarRead { .. }
+            | Self::StructuralCaseMembership { .. }
+            | Self::StructuralScalarFieldRead { .. }
+            | Self::StoreStructuralField { .. }
+            | Self::StructuralByteSequenceFieldRead { .. }
+            | Self::StructuralByteSequenceFieldLength { .. }
+            | Self::ScalarDefinition { .. }
+            | Self::ByteSequenceStore { .. }
+            | Self::StructuralByteSequenceFieldStore { .. }
+            | Self::StructuralByteViewFieldStore { .. }
+            | Self::StructuralByteSequenceFieldByteStore { .. }
+            | Self::ByteSequenceSubslice { .. }
+            | Self::EstablishElementView { .. }
+            | Self::ElementViewSubslice { .. }
+            | Self::ByteSequenceWrite { .. }
+            | Self::ElementViewWrite { .. }
+            | Self::EstablishByteSequenceConcatenation { .. }
+            | Self::EstablishByteSequenceLiteral { .. }
+            | Self::IntegerConstant { .. }
+            | Self::BooleanConstant { .. }
+            | Self::WriteOnlyPrimitiveStore { .. }
+            | Self::StructuralScalarFieldStore { .. }
+            | Self::IeeeFloatConstant { .. }
+            | Self::DecomposeStructuralValue { .. }
+            | Self::EstablishTrivialAffineLocal { .. }
+            | Self::ReleaseReference { .. }
+            | Self::CleanupCall { .. }
+            | Self::Call { .. }
+            | Self::PortWrite { .. }
+            | Self::ActivateTaskRegister { .. }
+            | Self::ReloadSegmentDescriptors { .. }
+            | Self::ReadSegmentSelector { .. }
+            | Self::ReadTaskRegister { .. }
+            | Self::GlobalDescriptorTable { .. }
+            | Self::FxState { .. }
+            | Self::RegisterAccess { .. }
+            | Self::Continue { .. }
+            | Self::Return { .. } => None,
         }
     }
 }

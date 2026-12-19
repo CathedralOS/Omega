@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Target lowering (native stage 04) reads the abstract program through
 // `PsiOptimizationUnit`: the plan's blocks and operations plus the scalar

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We define `AbstractOperationPlan` and the target-neutral executable
 // vocabulary consumed by Omega's optimization unit and target lowering.

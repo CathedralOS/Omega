@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // `TargetOperationPlan` is the target-lowered operation IR between Terminal Psi admission and
 // instruction selection. Each plan pairs a portable `TerminalPsiIdentity` and `NativeTarget` with
