@@ -3974,7 +3974,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine literal_slice_peer_start(lit: i32) {
         let first: i32 = self.state_first_parameter(state_index);
-        transition (lit == 0) && (strict == 1) && (self.derived_order_depth < 3) {
+        transition ((lit + strict) == 1) && (self.derived_order_depth < 3) {
             true -> literal_slice_peer(first, first + self.state_parameter_count(state_index))
             _ -> same_length()
         }
@@ -3995,7 +3995,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine literal_slice_peer_try(q: i32, end: i32) {
         self.derived_order_depth = self.derived_order_depth + 1;
-        let ok: i32 = self.prove_index_at_length(source, state_index, before, index, q, guard, truth, 1);
+        let ok: i32 = self.prove_index_at_length(source, state_index, before, index, q, guard, truth, strict);
         self.derived_order_depth = self.derived_order_depth - 1;
         transition ok {
             1 -> 1
@@ -4017,7 +4017,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine literal_param_try(lit: i32, p: i32, end: i32) {
         self.derived_order_depth = self.derived_order_depth + 1;
-        let ok: i32 = (((lit == 0) && (strict == 1) &&
+        let ok: i32 = ((((lit + strict) == 1) &&
                 (self.parameter_order(source, state_index, before, p, 0, slot, 8, guard, truth, 1) == 1)) ||
             ((self.parameter_order(source, state_index, before, p, 0, slot, 8, guard, truth, 0) == 1) &&
              (self.prove_place_bound(source, state_index, before, p, 0, -1, 64, lit + strict, -1, guard, truth) == 1)));
@@ -5026,10 +5026,64 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine guarded_field_fallback() {
-        transition self.prove_index_via_guarded_field(source, state_index, before, index, slot, guard, truth, strict) {
-            1 -> 1
-            _ -> self.prove_index_via_diff_guard(source, state_index, before, index, slot, guard, truth)
+        transition (self.prove_index_via_guarded_field(source, state_index, before, index, slot, guard, truth, strict) == 1) ||
+            (self.prove_index_via_diff_guard(source, state_index, before, index, slot, guard, truth) == 1) {
+            true -> 1
+            _ -> local_snapshot_check()
         }
+    }
+    machine local_snapshot_check() {
+        transition (self.derived_order_depth < 3) &&
+            ((self.immutable_slice_length_cell(state_index, slot, 8, -1) == 1) ||
+             ((slot >= 65536) && (slot < 81920) &&
+              (self.parser.local_data_statements[slot - 65536].is_mutable == 0) &&
+              (omega_slice_element(self.view_cell_type(slot)) > 0))) {
+            true -> local_snapshot_kind()
+            _ -> slice_eq_res_check()
+        }
+    }
+    machine local_snapshot_kind() {
+        transition self.value_kinds[index] {
+            OmegaCheckedValueKind::Place -> local_snapshot_slot(self.place_roots[index])
+            _ -> slice_eq_res_check()
+        }
+    }
+    machine local_snapshot_slot(root: i32) {
+        transition (root >= 65536) && (root < 81920) &&
+            (self.place_fields[index] < 0) && (self.place_offsets[index] == 0) &&
+            (self.place_indirect[index] == 0) && (self.local_befores[root - 65536] >= 0) {
+            true -> local_snapshot_decl(root - 65536, self.parser.local_data_statements[root - 65536])
+            _ -> slice_eq_res_check()
+        }
+    }
+    machine local_snapshot_decl(lslot: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) {
+            true -> local_snapshot_run(lslot, lrow.initial_value)
+            _ -> slice_eq_res_check()
+        }
+    }
+    machine local_snapshot_run(lslot: i32, init_e: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_index_at_length(source, state_index, self.local_befores[lslot], init_e, slot,
+            self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], strict);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
+            _ -> slice_eq_res_check()
+        }
+    }
+    machine slice_eq_res_check() {
+        transition (strict == 1) && (self.derived_order_depth < 3) {
+            true -> slice_eq_res_run()
+            _ -> 0
+        }
+    }
+    machine slice_eq_res_run() {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = (self.prove_index_at_length(source, state_index, before, index, slot, guard, truth, 0) == 1) &&
+            (self.slice_eq_resolved_ne(source, state_index, before, index, slot, guard, truth) == 1);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        return ok;
     }
 }
 
@@ -7283,3 +7337,262 @@ machine OmegaScalarCompiler::compound_expr_unchanged_between(
 machine OmegaScalarCompiler::is_shared_slice_parameter(@mutable self, root: i32) -> i32 {
     return omega_shared_slice_element(self.view_cell_type(root)) > 0;
 }
+
+// Propositional resolution over falsified conjunctions: when `!(A && B)` and
+// `!(A && C)` hold in the active/enclosing scope where `A` is `index == slot.length`
+// and `B || C` is proved exhaustive (e.g. `y == lim` and `y < lim` with `y <= lim`),
+// deduce `index != slot.length`.
+machine OmegaScalarCompiler::slice_eq_resolved_ne(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    index: i32, slot: i32, guard: i32, truth: i32
+) -> i32 {
+    transition (guard >= 0) && (self.slice_eq_res_pair(source, state_index, before, index, slot, guard, truth, guard, truth) == 1) {
+        true -> 1
+        _ -> scan_facts(self.operand_fact_count)
+    }
+    machine scan_facts(count: i32) {
+        transition count > self.first_operand_fact {
+            true -> check_fact(count - 1, self.operand_facts[count - 1])
+            _ -> try_enclosing()
+        }
+    }
+    machine check_fact(idx: i32, fact: OmegaBranchFact) {
+        transition (fact.condition >= 0) && (self.pure_value(fact.condition) == 1) &&
+            (self.slice_eq_res_pair(source, state_index, before, index, slot, guard, truth, fact.condition, fact.truth) == 1) {
+            true -> 1
+            _ -> scan_facts(idx)
+        }
+    }
+    machine try_enclosing() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(body.first_statement, self.enclosing_match_edges[body.first_statement + before], 12)
+            _ -> 0
+        }
+    }
+    machine enc_next(base_stmt: i32, edge: i32, rem: i32) {
+        transition (rem > 0) && (edge > 0) {
+            true -> enc_check(base_stmt, edge - 1, 1, rem - 1)
+            _ -> enc_neg(base_stmt, edge, rem)
+        }
+    }
+    machine enc_neg(base_stmt: i32, edge: i32, rem: i32) {
+        transition (rem > 0) && (edge < 0) {
+            true -> enc_check(base_stmt, -1 - edge, 0, rem - 1)
+            _ -> 0
+        }
+    }
+    machine enc_check(base_stmt: i32, test: i32, ctruth: i32, rem: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) && (self.stable_predicate(state_index, cond) == 1) &&
+            (self.slice_eq_res_pair(source, state_index, before, index, slot, guard, truth, cond, ctruth) == 1) {
+            true -> 1
+            _ -> enc_next(base_stmt, self.enclosing_match_edges[test], rem)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::is_expr_eq_slice_len(@mutable self, e: i32, index: i32, slot: i32) -> i32 {
+    transition e >= 0 {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[e] {
+            OmegaCheckedValueKind::BooleanBinary -> bin(self.parser.binary_expressions[self.parser.expressions[e].payload0])
+            _ -> 0
+        }
+    }
+    machine bin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal ->
+                (((self.same_scalar_place(row.left, index) == 1) || (self.same_unsigned_value(row.left, index) == 1)) &&
+                 (self.slice_length_operand(row.right, slot) == 1)) ||
+                (((self.same_scalar_place(row.right, index) == 1) || (self.same_unsigned_value(row.right, index) == 1)) &&
+                 (self.slice_length_operand(row.left, slot) == 1))
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::slice_eq_res_pair(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    index: i32, slot: i32, guard: i32, truth: i32, g: i32, gt: i32
+) -> i32 {
+    transition (gt == 0) && (g >= 0) {
+        true -> gkind()
+        _ -> 0
+    }
+    machine gkind() {
+        transition self.value_kinds[g] {
+            OmegaCheckedValueKind::BooleanBinary -> gand(self.parser.binary_expressions[self.parser.expressions[g].payload0])
+            _ -> 0
+        }
+    }
+    machine gand(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And ->
+                ((self.is_expr_eq_slice_len(row.left, index, slot) == 1) &&
+                 (self.slice_eq_res_has_comp(source, state_index, before, index, slot, row.right, guard, truth) == 1)) ||
+                ((self.is_expr_eq_slice_len(row.right, index, slot) == 1) &&
+                 (self.slice_eq_res_has_comp(source, state_index, before, index, slot, row.left, guard, truth) == 1))
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::slice_eq_res_has_comp(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    index: i32, slot: i32, other: i32, guard: i32, truth: i32
+) -> i32 {
+    transition (guard >= 0) &&
+        (self.slice_eq_res_matches_comp(source, state_index, before, index, slot, other, guard, truth, guard, truth) == 1) {
+        true -> 1
+        _ -> scan_facts(self.operand_fact_count)
+    }
+    machine scan_facts(count: i32) {
+        transition count > self.first_operand_fact {
+            true -> check_fact(count - 1, self.operand_facts[count - 1])
+            _ -> try_enclosing()
+        }
+    }
+    machine check_fact(idx: i32, fact: OmegaBranchFact) {
+        transition (fact.condition >= 0) && (self.pure_value(fact.condition) == 1) &&
+            (self.slice_eq_res_matches_comp(source, state_index, before, index, slot, other, guard, truth, fact.condition, fact.truth) == 1) {
+            true -> 1
+            _ -> scan_facts(idx)
+        }
+    }
+    machine try_enclosing() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(body.first_statement, self.enclosing_match_edges[body.first_statement + before], 12)
+            _ -> 0
+        }
+    }
+    machine enc_next(base_stmt: i32, edge: i32, rem: i32) {
+        transition (rem > 0) && (edge > 0) {
+            true -> enc_check(base_stmt, edge - 1, 1, rem - 1)
+            _ -> enc_neg(base_stmt, edge, rem)
+        }
+    }
+    machine enc_neg(base_stmt: i32, edge: i32, rem: i32) {
+        transition (rem > 0) && (edge < 0) {
+            true -> enc_check(base_stmt, -1 - edge, 0, rem - 1)
+            _ -> 0
+        }
+    }
+    machine enc_check(base_stmt: i32, test: i32, ctruth: i32, rem: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) && (self.stable_predicate(state_index, cond) == 1) &&
+            (self.slice_eq_res_matches_comp(source, state_index, before, index, slot, other, guard, truth, cond, ctruth) == 1) {
+            true -> 1
+            _ -> enc_next(base_stmt, self.enclosing_match_edges[test], rem)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::slice_eq_res_matches_comp(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    index: i32, slot: i32, other: i32, guard: i32, truth: i32, g: i32, gt: i32
+) -> i32 {
+    transition (gt == 0) && (g >= 0) {
+        true -> gkind()
+        _ -> 0
+    }
+    machine gkind() {
+        transition self.value_kinds[g] {
+            OmegaCheckedValueKind::BooleanBinary -> gand(self.parser.binary_expressions[self.parser.expressions[g].payload0])
+            _ -> 0
+        }
+    }
+    machine gand(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And ->
+                ((self.is_expr_eq_slice_len(row.left, index, slot) == 1) &&
+                 (self.comparisons_exhaustive(source, state_index, before, other, row.right, guard, truth) == 1)) ||
+                ((self.is_expr_eq_slice_len(row.right, index, slot) == 1) &&
+                 (self.comparisons_exhaustive(source, state_index, before, other, row.left, guard, truth) == 1))
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::comparisons_exhaustive(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    a: i32, b: i32, guard: i32, truth: i32
+) -> i32 {
+    return (self.comparisons_exhaustive_dir(source, state_index, before, a, b, guard, truth) == 1) ||
+        (self.comparisons_exhaustive_dir(source, state_index, before, b, a, guard, truth) == 1);
+}
+
+machine OmegaScalarCompiler::comparisons_exhaustive_dir(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    first_e: i32, second_e: i32, guard: i32, truth: i32
+) -> i32 {
+    transition (first_e >= 0) && (second_e >= 0) {
+        true -> fkind()
+        _ -> 0
+    }
+    machine fkind() {
+        transition self.value_kinds[first_e] {
+            OmegaCheckedValueKind::BooleanBinary -> skind(self.parser.binary_expressions[self.parser.expressions[first_e].payload0])
+            _ -> 0
+        }
+    }
+    machine skind(fa: OmegaBinaryExpressionSyntax) {
+        transition self.value_kinds[second_e] {
+            OmegaCheckedValueKind::BooleanBinary -> pair(fa, self.parser.binary_expressions[self.parser.expressions[second_e].payload0])
+            _ -> 0
+        }
+    }
+    machine pair(fa: OmegaBinaryExpressionSyntax, fb: OmegaBinaryExpressionSyntax) {
+        transition fa.operator {
+            OmegaBinaryOperatorKind::Equal -> eq_with(fa.left, fa.right, fb)
+            OmegaBinaryOperatorKind::Less -> lt_with(fa.left, fa.right, fb)
+            OmegaBinaryOperatorKind::Greater -> lt_with(fa.right, fa.left, fb)
+            _ -> 0
+        }
+    }
+    machine eq_with(el: i32, er: i32, fb: OmegaBinaryExpressionSyntax) {
+        transition fb.operator {
+            OmegaBinaryOperatorKind::NotEqual -> same_unordered(el, er, fb.left, fb.right)
+            OmegaBinaryOperatorKind::Less -> eq_lt(el, er, fb.left, fb.right)
+            OmegaBinaryOperatorKind::Greater -> eq_lt(el, er, fb.right, fb.left)
+            _ -> 0
+        }
+    }
+    machine lt_with(lo: i32, hi: i32, fb: OmegaBinaryExpressionSyntax) {
+        transition fb.operator {
+            OmegaBinaryOperatorKind::GreaterEqual -> same_ordered(lo, hi, fb.left, fb.right)
+            OmegaBinaryOperatorKind::LessEqual -> same_ordered(lo, hi, fb.right, fb.left)
+            _ -> 0
+        }
+    }
+    machine eq_lt(el: i32, er: i32, lo: i32, hi: i32) {
+        transition ((self.same_unsigned_or_place(el, lo) == 1) && (self.same_unsigned_or_place(er, hi) == 1)) ||
+            ((self.same_unsigned_or_place(er, lo) == 1) && (self.same_unsigned_or_place(el, hi) == 1)) {
+            true -> self.prove_expr_le_expr(source, state_index, before, lo, hi, guard, truth)
+            _ -> 0
+        }
+    }
+    machine same_ordered(a: i32, b: i32, c: i32, d: i32) {
+        return (self.same_unsigned_or_place(a, c) == 1) && (self.same_unsigned_or_place(b, d) == 1);
+    }
+    machine same_unordered(a: i32, b: i32, c: i32, d: i32) {
+        return ((self.same_unsigned_or_place(a, c) == 1) && (self.same_unsigned_or_place(b, d) == 1)) ||
+            ((self.same_unsigned_or_place(a, d) == 1) && (self.same_unsigned_or_place(b, c) == 1));
+    }
+}
+
+machine OmegaScalarCompiler::prove_expr_le_expr(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    lo: i32, hi: i32, guard: i32, truth: i32
+) -> i32 {
+    let hslot: i32 = self.checked_slice_length_slot(hi);
+    transition hslot >= 0 {
+        true -> self.prove_index_at_length(source, state_index, before, lo, hslot, guard, truth, 0)
+        _ -> self.prove_actual_scalar_order(source, state_index, before, lo, hi, guard, truth, 0)
+    }
+}
+

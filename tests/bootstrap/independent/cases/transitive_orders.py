@@ -40977,6 +40977,360 @@ public machine main() -> u8 {
     )
 
 
+def merge_res_local_snap_subrange_sum_and_offset_sub_pr184_cases():
+    # 1. Unsigned subtraction OffsetOrder (`entry_bounds.epsilon::prove_offset_order`).
+    pos_offset_sub = b"""
+machine walk(count: u64, sp: u64, steps: u64) -> u64
+    requires count <= 100u64
+    requires sp <= count + 1u64
+    terminates by steps
+{
+    transition sp == 0u64 || steps == 0u64 {
+        true -> sp,
+        false -> {
+            let top: u64 = sp - 1u64;
+            walk(count, top, steps - 1u64)
+        }
+    }
+}
+public machine main() -> u8 {
+    match walk(5u64, 3u64, 10u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_offset_sub = b"""
+machine walk(count: u64, sp: u64, steps: u64) -> u64
+    requires count <= 100u64
+    requires sp <= count + 1u64
+    terminates by steps
+{
+    transition sp == 0u64 || steps == 0u64 {
+        true -> sp,
+        false -> {
+            let next: u64 = sp + 1u64;
+            walk(count, next, steps - 1u64)
+        }
+    }
+}
+public machine main() -> u8 {
+    match walk(5u64, 3u64, 10u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 2. Scope equality transport in guard_sum_ceiling_at (`sum_bounds.epsilon`).
+    pos_scope_eq_sum = b"""
+data Span [copy] { offset: u64; len: u64; }
+machine check_tail(buf: @[u8], base: u64, expected: @[u8], i: u64) -> u8
+    requires i <= expected.length && base <= buf.length && expected.length <= buf.length - base
+{
+    match i < expected.length {
+        true -> buf[base + i],
+        false -> 1u8
+    }
+}
+machine run_check(exp: @[u8]) -> u8 {
+    let arr: [u8; 8] = [42u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8];
+    let r: Span = Span { offset: 0u64, len: 2u64 };
+    match r.len == exp.length && r.offset <= 8u64 && r.len <= 8u64 - r.offset {
+        true -> check_tail(@arr[..], r.offset, exp, 0u64),
+        _ -> 1u8
+    }
+}
+public machine main() -> u8 {
+    let want: [u8; 2] = [42u8, 1u8];
+    run_check(@want[..])
+}
+"""
+    neg_scope_eq_sum = b"""
+data Span [copy] { offset: u64; len: u64; }
+machine check_tail(buf: @[u8], base: u64, expected: @[u8], i: u64) -> u8
+    requires i <= expected.length && base <= buf.length && expected.length <= buf.length - base
+{
+    match i < expected.length {
+        true -> buf[base + i],
+        false -> 1u8
+    }
+}
+machine run_check(exp: @[u8]) -> u8 {
+    let arr: [u8; 8] = [42u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8];
+    let r: Span = Span { offset: 0u64, len: 2u64 };
+    match r.offset <= 8u64 && r.len <= 8u64 - r.offset {
+        true -> check_tail(@arr[..], r.offset, exp, 0u64),
+        _ -> 1u8
+    }
+}
+public machine main() -> u8 {
+    let want: [u8; 2] = [42u8, 1u8];
+    run_check(@want[..])
+}
+"""
+
+    # 3. Exhaustive bool MatchExpr without wildcard + SumCeiling overflow (`exact_arithmetic.epsilon`, `sum_bounds.epsilon`).
+    pos_match_sum_ceil = b"""
+machine add_prefixed(flag: bool, a: u64, b: u64) -> u64
+    requires a <= 18446744073709551615u64 - b
+{
+    let prefix: u64 = match flag {
+        true -> a,
+        false -> 0u64
+    };
+    prefix + b
+}
+public machine main() -> u8 {
+    match add_prefixed(true, 40u64, 2u64) == 42u64 && add_prefixed(false, 40u64, 2u64) == 2u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_match_sum_ceil = b"""
+machine add_prefixed_bad(flag: bool, a: u64, b: u64) -> u64 {
+    let prefix: u64 = match flag {
+        true -> a,
+        false -> 0u64
+    };
+    prefix + b
+}
+public machine main() -> u8 {
+    match add_prefixed_bad(true, 40u64, 2u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 4. Tail subrange non-strict offset sum (`exact_arithmetic.epsilon::subslice_diff_sum_cond`).
+    pos_tail_subrange_sum = b"""
+machine sum_tail_offsets(path: @[u8], off1: u64, off2: u64) -> u64 {
+    match off1 <= path.length {
+        true -> {
+            let rel: @[u8] = @path[off1..path.length];
+            match off2 <= rel.length {
+                true -> off1 + off2,
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 {
+    let bytes: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
+    match sum_tail_offsets(@bytes[..], 2u64, 4u64) == 6u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_tail_subrange_sum = b"""
+machine sum_tail_offsets_bad(path: @[u8], off1: u64, other: u64, off2: u64) -> u64 {
+    match other <= path.length {
+        true -> {
+            let rel: @[u8] = @path[other..path.length];
+            match off2 <= rel.length {
+                true -> off1 + off2,
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 {
+    let bytes: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
+    match sum_tail_offsets_bad(@bytes[..], 2u64, 1u64, 4u64) == 6u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 5. Literal `1 <= slice.length` via scaled SliceExtent and peer slice (`shared_slices.epsilon`, `slice_extent.epsilon`).
+    pos_lit_one_le_slice = b"""
+machine run_stack(stack: @mutable [u64], sp: u64) -> u64
+    requires sp <= stack.length
+{
+    sp
+}
+machine entry_scaled(blocks: @[u64], stack: @mutable [u64], entry_pos: u64) -> u64
+    requires blocks.length <= 1000u64
+    requires stack.length >= blocks.length * 4u64
+{
+    transition entry_pos < blocks.length {
+        false -> 0u64,
+        true -> {
+            stack[0u64] = blocks[entry_pos];
+            run_stack(stack, 1u64)
+        }
+    }
+}
+machine entry_peer(nodes: @[u64], queue: @mutable [u64], idx: u64) -> u64 {
+    match nodes.length > queue.length {
+        true -> 0u64,
+        false ->
+            match idx < nodes.length {
+                true -> {
+                    queue[0u64] = nodes[idx];
+                    run_stack(queue, 1u64)
+                },
+                false -> 0u64
+            }
+    }
+}
+public machine main() -> u8 {
+    let blocks: [u64; 2] = [10u64, 20u64];
+    mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable queue: [u64; 2] = [0u64, 0u64];
+    let a: u64 = entry_scaled(@blocks[..], @mutable stack[..], 0u64);
+    let b: u64 = entry_peer(@blocks[..], @mutable queue[..], 1u64);
+    match a == 1u64 && b == 1u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_lit_one_le_slice = b"""
+machine run_stack(stack: @mutable [u64], sp: u64) -> u64
+    requires sp <= stack.length
+{
+    sp
+}
+machine entry_scaled_bad(blocks: @[u64], stack: @mutable [u64]) -> u64
+    requires blocks.length <= 1000u64
+    requires stack.length >= blocks.length * 4u64
+{
+    run_stack(stack, 1u64)
+}
+public machine main() -> u8 {
+    let blocks: [u64; 1] = [10u64];
+    mutable stack: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    match entry_scaled_bad(@blocks[..], @mutable stack[..]) == 1u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 6. Immutable local snapshot of mutable record field across call (`shared_slices.epsilon::local_snapshot_check`).
+    pos_local_snapshot = b"""
+data Counter [copy] { count: u64; }
+machine scan(homes: @[u64], limit: u64) -> u64
+    requires limit <= homes.length
+{
+    limit
+}
+machine insert_home(c: @mutable Counter, homes: @mutable [u64], val: u64) -> bool {
+    transition c.count < homes.length {
+        false -> false,
+        true -> {
+            let slot: u64 = c.count;
+            let found: u64 = scan(@homes[..], slot);
+            match found < slot {
+                true -> false,
+                false -> {
+                    homes[slot] = val;
+                    c.count = slot + 1u64;
+                    true
+                }
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable c: Counter = Counter { count: 0u64 };
+    mutable homes: [u64; 2] = [0u64, 0u64];
+    let ok: bool = insert_home(@mutable c, @mutable homes[..], 42u64);
+    match ok && homes[0u64] == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_local_snapshot_mutated_field = b"""
+data Counter [copy] { count: u64; }
+machine bump(c: @mutable Counter) -> u64 {
+    c.count = 99u64;
+    0u64
+}
+machine insert_bad(c: @mutable Counter, homes: @mutable [u64], val: u64) -> bool {
+    transition c.count < homes.length {
+        false -> false,
+        true -> {
+            let _x: u64 = bump(c);
+            let slot: u64 = c.count;
+            homes[slot] = val;
+            true
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable c: Counter = Counter { count: 0u64 };
+    mutable homes: [u64; 2] = [0u64, 0u64];
+    match insert_bad(@mutable c, @mutable homes[..], 42u64) { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 7. Propositional resolution over falsified conjunctions with exhaustive order comparisons (`shared_slices.epsilon::slice_eq_resolved_ne`).
+    pos_merge_res = b"""
+machine merge_pick(a: @[u8], b: @[u8], i: u64, j: u64) -> u8
+    requires i <= a.length
+    requires j <= b.length
+{
+    transition {
+        i == a.length && j == b.length -> 0u8,
+        i < a.length && j == b.length -> a[i],
+        i == a.length && j < b.length -> b[j],
+        _ -> {
+            let av: u8 = a[i];
+            let bv: u8 = b[j];
+            match av <= 100u8 && bv <= 100u8 {
+                true -> av + bv,
+                false -> 0u8
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    let a: [u8; 2] = [20u8, 1u8];
+    let b: [u8; 2] = [22u8, 2u8];
+    merge_pick(@a[..], @b[..], 0u64, 0u64)
+}
+"""
+    neg_merge_res_missing_arm = b"""
+machine merge_pick_bad(a: @[u8], b: @[u8], i: u64, j: u64) -> u8
+    requires i <= a.length
+    requires j <= b.length
+{
+    transition {
+        i == a.length && j == b.length -> 0u8,
+        i < a.length && j == b.length -> a[i],
+        _ -> a[i]
+    }
+}
+public machine main() -> u8 {
+    let a: [u8; 2] = [20u8, 1u8];
+    let b: [u8; 2] = [22u8, 2u8];
+    merge_pick_bad(@a[..], @b[..], 0u64, 0u64)
+}
+"""
+
+    p1 = encode([("app", 0)], [], [(0, pos_offset_sub)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_scope_eq_sum)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_match_sum_ceil)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_tail_subrange_sum)], 0, b"main", paths=["main.omg"])[0]
+    p5 = encode([("app", 0)], [], [(0, pos_lit_one_le_slice)], 0, b"main", paths=["main.omg"])[0]
+    p6 = encode([("app", 0)], [], [(0, pos_local_snapshot)], 0, b"main", paths=["main.omg"])[0]
+    p7 = encode([("app", 0)], [], [(0, pos_merge_res)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_offset_sub)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_scope_eq_sum)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_match_sum_ceil)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_tail_subrange_sum)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_lit_one_le_slice)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_local_snapshot_mutated_field)], 0, b"main", paths=["main.omg"])
+    n7, _, _, n7r = encode([("app", 0)], [], [(0, neg_merge_res_missing_arm)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("offset-order-unsigned-sub-pr184", p1, 42),
+            ("scope-eq-sum-ceiling-pr184", p2, 42),
+            ("exhaustive-bool-match-sum-ceiling-pr184", p3, 42),
+            ("tail-subrange-nonstrict-offset-sum-pr184", p4, 42),
+            ("lit-one-le-slice-scaled-and-peer-pr184", p5, 42),
+            ("immutable-local-snapshot-across-call-pr184", p6, 42),
+            ("merge-conjunction-resolution-pr184", p7, 42),
+        ],
+        [
+            ("offset-order-add-past-shift-refused-pr184", n1, (2, n1r[0][1] + neg_offset_sub.index(b"walk(count, next"))),
+            ("scope-eq-missing-eq-refused-pr184", n2, (2, n2r[0][1] + neg_scope_eq_sum.index(b"check_tail(@arr[..]"))),
+            ("match-sum-missing-requires-refused-pr184", n3, (2, n3r[0][1] + neg_match_sum_ceil.index(b"+ b"))),
+            ("tail-subrange-mismatched-start-refused-pr184", n4, (2, n4r[0][1] + neg_tail_subrange_sum.index(b"+ off2"))),
+            ("lit-one-le-slice-unguarded-refused-pr184", n5, (2, n5r[0][1] + neg_lit_one_le_slice.index(b"run_stack(stack, 1u64)"))),
+            ("local-snapshot-after-mutation-refused-pr184", n6, (2, n6r[0][1] + neg_local_snapshot_mutated_field.index(b"homes[slot]"))),
+            ("merge-res-missing-arm-refused-pr184", n7, (2, n7r[0][1] + neg_merge_res_missing_arm.index(b"_ -> a[i]") + len(b"_ -> "))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -41538,6 +41892,9 @@ if __name__ == "__main__":
     dp_pr182_pos, dp_pr182_neg = arith_neg_demorgan_bool_res_slice_peer_and_extent_pr182_cases()
     programs.extend(dp_pr182_pos)
     refusals.extend(dp_pr182_neg)
+    mr_pr184_pos, mr_pr184_neg = merge_res_local_snap_subrange_sum_and_offset_sub_pr184_cases()
+    programs.extend(mr_pr184_pos)
+    refusals.extend(mr_pr184_neg)
     run_cases(__doc__, programs, refusals)
 
 

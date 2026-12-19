@@ -1068,8 +1068,9 @@ machine OmegaScalarCompiler::wide_sum_fits_bounded(@mutable self, source: @[u8],
         }
     }
     machine split_conservation_check(cap_low: i32, cap_high: i32) {
-        transition self.prove_sum_split_conservation(source, state, before, left, right, cap_low, cap_high, guard, truth) {
-            1 -> 1
+        transition (self.prove_sum_split_conservation(source, state, before, left, right, cap_low, cap_high, guard, truth) == 1) ||
+            (self.prove_sum_ceiling_at(source, state, before, left, 0, -1, right, 0, -1, cap_low, cap_high, guard, truth) == 1) {
+            true -> 1
             _ -> split_guard()
         }
     }
@@ -3486,11 +3487,17 @@ machine OmegaScalarCompiler::subslice_diff_sum_cond(
             OmegaBinaryOperatorKind::Or -> (t == 0) &&
                 ((self.subslice_diff_sum_cond(state, before, base, idx, width, guard, truth, row.left, 0, depth - 1) == 1) ||
                  (self.subslice_diff_sum_cond(state, before, base, idx, width, guard, truth, row.right, 0, depth - 1) == 1))
-            OmegaBinaryOperatorKind::Less -> check_lt_if(t == 1, row.left, row.right)
-            OmegaBinaryOperatorKind::Greater -> check_lt_if(t == 1, row.right, row.left)
-            OmegaBinaryOperatorKind::GreaterEqual -> check_lt_if(t == 0, row.left, row.right)
-            OmegaBinaryOperatorKind::LessEqual -> check_lt_if(t == 0, row.right, row.left)
+            OmegaBinaryOperatorKind::Less -> check_le(row.left, row.right, t == 1, row.right, row.left, t == 0)
+            OmegaBinaryOperatorKind::LessEqual -> check_le(row.left, row.right, t == 1, row.right, row.left, t == 0)
+            OmegaBinaryOperatorKind::Greater -> check_le(row.right, row.left, t == 1, row.left, row.right, t == 0)
+            OmegaBinaryOperatorKind::GreaterEqual -> check_le(row.right, row.left, t == 1, row.left, row.right, t == 0)
             _ -> 0
+        }
+    }
+    machine check_le(lo1: i32, hi1: i32, ok1: i32, lo2: i32, hi2: i32, ok2: i32) {
+        transition ok1 == 1 {
+            true -> check_lt_if(1, lo1, hi1)
+            _ -> check_lt_if(ok2, lo2, hi2)
         }
     }
     machine check_lt_if(ok: i32, lo: i32, hi: i32) {
@@ -3520,8 +3527,27 @@ machine OmegaScalarCompiler::subslice_diff_sum_cond(
     }
     machine check_subrange(init: i32) {
         transition self.value_kinds[init] {
-            OmegaCheckedValueKind::SliceSubrange -> check_len_expr(self.subrange_exact_length_expr(state, self.slice_subranges[init]))
+            OmegaCheckedValueKind::SliceSubrange -> check_subrange_row(self.slice_subranges[init])
             _ -> 0
+        }
+    }
+    machine check_subrange_row(sub: OmegaSliceSubrange) {
+        transition (sub.start >= 0) && (self.same_unsigned_or_place(sub.start, base) == 1) {
+            true -> check_tail_subrange(sub)
+            _ -> check_len_expr(self.subrange_exact_length_expr(state, sub))
+        }
+    }
+    machine check_tail_subrange(sub: OmegaSliceSubrange) {
+        transition sub.end < 0 {
+            true -> width == 64
+            _ -> check_tail_end(sub)
+        }
+    }
+    machine check_tail_end(sub: OmegaSliceSubrange) {
+        transition (omega_unsigned_width(self.cell_types[98304 + sub.end]) > 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + sub.end]) <= width) {
+            true -> 1
+            _ -> check_len_expr(self.subrange_exact_length_expr(state, sub))
         }
     }
     machine check_len_expr(count_expr: i32) {
