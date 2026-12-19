@@ -90,7 +90,7 @@ use {signature_and_declaration_validation}/declaration_and_boundary_validation.o
 use {source_acquisition_selection}/selection.omg as pm_sub_89;
 use {text_recovery_and_external_validation}/text_framing_scanner.omg as pm_sub_90;
 use {pm_bundled_build_store}/bundled_store_and_prep.omg as pm_sub_91;
-use {package_manager_source_acquisition_local}/local_entrypoints.omg as pm_sub_92;
+use {package_manager_source_acquisition_local}/local.omg as pm_sub_92;
 use {pm_catalog_and_accepted}/catalog_validation.omg as pm_w_cat;
 use {pm_subject_encoding}/subject_selection_encoding.omg as pm_w_senc;
 use {pm_subject_requests_and_construction}/subject_construction_and_budget.omg as pm_w_scon;
@@ -108,7 +108,7 @@ use {framing_and_permission_acceptance}/permission_acceptance_and_locators.omg a
 use {review_evidence}/evidence.omg as pm_w_ev;
 use {text_recovery_and_external_validation}/external_lifetime_partition.omg as pm_w_elp;
 use {package_manager_review_inspect}/inspect.omg as pm_w_insp;
-use {source_acquisition_selection}/acquisition_entrypoints.omg as pm_w_acq;
+use {source_acquisition_selection}/source_acquisition.omg as pm_w_acq;
 use {package_manager_captured_tree_and_snapshot}/snapshot_metadata_and_custody.omg as pm_w_smc;
 use {package_manager_git_tree_objects}/git_tree_projection.omg as pm_w_gtp;
 use {package_manager_transaction_primitives}/transaction.omg as pm_w_tx;

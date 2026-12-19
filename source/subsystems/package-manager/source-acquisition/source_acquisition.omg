@@ -1,11 +1,17 @@
-// Parent facade wiring all 24 `package-manager/source-acquisition` child
-// subpackages (4 direct + 15 nested `git/*` + 5 nested `storage/*`) into
-// `source_acquisition_selection`.
+// Package entry point for `source_acquisition_selection` (`package-manager/source-acquisition`).
+//
+// Directory map:
+// - `selection.omg`              — source acquisition selection helpers
+// - `captured-tree-and-snapshot/`— captured source tree and snapshot metadata custody
+// - `git/`                       — git object, transport, and workspace acquisition subpackages
+// - `identity/`                  — git locator, lineage, and immutable resolution
+// - `local/`                     — local tree capture, policy, filesystem, and traversal
+// - `storage/`                   — acquisition cache and storage subpackages
 
 use {package_manager_captured_tree_and_snapshot}/captured_source_tree.omg as acq_tree;
 use selection.omg as sel;
 use {package_manager_source_acquisition_identity}/immutable_resolution.omg as acq_id;
-use {package_manager_source_acquisition_local}/local_entrypoints.omg as acq_local;
+use {package_manager_source_acquisition_local}/local.omg as acq_local;
 use {package_manager_snapshot_construction_and_modes}/snapshot_construction_and_modes.omg as acq_snap;
 use {package_manager_git_batch_protocol}/git_batch_protocol.omg as git_batch;
 use {package_manager_git_cache_lifecycle_and_custody}/git_cache_lifecycle_and_custody.omg as git_cache;

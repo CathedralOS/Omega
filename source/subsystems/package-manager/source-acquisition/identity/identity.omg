@@ -1,3 +1,9 @@
+// Package entry point for `package-manager/source-acquisition/identity`.
+//
+// Directory map:
+// - `git_locator_and_lineage.omg` — git locator parsing and source lineage classification
+// - `immutable_resolution.omg`    — immutable revision resolution
+
 use git_locator_and_lineage.omg as gl;
 use immutable_resolution.omg as ir;
 

@@ -1,7 +1,12 @@
-// Parent facade wiring all 5 `source-acquisition/local` child subpackages
-// (`capture-policy-and-identity`, `source-capture-filesystem-and-accounting`,
-// `tree-capture-and-observation`, `tree-filesystem-and-capture-selection`,
-// `tree-traversal-and-batch-request`) into `package_manager_source_acquisition_local`.
+// Package entry point for `package_manager_source_acquisition_local` (`source-acquisition/local`).
+//
+// Directory map:
+// - `local_lineage_and_digests.omg`             — local source lineage and digest helpers
+// - `capture-policy-and-identity/`              — root control policy and tree identity/inventory
+// - `source-capture-filesystem-and-accounting/` — filesystem capture accounting
+// - `tree-capture-and-observation/`             — tree capture observation
+// - `tree-filesystem-and-capture-selection/`    — filesystem capture selection
+// - `tree-traversal-and-batch-request/`         — bounded tree traversal and batch requests
 
 use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg as l_pol;
 use local_lineage_and_digests.omg as l_dig;

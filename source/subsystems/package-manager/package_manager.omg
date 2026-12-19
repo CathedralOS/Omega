@@ -30,7 +30,7 @@ use {package_manager_review_compare}/graph/assembly.omg as compare_assembly;
 use {package_manager_review_compare}/diff/limits.omg as compare_limits;
 use {package_manager_review_compare}/diff/merge.omg as compare_merge;
 use {package_manager_review_compare}/diff/replacements.omg as compare_replacements;
-use {package_manager_source_acquisition_local}/local_entrypoints.omg as local_acq;
+use {package_manager_source_acquisition_local}/local.omg as local_acq;
 use {package_manager_transaction_review_and_state}/transaction_review_and_state.omg as txn_state;
 use {package_manager_workspace_path_and_acceptance}/workspace_path_and_acceptance.omg as workspace_acceptance;
 use {pm_catalog_and_accepted}/accepted_source_admission.omg as accepted_admission;
