@@ -175,6 +175,7 @@ public data MachineContractSummary [copy] {
     // Counted service IDs followed immediately by counted synchronous entries.
     published_service_ceiling_start: u64;
     published_service_ceiling_count: u64;
+    published_synchronous_entries_start: u64;
     published_synchronous_entry_count: u64;
     has_published_writes: bool;
     published_write_count: u64;
@@ -291,6 +292,7 @@ public machine zero_machine_contract_summary(
         has_closed_reach_application: false,
         published_service_ceiling_start: 0u64,
         published_service_ceiling_count: 0u64,
+        published_synchronous_entries_start: 0,
         published_synchronous_entry_count: 0u64,
         has_published_writes: false,
         published_write_count: 0u64,
@@ -3169,6 +3171,7 @@ machine decode_machine_contract_tail(
         false -> |wire|::ReadU64Result { status: closed_reach.status, value: 0u64 }
     };
     // 22. published_synchronous_entries: Ids
+    let synchronous: u64 = reader.offset;
     let synchronous_entries: |wire|::ReadU64Result = match service_ceiling.status == |codec|::CODEC_OK {
         true -> decode_ids_list(reader, bytes, true),
         false -> |wire|::ReadU64Result { status: service_ceiling.status, value: 0u64 }
@@ -3253,6 +3256,7 @@ machine decode_machine_contract_tail(
             out_contract.has_closed_reach_application = closed_reach.value;
             out_contract.published_service_ceiling_start = services;
             out_contract.published_service_ceiling_count = service_ceiling.value;
+            out_contract.published_synchronous_entries_start = synchronous;
             out_contract.published_synchronous_entry_count = synchronous_entries.value;
             out_contract.has_published_writes = published_writes.present;
             out_contract.published_write_count = published_writes.count;
