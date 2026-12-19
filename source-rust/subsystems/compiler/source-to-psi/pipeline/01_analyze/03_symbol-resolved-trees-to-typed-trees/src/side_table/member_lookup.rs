@@ -430,12 +430,35 @@ impl<'input> SideTableTyper<'input> {
         let Some(act_row) = self.typed.type_pool.row(actual) else {
             return false;
         };
-        if !matches!(act_row.kind, TypeKind::Data | TypeKind::GenericInstance)
-            || self.find_trait_schema(act_row.data_first).is_none()
-        {
+        if !matches!(act_row.kind, TypeKind::Data | TypeKind::GenericInstance) {
             return false;
         }
-        let mut pending = vec![actual];
+        let mut pending = if self.find_trait_schema(act_row.data_first).is_some() {
+            vec![actual]
+        } else {
+            let mut targets = Vec::new();
+            let matching_entries: Vec<(u32, Vec<TypeId>)> = self
+                .conformance_keys
+                .iter()
+                .filter(|entry| entry.alias_symbol.map(SymbolId::raw) == Some(act_row.data_first))
+                .map(|entry| (entry.trait_symbol, entry.argument_types.clone()))
+                .collect();
+            for (trait_symbol, arg_types) in matching_entries {
+                let target_ty = if arg_types.is_empty() {
+                    self.typed.type_pool.intern_data(trait_symbol)
+                } else {
+                    let raw_args: Vec<u32> = arg_types.iter().map(|ty| ty.raw()).collect();
+                    self.typed
+                        .type_pool
+                        .intern_generic_instance(trait_symbol, &raw_args)
+                };
+                targets.push(target_ty);
+            }
+            if targets.is_empty() {
+                return false;
+            }
+            targets
+        };
         let mut seen = Vec::new();
         while let Some(candidate) = pending.pop() {
             if candidate == expected {

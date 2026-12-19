@@ -1840,9 +1840,15 @@ impl<'input> SideTableTyper<'input> {
         // Reflection primitives `|reflect|::callable(decl)`, `|reflect|::field(decl)`, and
         // `|reflect|::parameter(decl)` declare a placeholder `declaration: ()` parameter while
         // accepting any declaration path.
-        if target_symbol.and_then(|symbol| self.resolved.intrinsic(symbol.raw()))
-            == Some(IntrinsicDeclaration::Reflection)
-            && argument_handles.len() == 1
+        if target_symbol.is_some_and(|symbol| {
+            self.resolved.intrinsic(symbol.raw()) == Some(IntrinsicDeclaration::Reflection)
+                || self
+                    .product_description_result(symbol, ReflectionDeclaration::FieldCollection)
+                    .is_some()
+                || self
+                    .product_description_result(symbol, ReflectionDeclaration::CaseInfo)
+                    .is_some()
+        }) && argument_handles.len() == 1
             && let Some(sig_row) = self.typed.type_pool.row(signature_type)
             && sig_row.kind == TypeKind::Machine
             && sig_row.data_second == 1
@@ -1873,7 +1879,20 @@ impl<'input> SideTableTyper<'input> {
                 });
             trait_method_generic_owner = Some(method.method_owner);
         }
-        let generic_owner = trait_method_generic_owner.or_else(|| target_symbol.map(SymbolId::raw));
+        let direct_generic_owner =
+            trait_method_generic_owner.or_else(|| target_symbol.map(SymbolId::raw));
+        let generic_owner = direct_generic_owner
+            .filter(|&owner| {
+                self.generic_params
+                    .iter()
+                    .any(|param| param.owner_symbol == owner)
+            })
+            .or_else(|| {
+                self.signature_generic_owners
+                    .get(signature_type.raw())
+                    .copied()
+            })
+            .or(direct_generic_owner);
         let explicit_args =
             self.lower_explicit_call_type_arguments(handle, call, generic_owner, span);
         if let Some(owner) = generic_owner {
@@ -2268,6 +2287,53 @@ impl<'input> SideTableTyper<'input> {
         Some(self.substitute_and_expand_aliases(raw_return, &bindings, span))
     }
 
+    fn lookup_operator_machine_return(
+        &self,
+        operator: BinaryOperator,
+        left_type: TypeId,
+        right_type: TypeId,
+    ) -> Option<TypeId> {
+        use language_core::OperatorSpelling;
+        let expected_spelling = match operator {
+            BinaryOperator::Add => OperatorSpelling::Add,
+            BinaryOperator::Subtract => OperatorSpelling::Subtract,
+            BinaryOperator::Multiply => OperatorSpelling::Multiply,
+            BinaryOperator::Divide => OperatorSpelling::Divide,
+            BinaryOperator::Modulo => OperatorSpelling::Modulo,
+            BinaryOperator::Equal => OperatorSpelling::Equal,
+            BinaryOperator::NotEqual => OperatorSpelling::NotEqual,
+            BinaryOperator::Less => OperatorSpelling::Less,
+            BinaryOperator::LessOrEqual => OperatorSpelling::LessEqual,
+            BinaryOperator::Greater => OperatorSpelling::Greater,
+            BinaryOperator::GreaterOrEqual => OperatorSpelling::GreaterEqual,
+            BinaryOperator::BitwiseAnd => OperatorSpelling::BitAnd,
+            BinaryOperator::BitwiseOr => OperatorSpelling::BitOr,
+            BinaryOperator::BitwiseXor => OperatorSpelling::BitXor,
+            BinaryOperator::ShiftLeft => OperatorSpelling::ShiftLeft,
+            BinaryOperator::ShiftRight => OperatorSpelling::ShiftRight,
+            BinaryOperator::And | BinaryOperator::Or => return None,
+        };
+        let pool = &self.typed.type_pool;
+        for &(spelling, machine_type) in &self.operator_machines {
+            if spelling != expected_spelling {
+                continue;
+            }
+            let Some(row) = pool.row(machine_type) else {
+                continue;
+            };
+            if row.kind != TypeKind::Machine || row.data_second != 2 {
+                continue;
+            }
+            let params = pool.arguments_slice(row.data_first, 2);
+            if TypeId::new(params[0]) == Some(left_type)
+                && TypeId::new(params[1]) == Some(right_type)
+            {
+                return TypeId::new(row.data_third);
+            }
+        }
+        None
+    }
+
     pub(super) fn type_binary_expression(
         &mut self,
         left_handle: ExpressionHandle,
@@ -2309,6 +2375,10 @@ impl<'input> SideTableTyper<'input> {
                             == self.typed.type_pool.peel_references(right_type))
                 {
                     Some(TypeId::BOOL)
+                } else if let Some(return_type) =
+                    self.lookup_operator_machine_return(operator, left_type, right_type)
+                {
+                    Some(return_type)
                 } else {
                     self.record_refusal(
                         TypeRefusalKind::TypeMismatch,
@@ -2355,6 +2425,11 @@ impl<'input> SideTableTyper<'input> {
                     }
                 };
                 if !valid_operand(left_type) || !valid_operand(right_type) {
+                    if let Some(return_type) =
+                        self.lookup_operator_machine_return(operator, left_type, right_type)
+                    {
+                        return Some(return_type);
+                    }
                     self.record_refusal(
                         TypeRefusalKind::InvalidOperator,
                         span,

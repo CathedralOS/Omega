@@ -474,6 +474,50 @@ impl<'input> SideTableTyper<'input> {
         self.expand_alias_instances_in_type(substituted, span, 0)
     }
 
+    fn lower_mathematical_field_type(
+        &mut self,
+        handle: syntax_trees::item::MathematicalTypeHandle,
+        span: SourceSpan,
+    ) -> Option<TypeId> {
+        use syntax_trees::item::MathematicalTypeNode;
+        let mut params = Vec::new();
+        let mut current = handle;
+        let mut depth = 0usize;
+        while depth < 64 {
+            depth += 1;
+            match self.ast.items.mathematical_type(current) {
+                MathematicalTypeNode::Arrow {
+                    domain, codomain, ..
+                } => {
+                    let param_ty = match self.ast.items.mathematical_type(*domain) {
+                        MathematicalTypeNode::Ordinary(type_ref) => self
+                            .lower_type_reference(*type_ref, span)
+                            .unwrap_or(TypeId::UNIT),
+                        _ => TypeId::UNIT,
+                    };
+                    params.push(param_ty);
+                    current = *codomain;
+                }
+                MathematicalTypeNode::Ordinary(type_ref) => {
+                    let ret = self.lower_type_reference(*type_ref, span)?;
+                    return if params.is_empty() {
+                        Some(ret)
+                    } else {
+                        Some(self.typed.type_pool.intern_machine(&params, ret))
+                    };
+                }
+                MathematicalTypeNode::Application { .. } => {
+                    return if params.is_empty() {
+                        Some(TypeId::UNIT)
+                    } else {
+                        Some(self.typed.type_pool.intern_machine(&params, TypeId::UNIT))
+                    };
+                }
+            }
+        }
+        Some(TypeId::UNIT)
+    }
+
     pub(super) fn type_data_declaration(
         &mut self,
         data: &'input DataDefinition,
@@ -491,9 +535,12 @@ impl<'input> SideTableTyper<'input> {
         for member in self.ast.items.data_members(data.members) {
             match member {
                 DataMember::Field(field) => {
-                    if let Some(field_type) =
+                    let lowered_field = if let Some(math_type) = field.mathematical_type {
+                        self.lower_mathematical_field_type(math_type, field.name.source_span())
+                    } else {
                         self.lower_type_reference(field.type_reference, field.name.source_span())
-                    {
+                    };
+                    if let Some(field_type) = lowered_field {
                         let field_name = field.name.as_str(self.ast);
                         // Witness fields (`State: |proof|::Type<0>`) need a parameter slot that never collides
                         // with declared type parameters, so we offset them by 1000 and expose `State` to sibling fields.
@@ -623,8 +670,26 @@ impl<'input> SideTableTyper<'input> {
             }
             refined_application = self.lower_type_reference(refined, trait_def.name.source_span());
         }
-        for field in self.ast.items.trait_fields(trait_def.fields) {
-            let _ = self.lower_type_reference(field.type_reference, field.name.source_span());
+        for (trait_field_index, field) in self
+            .ast
+            .items
+            .trait_fields(trait_def.fields)
+            .iter()
+            .enumerate()
+        {
+            let lowered_field = if let Some(math_type) = field.mathematical_type {
+                self.lower_mathematical_field_type(math_type, field.name.source_span())
+            } else {
+                self.lower_type_reference(field.type_reference, field.name.source_span())
+            };
+            if let Some(field_type) = lowered_field {
+                self.record_data_field(DataFieldEntry {
+                    owner_symbol: owner_sym,
+                    field_index: trait_field_index as u32,
+                    field_name: field.name.as_str(self.ast),
+                    field_type,
+                });
+            }
         }
         let mut methods = Vec::new();
         for &sig_handle in self.ast.items.state_signatures(trait_def.machines) {
@@ -752,11 +817,23 @@ impl<'input> SideTableTyper<'input> {
     ) {
         let owner_sym = symbol.map_or(0, SymbolId::raw);
         let saved_generics = self.push_generic_parameters(owner_sym, proposition.type_parameters);
+        let mut param_types = Vec::new();
         for &param_handle in self.ast.items.state_parameters(proposition.parameters) {
             let param = self.ast.items.state_parameter(param_handle);
-            if param.type_reference.is_valid() {
-                let _ = self.lower_type_reference(param.type_reference, param.name.source_span());
-            }
+            let param_ty = if param.type_reference.is_valid() {
+                self.lower_type_reference(param.type_reference, param.name.source_span())
+                    .unwrap_or(TypeId::UNIT)
+            } else {
+                TypeId::UNIT
+            };
+            param_types.push(param_ty);
+        }
+        if let Some(sym) = symbol {
+            let sig = self
+                .typed
+                .type_pool
+                .intern_machine(&param_types, TypeId::BOOL);
+            self.bind_symbol_type(sym, sig);
         }
         self.active_generic_params.truncate(saved_generics);
     }
@@ -906,6 +983,58 @@ impl<'input> SideTableTyper<'input> {
                 alias_symbol,
                 argument_types: lowered_trait_args.clone(),
             });
+            if let Some(alias_sym) = alias_symbol {
+                let mut member_ids = Vec::new();
+                for (ordinal, member) in self
+                    .ast
+                    .items
+                    .conformance_members(conformance.members)
+                    .iter()
+                    .enumerate()
+                {
+                    match member {
+                        ConformanceMember::Selection { requirement, .. } => {
+                            let req_name = requirement.as_str(self.ast).to_owned();
+                            let id = self
+                                .resolved
+                                .conformance_member_symbol(conf_sym, ordinal)
+                                .and_then(|m| self.resolved.selected_machine(m))
+                                .map(ConformanceMemberIdentity::Selected)
+                                .unwrap_or(ConformanceMemberIdentity::OwnMember(conf_sym, ordinal));
+                            member_ids.push((req_name, id));
+                        }
+                        ConformanceMember::TraitDefault {
+                            declaring_trait,
+                            requirement_ordinal,
+                            machine,
+                        } => {
+                            member_ids.push((
+                                machine.name.as_str(self.ast).to_owned(),
+                                ConformanceMemberIdentity::TraitDefault {
+                                    declaring_trait: declaring_trait.as_str(self.ast).to_owned(),
+                                    requirement_ordinal: *requirement_ordinal,
+                                },
+                            ));
+                        }
+                        ConformanceMember::Machine(machine)
+                        | ConformanceMember::Synthesized(machine) => {
+                            member_ids.push((
+                                machine.name.as_str(self.ast).to_owned(),
+                                ConformanceMemberIdentity::OwnMember(conf_sym, ordinal),
+                            ));
+                        }
+                    }
+                }
+                member_ids.sort_by(|a, b| a.0.cmp(&b.0));
+                self.conformance_identities.insert(
+                    alias_sym.raw(),
+                    ConformanceValueIdentity {
+                        trait_symbol,
+                        argument_types: lowered_trait_args.clone(),
+                        members: member_ids,
+                    },
+                );
+            }
         }
         let trait_arg_handles = self
             .ast
@@ -1522,6 +1651,9 @@ impl<'input> SideTableTyper<'input> {
             let machine_index = self.top_level_machines.len();
             self.top_level_machines
                 .push((machine_source_id, machine_name, symbol, machine_type));
+            if let Some(spelling) = machine.spelling {
+                self.operator_machines.push((spelling, machine_type));
+            }
             self.top_level_machine_by_source_name.insert(
                 machine_source_id.0 as u32,
                 machine_name,
@@ -1594,11 +1726,14 @@ impl<'input> SideTableTyper<'input> {
             .unwrap_or(TypeId::UNIT);
         self.active_generic_params.truncate(saved_generics);
         self.active_lifetimes.truncate(saved_lifetimes);
-        (
-            self.typed
-                .type_pool
-                .intern_machine(&parameter_types, return_type),
-            sig_owner,
-        )
+        let machine_ty = self
+            .typed
+            .type_pool
+            .intern_machine(&parameter_types, return_type);
+        if !signature.type_parameters.is_empty() {
+            self.signature_generic_owners
+                .insert(machine_ty.raw(), sig_owner);
+        }
+        (machine_ty, sig_owner)
     }
 }

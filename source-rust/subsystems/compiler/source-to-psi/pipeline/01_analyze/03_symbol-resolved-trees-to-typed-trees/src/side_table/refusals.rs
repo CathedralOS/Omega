@@ -48,6 +48,7 @@ pub(super) enum Destination {
     Result,
     Argument,
     Pattern,
+    RecordPattern,
     Arm(Option<TypeId>),
     DomainMembership,
     RemovedDomain(super::SymbolId),
@@ -71,6 +72,7 @@ impl Destination {
             Self::Result => "the machine's result",
             Self::Argument => "the parameter",
             Self::Pattern => "the subject",
+            Self::RecordPattern => "the destination",
             Self::Arm(_) => "the match's common result type",
             Self::DomainMembership | Self::RemovedDomain(_) => "the domain",
         }
@@ -245,6 +247,52 @@ impl SideTableTyper<'_> {
                 ": the type arguments of this application do not meet its requirement `type == type` in the signature of `{}` (`{required}` conflicts with `{bound}`)",
                 self.receiving.machine
             );
+        }
+        if let (Some(formal_row), Some(supplied_row)) = (pool.row(formal), pool.row(supplied))
+            && formal_row.kind == TypeKind::GenericInstance
+            && supplied_row.kind == TypeKind::GenericInstance
+            && formal_row.data_first == supplied_row.data_first
+            && formal_row.data_third == supplied_row.data_third
+            && let Some(owner_name) = self.data_names.get(formal_row.data_first).copied()
+        {
+            let owner_sym = formal_row.data_first;
+            let formal_args: Vec<u32> = pool
+                .arguments_slice(formal_row.data_second, formal_row.data_third)
+                .to_vec();
+            let supplied_args: Vec<u32> = pool
+                .arguments_slice(supplied_row.data_second, supplied_row.data_third)
+                .to_vec();
+            for (index, (&e_raw, &a_raw)) in
+                formal_args.iter().zip(supplied_args.iter()).enumerate()
+            {
+                if e_raw == a_raw {
+                    continue;
+                }
+                let (Some(e_ty), Some(a_ty)) = (TypeId::new(e_raw), TypeId::new(a_raw)) else {
+                    continue;
+                };
+                if let Some(param_name) = self
+                    .generic_params
+                    .iter()
+                    .find(|p| p.owner_symbol == owner_sym && p.param_index as usize == index)
+                    .map(|p| p.param_name.clone())
+                {
+                    let e_desc = self.type_description(e_ty, 0, None).unwrap_or_default();
+                    let a_desc = self.type_description(a_ty, 0, None).unwrap_or_default();
+                    if !e_desc.is_empty() && !a_desc.is_empty() {
+                        let prefix = match destination {
+                            Destination::Pattern => "the case pattern requires",
+                            Destination::RecordPattern => "the record pattern requires",
+                            _ => "requires",
+                        };
+                        let _ = write!(
+                            message,
+                            ": {prefix} `{owner_name}` with `{param_name} = {e_desc}`, but this value carries `{a_desc}`"
+                        );
+                        break;
+                    }
+                }
+            }
         }
         if !matches!(destination, Destination::Result) {
             return;
