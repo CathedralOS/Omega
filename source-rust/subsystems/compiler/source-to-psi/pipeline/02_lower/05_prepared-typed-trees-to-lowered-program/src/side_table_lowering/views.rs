@@ -114,7 +114,10 @@ pub(super) fn placed(
     let Some(policy) = definition.access_policy.as_deref() else {
         return Ok(None);
     };
-    if policy.application.is_some() || policy_plan(context, policy).is_some() {
+    if policy.application.is_some()
+        || policy_plan(context, policy)
+            .is_some_and(|plan| plan.observations.iter().all(|(_, demand)| demand.is_none()))
+    {
         return Ok(None);
     }
     let fail = || unsupported(machine);
@@ -147,14 +150,16 @@ pub(super) fn placed(
             }
             _ => None,
         });
-        let item = aliases.next().ok_or_else(fail)?;
+        let Some(item) = aliases.next() else {
+            return Ok(None);
+        };
         if aliases.next().is_some() || !item.type_parameters.is_empty() {
             return Err(fail());
         }
         expansion = item.authored_expansion;
     }
     if !expansion.is_valid() {
-        return Err(fail());
+        return Ok(None);
     }
     let TypeReferenceNode::Generic {
         base_name,
@@ -162,7 +167,7 @@ pub(super) fn placed(
         ..
     } = types.type_reference(expansion)
     else {
-        return Err(fail());
+        return Ok(None);
     };
     let [schema_ref, layout_ref] = types.type_reference_handles(*arguments) else {
         return Err(fail());
@@ -220,15 +225,71 @@ pub(super) fn placed(
     let mut members = Vec::new();
     let mut image_fields = Vec::new();
     for (slot, entry) in placement.access().plan().entries().iter().enumerate() {
+        if matches!(entry.access(), access_vocabulary::FieldAccess::Inaccessible) {
+            continue;
+        }
         let field = schema_fields
             .iter()
             .find(|field| field.identity == entry.field())
             .ok_or_else(fail)?;
-        let accessor = record(
-            context,
-            format!("{view_identity}::accessor::{}", field.identity),
-            Vec::new(),
-        );
+        let array_element = match field.value_type {
+            ValueType::Record(owner, ..) => match context.records.get(owner).map(|r| &r.shape) {
+                Some(StorageShape::FixedArray {
+                    element,
+                    qualification,
+                    length,
+                }) => {
+                    let elem_value_type = match context.records.get(*element).map(|r| &r.shape) {
+                        Some(StorageShape::PrimitiveScalar {
+                            scalar_type,
+                            qualification: elem_qual,
+                        }) => ValueType::Scalar(*scalar_type, *elem_qual),
+                        _ => {
+                            ValueType::Record(*element, *qualification, crate::body::Regions::NONE)
+                        }
+                    };
+                    Some((elem_value_type, *length))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let (accessor, accessor_leaf, leaf_value_type) =
+            if let Some((element, length)) = array_element {
+                let leaf = record(
+                    context,
+                    format!("{view_identity}::accessor::{}::leaf", field.identity),
+                    Vec::new(),
+                );
+                context.record_metadata.push(LoweredRecordMetadata {
+                    owner: None,
+                    field_names: Vec::new(),
+                    case_names: Vec::new(),
+                    case_field_names: Default::default(),
+                });
+                let arr = context.records.push(RecordType {
+                    identity: format!("{view_identity}::accessor::{}", field.identity),
+                    shape: StorageShape::FixedArray {
+                        element: leaf,
+                        qualification: crate::body::Qualification::NONE,
+                        length,
+                    },
+                    multiplicity: StructuralMultiplicity::Affine,
+                    cleanup: None,
+                    requires: Vec::new(),
+                    authored_layout: None,
+                    has_erased_lifetimes: false,
+                    erased: Vec::new(),
+                });
+                (arr, leaf, element)
+            } else {
+                let leaf = record(
+                    context,
+                    format!("{view_identity}::accessor::{}", field.identity),
+                    Vec::new(),
+                );
+                (leaf, leaf, field.value_type)
+            };
         let mut operations = Vec::new();
         for operation in entry.access().operation_names() {
             let kind = match operation {
@@ -242,8 +303,8 @@ pub(super) fn placed(
                 &mut context.boundaries,
                 &view_identity,
                 &field.identity,
-                accessor,
-                field.value_type,
+                accessor_leaf,
+                leaf_value_type,
                 kind,
             );
             operations.push(TerminalAccessor { kind, boundary });
@@ -275,9 +336,9 @@ pub(super) fn placed(
             view_field_id: id,
             view_field_identity: field.identity.clone(),
             accessor,
-            accessor_leaf: accessor,
+            accessor_leaf,
             byte_offset,
-            leaf_byte_size: policy::layout(context, field).ok_or_else(fail)?.0,
+            leaf_byte_size: policy::leaf_layout(context, field).ok_or_else(fail)?.0,
             operations,
         });
     }
@@ -362,6 +423,89 @@ pub(super) fn is_placed_borrow(
 }
 
 impl BodyLowerer<'_, '_> {
+    fn check_mutable_view_target(
+        &self,
+        expr: &Expression,
+        source: crate::SourceOrigin,
+    ) -> Checked<()> {
+        let mut cursor = expr;
+        loop {
+            match &cursor.kind {
+                ExpressionKind::Field { base, .. }
+                | ExpressionKind::Index { base, .. }
+                | ExpressionKind::Payload { base, .. } => {
+                    cursor = base;
+                }
+                ExpressionKind::Referent(inner) => {
+                    if let Some(ValueType::Record(ref_rec, ..)) = inner.result
+                        && matches!(
+                            self.context.records.get(ref_rec).map(|r| &r.shape),
+                            Some(StorageShape::Reference {
+                                access: StructuralAccess::SharedBorrow,
+                                ..
+                            })
+                        )
+                    {
+                        return Err(crate::reject(
+                            self.machine_id,
+                            source,
+                            "this operation requires a mutable placed access view",
+                        ));
+                    }
+                    cursor = inner;
+                }
+                ExpressionKind::Slot(slot_index) => {
+                    if let Some(sig) = self.signatures.get(self.machine_id)
+                        && sig.borrowed.iter().any(|borrowed| {
+                            borrowed.position == *slot_index
+                                && borrowed.access == language_core::ReferenceAccess::Shared
+                        })
+                    {
+                        return Err(crate::reject(
+                            self.machine_id,
+                            source,
+                            "this operation requires a mutable placed access view",
+                        ));
+                    }
+                    if let Some(ValueType::Record(ref_rec, ..)) = cursor.result
+                        && matches!(
+                            self.context.records.get(ref_rec).map(|r| &r.shape),
+                            Some(StorageShape::Reference {
+                                access: StructuralAccess::SharedBorrow,
+                                ..
+                            })
+                        )
+                    {
+                        return Err(crate::reject(
+                            self.machine_id,
+                            source,
+                            "this operation requires a mutable placed access view",
+                        ));
+                    }
+                    return Ok(());
+                }
+                _ => {
+                    if let Some(ValueType::Record(ref_rec, ..)) = cursor.result
+                        && matches!(
+                            self.context.records.get(ref_rec).map(|r| &r.shape),
+                            Some(StorageShape::Reference {
+                                access: StructuralAccess::SharedBorrow,
+                                ..
+                            })
+                        )
+                    {
+                        return Err(crate::reject(
+                            self.machine_id,
+                            source,
+                            "this operation requires a mutable placed access view",
+                        ));
+                    }
+                    return Ok(());
+                }
+            }
+        }
+    }
+
     pub(super) fn access_operation(
         &mut self,
         call: &TableCallExpression,
@@ -381,9 +525,6 @@ impl BodyLowerer<'_, '_> {
         let args = expressions.expression_handles(call.arguments);
         if library_member(self.context, path, ACCESS, "view_mut") {
             let [argument] = args else { return Err(fail()) };
-            let ExpressionNode::Borrow(borrow) = expressions.expression(*argument) else {
-                return Err(fail());
-            };
             let Some(ValueType::Record(carrier, ..)) = expected else {
                 return Err(fail());
             };
@@ -419,12 +560,40 @@ impl BodyLowerer<'_, '_> {
             {
                 return Err(fail());
             }
-            let place = self.lower_expression(borrow.target)?;
-            if borrow.access != language_core::ReferenceAccess::Mutable
-                || place.result != Some(ValueType::record(schema))
-            {
-                return Err(fail());
-            }
+            let place = if let ExpressionNode::Borrow(borrow) = expressions.expression(*argument) {
+                let place = self.lower_expression(borrow.target)?;
+                if borrow.access != language_core::ReferenceAccess::Mutable
+                    || place.result != Some(ValueType::record(schema))
+                {
+                    return Err(fail());
+                }
+                place
+            } else {
+                let borrowed = self.lower_expression(*argument)?;
+                let Some(ValueType::Record(ref_rec, ..)) = borrowed.result else {
+                    return Err(fail());
+                };
+                if ref_rec == schema {
+                    borrowed
+                } else {
+                    let Some(StorageShape::Reference {
+                        access: StructuralAccess::MutableBorrow,
+                        referent,
+                    }) = self.context.records.get(ref_rec).map(|r| &r.shape)
+                    else {
+                        return Err(fail());
+                    };
+                    if *referent != schema {
+                        return Err(fail());
+                    }
+                    Expression {
+                        source: borrowed.source,
+                        call_context: None,
+                        result: Some(ValueType::record(schema)),
+                        kind: ExpressionKind::Referent(Box::new(borrowed)),
+                    }
+                }
+            };
             let reference = self.context.intern_reference_record(
                 machine,
                 ValueType::record(carrier),
@@ -435,7 +604,7 @@ impl BodyLowerer<'_, '_> {
                 call_context: None,
                 result: Some(ValueType::record(reference)),
                 kind: ExpressionKind::EstablishAccessReference {
-                    access: borrow.access,
+                    access: language_core::ReferenceAccess::Mutable,
                     place: Box::new(place),
                     resident: None,
                 },
@@ -601,6 +770,9 @@ impl BodyLowerer<'_, '_> {
             let Some(ValueType::Record(leaf, ..)) = place.result else {
                 return Err(fail());
             };
+            if required_access == language_core::ReferenceAccess::Mutable {
+                self.check_mutable_view_target(&place, source)?;
+            }
             let rejection_origin = match expressions.expression(borrow.target) {
                 ExpressionNode::Member(member) => {
                     crate::SourceOrigin::of(member.member.source_span())
@@ -755,6 +927,14 @@ impl BodyLowerer<'_, '_> {
         else {
             return Ok(None);
         };
+        self.check_mutable_view_target(&target, source)?;
+        if field.operations.is_empty() {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "this field is inaccessible under its access policy",
+            ));
+        }
         let boundary = field
             .operations
             .iter()
@@ -801,15 +981,27 @@ impl BodyLowerer<'_, '_> {
         }))
     }
 
+    pub(super) fn coerce_accessor_read_any(&mut self, expr: &mut Expression) -> Checked<bool> {
+        self.coerce_accessor_read_inner(expr, None)
+    }
+
     pub(super) fn coerce_accessor_read(
         &mut self,
         expr: &mut Expression,
         expected: ValueType,
     ) -> Checked<bool> {
+        self.coerce_accessor_read_inner(expr, Some(expected))
+    }
+
+    fn coerce_accessor_read_inner(
+        &mut self,
+        expr: &mut Expression,
+        expected: Option<ValueType>,
+    ) -> Checked<bool> {
         let Some(ValueType::Record(leaf, ..)) = expr.result else {
             return Ok(false);
         };
-        if matches!(expected, ValueType::Record(expected_rec, ..) if expected_rec == leaf) {
+        if matches!(expected, Some(ValueType::Record(expected_rec, ..)) if expected_rec == leaf) {
             return Ok(false);
         }
         let Some(field) = self
@@ -819,9 +1011,29 @@ impl BodyLowerer<'_, '_> {
             .flat_map(|view| &view.fields)
             .find(|field| field.accessor_leaf == leaf)
         else {
+            let is_view_or_region = self.context.views.iter().any(|view| {
+                view.carrier == leaf
+                    || view.fields.iter().any(|field| {
+                        field.accessor == leaf && field.accessor != field.accessor_leaf
+                    })
+            });
+            if is_view_or_region {
+                return Err(crate::reject(
+                    self.machine_id,
+                    expr.source,
+                    "cannot copy a placed access view or accessor region by value",
+                ));
+            }
             return Ok(false);
         };
         let source = expr.source;
+        if field.operations.is_empty() {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "this field is inaccessible under its access policy",
+            ));
+        }
         let boundary = field
             .operations
             .iter()
@@ -924,35 +1136,47 @@ fn publish_access_lifecycles(
                 let method_sig = context.syntax.items.state_signature(req.signature);
                 method_sig.name.as_str(context.syntax) == "profile"
             };
-            let mut specialized_matches = context
+            let mut specialized_ids: Vec<semantic_vocabulary::BoundaryMachineId> = context
                 .specialized_boundary_methods
                 .iter()
                 .filter(|method| {
                     method.type_args.as_slice() == [lifecycle.role_type]
                         && is_profile_supply_requirement(method.requirement)
                 })
-                .map(|method| method.boundary_id);
-            let supply_id = match (specialized_matches.next(), specialized_matches.next()) {
-                (Some(id), None) => id,
-                (Some(_), Some(_)) => {
+                .map(|method| method.boundary_id)
+                .collect();
+            specialized_ids.sort_unstable();
+            specialized_ids.dedup();
+            let supply_id = match specialized_ids.as_slice() {
+                [id] => *id,
+                [_, _, ..] => {
                     return Err(malformed(
                         "access lifecycle matched multiple ResourceProfileSupply::<Role>::profile boundaries",
                     ));
                 }
-                (None, _) => {
-                    let mut fallback_matches = context
+                [] => {
+                    let mut fallback_ids: Vec<semantic_vocabulary::BoundaryMachineId> = context
                         .lowered_requirements
                         .iter()
-                        .filter(|entry| is_profile_supply_requirement(entry.requirement))
-                        .map(|entry| entry.boundary);
-                    match (fallback_matches.next(), fallback_matches.next()) {
-                        (Some(id), None) => id,
-                        (None, _) => {
+                        .filter(|entry| {
+                            is_profile_supply_requirement(entry.requirement)
+                                && !context.specialized_boundary_methods.iter().any(|method| {
+                                    method.boundary_id == entry.boundary
+                                        && method.type_args.as_slice() != [lifecycle.role_type]
+                                })
+                        })
+                        .map(|entry| entry.boundary)
+                        .collect();
+                    fallback_ids.sort_unstable();
+                    fallback_ids.dedup();
+                    match fallback_ids.as_slice() {
+                        [id] => *id,
+                        [] => {
                             return Err(malformed(
                                 "access lifecycle has no published ResourceProfileSupply::<Role>::profile boundary",
                             ));
                         }
-                        (Some(_), Some(_)) => {
+                        [_, _, ..] => {
                             return Err(malformed(
                                 "access lifecycle matched multiple ResourceProfileSupply::<Role>::profile boundaries",
                             ));

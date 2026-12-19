@@ -680,7 +680,9 @@ impl Qualifications {
                 issuers.extend(bodies.iter().map(|&body| (body, ordinal)));
                 routes.push(route);
             }
-            let has_operation_rules = !domain.readers.is_empty() || !domain.writers.is_empty();
+            let has_operation_rules = !domain.readers.is_empty()
+                || !domain.writers.is_empty()
+                || !domain.observations.is_empty();
             let bind_callers = |identities: &mut TerminalIdentityTableBuilder,
                                 callers: &[Issuer]|
              -> Checked<
@@ -933,12 +935,30 @@ impl Qualifications {
                         .transpose()?;
                         let readers = bind_rules(&mut self.identities, &domain.readers)?;
                         let writers = bind_rules(&mut self.identities, &domain.writers)?;
+                        let mut observations = Vec::with_capacity(domain.observations.len());
+                        for obs in &domain.observations {
+                            let region = match &obs.region {
+                                PolicyRegion::Subject => (root, Some(Vec::new())),
+                                PolicyRegion::Field { field, .. } => {
+                                    let &(_, handle, ref path) = field_coords
+                                        .iter()
+                                        .find(|(name, _, _)| *name == field.as_str())
+                                        .ok_or_else(unsupported)?;
+                                    (handle, path.clone())
+                                }
+                            };
+                            observations.push((region, obs.demand));
+                        }
+                        observations.sort_unstable_by(|left, right| {
+                            left.0.0.cmp(&right.0.0).then_with(|| left.1.cmp(&right.1))
+                        });
+                        observations.dedup();
                         Some(terminal_psi::StructuralDomainAccessPlan {
                             schema,
                             issuance,
                             readers,
                             writers,
-                            observations: Vec::new(),
+                            observations,
                             reach: access_vocabulary::BoundaryReach::from_services([]),
                         })
                     } else {

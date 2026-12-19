@@ -18,6 +18,7 @@ pub(crate) struct IssuedDomain {
     pub restricted: bool, // False when policy is `Unrestricted` (e.g. content-projection-only domain).
     pub readers: Vec<AccessRule>,
     pub writers: Vec<AccessRule>,
+    pub observations: Vec<AccessObservation>,
     pub predicate: Proposition, // Carrier invariant; `Truth` alone never authorizes a restricted issuance.
     pub content: Option<super::contracts::content::Definition>,
 }
@@ -25,6 +26,14 @@ pub(crate) struct IssuedDomain {
 pub(crate) struct AccessRule {
     pub region: PolicyRegion,
     pub callers: Vec<Issuer>,
+}
+
+pub(crate) struct AccessObservation {
+    pub region: PolicyRegion,
+    pub demand: Option<(
+        access_vocabulary::ObservationDemand,
+        access_vocabulary::AccessExposure,
+    )>,
 }
 
 #[derive(Clone)]
@@ -37,6 +46,13 @@ pub(super) struct AccessPolicyPlan {
     pub issuance: Issuance,
     pub readers: Vec<(PolicyRegion, Vec<ExpressionHandle>)>,
     pub writers: Vec<(PolicyRegion, Vec<ExpressionHandle>)>,
+    pub observations: Vec<(
+        PolicyRegion,
+        Option<(
+            access_vocabulary::ObservationDemand,
+            access_vocabulary::AccessExposure,
+        )>,
+    )>,
     pub has_field_entries: bool,
 }
 
@@ -191,6 +207,7 @@ fn policy_plan(
         issuance,
         readers: Vec::new(),
         writers: Vec::new(),
+        observations: Vec::new(),
         has_field_entries: false,
     })
 }
@@ -598,6 +615,7 @@ fn domain_policy_plan(
             issuance: Issuance::Unrestricted,
             readers: Vec::new(),
             writers: Vec::new(),
+            observations: Vec::new(),
             has_field_entries: false,
         })
     }
@@ -868,8 +886,28 @@ pub(super) fn declarations(
                     })
                     .collect()
             };
+        if plan.observations.iter().any(|(_, demand)| demand.is_some()) {
+            return Err(crate::reject(
+                machine,
+                crate::SourceOrigin::of(definition.name.source_span()),
+                "domain access policy declares a field observation requiring backing supply",
+            ));
+        }
         let readers = lower_rules(plan.readers)?;
         let writers = lower_rules(plan.writers)?;
+        let observations = plan
+            .observations
+            .into_iter()
+            .map(|(region, demand)| {
+                if let PolicyRegion::Field { ref owner, .. } = region
+                    && owner != &target_name
+                    && owner != target_short
+                {
+                    return Err(unsupported(machine));
+                }
+                Ok(AccessObservation { region, demand })
+            })
+            .collect::<Checked<Vec<_>>>()?;
         let content = super::contracts::content::projection(context, definition, machine)?;
         domains.push(IssuedDomain {
             instance,
@@ -880,6 +918,7 @@ pub(super) fn declarations(
             restricted,
             readers,
             writers,
+            observations,
             content,
         });
     }

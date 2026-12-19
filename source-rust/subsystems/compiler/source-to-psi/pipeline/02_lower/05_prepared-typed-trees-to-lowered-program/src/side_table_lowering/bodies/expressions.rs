@@ -1025,6 +1025,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if is_shift { None } else { expected_scalar },
                     false,
                 )?;
+                self.coerce_accessor_read_any(&mut left)?;
+                self.coerce_accessor_read_any(&mut right)?;
                 if let Some(target_ty) = expected_scalar {
                     let is_untyped_literal = |expr_handle: ExpressionHandle| match self
                         .context
@@ -2051,20 +2053,53 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     });
                 }
 
-                let field_index = if let Some(position) = member.position {
+                let is_access_view = self
+                    .context
+                    .views
+                    .iter()
+                    .find(|view| view.carrier == record_id);
+                let field_index = if is_access_view.is_none()
+                    && let Some(position) = member.position
+                {
                     position as usize
                 } else {
-                    metadata
+                    match metadata
                         .field_names
                         .iter()
                         .position(|name| name == &member_name)
-                        .ok_or_else(|| {
-                            refuse(
+                    {
+                        Some(index) => index,
+                        None => {
+                            if let Some(view) = is_access_view
+                                && view
+                                    .placement
+                                    .access()
+                                    .plan()
+                                    .entries()
+                                    .iter()
+                                    .any(|entry| {
+                                        entry.field() == member_name
+                                            && matches!(
+                                                entry.access(),
+                                                access_vocabulary::FieldAccess::Inaccessible
+                                            )
+                                    })
+                            {
+                                return Err(crate::reject(
+                                    self.machine_id,
+                                    source,
+                                    format!(
+                                        "field `{member_name}` is inaccessible under its access policy"
+                                    ),
+                                ));
+                            }
+                            return Err(refuse(
                                 self.machine_id,
                                 Construct::Machine,
                                 Unserved::Expression("unknown field name on record"),
-                            )
-                        })?
+                            ));
+                        }
+                    }
                 };
                 let field_source = if matches!(source, SourceOrigin::Authored(_)) {
                     source

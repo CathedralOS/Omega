@@ -13,7 +13,11 @@ use syntax_trees::item::ConformanceMember;
 use syntax_trees::statement::{StatementHandle, StatementNode, TransitionTargetNode};
 
 pub(super) fn width(field: &RecordField) -> Option<u8> {
-    let ValueType::Scalar(scalar, qualification) = field.value_type else {
+    scalar_width(field.value_type)
+}
+
+fn scalar_width(value_type: ValueType) -> Option<u8> {
+    let ValueType::Scalar(scalar, qualification) = value_type else {
         return None;
     };
     if qualification != crate::body::Qualification::NONE {
@@ -22,33 +26,83 @@ pub(super) fn width(field: &RecordField) -> Option<u8> {
     terminal_semantics::reference_storage_byte_width(scalar)
 }
 
-// A flat record of scalar leaves has a target-independent layout when
-// each offset and the total width already meet natural alignment.
-pub(super) fn layout(context: &SideTableContext<'_>, field: &RecordField) -> Option<(u64, u64)> {
-    if let Some(bytes) = width(field) {
+pub(super) fn layout_value_type(
+    context: &SideTableContext<'_>,
+    value_type: ValueType,
+) -> Option<(u64, u64)> {
+    if let Some(bytes) = scalar_width(value_type) {
         return Some((u64::from(bytes), u64::from(bytes)));
     }
-    let ValueType::Record(owner, qualification, _) = field.value_type else {
+    let ValueType::Record(owner, qualification, _) = value_type else {
         return None;
     };
     let record = context.records.get(owner)?;
     if qualification != crate::body::Qualification::NONE || record.authored_layout.is_some() {
         return None;
     }
-    let StorageShape::Record(fields) = &record.shape else {
-        return None;
-    };
-    let mut bytes = 0u64;
-    let mut alignment = 1;
-    for member in fields {
-        let size = u64::from(width(member)?);
-        if !bytes.is_multiple_of(size) {
-            return None;
+    match &record.shape {
+        StorageShape::Record(fields) => {
+            let mut bytes = 0u64;
+            let mut alignment = 1;
+            for member in fields {
+                let size = u64::from(width(member)?);
+                if !bytes.is_multiple_of(size) {
+                    return None;
+                }
+                alignment = alignment.max(size);
+                bytes = bytes.checked_add(size)?;
+            }
+            (bytes > 0 && bytes.is_multiple_of(alignment)).then_some((bytes, alignment))
         }
-        alignment = alignment.max(size);
-        bytes = bytes.checked_add(size)?;
+        StorageShape::PrimitiveScalar {
+            scalar_type,
+            qualification,
+        } => {
+            if *qualification != crate::body::Qualification::NONE {
+                return None;
+            }
+            let bytes = u64::from(terminal_semantics::reference_storage_byte_width(
+                *scalar_type,
+            )?);
+            Some((bytes, bytes))
+        }
+        StorageShape::FixedArray {
+            element,
+            qualification,
+            length,
+        } => {
+            if *qualification != crate::body::Qualification::NONE {
+                return None;
+            }
+            let terminal_psi::ArrayExtent::Literal(len) = *length else {
+                return None;
+            };
+            let (elem_bytes, elem_align) = layout_value_type(context, ValueType::record(*element))?;
+            let total = elem_bytes.checked_mul(len)?;
+            (total > 0 && total.is_multiple_of(elem_align)).then_some((total, elem_align))
+        }
+        _ => None,
     }
-    (bytes > 0 && bytes.is_multiple_of(alignment)).then_some((bytes, alignment))
+}
+
+// A flat record of scalar leaves or fixed scalar array has a target-independent
+// layout when each offset and the total width already meet natural alignment.
+pub(super) fn layout(context: &SideTableContext<'_>, field: &RecordField) -> Option<(u64, u64)> {
+    layout_value_type(context, field.value_type)
+}
+
+pub(super) fn leaf_layout(
+    context: &SideTableContext<'_>,
+    field: &RecordField,
+) -> Option<(u64, u64)> {
+    if let ValueType::Record(owner, qualification, _) = field.value_type
+        && qualification == crate::body::Qualification::NONE
+        && let Some(record) = context.records.get(owner)
+        && let StorageShape::FixedArray { element, .. } = &record.shape
+    {
+        return layout_value_type(context, ValueType::record(*element));
+    }
+    layout(context, field)
 }
 
 struct Plan<'a, 'ctx>(&'a SideTableContext<'ctx>);
@@ -60,7 +114,10 @@ pub(in crate::side_table_lowering) fn issuer_plan(
     policy: &syntax_trees::expression::StaticMachineArgument,
 ) -> Option<super::super::access::Issuance> {
     let plan = policy_plan(context, policy)?;
-    (plan.readers.is_empty() && plan.writers.is_empty() && !plan.has_field_entries)
+    (plan.readers.is_empty()
+        && plan.writers.is_empty()
+        && plan.observations.is_empty()
+        && !plan.has_field_entries)
         .then_some(plan.issuance)
 }
 
@@ -106,6 +163,71 @@ impl<'ctx> Plan<'_, 'ctx> {
         })
     }
 
+    fn parse_exposure(&self, exposure: ExpressionHandle) -> Option<AccessExposure> {
+        if self.variant(exposure, "Exposure", "Exported").is_some() {
+            Some(AccessExposure::Exported)
+        } else if self
+            .variant(exposure, "Exposure", "BindingPrivate")
+            .is_some()
+        {
+            Some(AccessExposure::BindingPrivate)
+        } else {
+            None
+        }
+    }
+
+    fn observation_demand(
+        &self,
+        permissions: ExpressionHandle,
+    ) -> Option<Option<(access_vocabulary::ObservationDemand, AccessExposure)>> {
+        if self
+            .variant(permissions, "FieldAccess", "Inaccessible")
+            .is_some()
+        {
+            return Some(None);
+        }
+        if let Some([read, take, write, swap, exposure]) = self.fields(
+            permissions,
+            "FieldAccess::Stable",
+            ["read", "take", "write", "swap", "exposure"],
+        ) {
+            let exposure = self.parse_exposure(exposure)?;
+            return Some(Some((
+                access_vocabulary::ObservationDemand::Stable {
+                    read: self.boolean(read)?,
+                    take: self.boolean(take)?,
+                    write: self.boolean(write)?,
+                    swap: self.boolean(swap)?,
+                },
+                exposure,
+            )));
+        }
+        if let Some([read, write, exposure]) = self.fields(
+            permissions,
+            "FieldAccess::External",
+            ["read", "write", "exposure"],
+        ) {
+            let exposure = self.parse_exposure(exposure)?;
+            let read = if self.variant(read, "ExternalRead", "None").is_some() {
+                ExternalRead::None
+            } else if self.variant(read, "ExternalRead", "Read").is_some() {
+                ExternalRead::Read
+            } else if self.variant(read, "ExternalRead", "Take").is_some() {
+                ExternalRead::Take
+            } else {
+                return None;
+            };
+            return Some(Some((
+                access_vocabulary::ObservationDemand::External {
+                    read,
+                    write: self.boolean(write)?,
+                },
+                exposure,
+            )));
+        }
+        None
+    }
+
     fn policy_plan(&self, alias: &Identifier) -> Option<super::super::access::AccessPolicyPlan> {
         use super::super::access::{AccessPolicyPlan, Issuance};
         use language_core::ReferenceAccess;
@@ -113,6 +235,7 @@ impl<'ctx> Plan<'_, 'ctx> {
         let (parameter, statements) = self.body(alias, "AccessPolicy", "")?;
         let mut readers = Vec::new();
         let mut writers = Vec::new();
+        let mut observations = Vec::new();
         let mut has_field_entries = false;
         let value = match statements {
             [result] => self.result(*result)?,
@@ -128,6 +251,16 @@ impl<'ctx> Plan<'_, 'ctx> {
                 for &statement in rules {
                     match syntax.statements.statement(statement) {
                         StatementNode::Call(call) => {
+                            if let Some(args) = self.arguments(call.expression, ACCESS, "observe") {
+                                let [target, region_expr, permissions] = args else {
+                                    return None;
+                                };
+                                self.borrow(*target, ReferenceAccess::Mutable, plan_name)?;
+                                let region = self.region(*region_expr, parameter)?;
+                                let demand = self.observation_demand(*permissions)?;
+                                observations.push((region, demand));
+                                continue;
+                            }
                             let (is_writer, args) = if let Some(args) =
                                 self.arguments(call.expression, ACCESS, "allow_writers")
                             {
@@ -202,6 +335,7 @@ impl<'ctx> Plan<'_, 'ctx> {
             issuance,
             readers,
             writers,
+            observations,
             has_field_entries,
         })
     }
@@ -522,7 +656,7 @@ impl<'ctx> Plan<'_, 'ctx> {
             return None;
         }
         let mut offsets = Vec::new();
-        let mut end = 0;
+        let mut placed_ranges: Vec<(u64, u64)> = Vec::new();
         let mut entries = Vec::new();
         for (slot, (&statement, field)) in assignments.iter().zip(fields).enumerate() {
             let StatementNode::Assignment(assignment) = syntax.statements.statement(statement)
@@ -555,13 +689,17 @@ impl<'ctx> Plan<'_, 'ctx> {
             let [offset] = self.fields(representation, "FieldPlan::At", ["offset"])?;
             let offset = self.integer(offset)?;
             let (width, alignment) = layout(self.0, field)?;
-            if offset < end || !offset.is_multiple_of(alignment) || align < alignment {
+            let field_end = offset.checked_add(width)?;
+            if !offset.is_multiple_of(alignment)
+                || align < alignment
+                || field_end > size
+                || placed_ranges
+                    .iter()
+                    .any(|&(start, end)| offset < end && field_end > start)
+            {
                 return None;
             }
-            end = offset.checked_add(width)?;
-            if end > size {
-                return None;
-            }
+            placed_ranges.push((offset, field_end));
             offsets.push(offset);
             entries.push(LayoutFieldEntryReport {
                 field: field.identity.clone(),
@@ -596,7 +734,7 @@ impl<'ctx> Plan<'_, 'ctx> {
         };
         let name = plan.name.as_str(syntax);
         // AccessPlan stores at most 32 observations, even for a larger schema.
-        if observations.len() != fields.len() || observations.len() > 32 || !plan.is_mutable {
+        if observations.len() > fields.len() || observations.len() > 32 || !plan.is_mutable {
             return None;
         }
         let [source, issuance] = self.arguments(plan.initial_value, ACCESS, "new_plan")? else {
@@ -619,32 +757,49 @@ impl<'ctx> Plan<'_, 'ctx> {
             let [field] = self.arguments(*key, REFLECT, "field")? else {
                 return None;
             };
-            let [owner, member] = self.name(*field)? else {
-                return None;
+            let (owner_name, member_name) = match self.name(*field)? {
+                [owner, member] => (owner.as_str(syntax), member.as_str(syntax)),
+                [qualified] => qualified.as_str(syntax).split_once("::")?,
+                _ => return None,
             };
-            if owner.as_str(syntax) != schema {
+            if owner_name != schema {
                 return None;
             }
             let slot = fields
                 .iter()
-                .position(|field| field.identity == member.as_str(syntax))?;
+                .position(|field| field.identity == member_name)?;
             if std::mem::replace(&mut seen[slot], true) {
                 return None;
             }
             let (byte_length, byte_alignment) = layout(self.0, &fields[slot])?;
+            let is_fixed_array = matches!(
+                fields[slot].value_type,
+                ValueType::Record(owner, ..)
+                    if matches!(
+                        self.0.records.get(owner).map(|r| &r.shape),
+                        Some(StorageShape::FixedArray { .. })
+                    )
+            );
             let structural = matches!(fields[slot].value_type, ValueType::Record(..));
-            let transfer_bytes = if structural {
+            let transfer_bytes = if is_fixed_array {
+                leaf_layout(self.0, &fields[slot])?.0
+            } else if structural {
                 byte_alignment.min(8)
             } else {
                 byte_length
             };
             let transfer_width_bits = u16::try_from(transfer_bytes.checked_mul(8)?).ok()?;
-            let field_access = if let Some([read, take, write, swap, exposure]) = self.fields(
+            let field_access = if self
+                .variant(*permissions, "FieldAccess", "Inaccessible")
+                .is_some()
+            {
+                FieldAccess::Inaccessible
+            } else if let Some([read, take, write, swap, exposure]) = self.fields(
                 *permissions,
                 "FieldAccess::Stable",
                 ["read", "take", "write", "swap", "exposure"],
             ) {
-                self.variant(exposure, "Exposure", "Exported")?;
+                let exposure = self.parse_exposure(exposure)?;
                 let operations = StablePermissions {
                     read: self.boolean(read)?,
                     take: self.boolean(take)?,
@@ -658,13 +813,13 @@ impl<'ctx> Plan<'_, 'ctx> {
                         transfer_width_bits,
                         observation: access_vocabulary::ObservationModel::Stable,
                         permissions: operations.into(),
-                        exposure: AccessExposure::Exported,
+                        exposure,
                     }
                 } else {
                     FieldAccess::Stable {
                         transfer_width_bits,
                         operations,
-                        exposure: AccessExposure::Exported,
+                        exposure,
                     }
                 }
             } else if let Some([read, write, exposure]) = self.fields(
@@ -672,10 +827,10 @@ impl<'ctx> Plan<'_, 'ctx> {
                 "FieldAccess::External",
                 ["read", "write", "exposure"],
             ) {
-                if structural {
+                if structural && !is_fixed_array {
                     return None;
                 }
-                self.variant(exposure, "Exposure", "Exported")?;
+                let exposure = self.parse_exposure(exposure)?;
                 let read = if self.variant(read, "ExternalRead", "None").is_some() {
                     ExternalRead::None
                 } else if self.variant(read, "ExternalRead", "Read").is_some() {
@@ -686,11 +841,28 @@ impl<'ctx> Plan<'_, 'ctx> {
                     return None;
                 };
                 let write = self.boolean(write)?;
-                FieldAccess::External {
-                    transfer_width_bits,
-                    read,
-                    write,
-                    exposure: AccessExposure::Exported,
+                if is_fixed_array {
+                    FieldAccess::Region {
+                        byte_length,
+                        byte_alignment,
+                        transfer_width_bits,
+                        observation: access_vocabulary::ObservationModel::External,
+                        permissions: access_vocabulary::AccessPermissions {
+                            read: matches!(read, ExternalRead::Read),
+                            take: matches!(read, ExternalRead::Take),
+                            write,
+                            swap: false,
+                            atomic: Default::default(),
+                        },
+                        exposure,
+                    }
+                } else {
+                    FieldAccess::External {
+                        transfer_width_bits,
+                        read,
+                        write,
+                        exposure,
+                    }
                 }
             } else {
                 return None;
@@ -698,7 +870,7 @@ impl<'ctx> Plan<'_, 'ctx> {
             let key = access
                 .entries()
                 .iter()
-                .find(|entry| entry.field() == member.as_str(syntax))?
+                .find(|entry| entry.field() == member_name)?
                 .key();
             access.set(key, field_access).ok()?;
         }
