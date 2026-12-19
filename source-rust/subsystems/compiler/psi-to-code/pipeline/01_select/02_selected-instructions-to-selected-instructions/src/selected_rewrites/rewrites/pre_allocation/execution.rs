@@ -1035,9 +1035,17 @@ fn run_passes(
     let mut previous_measure = iteration_bound;
     let mut current = SelectedProgramRef::new(source.selected());
     let mut frontier = CandidateFrontier::new(policy, current.selected_plan());
-    let mut positions = 0..frontier.pending.len();
-    while let Some(position) = positions.find(|&position| frontier.is_ready(position)) {
+    // Complete each ordered sweep before revisiting earlier declines. Every
+    // rewrite still advances the function revision, so we can stop only when
+    // every surviving candidate has declined against its current body.
+    let mut cursor = 0;
+    while let Some(position) = (cursor..frontier.pending.len())
+        .chain(0..cursor)
+        .find(|&position| frontier.is_ready(position))
+    {
+        cursor = position + 1;
         let pending = &frontier.pending[position];
+        let order = pending.order();
         let site = pending.site;
         let context = &mut contexts[site.function_index];
         let function_budget = context.budget;
@@ -1113,8 +1121,11 @@ fn run_passes(
                 // Row positions and register definitions belong to the previous revision.
                 context.forwarding = None;
                 frontier.committed(site, previous_body_count, step.transformation.transformed())?;
-                // A commit can reopen an earlier site or change the ordered list.
-                positions = 0..frontier.pending.len();
+                // Resume at the same key, including any instruction that shifted
+                // into the removed slot. Earlier insertions wait for wraparound.
+                cursor = frontier
+                    .pending
+                    .partition_point(|candidate| candidate.order() < order);
                 steps.push(step);
                 current = SelectedProgramRef::new(
                     &steps

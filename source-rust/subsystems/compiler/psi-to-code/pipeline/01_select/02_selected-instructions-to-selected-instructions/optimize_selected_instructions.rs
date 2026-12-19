@@ -15,9 +15,9 @@
 //    the run's validated analyses without recomputing them (`RewrittenProgram::restage`),
 //    and checks only the delta invariants against the pre-slice plan.
 
-// We allow at most one executable catalog phase per invocation and reject any
-// selection that mixes unexecutable phases with an active catalog slice
-// (`unexecutable_catalog_composition`). Whenever a rewrite mutates a function
+// We allow at most one executable catalog phase per invocation and leave
+// compatible runtime recovery to register allocation. Specialized recovery
+// requires its own staging. Whenever a rewrite mutates a function
 // body, `rewritten_plan_with_inlined_callees` invalidates that machine's
 // `VirtualRegisterId`-keyed `selected_value_ranges` while leaving untouched
 // machines' ranges intact so stale register IDs can never be misread downstream.
@@ -157,7 +157,7 @@ pub fn optimize_selected_instructions(
         census.finish(&verified_input_plan);
         return Ok(publish(publish_live_ranges(ranges)));
     }
-    if unexecutable_catalog_composition(selections).is_some() {
+    if !compatible_allocation_recovery(selections) {
         return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
     }
     let mut executed = executed_slice_phases().filter(|phase| slice_selected(selections, *phase));
@@ -345,17 +345,21 @@ fn availability_for_phase(
     }
 }
 
-fn unexecutable_catalog_composition(
-    selections: &OptimizationSelections,
-) -> Option<OptimizationExecutionPhase> {
-    if !has_executed_selections(selections) {
-        return None;
+fn compatible_allocation_recovery(selections: &OptimizationSelections) -> bool {
+    use selected_instruction_analyses::{AllocationRecoveryRule, selected_allocation_recovery};
+
+    // The allocator consumes the original selections after the fixed point.
+    // Runtime search uses the same allocatable views as both rewrite slices.
+    let phase = selections.project_phase(OptimizationExecutionPhase::AllocationRecovery);
+    match selected_allocation_recovery(&phase) {
+        Ok(None) => true,
+        Ok(Some(recovery)) => {
+            matches!(recovery.rule(), AllocationRecoveryRule::RuntimeSearch(_))
+                && recovery.availability()
+                    == AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews
+        }
+        Err(_) => false,
     }
-    SELECTED_STAGE_RULE_CATALOG
-        .iter()
-        .filter(|slice| !slice_executes_at_stage(slice.rows()))
-        .map(|slice| slice.phase())
-        .find(|phase| !selections.for_phase(*phase).is_empty())
 }
 
 /// Resolve a chain of side-effect-free jumps, stopping on a cycle. The caller
@@ -393,6 +397,30 @@ mod tests {
     use semantic_vocabulary::{IntegerValue, ObligationId, OperationId, ScalarType, ValueId};
     use std::sync::Arc;
     use target::NativeTarget;
+
+    #[test]
+    fn fixed_point_accepts_runtime_search_but_keeps_specialized_recovery_separate() {
+        use Optimization::*;
+        let compatible = |rules: &[Optimization]| {
+            let selections = OptimizationSelections::new(rules.iter().copied()).unwrap();
+            assert!(has_executed_selections(&selections));
+            compatible_allocation_recovery(&selections)
+        };
+        assert!(compatible(&[
+            SelectedIncomingU12ExactAddImmediate,
+            ColdCallLiveRangeSplitting,
+            PostColoringCoalescing,
+        ]));
+        assert!(!compatible(&[
+            SelectedIncomingU12ExactAddImmediate,
+            SharedEntryFixedViewCopyAfterCompareBeforeBranch,
+        ]));
+        assert!(!compatible(&[
+            SelectedIncomingU12ExactAddImmediate,
+            ActiveResidentImmediateU64MultiUseRematerialization,
+            ColdCallLiveRangeSplitting,
+        ]));
+    }
 
     /// A `SelectedIncoming*` fold must work on a non-leaf function that keeps a
     /// virtual register live across a call (requiring callee-saved availability)
