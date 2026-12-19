@@ -4160,6 +4160,7 @@ public machine test_sum_requirement_binds_only_the_selected_payload()
     require_true(narrowed.valid && narrowed.lo == 0 && narrowed.hi == 50);
     require_true(|record_rules|::payload_range(@clauses[..], 2, 2, word).hi > 50);
     require_true(|record_rules|::payload_range(@clauses[..], 2, 1, |body|::unsigned_type(32)).hi > 50);
+    check_payload_store(@clauses[..], word);
     // The same field ID under another case cannot witness this arm.
     fields[0].value = |body|::literal_range(50, word);
     clauses[48] = 1;
@@ -4173,6 +4174,59 @@ public machine test_sum_requirement_binds_only_the_selected_payload()
     clauses[136] = 2;
     require_true(!|record_rules|::proves(@clauses[..], 2, @fields[..]));
     require_true(!|record_rules|::payload_range(@clauses[..], 2, 1, word).valid);
+}
+
+machine check_payload_store(
+    clauses: @[u8],
+    word: |body|::ScalarType
+)
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.case_count = 2;
+    locals.copies = |sets|::single(1);
+    locals.cases[0] = |homes|::CaseFields { case_id: 1, bit: 1, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 2, bit: 2, place_start: 4, count: 1 };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        first: 3,
+        count: 2,
+        case_count: 2,
+        requirements: |inputs|::RequirementSpan { start: 0, end: clauses.length },
+        ..
+    };
+    mutable store: |body|::ScalarOperation = |body|::ScalarOperation {
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1,
+        right: 7,
+        constant: 1,
+        ..
+    };
+    require_true(!|obligations|::retain(@locals, @mutable store));
+    locals.slots[0].selected_case = 2;
+    store.constant = 0;
+    require_true(!|obligations|::retain(@locals, @mutable store));
+    store.constant = 1;
+    require_true(|obligations|::retain(@locals, @mutable store));
+    require_true(store.data_domain.first == 4 && store.data_domain.count == 1 && store.data_domain.selected == 2);
+    mutable caller: |body|::ScalarBodyResult;
+    caller.layout.fields[4] = word;
+    caller.layout.field_keys[4] = |homes|::direct_field(1);
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    mutable prior: [|body|::ScalarOperation; 1];
+    prior[0] = |body|::ScalarOperation {
+        kind: |body|::SCALAR_CALL,
+        result: |body|::ScalarValue { id: 7, scalar_type: word },
+        result_interval: |body|::literal_range(50, word),
+        ..
+    };
+    mutable args: [u64; 1];
+    mutable params: [|body|::ScalarValue; 1];
+    require_true(|obligations|::proves(clauses, @caller, @table, @args[..0], @params[..0], @prior[..], store));
+    prior[0].result_interval = |body|::literal_range(51, word);
+    require_true(!|obligations|::proves(clauses, @caller, @table, @args[..0], @params[..0], @prior[..], store));
 }
 
 public machine test_payload_bound_includes_every_matching_arm()

@@ -16,6 +16,10 @@ use codecs/structural/structural_operation_encode.omg as structural;
 public data Obligation [copy] {
     nested: bool;
     preceding_ops: u64;
+    // A store addresses the entire place. Predicates see only the
+    // selected payload, whose first leaf follows the discriminant.
+    selected: u64;
+    offset: u64;
     clauses: |inputs|::RequirementSpan;
     first: u64;
     count: u64;
@@ -58,13 +62,21 @@ public machine retain(
         op.left == 0 || op.left > locals.slots.length -> false,
         _ -> {
             let home: |homes|::Place = locals.slots[op.left - 1];
+            let payload: |homes|::CaseFields = match store && home.case_count != 0 {
+                true -> |homes|::case_fields(locals, home, |homes|::active_case(locals, op.left), home.case_count),
+                false -> |homes|::CaseFields { .. }
+            };
             let offset: u64 = match tagged {
                 true -> op.constant_high,
-                false -> 0
+                false -> payload.place_start -| home.first
             };
             let count: u64 = match tagged {
                 true -> op.argument_count,
-                false -> home.count
+                false ->
+                    match payload.case_id != 0 {
+                        true -> payload.count,
+                        false -> home.count
+                    }
             };
             let first: u64 = home.first +| offset;
             // A record constructor takes a complete, typed child operand.
@@ -77,12 +89,15 @@ public machine retain(
             );
             transition {
                 home.requirements.end == 0 && !nested -> true,
-                store && (op.constant >= home.count || home.case_count != 0) -> false,
-                (home.case_count != 0) != tagged || (tagged && op.right == 0) -> false,
+                store && (op.constant < offset || op.constant - offset >= count) -> false,
+                payload.case_id != 0 && offset == 0 -> false,
+                (home.case_count != 0) != (tagged || payload.case_id != 0) || (tagged && op.right == 0) -> false,
                 offset > home.count || count > home.count - offset -> false,
                 _ -> {
                     op.data_domain = Obligation {
                         nested: nested,
+                        selected: payload.case_id,
+                        offset: offset,
                         clauses: home.requirements,
                         first: first,
                         count: count,
@@ -111,7 +126,7 @@ public machine join_stores(
         _ -> {
             let at: u64 = previous(locals, @rows[start..index], op.left, index - start);
             let slot: u64 = start +| at;
-            match slot < index && slot < rows.length {
+            match slot < index && slot < rows.length && rows[slot].data_domain.selected == op.data_domain.selected {
                 true -> {
                     op.data_domain.preceding_ops = rows[slot].data_domain.preceding_ops +| (index - slot);
                     rows[slot].data_domain = Obligation { .. };
@@ -159,15 +174,15 @@ public machine proves(
         true -> op.right,
         false -> 0
     };
+    let store: bool = op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
     mutable fields: [|predicates|::Field; 64];
     transition {
         !pending(@check) -> true,
-        check.count > fields.length || span.end > bytes.length -> false,
-        op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE ->
-            check.preceding_ops <= prior.length && writes(body, table, arguments, params, prior, op, @mutable fields[..check.count], check.preceding_ops)
-                && preserved(bytes, body, check, @fields[..check.count]),
-        !bind(body, table, arguments, params, prior, op, @mutable fields[..check.count], 0) -> false,
-        op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> preserved(bytes, body, check, @fields[..check.count]),
+        check.count > fields.length || span.end > bytes.length || check.preceding_ops > prior.length -> false,
+        store && !writes(body, table, arguments, params, prior, op, @mutable fields[..check.count], check.preceding_ops) -> false,
+        (!store || check.selected != 0) && !bind(body, table, arguments, params, @prior[..prior.length - check.preceding_ops], op, @mutable fields[..check.count], 0) ->
+            false,
+        store || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> preserved(bytes, body, check, @fields[..check.count]),
         _ -> span.start < span.end && |rules|::proves(@bytes[span.start..span.end], selected, @fields[..check.count])
     }
 
@@ -192,7 +207,8 @@ public machine proves(
             remaining > 0 && store.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && store.left != last.left ->
                 writes(body, table, arguments, params, prior, last, fields, remaining - 1),
             store.kind != last.kind || store.left != last.left || store.right == 0 -> false,
-            !replace(fields, store.constant, store.right, |operand_ranges|::of_value(body, table, arguments, params, @prior[..at], store.right)) -> false,
+            store.constant < last.data_domain.offset || !replace(fields, store.constant - last.data_domain.offset, store.right, |operand_ranges|::of_value(body, table, arguments, params, @prior[..at], store.right)) ->
+                false,
             remaining == 0 -> true,
             _ -> writes(body, table, arguments, params, prior, last, fields, remaining - 1)
         }
@@ -214,12 +230,18 @@ public machine proves(
         let slot: u64 = op.data_domain.first +| index;
         transition {
             index == fields.length -> true,
+            fields[index].value.ty.tag != 0 -> bind(body, table, arguments, params, prior, op, fields, index + 1),
             slot >= body.layout.field_keys.length || slot >= body.layout.fields.length || body.layout.field_keys[slot].depth == 0 -> false,
             _ -> {
                 let ty: |scalar|::ScalarType = body.layout.fields[slot];
                 let term: |conditions|::Term = match op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL {
                     true -> |conditions|::Term::Constant { bits: 0 },
-                    false -> |sources|::constructor(@table.records, arguments, op, op.constant_high +| index)
+                    // Recover the untouched leaves before the first joined write.
+                    false ->
+                        match op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE {
+                            true -> |conditions|::Term::Field { place: op.left, slot: op.data_domain.offset +| index },
+                            false -> |sources|::constructor(@table.records, arguments, op, op.constant_high +| index)
+                        }
                 };
                 let origin: |conditions|::Term = match term {
                     |conditions|::Term::Field { place, slot as offset } ->
@@ -291,12 +313,13 @@ machine preserved(
         clauses: check.clauses,
         ..
     };
-    verify(bytes, body, root, check.first, writes, @mutable fields[..], body.layout.domains.count)
+    verify(bytes, body, root, check.selected, check.first, writes, @mutable fields[..], body.layout.domains.count)
 
     machine verify(
         bytes: @[u8],
         body: @|scalar|::ScalarBodyResult,
         domain: |homes|::Domain,
+        selected: u64,
         first: u64,
         writes: @[|predicates|::Field],
         fields: @mutable [|predicates|::Field],
@@ -308,9 +331,9 @@ machine preserved(
         let span: |inputs|::RequirementSpan = domain.clauses;
         transition {
             remaining > body.layout.domains.rows.length -> false,
-            domain.first >= first && start < writes.length && span.end != 0 && !holds(bytes, body, domain, @writes[start..], fields) -> false,
+            domain.first >= first && start < writes.length && span.end != 0 && !holds(bytes, body, domain, selected, @writes[start..], fields) -> false,
             remaining == 0 -> true,
-            _ -> verify(bytes, body, body.layout.domains.rows[remaining - 1], first, writes, fields, remaining - 1)
+            _ -> verify(bytes, body, body.layout.domains.rows[remaining - 1], 0, first, writes, fields, remaining - 1)
         }
     }
 
@@ -318,6 +341,7 @@ machine preserved(
         bytes: @[u8],
         body: @|scalar|::ScalarBodyResult,
         domain: |homes|::Domain,
+        selected: u64,
         writes: @[|predicates|::Field],
         fields: @mutable [|predicates|::Field]
     ) -> bool {
@@ -327,9 +351,9 @@ machine preserved(
             n > fields.length || n > writes.length || span.start >= span.end || span.end > bytes.length -> false,
             !changed(@writes[..n], 0) -> true,
             _ ->
-                standing(@bytes[span.start..span.end], body, domain, @writes[..n], @mutable fields[..n], 0) && |rules|::proves(
+                standing(@bytes[span.start..span.end], body, domain, selected, @writes[..n], @mutable fields[..n], 0) && |rules|::proves(
                     @bytes[span.start..span.end],
-                    0,
+                    selected,
                     @fields[..n]
                 )
         }
@@ -356,6 +380,7 @@ machine standing(
     clauses: @[u8],
     body: @|scalar|::ScalarBodyResult,
     domain: |homes|::Domain,
+    selected: u64,
     writes: @[|predicates|::Field],
     fields: @mutable [|predicates|::Field],
     index: u64
@@ -376,12 +401,12 @@ machine standing(
                 _ -> {
                     let current: |ranges|::ScalarInterval = match writes[index].value.ty.tag != 0 {
                         true -> writes[index].value,
-                        false -> |rules|::field_range(clauses, |predicates|::Subject { root: 1,.. }, false, key, ty)
+                        false -> |rules|::field_range(clauses, |predicates|::Subject { root: 1, selected: selected }, false, key, ty)
                     };
                     fields[index] = |predicates|::Field { key: key, value: current, source: writes[index].source };
                     transition |scalar|::same_type(current.ty, ty) {
                         false -> false,
-                        true -> standing(clauses, body, domain, writes, fields, index + 1)
+                        true -> standing(clauses, body, domain, selected, writes, fields, index + 1)
                     }
                 }
             }
