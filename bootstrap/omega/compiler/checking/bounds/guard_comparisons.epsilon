@@ -5553,6 +5553,56 @@ machine OmegaScalarCompiler::call_bool_implies_goal(
             true -> sum_match(left, right, low, high, idx, callee, call,
                 self.parser.call_arguments[call.first_argument + b.param_offset],
                 self.parser.call_arguments[call.first_argument + b.outer_field])
+            _ -> sum_item_field(left, right, low, high, idx, callee, call, b)
+        }
+    }
+    machine sum_item_field(left: i32, right: i32, low: i32, high: i32, idx: i32,
+        callee: i32, call: OmegaCallExpressionSyntax, b: OmegaResultFieldBound) {
+        transition (b.is_slice_len == 27) && (b.guard_value >= 0) &&
+            (b.param_offset >= 0) && (b.param_offset < call.argument_count) &&
+            (b.outer_field >= 0) && (b.field >= 0) &&
+            ((high != 0) || (low < 0) || (b.guard_value <= low)) {
+            true -> sum_field_match(left, right, low, high, idx, callee, call, b,
+                self.parser.call_arguments[call.first_argument + b.param_offset])
+            _ -> check_sum_call(left, right, low, high, idx + 1, callee, call)
+        }
+    }
+    machine sum_field_match(left: i32, right: i32, low: i32, high: i32, idx: i32,
+        callee: i32, call: OmegaCallExpressionSyntax, b: OmegaResultFieldBound, arg: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::Place -> sum_field_lsrc(left, right, low, high, idx, callee, call, b, arg,
+                self.immutable_value_source(left), self.immutable_value_source(right))
+            _ -> check_sum_call(left, right, low, high, idx + 1, callee, call)
+        }
+    }
+    machine sum_field_lsrc(left: i32, right: i32, low: i32, high: i32, idx: i32,
+        callee: i32, call: OmegaCallExpressionSyntax, b: OmegaResultFieldBound, arg: i32, lsrc: i32, rsrc: i32) {
+        transition self.value_kinds[lsrc] {
+            OmegaCheckedValueKind::Place -> sum_field_rsrc(left, right, low, high, idx, callee, call, b, arg, lsrc, rsrc)
+            _ -> check_sum_call(left, right, low, high, idx + 1, callee, call)
+        }
+    }
+    machine sum_field_rsrc(left: i32, right: i32, low: i32, high: i32, idx: i32,
+        callee: i32, call: OmegaCallExpressionSyntax, b: OmegaResultFieldBound, arg: i32, lsrc: i32, rsrc: i32) {
+        transition self.value_kinds[rsrc] {
+            OmegaCheckedValueKind::Place -> sum_field_offsets(left, right, low, high, idx, callee, call, b, arg, lsrc, rsrc)
+            _ -> check_sum_call(left, right, low, high, idx + 1, callee, call)
+        }
+    }
+    machine sum_field_offsets(left: i32, right: i32, low: i32, high: i32, idx: i32,
+        callee: i32, call: OmegaCallExpressionSyntax, b: OmegaResultFieldBound, arg: i32, lsrc: i32, rsrc: i32) {
+        let state: i32 = self.value_states[expression];
+        transition (state >= 0) &&
+            (self.stable_predicate(state, arg) == 1) &&
+            (self.place_roots[lsrc] == self.place_roots[arg]) &&
+            (self.place_roots[rsrc] == self.place_roots[arg]) &&
+            (self.place_indirect[lsrc] == self.place_indirect[arg]) &&
+            (self.place_indirect[rsrc] == self.place_indirect[arg]) &&
+            (((self.place_offsets[lsrc] == self.place_offsets[arg] + b.outer_field) &&
+              (self.place_offsets[rsrc] == self.place_offsets[arg] + b.field)) ||
+             ((self.place_offsets[lsrc] == self.place_offsets[arg] + b.field) &&
+              (self.place_offsets[rsrc] == self.place_offsets[arg] + b.outer_field))) {
+            true -> 1
             _ -> check_sum_call(left, right, low, high, idx + 1, callee, call)
         }
     }

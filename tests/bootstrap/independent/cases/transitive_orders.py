@@ -39679,6 +39679,336 @@ public machine main() -> u8 { 0u8 }
         ],
     )
 
+
+def w6_adv_c_indexed_borrow_mut_field_slice_impure_lhs_and_unit_reset_pr178_cases():
+    """PR #178: indexed record borrow intervals, mutable record field slice order,
+    impure conjunction LHS extraction, CaseArmBody transition skipping, tag 27
+    bool-implied field sum, and per-unit expression table reset."""
+
+    def pos_case(name, source):
+        wire, _, _, _ = encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
+        return (name, wire, 42)
+
+    def neg_case(name, source, needle, code=2):
+        wire, _, _, rows = encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
+        return (name, wire, (code, rows[0][1] + source.index(needle)))
+
+    pos_indexed_borrow = b"""
+const MAX_ITEMS: u64 = 8u64;
+
+data Row [copy] {
+    count: u64;
+    tag: u64;
+}
+
+machine check_row(row: @Row) -> u64
+    requires row.count <= MAX_ITEMS
+    reaches none
+{
+    row.count + 34u64
+}
+
+machine pick_row(rows: @[Row], idx: u64) -> u64
+    requires idx < rows.length
+    reaches none
+{
+    match rows[idx].count <= MAX_ITEMS {
+        true -> check_row(@rows[idx]),
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let items: [Row; 2] = [Row { count: 8u64, tag: 1u64 }, Row { count: 2u64, tag: 2u64 }];
+    let out: u64 = pick_row(@items[..], 0u64);
+    match out == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_indexed_borrow = b"""
+const MAX_ITEMS: u64 = 8u64;
+
+data Row [copy] {
+    count: u64;
+    tag: u64;
+}
+
+machine check_row(row: @Row) -> u64
+    requires row.count <= MAX_ITEMS
+    reaches none
+{
+    row.count
+}
+
+machine pick_row_bad(rows: @[Row], idx: u64) -> u64
+    requires idx < rows.length
+    reaches none
+{
+    match rows[idx].count <= 9u64 {
+        true -> check_row(@rows[idx]),
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_mut_field_slice = b"""
+data FrontierState {
+    step_count: u64;
+    next_len: u64;
+}
+
+machine advance(steps: @mutable [u64], frontier: @mutable [u64], st: FrontierState) -> u64
+    requires steps.length <= 16u64 && frontier.length <= 16u64
+    requires st.step_count <= steps.length
+    requires st.next_len <= frontier.length
+    reaches none
+{
+    st.step_count + st.next_len + 40u64
+}
+
+machine run_step(steps: @mutable [u64], frontier: @mutable [u64], bump: u64) -> u64
+    requires steps.length <= 16u64 && frontier.length <= 16u64
+    reaches none
+{
+    mutable st: FrontierState = FrontierState { step_count: 0u64, next_len: 0u64 };
+    st.step_count = bump;
+    st.next_len = bump;
+    match st.step_count <= steps.length {
+        true ->
+            match st.next_len <= frontier.length {
+                true -> advance(steps, frontier, st),
+                _ -> 0u64
+            },
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable steps: [u64; 2] = [0u64, 0u64];
+    mutable frontier: [u64; 2] = [0u64, 0u64];
+    let out: u64 = run_step(@mutable steps[..], @mutable frontier[..], 1u64);
+    match out == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_mut_field_slice = b"""
+data FrontierState {
+    step_count: u64;
+    next_len: u64;
+}
+
+machine advance(steps: @mutable [u64], frontier: @mutable [u64], st: FrontierState) -> u64
+    requires steps.length <= 16u64 && frontier.length <= 16u64
+    requires st.step_count <= steps.length
+    requires st.next_len <= frontier.length
+    reaches none
+{
+    st.step_count
+}
+
+machine run_step_bad(steps: @mutable [u64], frontier: @mutable [u64], bump: u64) -> u64
+    requires steps.length <= 16u64 && frontier.length <= 16u64
+    reaches none
+{
+    mutable st: FrontierState = FrontierState { step_count: 0u64, next_len: 0u64 };
+    st.step_count = bump;
+    st.next_len = bump;
+    match st.next_len <= frontier.length {
+        true -> advance(steps, frontier, st),
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_impure_lhs = b"""
+machine helper_ok(x: u64) -> bool reaches none {
+    x == 0u64
+}
+
+machine read_guarded(xs: @[u64], idx: u64) -> u64 reaches none {
+    transition idx < xs.length && helper_ok(0u64) {
+        true -> xs[idx],
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let arr: [u64; 2] = [42u64, 7u64];
+    let out: u64 = read_guarded(@arr[..], 0u64);
+    match out == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_impure_lhs = b"""
+machine helper_ok(x: u64) -> bool reaches none {
+    x == 0u64
+}
+
+machine read_guarded_bad(xs: @[u64], idx: u64) -> u64 reaches none {
+    transition idx <= xs.length && helper_ok(0u64) {
+        true -> xs[idx],
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_case_arm_transition = b"""
+data Tag [copy] {
+    case A;
+    case B;
+}
+
+machine classify(t: Tag, x: u64) -> u64 reaches none {
+    transition x == 0u64 {
+        true -> {
+            let v: u64 = match t {
+                Tag::A -> 42u64,
+                Tag::B -> 10u64
+            };
+            v
+        },
+        false -> 7u64
+    }
+}
+
+public machine main() -> u8 {
+    let out: u64 = classify(Tag::A, 0u64);
+    match out == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    pos_tag27_sum = b"""
+const LIMIT: u64 = 100u64;
+
+data Span [copy] {
+    start: u64;
+    count: u64;
+}
+
+machine valid_span(s: Span) -> bool
+    requires s.start <= LIMIT
+    ensures !result || s.count <= LIMIT - s.start
+    reaches none
+{
+    s.count <= LIMIT - s.start
+}
+
+machine span_end(s: Span) -> u64
+    requires s.start <= LIMIT
+    reaches none
+{
+    match valid_span(s) {
+        true -> s.start + s.count,
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let sp: Span = Span { start: 12u64, count: 30u64 };
+    let out: u64 = span_end(sp);
+    match out == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_tag27_sum = b"""
+const LIMIT: u64 = 100u64;
+
+data Span [copy] {
+    start: u64;
+    count: u64;
+}
+
+machine valid_span(s: Span) -> bool
+    requires s.start <= LIMIT
+    ensures !result || s.count <= LIMIT - s.start
+    reaches none
+{
+    s.count <= LIMIT - s.start
+}
+
+machine span_end_bad(s: Span) -> u64
+    requires s.start <= LIMIT
+    reaches none
+{
+    match valid_span(s) {
+        false -> s.start + s.count,
+        true -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    unit0 = b"""
+public machine u0_read(xs: @[u64], i: u64) -> u64
+    requires i < xs.length
+    reaches none
+{
+    let a: u64 = xs[i];
+    let b: u64 = xs[0u64];
+    match a <= 100u64 && b <= 100u64 {
+        true -> a + b,
+        _ -> 0u64
+    }
+}
+"""
+    unit1 = b"""
+data Pair [copy] {
+    left: u64;
+    right: u64;
+}
+
+machine sum_pair(p: Pair) -> u64
+    requires p.left <= 100u64 && p.right <= 100u64
+    reaches none
+{
+    p.left + p.right
+}
+
+public machine main() -> u8 {
+    let p: Pair = Pair { left: 20u64, right: 22u64 };
+    let out: u64 = sum_pair(p);
+    match out == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    multi_wire, _, _, _ = encode([("app", 0)], [], [(0, unit0), (0, unit1)], 1, b"main", paths=["u0.omg", "u1.omg"])
+
+    programs = [
+        pos_case("pr178_indexed_record_borrow_interval", pos_indexed_borrow),
+        pos_case("pr178_mut_record_field_slice_order_match_expr", pos_mut_field_slice),
+        pos_case("pr178_impure_conjunction_lhs_extract", pos_impure_lhs),
+        pos_case("pr178_case_arm_body_in_transition_block", pos_case_arm_transition),
+        pos_case("pr178_tag27_bool_impl_field_sum", pos_tag27_sum),
+        ("pr178_multi_unit_stale_expr_table_reset", multi_wire, 42),
+    ]
+    refusals = [
+        neg_case("pr178_indexed_record_borrow_over_limit_refused", neg_indexed_borrow, b"check_row(@rows[idx])"),
+        neg_case("pr178_mut_record_field_slice_missing_guard_refused", neg_mut_field_slice, b"advance(steps, frontier, st)"),
+        neg_case("pr178_impure_conjunction_non_strict_refused", neg_impure_lhs, b"xs[idx]"),
+        neg_case("pr178_tag27_false_branch_unproved_sum_refused", neg_tag27_sum, b"+ s.count"),
+    ]
+    return programs, refusals
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -40228,6 +40558,9 @@ if __name__ == "__main__":
     cs_pr180_pos, cs_pr180_neg = callsites_const_bridge_slice_monotone_mut_guard_recent_write_and_subrange_pr180_cases()
     programs.extend(cs_pr180_pos)
     refusals.extend(cs_pr180_neg)
+    w6c_pr178_pos, w6c_pr178_neg = w6_adv_c_indexed_borrow_mut_field_slice_impure_lhs_and_unit_reset_pr178_cases()
+    programs.extend(w6c_pr178_pos)
+    refusals.extend(w6c_pr178_neg)
     run_cases(__doc__, programs, refusals)
 
 

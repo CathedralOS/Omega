@@ -1,11 +1,25 @@
 // Transition arms share the state's ordinary statement arena. A block ends
 // in a result expression or a nested result join. Each arm owns its locals.
 machine OmegaScalarCompiler::next_transition_offset(@mutable self, state: i32, offset: i32) -> i32 {
-    let base: i32 = self.parser.machine_states[self.local_state_row(state)].first_statement;
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    let base: i32 = body.first_statement;
+    let limit: i32 = base + body.statement_count;
     let row: i32 = self.parser.statements[base + offset].item_index;
     transition self.parser.transition_statements[row].target_kind {
-        OmegaTransitionTargetKind::Block{first, end} -> end - base
-        _ -> offset + 1
+        OmegaTransitionTargetKind::Block{first, end} -> skip_case_arms(base, limit, end)
+        _ -> skip_case_arms(base, limit, base + offset + 1)
+    }
+    machine skip_case_arms(base: i32, limit: i32, cursor: i32) {
+        transition cursor < limit {
+            true -> check_kind(base, limit, cursor, self.parser.statements[cursor].kind)
+            _ -> cursor - base
+        }
+    }
+    machine check_kind(base: i32, limit: i32, cursor: i32, kind: OmegaStatementKind) {
+        transition kind {
+            OmegaStatementKind::CaseArmBody -> skip_case_arms(base, limit, self.parser.arm_scope_ends[cursor])
+            _ -> cursor - base
+        }
     }
 }
 

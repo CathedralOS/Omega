@@ -6910,7 +6910,35 @@ machine OmegaScalarCompiler::prove_result_field_param_lower(
         transition (origin >= 0) && (origin != value) {
             true -> self.prove_result_field_param_lower(source, state_index, before, origin,
                 field, param, strict, guard, truth, depth - 1)
+            _ -> place_entry()
+        }
+    }
+    machine place_entry() {
+        let root: i32 = self.place_roots[value];
+        let off: i32 = self.place_offsets[value] + self.field_offsets[field];
+        transition (self.place_indirect[value] == 0) && (root >= 0) {
+            true -> place_entry_scan(root, off, 0)
             _ -> 0
+        }
+    }
+    machine place_entry_scan(root: i32, off: i32, idx: i32) {
+        transition idx < self.bound_count[state_index] {
+            true -> place_entry_item(root, off, idx, self.entry_bounds[self.bound_first[state_index] + idx])
+            _ -> 0
+        }
+    }
+    machine place_entry_item(root: i32, off: i32, idx: i32, eb: OmegaEntryBound) {
+        transition eb.kind {
+            OmegaEntryBoundKind::StrictOrder -> place_entry_match(root, off, idx, eb, 1)
+            OmegaEntryBoundKind::InclusiveOrder -> place_entry_match(root, off, idx, eb, 0)
+            _ -> place_entry_scan(root, off, idx + 1)
+        }
+    }
+    machine place_entry_match(root: i32, off: i32, idx: i32, eb: OmegaEntryBound, eb_strict: i32) {
+        transition (eb_strict >= strict) && (eb.root == param) && (eb.offset == 0) && (eb.field < 0) &&
+            (eb.right == root) && (eb.right_offset == off) && (eb.right_field == field) {
+            true -> 1
+            _ -> place_entry_scan(root, off, idx + 1)
         }
     }
 }
@@ -11050,12 +11078,69 @@ machine OmegaScalarCompiler::record_bool_impl_param_bounds(
              ((self.place_indirect[row.left] == 0) &&
               (self.parameter_types[lroot] >= 100000) && (self.parameter_types[lroot] < 104096) &&
               (self.parser.machine_parameters[self.parameter_syntax_row(lroot)].is_mutable == 0))) &&
-            (omega_unsigned_width(fkind) > 0) &&
-            (self.resolve_exit_const_word(source, state_index, row.right, fkind) == 1) &&
-            (self.literal_high == 0) && (self.literal_value >= 0) {
-            true -> op_dir(row, lroot - first, self.literal_value)
+            (omega_unsigned_width(fkind) > 0) {
+            true -> check_param_rhs(row, lroot, lroot - first, fkind)
             _ -> {}
         }
+    }
+    machine check_param_rhs(row: OmegaBinaryExpressionSyntax, lroot: i32, poff: i32, fkind: i32) {
+        transition (self.resolve_exit_const_word(source, state_index, row.right, fkind) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 0) {
+            true -> op_dir(row, poff, self.literal_value)
+            _ -> check_field_diff_rhs(row, lroot, poff, fkind, self.parser.expressions[row.right])
+        }
+    }
+    machine check_field_diff_rhs(row: OmegaBinaryExpressionSyntax, lroot: i32, poff: i32, fkind: i32, rnode: OmegaExpressionSyntax) {
+        transition rnode.kind {
+            OmegaExpressionKind::Binary -> check_field_diff_op(row, lroot, poff, fkind, self.parser.binary_expressions[rnode.payload0])
+            _ -> {}
+        }
+    }
+    machine check_field_diff_op(row: OmegaBinaryExpressionSyntax, lroot: i32, poff: i32, fkind: i32, rbin: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::LessEqual -> check_field_diff_bin(row, lroot, poff, fkind, rbin, 0)
+            OmegaBinaryOperatorKind::Less -> check_field_diff_bin(row, lroot, poff, fkind, rbin, 1)
+            _ -> {}
+        }
+    }
+    machine check_field_diff_bin(row: OmegaBinaryExpressionSyntax, lroot: i32, poff: i32, fkind: i32, rbin: OmegaBinaryExpressionSyntax, strict_adj: i32) {
+        transition rbin.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_field_diff_const(row, lroot, poff, fkind, rbin, strict_adj)
+            _ -> {}
+        }
+    }
+    machine check_field_diff_const(row: OmegaBinaryExpressionSyntax, lroot: i32, poff: i32, fkind: i32, rbin: OmegaBinaryExpressionSyntax, strict_adj: i32) {
+        transition (self.resolve_exit_const_word(source, state_index, rbin.left, fkind) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 0) &&
+            (self.is_member_or_projection_expr(rbin.right) == 1) {
+            true -> check_field_diff_place(row, lroot, poff, self.literal_value, rbin.right, strict_adj)
+            _ -> {}
+        }
+    }
+    machine check_field_diff_place(row: OmegaBinaryExpressionSyntax, lroot: i32, poff: i32, cap: i32, sub_expr: i32, strict_adj: i32) {
+        transition self.check_place(source, state_index, 0, sub_expr, 0) {
+            1 -> check_field_diff_slot(row, lroot, poff, cap, sub_expr, strict_adj)
+            _ -> {}
+        }
+    }
+    machine check_field_diff_slot(row: OmegaBinaryExpressionSyntax, lroot: i32, poff: i32, cap: i32, sub_expr: i32, strict_adj: i32) {
+        transition (self.place_roots[sub_expr] == lroot) &&
+            (self.place_fields[sub_expr] >= 0) &&
+            (self.place_indirect[sub_expr] == self.place_indirect[row.left]) &&
+            (omega_unsigned_width(self.place_types[sub_expr]) > 0) &&
+            (cap >= strict_adj) {
+            true -> push_tag24(poff, self.place_offsets[sub_expr], self.place_offsets[row.left], cap - strict_adj)
+            _ -> {}
+        }
+    }
+    machine push_tag24(poff: i32, off_a: i32, off_b: i32, cap: i32) {
+        self.result_field_bounds[self.result_field_bound_total].outer_field = off_a;
+        self.result_field_bounds[self.result_field_bound_total].field = off_b;
+        self.result_field_bounds[self.result_field_bound_total].param_offset = poff;
+        self.result_field_bounds[self.result_field_bound_total].is_slice_len = 27;
+        self.result_field_bounds[self.result_field_bound_total].strict = 0;
+        self.result_field_bounds[self.result_field_bound_total].guard_value = cap;
+        self.result_field_bound_total = self.result_field_bound_total + 1;
     }
     machine op_dir(row: OmegaBinaryExpressionSyntax, poff: i32, val: i32) {
         let off: i32 = self.place_offsets[row.left];
@@ -11285,6 +11370,7 @@ machine OmegaScalarCompiler::is_result_headed_expr(
         }
     }
 }
+
 
 // Prove `result.<outer>.<inner> == param.<pfield> + delta` across record literals,
 // matches, and immutable locals. Fail-closed on any unproved or mutated branch.
