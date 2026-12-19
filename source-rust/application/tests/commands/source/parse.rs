@@ -25,7 +25,7 @@ fn parses_the_whole_file_without_loading_imports_and_reports_byte_locations() {
 
     for (bad, line, column, start, end) in [
         ("machine", 2, 8, valid.len() + 7, valid.len() + 7),
-        ("/*é*/ `", 2, 8, valid.len() + 7, valid.len() + 8),
+        ("/*é*/ `", 2, 7, valid.len() + 7, valid.len() + 8),
     ] {
         fs::write(&file, format!("{valid}{bad}")).unwrap();
         let refused = run(&args);

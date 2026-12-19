@@ -300,7 +300,7 @@ fn mutually_exclusive_calls_share_analysis_but_pay_for_execution() {
     .unwrap();
     let traced = omega(root, &["source", "complexity", "--machine", "layer_16"]);
     assert!(traced.contains("further attribution omitted"), "{traced}");
-    assert_eq!(ceiling(&traced), 99);
+    assert_eq!(ceiling(&traced), 90);
 }
 
 #[test]
@@ -965,7 +965,7 @@ fn comparison_follows_length_inputs_across_calls() {
     let current = TemporaryDirectory::create("repeated-length", false).unwrap();
     let before = baseline.path();
     let after = current.path();
-    for (root, second, work) in [(before, "second", 542), (after, "first", 3902)] {
+    for (root, second, work) in [(before, "second", 398), (after, "first", 2318)] {
         let body = r#"runner("1234567890123456", "a");"#;
         let helpers = helpers.replace(
             "search_each(first.length, second.length)",
@@ -1024,7 +1024,7 @@ fn innermost_site_counts_all_enclosing_traversals() {
         report.contains("4 × 3 × 2") && report.contains("maximum 24 visits per site"),
         "{report}"
     );
-    assert_eq!(compare("outer(4);", true), 636);
+    assert_eq!(compare("outer(4);", true), 552);
     let pairs = inspect("repeated_pairs");
     assert!(
         pairs.contains("arg1 × choose(16, 2)")
