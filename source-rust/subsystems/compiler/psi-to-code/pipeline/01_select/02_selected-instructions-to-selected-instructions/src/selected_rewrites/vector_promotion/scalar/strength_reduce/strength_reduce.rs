@@ -1960,7 +1960,7 @@ fn fold_branch_range_checks(
                 continue;
             };
             if cmp1.operands.len() != 1
-                || !cmp1.provenance.obligations.is_empty()
+                || cmp1.provenance.has_any_obligations()
                 || (has_mem_accesses && mem_access_insts.contains(cmp1.id.0))
                 || cmp1.operands[0].fixed_view.is_some()
                 || cmp1.operands[0].tied_to.is_some()
@@ -1971,7 +1971,7 @@ fn fold_branch_range_checks(
             let Some(v1) = decompose_cmp_branch(&function.blocks[b1_idx].terminator) else {
                 continue;
             };
-            if !v1.instruction.provenance.obligations.is_empty() {
+            if v1.instruction.provenance.has_any_obligations() {
                 continue;
             }
 
@@ -2014,7 +2014,7 @@ fn fold_branch_range_checks(
                     || cmp2.operands[0].virtual_register != x
                     || cmp2.operands[0].fixed_view.is_some()
                     || cmp2.operands[0].tied_to.is_some()
-                    || !cmp2.provenance.obligations.is_empty()
+                    || cmp2.provenance.has_any_obligations()
                     || (has_mem_accesses && mem_access_insts.contains(cmp2.id.0))
                     || origin_index.has_any(cmp2.id)
                 {
@@ -2023,7 +2023,7 @@ fn fold_branch_range_checks(
                 let Some(v2) = decompose_cmp_branch(&function.blocks[b2_idx].terminator) else {
                     continue;
                 };
-                if !v2.instruction.provenance.obligations.is_empty()
+                if v2.instruction.provenance.has_any_obligations()
                     || origin_index.has_any(v2.instruction.id)
                 {
                     continue;
@@ -2594,7 +2594,7 @@ fn fold_select_range_checks(
         for i in 0..len {
             let inst = &function.blocks[block_idx].instructions[i];
             let simple = (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
-                && inst.provenance.obligations.is_empty()
+                && !inst.provenance.has_any_obligations()
                 && inst
                     .operands
                     .iter()
@@ -2671,7 +2671,8 @@ fn fold_select_range_checks(
                     let bad_work_barrier = ((cmp1_has_work && k < cmp2_idx)
                         || (mat1_has_work && k > mat1_idx))
                         && (mid.kind.is_call_or_barrier()
-                            || matches!(mid.kind, SelectedInstructionKind::Crash));
+                            || mid.kind.effect().may_trap
+                            || mid.provenance.has_any_obligations());
                     let bad_def = mid.operands.iter().any(|op| {
                         matches!(
                             op.access,
@@ -3155,7 +3156,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                         && uses[sh_idx] == 1
                         && !pinned_or_tied[sh_idx]
                     {
-                        let mut found: Option<(usize, u8, SelectedOperand, bool)> = None;
+                        let mut found: Option<(usize, u8, SelectedOperand, bool, bool)> = None;
                         for p in (0..k).rev() {
                             if deleted[p] {
                                 continue;
@@ -3187,14 +3188,16 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                     && mem_inst_ids.binary_search(&inst.id).is_err()
                                     && !origin_index.has_other(inst.id, sh_reg)
                                 {
-                                    let has_work_or_obl = !inst.provenance.work.is_empty()
-                                        || !inst.provenance.obligations.is_empty();
-                                    found = Some((p, shift, inst.operands[0], has_work_or_obl));
+                                    let sh_has_work = !inst.provenance.work.is_empty();
+                                    let sh_has_obl = inst.provenance.has_any_obligations();
+                                    found =
+                                        Some((p, shift, inst.operands[0], sh_has_work, sh_has_obl));
                                 }
                                 break;
                             }
                         }
-                        if let Some((sh_pos, shift, src_op, sh_has_work_or_obl)) = found {
+                        if let Some((sh_pos, shift, src_op, sh_has_work, sh_has_obl)) = found {
+                            let sh_has_work_or_obl = sh_has_work || sh_has_obl;
                             let settlement_blocked = has_settlements
                                 && settlement_positions.iter().any(|&(blk, idx)| {
                                     blk == block.id
@@ -3221,32 +3224,44 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                     }
                                     if sh_has_work_or_obl
                                         && (mid.kind.is_call_or_barrier()
-                                            || matches!(mid.kind, SelectedInstructionKind::Crash))
+                                            || mid.kind.effect().may_trap
+                                            || mid.provenance.has_any_obligations()
+                                            || (sh_has_obl && !mid.provenance.work.is_empty()))
                                     {
                                         blocked = true;
                                         break;
                                     }
                                 }
                                 if !blocked {
-                                    let sh_prov =
-                                        std::mem::take(&mut block.instructions[sh_pos].provenance);
-                                    let dst_inst = &mut block.instructions[k];
-                                    dst_inst.kind =
-                                        SelectedInstructionKind::ExtractBitsU64 { shift, width };
-                                    dst_inst.constraint = keys.extend_integer_word;
-                                    dst_inst.operands = make_operands(
-                                        erow,
-                                        &[src_op.virtual_register, dst_op.virtual_register],
+                                    let mut merged_prov = block.instructions[k].provenance.clone();
+                                    merge_provenance_into(
+                                        &mut merged_prov,
+                                        block.instructions[sh_pos].provenance.clone(),
                                     );
-                                    dst_inst.implicit_uses.clone_from(&erow.implicit_uses);
-                                    dst_inst.implicit_defs.clone_from(&erow.implicit_defs);
-                                    dst_inst.clobbers.clone_from(&erow.clobbers);
-                                    merge_provenance_into(&mut dst_inst.provenance, sh_prov);
-                                    deleted[sh_pos] = true;
-                                    uses[sh_idx] = 0;
-                                    block_changed = true;
-                                    any_fused = true;
-                                    continue;
+                                    if merged_prov.work_settles_only_claimed_sites() {
+                                        let _ = std::mem::take(
+                                            &mut block.instructions[sh_pos].provenance,
+                                        );
+                                        let dst_inst = &mut block.instructions[k];
+                                        dst_inst.kind = SelectedInstructionKind::ExtractBitsU64 {
+                                            shift,
+                                            width,
+                                        };
+                                        dst_inst.constraint = keys.extend_integer_word;
+                                        dst_inst.operands = make_operands(
+                                            erow,
+                                            &[src_op.virtual_register, dst_op.virtual_register],
+                                        );
+                                        dst_inst.implicit_uses.clone_from(&erow.implicit_uses);
+                                        dst_inst.implicit_defs.clone_from(&erow.implicit_defs);
+                                        dst_inst.clobbers.clone_from(&erow.clobbers);
+                                        dst_inst.provenance = merged_prov;
+                                        deleted[sh_pos] = true;
+                                        uses[sh_idx] = 0;
+                                        block_changed = true;
+                                        any_fused = true;
+                                        continue;
+                                    }
                                 }
                             }
                         }
@@ -3321,7 +3336,8 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     continue;
                 }
 
-                let mut found: Option<(usize, ShiftDirection, u8, SelectedOperand, bool)> = None;
+                let mut found: Option<(usize, ShiftDirection, u8, SelectedOperand, bool, bool)> =
+                    None;
                 for p in (0..k).rev() {
                     if deleted[p] {
                         continue;
@@ -3356,17 +3372,25 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                 Some(_) => is_aarch64,
                             };
                             if valid_for_target {
-                                let has_work_or_obl = !inst.provenance.work.is_empty()
-                                    || !inst.provenance.obligations.is_empty();
-                                found = Some((p, dir, shift, inst.operands[0], has_work_or_obl));
+                                let sh_has_work = !inst.provenance.work.is_empty();
+                                let sh_has_obl = inst.provenance.has_any_obligations();
+                                found = Some((
+                                    p,
+                                    dir,
+                                    shift,
+                                    inst.operands[0],
+                                    sh_has_work,
+                                    sh_has_obl,
+                                ));
                             }
                         }
                         break;
                     }
                 }
-                let Some((sh_pos, dir, shift, src_op, sh_has_work_or_obl)) = found else {
+                let Some((sh_pos, dir, shift, src_op, sh_has_work, sh_has_obl)) = found else {
                     continue;
                 };
+                let sh_has_work_or_obl = sh_has_work || sh_has_obl;
 
                 if has_settlements
                     && settlement_positions.iter().any(|&(blk, idx)| {
@@ -3395,7 +3419,9 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     }
                     if sh_has_work_or_obl
                         && (mid.kind.is_call_or_barrier()
-                            || matches!(mid.kind, SelectedInstructionKind::Crash))
+                            || mid.kind.effect().may_trap
+                            || mid.provenance.has_any_obligations()
+                            || (sh_has_obl && !mid.provenance.work.is_empty()))
                     {
                         blocked = true;
                         break;
@@ -3405,7 +3431,16 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     continue;
                 }
 
-                let sh_prov = std::mem::take(&mut block.instructions[sh_pos].provenance);
+                let mut merged_prov = block.instructions[k].provenance.clone();
+                merge_provenance_into(
+                    &mut merged_prov,
+                    block.instructions[sh_pos].provenance.clone(),
+                );
+                if !merged_prov.work_settles_only_claimed_sites() {
+                    continue;
+                }
+
+                let _ = std::mem::take(&mut block.instructions[sh_pos].provenance);
                 let dst_inst = &mut block.instructions[k];
                 if dst_inst.kind == SelectedInstructionKind::CompareI64 {
                     dst_inst.kind = SelectedInstructionKind::CompareShiftedI64 {
@@ -3437,7 +3472,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     dst_inst.implicit_defs = add_row.implicit_defs.clone();
                     dst_inst.clobbers = add_row.clobbers.clone();
                 }
-                merge_provenance_into(&mut dst_inst.provenance, sh_prov);
+                dst_inst.provenance = merged_prov;
                 deleted[sh_pos] = true;
                 uses[sh_idx] = 0;
                 block_changed = true;
@@ -4554,6 +4589,296 @@ mod tests {
                 .iter()
                 .any(|inst| matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. })),
             "second select range check must not fold using stale local constant 0 for v3"
+        );
+    }
+
+    #[test]
+    fn shifted_alu_and_select_range_respect_inlined_obligations_traps_and_unclaimed_work() {
+        use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+        use semantic_vocabulary::{
+            IntegerSign, IntegerType, IntegerValue, ObligationId, OperationId, ScalarType, ValueId,
+        };
+
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let add_row = env.constraint(keys.add_i64).unwrap();
+        let ext_row = env.constraint(keys.extend_integer_word).unwrap();
+        let mat_i64_row = env.constraint(keys.materialize_i64).unwrap();
+        let cmp_row = env.constraint(keys.compare_i64_immediate).unwrap();
+        let mat_bool_row = env.constraint(keys.materialize_boolean).unwrap();
+        let select_key = keys.for_semantic(MachineSemanticKind::SelectI64).unwrap();
+        let sel_row = env.constraint(select_key).unwrap();
+        let gpr_class = add_row.operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let mk_vreg = |id: u32, entry: bool| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr_class,
+            scalar_type: u64_ty,
+            origin: if entry {
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                    parameter_index: id as usize,
+                }
+            } else {
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(id + 50),
+                    operand: 0,
+                }
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst =
+            |id: u32,
+             constraint: register_model::RegisterConstraintKey,
+             row: &register_model::RegisterInstructionConstraint,
+             kind: SelectedInstructionKind,
+             vregs: &[VirtualRegisterId],
+             provenance: SelectedInstructionProvenance| SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint,
+                operands: super::make_operands(row, vregs),
+                implicit_uses: row.implicit_uses.clone(),
+                implicit_defs: row.implicit_defs.clone(),
+                clobbers: row.clobbers.clone(),
+                provenance,
+            };
+        let wrap = |insts: Vec<SelectedInstruction>, vreg_count: u32| SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                structural_block_parameters: Vec::new(),
+                virtual_registers: (0..vreg_count).map(|id| mk_vreg(id, id < 2)).collect(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: insts,
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(99),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]),
+        };
+
+        let claimed_work_prov = || {
+            let op_id = OperationId::new(1).unwrap();
+            let mut p = SelectedInstructionProvenance::default();
+            p.operations.push(op_id);
+            p.work.push(WorkSettlement {
+                site: PsiProvenance::Operation(op_id),
+                units: 1,
+            });
+            p
+        };
+
+        // 1. Shifted-ALU fusion: work-bearing shift must not cross trapping ExactRemainderI64,
+        //    must not cross intervening inlined_obligations, and must not merge unclaimed work.
+        let build_shift_add = |sh_prov: SelectedInstructionProvenance,
+                               mid: Option<SelectedInstruction>| {
+            let mut insts = vec![mk_inst(
+                1,
+                keys.extend_integer_word,
+                ext_row,
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift: 2 },
+                &[VirtualRegisterId(0), VirtualRegisterId(2)],
+                sh_prov,
+            )];
+            if let Some(m) = mid {
+                insts.push(m);
+            }
+            insts.push(mk_inst(
+                3,
+                keys.add_i64,
+                add_row,
+                SelectedInstructionKind::WrappingAddI64,
+                &[
+                    VirtualRegisterId(1),
+                    VirtualRegisterId(2),
+                    VirtualRegisterId(3),
+                ],
+                SelectedInstructionProvenance::default(),
+            ));
+            wrap(insts, 5)
+        };
+
+        let mut plain_shift = build_shift_add(claimed_work_prov(), None);
+        assert!(
+            super::fuse_shifted_alu_and_adds(&mut plain_shift, &env, &keys, gpr_class),
+            "work-bearing shift without intervening barriers should fuse"
+        );
+
+        let trap_mid = mk_inst(
+            2,
+            keys.add_i64,
+            add_row,
+            SelectedInstructionKind::ExactRemainderI64 {
+                obligation: ObligationId::new(2).unwrap(),
+                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                    [1; 32],
+                ),
+            },
+            &[
+                VirtualRegisterId(0),
+                VirtualRegisterId(1),
+                VirtualRegisterId(4),
+            ],
+            SelectedInstructionProvenance::default(),
+        );
+        let mut trap_shift = build_shift_add(claimed_work_prov(), Some(trap_mid));
+        assert!(
+            !super::fuse_shifted_alu_and_adds(&mut trap_shift, &env, &keys, gpr_class),
+            "work-bearing shift must not fuse across trapping ExactRemainderI64"
+        );
+
+        let mut obl_prov = SelectedInstructionProvenance::default();
+        obl_prov.push_inlined_obligation(MachineId::new(9).unwrap(), ObligationId::new(1).unwrap());
+        let obl_mid = mk_inst(
+            2,
+            keys.add_i64,
+            add_row,
+            SelectedInstructionKind::WrappingAddI64,
+            &[
+                VirtualRegisterId(0),
+                VirtualRegisterId(1),
+                VirtualRegisterId(4),
+            ],
+            obl_prov,
+        );
+        let mut obl_shift = build_shift_add(claimed_work_prov(), Some(obl_mid));
+        assert!(
+            !super::fuse_shifted_alu_and_adds(&mut obl_shift, &env, &keys, gpr_class),
+            "work-bearing shift must not fuse across intervening inlined_obligations"
+        );
+
+        let mut unclaimed_work = SelectedInstructionProvenance::default();
+        unclaimed_work.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(OperationId::new(7).unwrap()),
+            units: 1,
+        });
+        let mut unclaimed_shift = build_shift_add(unclaimed_work, None);
+        assert!(
+            !super::fuse_shifted_alu_and_adds(&mut unclaimed_shift, &env, &keys, gpr_class),
+            "shift with unclaimed work site must not fuse"
+        );
+
+        // 2. Select range check folding: inlined_obligations on compare or intervening trap
+        //    with work-bearing compare must block folding.
+        let build_select_range = |cmp1_prov: SelectedInstructionProvenance, mid_trap: bool| {
+            let mut insts = vec![
+                mk_inst(
+                    1,
+                    keys.materialize_i64,
+                    mat_i64_row,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(0),
+                    },
+                    &[VirtualRegisterId(2)],
+                    SelectedInstructionProvenance::default(),
+                ),
+                mk_inst(
+                    2,
+                    keys.compare_i64_immediate,
+                    cmp_row,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(20),
+                    },
+                    &[VirtualRegisterId(0)],
+                    cmp1_prov,
+                ),
+                mk_inst(
+                    3,
+                    keys.materialize_boolean,
+                    mat_bool_row,
+                    SelectedInstructionKind::MaterializeBooleanU64LessThan,
+                    &[VirtualRegisterId(3)],
+                    SelectedInstructionProvenance::default(),
+                ),
+            ];
+            if mid_trap {
+                insts.push(mk_inst(
+                    4,
+                    keys.add_i64,
+                    add_row,
+                    SelectedInstructionKind::ExactRemainderI64 {
+                        obligation: ObligationId::new(3).unwrap(),
+                        accepted_fact:
+                            optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+                    },
+                    &[
+                        VirtualRegisterId(0),
+                        VirtualRegisterId(1),
+                        VirtualRegisterId(5),
+                    ],
+                    SelectedInstructionProvenance::default(),
+                ));
+            }
+            insts.push(mk_inst(
+                5,
+                keys.compare_i64_immediate,
+                cmp_row,
+                SelectedInstructionKind::CompareI64Immediate {
+                    immediate: IntegerValue::Unsigned(10),
+                },
+                &[VirtualRegisterId(0)],
+                SelectedInstructionProvenance::default(),
+            ));
+            insts.push(mk_inst(
+                6,
+                select_key,
+                sel_row,
+                SelectedInstructionKind::SelectI64 {
+                    condition: SelectI64Condition::U64GreaterOrEqual,
+                },
+                &[
+                    VirtualRegisterId(3),
+                    VirtualRegisterId(2),
+                    VirtualRegisterId(4),
+                ],
+                SelectedInstructionProvenance::default(),
+            ));
+            wrap(insts, 6)
+        };
+
+        let mut ok_sel = build_select_range(claimed_work_prov(), false);
+        assert!(
+            super::fold_select_range_checks(&mut ok_sel, &env, &keys, gpr_class),
+            "work-bearing select range check without barriers should fold"
+        );
+
+        let mut inlined_obl_cmp = SelectedInstructionProvenance::default();
+        inlined_obl_cmp
+            .push_inlined_obligation(MachineId::new(9).unwrap(), ObligationId::new(1).unwrap());
+        let mut obl_sel = build_select_range(inlined_obl_cmp, false);
+        assert!(
+            !super::fold_select_range_checks(&mut obl_sel, &env, &keys, gpr_class),
+            "select range check with inlined_obligations must not fold"
+        );
+
+        let mut trap_sel = build_select_range(claimed_work_prov(), true);
+        assert!(
+            !super::fold_select_range_checks(&mut trap_sel, &env, &keys, gpr_class),
+            "work-bearing select range check must not move work across trapping ExactRemainderI64"
         );
     }
 }
