@@ -1366,7 +1366,7 @@ machine mark_value_uses(
                             };
                             match {
                                 source.op == |lowered_ir|::OP_LOAD_LOCAL -> record_storage_use(last_storage_use, source.arg_a, (index + 1) as u32),
-                                source.op == |lowered_ir|::OP_INDEX_READ && base > 0 && base < instruction.arg_a as u64 && base <= program.insts.length -> {
+                                (source.op == |lowered_ir|::OP_INDEX_READ || source.op == |lowered_ir|::OP_FIELD_READ) && base > 0 && base < instruction.arg_a as u64 && base <= program.insts.length -> {
                                     let array: |lowered_ir|::LoweredInst = program.insts[base - 1];
                                     match array.op == |lowered_ir|::OP_LOAD_LOCAL {
                                         true -> record_storage_use(last_storage_use, array.arg_a, (index + 1) as u32),
@@ -3061,9 +3061,10 @@ machine emit_place(
                 ) {
                 false -> invalid,
                 true -> {
-                    match workspace.value_places[slot].access == |declaration|::ACCESS_MUTABLE_BORROW && a > 0 && a <= slot {
+                    match workspace.value_places[slot].access == |declaration|::ACCESS_MUTABLE_BORROW && workspace.input.struct_arg_count > 0
+                            && workspace.input.struct_arg_count <= workspace.input.struct_args.length {
                         true -> {
-                            let origin: u64 = workspace.value_places[a - 1].id;
+                            let origin: u64 = workspace.input.struct_args[workspace.input.struct_arg_count - 1].place_id;
                             match origin > 0 && origin <= workspace.changed_homes.length {
                                 true -> {
                                     workspace.changed_homes[origin - 1] = true;

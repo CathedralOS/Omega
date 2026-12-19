@@ -10358,3 +10358,167 @@ public machine test_zeroed_record_array_and_indexed_field_write()
         }
     }
 }
+
+public machine test_embedded_record_array_slice_borrow_shared_and_mutable()
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    mutable bufs: CanonicalPsiartTestBufs;
+    // Positive: shared slice borrow @b.bytes[..] from @Buf parameter emits OP_ESTABLISH_ELEMENT_VIEW with 1 path segment.
+    check_case(@mutable bufs, |typed_table|::REF_ACCESS_SHARED, |typed_table|::REF_ACCESS_SHARED, |structural|::OP_ESTABLISH_ELEMENT_VIEW, true);
+    // Positive: mutable slice borrow @mutable b.bytes[..] from @mutable Buf parameter emits OP_ESTABLISH_MUTABLE_ELEMENT_VIEW with 1 path segment.
+    check_case(@mutable bufs, |typed_table|::REF_ACCESS_MUTABLE, |typed_table|::REF_ACCESS_MUTABLE, |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW, true);
+    // Negative twin: mutable slice borrow @mutable b.bytes[..] from shared @Buf parameter must fail closed.
+    check_case(@mutable bufs, |typed_table|::REF_ACCESS_SHARED, |typed_table|::REF_ACCESS_MUTABLE, |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW, false);
+
+    machine check_case(
+        bufs: @mutable CanonicalPsiartTestBufs,
+        param_access: u32,
+        view_access: u32,
+        expected_op: u8,
+        expect_ok: bool
+    )
+        crashes? Trap
+    {
+        mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+        mutable typed: |typed_table|::TypedSyntaxSideTable;
+        mutable program: |lowered_ir|::LoweredProgram;
+        |resolved_table|::init_side_table(@mutable resolved);
+        |typed_table|::init_typed_side_table(@mutable typed);
+        |lowered_ir|::init_lowered_program(@mutable program);
+
+        let buf_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Buf");
+        let bytes_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, buf_sym, "bytes");
+        let callee_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "measure_slice");
+        let slice_param_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, callee_sym, "s");
+        let fn_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "borrow_buf");
+        let param_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, fn_sym, "b");
+        require_ok(buf_sym > 0u32 && (buf_sym as u64) <= program.records.length && (buf_sym as u64) <= resolved.multiplicity.length && bytes_sym > 0u32
+            && (bytes_sym as u64) <= typed.sym_types.length && callee_sym > 0u32 && (callee_sym as u64) <= typed.sym_types.length && slice_param_sym > 0u32
+            && (slice_param_sym as u64) <= typed.sym_types.length && fn_sym > 0u32 && (fn_sym as u64) <= typed.sym_types.length && param_sym > 0u32
+            && (param_sym as u64) <= typed.sym_types.length);
+
+        let arr_ty: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_U8, |typed_table|::FixedArrayLength::Literal { value: 4u64 });
+        let buf_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, buf_sym, 0u32, 0u32);
+        let buf_ref_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, buf_ty, param_access, 0u32);
+        let slice_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0u32, 0u32);
+        let slice_ref_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, slice_ty, view_access, 0u32);
+        let callee_args_start: u32 = typed.pool.args_count;
+        require_ok(|typed_table|::append_type_arg(@mutable typed.pool, slice_ref_ty));
+        let callee_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, callee_args_start, 1u32, |typed_table|::TYPE_U64);
+        let args_start: u32 = typed.pool.args_count;
+        require_ok(|typed_table|::append_type_arg(@mutable typed.pool, buf_ref_ty));
+        let fn_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, args_start, 1u32, |typed_table|::TYPE_U64);
+        require_ok(arr_ty != |typed_table|::TYPE_NONE && buf_ty != |typed_table|::TYPE_NONE && buf_ref_ty != |typed_table|::TYPE_NONE && slice_ty != |typed_table|::TYPE_NONE
+            && slice_ref_ty != |typed_table|::TYPE_NONE && callee_ty != |typed_table|::TYPE_NONE && fn_ty != |typed_table|::TYPE_NONE);
+        typed.sym_types[(bytes_sym - 1u32) as u64] = arr_ty;
+        typed.sym_types[(callee_sym - 1u32) as u64] = callee_ty;
+        typed.sym_types[(slice_param_sym - 1u32) as u64] = slice_ref_ty;
+        typed.sym_types[(fn_sym - 1u32) as u64] = fn_ty;
+        typed.sym_types[(param_sym - 1u32) as u64] = buf_ref_ty;
+
+        resolved.multiplicity[(buf_sym - 1u32) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+        program.records[(buf_sym - 1u32) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
+        program.fields[0] = |lowered_ir|::SourceField { symbol: bytes_sym, type_id: arr_ty, .. };
+        program.field_count = 1u64;
+
+        // Machine 1: measure_slice(s: @[u8] / @mutable [u8]) -> u64 { s.length }
+        let b_callee: u32 = |lowered_ir|::append_block(@mutable program);
+        let s_local: u32 = |lowered_ir|::append_local(@mutable program, slice_param_sym, slice_ref_ty, true, false);
+        let p_slice: u32 = |lowered_ir|::append_inst(@mutable program, b_callee, |lowered_ir|::OP_PARAM, slice_ref_ty, s_local, 0u32, 0u64);
+        let len_val: u32 = |lowered_ir|::append_inst(
+            @mutable program,
+            b_callee,
+            |lowered_ir|::OP_COLLECTION_LENGTH,
+            |typed_table|::TYPE_U64,
+            p_slice,
+            0u32,
+            0u64
+        );
+        |lowered_ir|::set_block_terminator(@mutable program, b_callee, |lowered_ir|::TERM_RETURN, len_val, 0u32, 0u32, 0u32);
+        _ = |lowered_ir|::append_machine(
+            @mutable program,
+            |lowered_ir|::LoweredMachine {
+                sym_id: callee_sym,
+                spec_id: 1u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |typed_table|::TYPE_U64,
+                entry_block: b_callee,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32
+            }
+        );
+
+        // Machine 2: borrow_buf(b: @Buf / @mutable Buf) -> u64 { measure_slice(@b.bytes[..] / @mutable b.bytes[..]) }
+        let b0: u32 = |lowered_ir|::append_block(@mutable program);
+        let p_local: u32 = |lowered_ir|::append_local(@mutable program, param_sym, buf_ref_ty, true, false);
+        let p_buf: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_PARAM, buf_ref_ty, p_local, 0u32, 0u64);
+        let field_proj: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_FIELD_READ, arr_ty, p_buf, 0u32, 0u64);
+        let view_val: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_COLLECTION_WINDOW, slice_ref_ty, field_proj, 0u32, 0u64);
+        let call_arg_start: u32 = program.arg_count;
+        require_ok(|lowered_ir|::append_arg(@mutable program, view_val));
+        let call_res: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CALL, |typed_table|::TYPE_U64, 1u32, call_arg_start, 1u64);
+        |lowered_ir|::set_block_terminator(@mutable program, b0, |lowered_ir|::TERM_RETURN, call_res, 0u32, 0u32, 0u32);
+        _ = |lowered_ir|::append_machine(
+            @mutable program,
+            |lowered_ir|::LoweredMachine {
+                sym_id: fn_sym,
+                spec_id: 2u32,
+                param_start: 1u32,
+                param_count: 1u32,
+                return_type: |typed_table|::TYPE_U64,
+                entry_block: b0,
+                block_start: 1u32,
+                block_count: 1u32,
+                local_start: 1u32,
+                local_count: 1u32
+            }
+        );
+
+        mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+        |checked_verdict|::init_checked_verdict(@mutable verdict);
+        verdict.admitted = true;
+        verdict.checked_machine_count = program.machine_count;
+
+        let result: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+            @resolved,
+            @typed,
+            @program,
+            @verdict,
+            @mutable bufs.workspace,
+            @mutable bufs.out_bytes[..]
+        );
+        require_ok(result.ok == expect_ok);
+        match expect_ok {
+            true -> {
+                require_ok(result.written > 0u64);
+                require_ok(has_projected_view(@bufs.workspace.input, expected_op, 0u64));
+            },
+            false -> {}
+        };
+    }
+
+    machine has_projected_view(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        wanted_tag: u8,
+        op_index: u64
+    ) -> bool
+        requires op_index <= input.struct_ops.length
+        terminates by input.struct_ops.length - op_index
+    {
+        transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
+            true -> false,
+            false -> {
+                let row: |canonical_publish|::PublishedStructOp = input.struct_ops[op_index];
+                let arg_idx: u64 = row.first_a as u64;
+                transition row.op_tag == wanted_tag && row.count_a == 1u32 && arg_idx < input.struct_arg_count && arg_idx < input.struct_args.length {
+                    true -> input.struct_args[arg_idx].seg_count == 1u32,
+                    false -> has_projected_view(input, wanted_tag, op_index + 1u64)
+                }
+            }
+        }
+    }
+}

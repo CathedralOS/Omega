@@ -222,13 +222,35 @@ public machine establish(
             let element: u32 = |types|::type_data_a(@typed.pool, slice);
             let index: u64 = (element as u64) -| 1;
             let shared_byte_seq: bool = !mutable_view && element == |types|::TYPE_U8;
+            let whole_source: bool = |projection|::whole(source) != 0;
+            mutable path: |projection|::Projection;
+            let traced: bool = match whole_source {
+                true -> false,
+                false -> |projection|::trace(typed, program, map, input, @places[..], at, @mutable path)
+            };
+            let root_place: |projection|::Place = match {
+                whole_source -> source,
+                traced && path.root < places.length -> places[path.root],
+                _ -> |projection|::Place { .. }
+            };
+            let origin_id: u64 = match {
+                whole_source -> source.id,
+                traced -> |projection|::projected_root(input, root_place, @mutable path),
+                _ -> 0
+            };
+            let array_storage: u64 = match {
+                whole_source -> source.storage,
+                array_ty > 0u32 && (array_ty as u64) <= map.ids.length -> map.ids[(array_ty - 1u32) as u64],
+                _ -> 0
+            };
             let source_ok: bool = match mutable_view {
-                true -> source.access == |tags|::ACCESS_OWNED || source.access == |tags|::ACCESS_MUTABLE_BORROW,
+                true -> root_place.access == |tags|::ACCESS_OWNED || root_place.access == |tags|::ACCESS_MUTABLE_BORROW,
                 false ->
-                    source.access == |tags|::ACCESS_OWNED || source.access == |tags|::ACCESS_SHARED_BORROW || source.access == |tags|::ACCESS_MUTABLE_BORROW
+                    root_place.access == |tags|::ACCESS_OWNED || root_place.access == |tags|::ACCESS_SHARED_BORROW || root_place.access == |tags|::ACCESS_MUTABLE_BORROW
             };
             transition {
-                |projection|::whole(source) == 0 || !source_ok -> false,
+                origin_id == 0 || array_storage == 0 || !source_ok -> false,
+                !whole_source && (path.count == 0 || path.count > 16) -> false,
                 |types|::type_kind(@typed.pool, array_ty) != |types|::TY_KIND_ARRAY || |types|::type_data_a(@typed.pool, array_ty) != element -> false,
                 element == 0 || index >= map.ids.length -> false,
                 scalar_slice(@typed.pool, inst.type_id) && declare_scalar_slice(typed, inst.type_id, map, input) == 0 -> false,
@@ -246,20 +268,39 @@ public machine establish(
                         mutable_view -> mutable_descriptor(inst.type_id, id, map, input),
                         _ -> shared_descriptor(inst.type_id, id, map, input)
                     };
-                    let place: u64 = |codec|::push_collection_view(input, producer, source.id, source.storage, descriptor);
-                    transition place != 0 && formal != 0 && slot < places.length {
-                        false -> false,
-                        true -> {
-                            places[slot] = |projection|::Place {
-                                id: place,
-                                storage: formal,
-                                access: match mutable_view {
-                                    true -> |tags|::ACCESS_MUTABLE_BORROW,
-                                    false -> |tags|::ACCESS_SHARED_BORROW
-                                },
-                                ..
+                    let seg_start: u64 = input.path_seg_count;
+                    transition seg_start > |codec|::CANONICAL_MAX_PATH_SEGS {
+                        true -> false,
+                        false -> {
+                            let place: u64 = match {
+                                whole_source -> |codec|::push_collection_view_projected(input, producer, origin_id, 0u32, 0u32, array_storage, descriptor),
+                                path.count > |codec|::CANONICAL_MAX_PATH_SEGS - seg_start || !|projection|::append_path(@path, input, path.count, false) -> 0,
+                                _ ->
+                                    |codec|::push_collection_view_projected(
+                                        input,
+                                        producer,
+                                        origin_id,
+                                        seg_start as u32,
+                                        path.count as u32,
+                                        array_storage,
+                                        descriptor
+                                    )
                             };
-                            true
+                            transition place != 0 && formal != 0 && slot < places.length {
+                                false -> false,
+                                true -> {
+                                    places[slot] = |projection|::Place {
+                                        id: place,
+                                        storage: formal,
+                                        access: match mutable_view {
+                                            true -> |tags|::ACCESS_MUTABLE_BORROW,
+                                            false -> |tags|::ACCESS_SHARED_BORROW
+                                        },
+                                        ..
+                                    };
+                                    true
+                                }
+                            }
                         }
                     }
                 }
