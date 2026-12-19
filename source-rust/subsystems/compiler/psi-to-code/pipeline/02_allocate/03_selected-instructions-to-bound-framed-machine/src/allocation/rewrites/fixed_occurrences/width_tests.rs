@@ -567,18 +567,259 @@ fn sparse_registers_and_block_settlements_remap_accurately() {
         make_settlement(rewritten_block, 1),
         make_settlement(rewritten_block, 2),
         make_settlement(untouched_block, 0),
+        SelectedBoundarySettlement {
+            block: rewritten_block,
+            instruction_index: 1,
+            settlement: SelectedBoundarySettlementPayload::ClaimCompletion(
+                target_vocabulary::LegalizedBoundarySettlement {
+                    operation: OperationId::new(9).unwrap(),
+                    boundary: BoundaryMachineId::new(1).unwrap(),
+                    provider_execution:
+                        target_vocabulary::ProviderExecutionBinding::from_execution_record(
+                            target_vocabulary::ProviderPlanReportIdentity::new(1).unwrap(),
+                            1,
+                            2,
+                            3,
+                            4,
+                        )
+                        .unwrap(),
+                    realization: target_vocabulary::ClaimCompletionOnlyRealization,
+                    arguments: vec![],
+                    completion_claim_sources: vec![],
+                    completion_receipts: vec![],
+                    work: vec![],
+                    effect: operation_evidence::provenance::EffectLink {
+                        input: 1,
+                        output: 2,
+                    },
+                    ownership: vec![],
+                },
+            ),
+        },
     ]);
     let updated = rewrite_function(&valid, copy_rows, 2)
         .expect("sparse register rewrite must succeed")
         .expect("multi-use fixed sparse register must split");
     assert_eq!(updated.blocks[0].instructions.len(), 4);
-    assert_eq!(updated.boundary_settlements[0].instruction_index, 2);
+    assert_eq!(
+        updated.boundary_settlements[0].instruction_index, 3,
+        "HostedWriteByteI32 must track the rewritten instruction after its before-copy"
+    );
     assert_eq!(updated.boundary_settlements[1].instruction_index, 4);
     assert_eq!(updated.boundary_settlements[2].instruction_index, 0);
+    assert_eq!(
+        updated.boundary_settlements[3].instruction_index, 2,
+        "ClaimCompletion must remain at the gap before the inserted before-copy"
+    );
 
     let out_of_range = build_function(vec![make_settlement(untouched_block, 1)]);
     assert_eq!(
         rewrite_function(&out_of_range, copy_rows, 2),
         Err(FixedOccurrencesError::SourceMismatch)
     );
+}
+
+#[test]
+fn hosted_body_and_terminator_settlements_survive_fixed_occurrence_before_copies() {
+    use register_environment::baseline_target_register_environment;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBoundarySettlement,
+        SelectedBoundarySettlementPayload, SelectedFunctionContracts, SelectedOperand,
+        SelectedTerminator,
+    };
+    use semantic_vocabulary::{BlockId, BoundaryMachineId, EdgeId, OperationId};
+    use target::NativeTarget;
+
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = environment.selected_keys();
+    let copy_rows = CopyRows {
+        i64_row: environment.constraint(keys.copy_i64).unwrap(),
+        float64: keys
+            .copy_float64
+            .and_then(|key| environment.constraint(key)),
+        packed128: keys
+            .packed_copy_128_reg
+            .and_then(|key| environment.constraint(key)),
+        packed256: keys
+            .packed_copy_256_reg
+            .and_then(|key| environment.constraint(key)),
+        packed512: keys
+            .packed_copy_512_reg
+            .and_then(|key| environment.constraint(key)),
+    };
+    let gpr_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let rdi_view = environment.physical().model().view_named("rdi").unwrap().id;
+    let rsi_view = environment.physical().model().view_named("rsi").unwrap().id;
+
+    let value_id = ValueId::new(1).unwrap();
+    let write_op = OperationId::new(1).unwrap();
+    let exit_edge = EdgeId::new(1).unwrap();
+    let boundary = BoundaryMachineId::new(1).unwrap();
+    let reg = VirtualRegisterId(0);
+    let block_id = SelectedBlockId(0);
+    let write_slot = selected_instructions::LocalStorageSlotId::Boundary {
+        operation: write_op,
+    };
+
+    let write_inst = SelectedInstruction {
+        id: SelectedInstructionId(1),
+        kind: SelectedInstructionKind::HostedWriteByteI32 { slot: write_slot },
+        constraint: keys.hosted_write_byte_i32.unwrap(),
+        operands: vec![SelectedOperand {
+            operand: 0,
+            virtual_register: reg,
+            access: RegisterOperandAccess::Use,
+            class: gpr_class,
+            fixed_view: Some(rsi_view),
+            tied_to: None,
+            early_clobber: false,
+        }],
+        implicit_uses: vec![],
+        implicit_defs: vec![],
+        clobbers: vec![],
+        provenance: selected_instructions::SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![write_op],
+                values: vec![value_id],
+                ..Default::default()
+            },
+        ),
+    };
+    let exit_inst = SelectedInstruction {
+        id: SelectedInstructionId(2),
+        kind: SelectedInstructionKind::HostedExitProcessI32,
+        constraint: keys.hosted_exit_process_i32.unwrap(),
+        operands: vec![SelectedOperand {
+            operand: 0,
+            virtual_register: reg,
+            access: RegisterOperandAccess::Use,
+            class: gpr_class,
+            fixed_view: Some(rdi_view),
+            tied_to: None,
+            early_clobber: false,
+        }],
+        implicit_uses: vec![],
+        implicit_defs: vec![],
+        clobbers: vec![],
+        provenance: selected_instructions::SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                values: vec![value_id],
+                edges: vec![exit_edge],
+                ..Default::default()
+            },
+        ),
+    };
+
+    let function = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            structural_block_parameters: vec![],
+            local_storage_slots: vec![selected_instructions::SelectedLocalStorageSlot {
+                id: write_slot,
+                byte_size: 4,
+                alignment: 4,
+            }],
+            outgoing_arguments: vec![],
+            calls: vec![],
+            normalized_foreign_calls: vec![],
+            memory_accesses: vec![],
+            boundary_settlements: vec![
+                SelectedBoundarySettlement {
+                    block: block_id,
+                    instruction_index: 0,
+                    settlement: SelectedBoundarySettlementPayload::HostedWriteByteI32 {
+                        operation: write_op,
+                        execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                            target_vocabulary::CompilerBuiltinExecution::HostedWriteByteI32,
+                        ),
+                        boundary,
+                        source: value_id,
+                    },
+                },
+                SelectedBoundarySettlement {
+                    block: block_id,
+                    instruction_index: 1,
+                    settlement: SelectedBoundarySettlementPayload::ClaimCompletion(
+                        target_vocabulary::LegalizedBoundarySettlement {
+                            operation: OperationId::new(2).unwrap(),
+                            boundary,
+                            provider_execution:
+                                target_vocabulary::ProviderExecutionBinding::from_execution_record(
+                                    target_vocabulary::ProviderPlanReportIdentity::new(1).unwrap(),
+                                    1,
+                                    2,
+                                    3,
+                                    4,
+                                )
+                                .unwrap(),
+                            realization: target_vocabulary::ClaimCompletionOnlyRealization,
+                            arguments: vec![],
+                            completion_claim_sources: vec![],
+                            completion_receipts: vec![],
+                            work: vec![],
+                            effect: operation_evidence::provenance::EffectLink {
+                                input: 1,
+                                output: 2,
+                            },
+                            ownership: vec![],
+                        },
+                    ),
+                },
+                SelectedBoundarySettlement {
+                    block: block_id,
+                    instruction_index: 1,
+                    settlement: SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                        edge: exit_edge,
+                        execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                            target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
+                        ),
+                        boundary,
+                        source: value_id,
+                    },
+                },
+            ],
+            virtual_registers: vec![VirtualRegister {
+                id: reg,
+                scalar_type: ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                ),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: value_id,
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            }],
+        }),
+        entry_block: block_id,
+        blocks: vec![SelectedBlock {
+            id: block_id,
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![write_inst],
+            terminator: SelectedTerminator::HostedExitProcess {
+                instruction: exit_inst,
+                completion_edge: exit_edge,
+            },
+        }]
+        .into(),
+    };
+
+    let updated = rewrite_function(&function, copy_rows, 2)
+        .expect("rewrite must succeed")
+        .expect("both fixed uses must materialize before-copies");
+    // Layout: [copy_for_write (0), HostedWriteByteI32 (1), copy_for_exit (2)] + terminator (3).
+    assert_eq!(updated.blocks[0].instructions.len(), 3);
+    assert_eq!(updated.boundary_settlements[0].instruction_index, 1);
+    assert_eq!(updated.boundary_settlements[1].instruction_index, 2);
+    assert_eq!(updated.boundary_settlements[2].instruction_index, 3);
+
+    let captured = crate::boundary_settlements::capture_function(&updated)
+        .expect("remapped hosted settlements must pass physical boundary settlement capture");
+    assert_eq!(captured.len(), 3);
+    assert_eq!(captured[0].anchor, SelectedInstructionId(1));
+    assert_eq!(captured[2].anchor, SelectedInstructionId(2));
 }

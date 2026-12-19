@@ -396,13 +396,17 @@ fn rewrite_function(
         }
         let regs = registers.get_or_insert_with(|| function.virtual_registers.clone());
         let mut new_instructions = Vec::with_capacity(block_inst_count + 4);
-        let mut positions = Vec::with_capacity(block_inst_count + 1);
+        let carries_settlements = !block_settlements.for_block(block_index).is_empty();
+        let (mut boundaries, mut positions) =
+            super::settlement_gaps::gap_tables(carries_settlements, block);
         let mut block_changed = false;
         for original_inst in &block.instructions {
-            positions.push(
-                u32::try_from(new_instructions.len())
-                    .map_err(|_| FixedOccurrencesError::IdentityOverflow)?,
-            );
+            super::settlement_gaps::push_position(
+                &mut boundaries,
+                carries_settlements,
+                new_instructions.len(),
+            )
+            .ok_or(FixedOccurrencesError::IdentityOverflow)?;
             let mut instruction = original_inst.clone();
             let (before, after) = materialize(
                 &mut instruction,
@@ -422,23 +426,21 @@ fn rewrite_function(
                 block_changed = true;
             }
             new_instructions.extend(before);
+            super::settlement_gaps::push_position(
+                &mut positions,
+                carries_settlements,
+                new_instructions.len(),
+            )
+            .ok_or(FixedOccurrencesError::IdentityOverflow)?;
             new_instructions.push(instruction);
             new_instructions.extend(after);
         }
-        positions.push(
-            u32::try_from(new_instructions.len())
-                .map_err(|_| FixedOccurrencesError::IdentityOverflow)?,
-        );
-        for &settlement_idx in block_settlements.for_block(block_index) {
-            let settlement_idx = settlement_idx as usize;
-            let settlement = &function.boundary_settlements[settlement_idx];
-            let new_pos = *positions
-                .get(settlement.instruction_index as usize)
-                .ok_or(FixedOccurrencesError::SourceMismatch)?;
-            if new_pos != settlement.instruction_index {
-                settlement_updates.push((settlement_idx, new_pos));
-            }
-        }
+        super::settlement_gaps::push_position(
+            &mut boundaries,
+            carries_settlements,
+            new_instructions.len(),
+        )
+        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
         let mut new_terminator = block.terminator.clone();
         let (before, after) = materialize(
             control_mut(&mut new_terminator),
@@ -461,6 +463,33 @@ fn rewrite_function(
             block_changed = true;
         }
         new_instructions.extend(before);
+        super::settlement_gaps::push_position(
+            &mut positions,
+            carries_settlements,
+            new_instructions.len(),
+        )
+        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+        for &settlement_idx in block_settlements.for_block(block_index) {
+            let settlement_idx = settlement_idx as usize;
+            let settlement = &function.boundary_settlements[settlement_idx];
+            let table = match settlement.settlement {
+                selected_instructions::SelectedBoundarySettlementPayload::ClaimCompletion(_) => {
+                    &boundaries
+                }
+                selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                    ..
+                }
+                | selected_instructions::SelectedBoundarySettlementPayload::HostedWriteByteI32 {
+                    ..
+                } => &positions,
+            };
+            let new_pos = *table
+                .get(settlement.instruction_index as usize)
+                .ok_or(FixedOccurrencesError::SourceMismatch)?;
+            if new_pos != settlement.instruction_index {
+                settlement_updates.push((settlement_idx, new_pos));
+            }
+        }
         if block_changed {
             block_updates.push((block_index, new_instructions, new_terminator));
         }

@@ -101,16 +101,15 @@ pub(crate) fn apply(
     };
     let insertion_index =
         u32::try_from(insert_at).map_err(|_| PressureRematerializationError::WorkOverflow)?;
-    // Inserting `new_instruction` shifts every instruction at or after
-    // `insertion_index` down by one, so settlements in this block must shift too.
-    for settlement in &mut contracts.boundary_settlements {
-        if settlement.block == block.id && settlement.instruction_index >= insertion_index {
-            settlement.instruction_index = settlement
-                .instruction_index
-                .checked_add(1)
-                .ok_or(PressureRematerializationError::WorkOverflow)?;
-        }
-    }
+    // Inserting `new_instruction` shifts instructions at or after
+    // `insertion_index` down by one; keep `ClaimCompletion` at the pre-insert
+    // gap and advance instruction-anchored hosted settlements with the anchor.
+    crate::allocation::rewrites::settlement_gaps::shift_before_insertion(
+        &mut contracts.boundary_settlements,
+        block.id,
+        insertion_index,
+    )
+    .ok_or(PressureRematerializationError::WorkOverflow)?;
     if append {
         block.instructions.push(new_instruction);
     } else {

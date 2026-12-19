@@ -146,16 +146,15 @@ pub(crate) fn apply_fixed_view_copy(
         });
     let insertion_index =
         u32::try_from(insertion_index).map_err(|_| FixedViewCopyError::WorkOverflow)?;
-    // Inserting one instruction at `insertion_index` shifts all subsequent
-    // instructions in this block right by one, so keep settlement indices aligned.
-    for settlement in &mut contracts.boundary_settlements {
-        if settlement.block == block.id && settlement.instruction_index >= insertion_index {
-            settlement.instruction_index = settlement
-                .instruction_index
-                .checked_add(1)
-                .ok_or(FixedViewCopyError::WorkOverflow)?;
-        }
-    }
+    // Inserting one instruction at `insertion_index` shifts subsequent
+    // instructions right by one; keep `ClaimCompletion` at the pre-copy gap
+    // and advance instruction-anchored hosted settlements with the instruction.
+    crate::allocation::rewrites::settlement_gaps::shift_before_insertion(
+        &mut contracts.boundary_settlements,
+        block.id,
+        insertion_index,
+    )
+    .ok_or(FixedViewCopyError::WorkOverflow)?;
     block.instructions.insert(
         usize::try_from(insertion_index).map_err(|_| FixedViewCopyError::WorkOverflow)?,
         selected_instructions::SelectedInstruction {
