@@ -2512,6 +2512,59 @@ fn ieee_literal_and_copy_equations_reach_the_closed_kernel_judgment() {
 }
 
 #[test]
+fn range_endpoint_survives_a_guard_on_the_unfolded_definition() {
+    let narrow = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let wide = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let mut values = IdTable::default();
+    let [read, other, alias, member] =
+        [(0, narrow), (1, narrow), (2, narrow), (3, wide)].map(|(position, ty)| {
+            let scalar_type = ScalarType::Integer(ty);
+            values.push(ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            })
+        });
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let term = |id| ScalarTerm::value(id, ScalarType::Integer(narrow));
+    let widen = |id| ScalarTerm::integer_widen(narrow, wide, term(id)).unwrap();
+    let value = ScalarTerm::value(member, ScalarType::Integer(wide));
+    let literal = |n| ScalarTerm::integer(wide, IntegerValue::Unsigned(n)).unwrap();
+    for guarded in [read, other] {
+        let axioms = [
+            Proposition::Equal(term(alias), term(read)),
+            Proposition::Equal(value.clone(), widen(alias)),
+        ];
+        let premises = [
+            Proposition::LessThan(literal(0), widen(guarded)),
+            Proposition::LessOrEqual(widen(guarded), literal(18432)),
+        ];
+        let mut activity = ProofSearchActivity::default();
+        let mut prover = Prover::new(&context, &premises, &axioms, &values, &mut activity);
+        for (direction, endpoint) in [(Direction::Lower, 1), (Direction::Upper, 18432)] {
+            let bound = prover.bound(member, direction).unwrap();
+            let goal = Prover::oriented(&value, literal(endpoint), direction);
+            if guarded == read {
+                assert_eq!(bound.proof.conclusion, goal);
+                proof_admission::accept_proof_evidence(
+                    &context,
+                    &goal,
+                    &premises,
+                    &axioms,
+                    &bound.proof,
+                )
+                .unwrap();
+            } else {
+                assert_ne!(bound.proof.conclusion, goal);
+                assert!(prover.prove(&goal).is_err());
+            }
+        }
+    }
+}
+
+#[test]
 fn a_strict_comparison_proves_the_same_order_on_widened_results() {
     let narrow = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
     let wide = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();

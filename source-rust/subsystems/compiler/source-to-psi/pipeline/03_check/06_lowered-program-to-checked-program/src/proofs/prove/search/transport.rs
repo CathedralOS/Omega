@@ -288,24 +288,7 @@ impl<'a> Prover<'a> {
                 .map(Arc::new)
         };
         if let Some(premise) = fast_premise {
-            let equations = if arrivals {
-                &self.arrival_equations
-            } else {
-                &self.equations
-            };
-            let equalities: Vec<Arc<ProofNode>> = self
-                .transport
-                .selected
-                .iter()
-                .map(|&index| self.facts[equations[index]].proof_arc(&self.facts))
-                .collect();
-            return Some(node(
-                goal.clone(),
-                ProofRule::ValueEqualityTransport {
-                    premise,
-                    equalities,
-                },
-            ));
+            return Some(self.transport_selected(goal.clone(), premise, arrivals));
         }
         // Snapshot the selected equations before recursive fallbacks can reuse
         // `self.transport.selected`.
@@ -366,6 +349,34 @@ impl<'a> Prover<'a> {
                 equalities,
             },
         ))
+    }
+
+    /// Use the closure selected for this goal before another search can
+    /// replace it. The premise must prove the checked denotation.
+    pub(in crate::proofs::prove) fn transport_selected(
+        &self,
+        goal: Proposition,
+        premise: Arc<ProofNode>,
+        arrivals: bool,
+    ) -> ProofNode {
+        let equations = if arrivals {
+            &self.arrival_equations
+        } else {
+            &self.equations
+        };
+        let equalities = self
+            .transport
+            .selected
+            .iter()
+            .map(|&index| self.facts[equations[index]].proof_arc(&self.facts))
+            .collect();
+        node(
+            goal,
+            ProofRule::ValueEqualityTransport {
+                premise,
+                equalities,
+            },
+        )
     }
 
     pub(super) fn select_denotation_inputs(&mut self, goal: &Proposition, arrivals: bool) {

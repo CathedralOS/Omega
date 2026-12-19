@@ -736,6 +736,15 @@ impl<'a> Prover<'a> {
                 }
             }
         }
+        if let Some(next) = self.unfolded_order_bound(
+            value,
+            &subject,
+            integer,
+            direction,
+            best.as_ref().map(|bound| &bound.literal),
+        ) {
+            best = Some(next);
+        }
         // Neighboring arm endpoints can refer back to this value. Let them
         // reuse its established direct bounds while this search is in progress.
         let disjunction_count = self.bound_facts().disjunctions(value).len();
@@ -952,6 +961,63 @@ impl<'a> Prover<'a> {
             equality,
             flip_equality,
         )
+    }
+
+    /// A guard may name an unfolded computation instead of the value
+    /// used by later arithmetic. Look up its direct endpoints without
+    /// recursively proving any goals or unfolding once per candidate.
+    fn unfolded_order_bound(
+        &mut self,
+        value: ValueId,
+        subject: &ScalarTerm,
+        integer: IntegerType,
+        direction: Direction,
+        current: Option<&BoundLiteral>,
+    ) -> Option<Bound> {
+        let side = direction.index();
+        let orders = &self.bound_facts().expression_orders[side];
+        if orders.is_empty() {
+            return None;
+        }
+        let (_, definition) = self.value_definition(value)?;
+        // Substituting operands leaves the outer operator intact. Bare
+        // copies inherit the original value's bounds through the equality.
+        let head = std::mem::discriminant(definition);
+        let limit = orders.iter().find_map(|&index| {
+            let (_, left, right) = order(self.facts[index].proposition())?;
+            let (term, limit) = match direction {
+                Direction::Upper => (left, right),
+                Direction::Lower => (right, left),
+            };
+            (std::mem::discriminant(term) == head && limit.scalar_type() == subject.scalar_type())
+                .then(|| limit.clone())
+        })?;
+        let denoted = self.transported_goal(&Self::oriented(subject, limit, direction))?;
+        let (_, left, right) = order(&denoted)?;
+        let expanded = match direction {
+            Direction::Upper => left,
+            Direction::Lower => right,
+        };
+        let mut best: Option<Bound> = None;
+        for ordinal in 0..self.bound_facts().expression_orders[side].len() {
+            let index = self.bound_facts().expression_orders[side][ordinal];
+            let limit = best.as_ref().map(|bound| &bound.literal).or(current);
+            if let Some(next) =
+                self.literal_bound_from_fact(index, expanded, integer, direction, limit)
+            {
+                best = Some(next);
+            }
+        }
+        let bound = best?;
+        let goal = Self::oriented(subject, bound.literal.scalar(integer)?, direction);
+        // Recheck the actual endpoint, including any strict integer step.
+        if self.transported_goal(&goal)? != bound.proof.conclusion {
+            return None;
+        }
+        Some(Bound {
+            literal: bound.literal,
+            proof: self.transport_selected(goal, Arc::new(bound.proof), false),
+        })
     }
 
     fn build_direct_order_bound(
