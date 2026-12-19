@@ -193,7 +193,28 @@ fn append_code(effect: FrameProtocolEffect, codes: &mut Arm64CodeBuffer) -> Resu
                     let index = number - 8;
                     codes.extend_from_slice(&[0xdc | (index >> 2), (index & 3) << 6 | scaled]);
                 }
-                _ => {
+                MachineRegister::Aarch64X(_)
+                | MachineRegister::Aarch64V(_)
+                | MachineRegister::X86Rax
+                | MachineRegister::X86Rcx
+                | MachineRegister::X86Rdx
+                | MachineRegister::X86Rbx
+                | MachineRegister::X86Rsp
+                | MachineRegister::X86Rbp
+                | MachineRegister::X86Rsi
+                | MachineRegister::X86Rdi
+                | MachineRegister::X86R8
+                | MachineRegister::X86R9
+                | MachineRegister::X86R10
+                | MachineRegister::X86R11
+                | MachineRegister::X86R12
+                | MachineRegister::X86R13
+                | MachineRegister::X86R14
+                | MachineRegister::X86R15
+                | MachineRegister::X86Xmm(_)
+                | MachineRegister::Alpha(_)
+                | MachineRegister::RiscvX(_)
+                | MachineRegister::RiscvF(_) => {
                     return Err(unrepresentable(
                         "an ARM64 saved register outside x19-x30 and d8-d15",
                     ));

@@ -81,7 +81,24 @@ pub(crate) fn hosted_builtin_settlement(
     let builtin = match execution {
         CompilerBuiltinExecution::HostedExitProcessI32 => &HOSTED_BUILTIN_SETTLEMENTS[0],
         CompilerBuiltinExecution::HostedWriteByteI32 => &HOSTED_BUILTIN_SETTLEMENTS[1],
-        _ => return None,
+        CompilerBuiltinExecution::FixedActivation(_)
+        | CompilerBuiltinExecution::EmptyRunRelease
+        | CompilerBuiltinExecution::RunPartition(_)
+        | CompilerBuiltinExecution::RunSlice(_)
+        | CompilerBuiltinExecution::ByteRun(_)
+        | CompilerBuiltinExecution::ZeroedRun
+        | CompilerBuiltinExecution::StaticInterrupt { .. }
+        | CompilerBuiltinExecution::AccessLifecycle { .. }
+        | CompilerBuiltinExecution::AccessorScalarAccess { .. }
+        | CompilerBuiltinExecution::ProgramImageRetainedSuffixStart
+        | CompilerBuiltinExecution::ProgramStorageEntry
+        | CompilerBuiltinExecution::WasmMemoryGrow
+        | CompilerBuiltinExecution::WasmAtomicWait32
+        | CompilerBuiltinExecution::WasmAtomicWait64
+        | CompilerBuiltinExecution::WasmAtomicNotify
+        | CompilerBuiltinExecution::AlphaConsoleReadByte
+        | CompilerBuiltinExecution::AlphaConsoleWriteByte
+        | CompilerBuiltinExecution::NearestIeeeFloatArithmetic { .. } => return None,
     };
     (builtin.realization == settlement.realization).then_some(builtin)
 }

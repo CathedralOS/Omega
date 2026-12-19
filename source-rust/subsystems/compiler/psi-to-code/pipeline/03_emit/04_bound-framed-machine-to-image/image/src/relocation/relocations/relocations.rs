@@ -231,7 +231,9 @@ pub fn validate_relative_relocation_target(
             let immediate = ((word & mask) << 6) as i32 >> 6;
             (i64::from(immediate) * 4, 0)
         }
-        _ => {
+        RelocationKind::Aarch64Page21
+        | RelocationKind::Aarch64PageOffset12
+        | RelocationKind::Absolute64 => {
             return Err(
                 Diagnostic::error("entry body call has no relative target field")
                     .with_refusal_kind(

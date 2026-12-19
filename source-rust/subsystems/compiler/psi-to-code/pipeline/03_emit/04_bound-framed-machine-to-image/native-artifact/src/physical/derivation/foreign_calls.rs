@@ -105,18 +105,21 @@ pub(super) fn derive_normalized_foreign_child(
                     .machine(occurrence.machine())
                     .into_iter()
                     .flat_map(|machine| &machine.blocks)
-                    .filter_map(|block| match &block.terminator {
-                        terminal_psi::Terminator::ExternalCompletion {
+                    .filter_map(|block| {
+                        if let terminal_psi::Terminator::ExternalCompletion {
                             edge,
                             boundary,
                             arguments,
                             structural_arguments,
                             kind,
                             ..
-                        } if *edge == edge_id => {
+                        } = &block.terminator
+                            && *edge == edge_id
+                        {
                             Some((boundary, arguments, structural_arguments, kind))
+                        } else {
+                            None
                         }
-                        _ => None,
                     });
                 let (Some((boundary, arguments, structural_arguments, kind)), None) =
                     (completions.next(), completions.next())

@@ -243,7 +243,8 @@ fn derive_object_physical_evidence(
         NativePhysicalEvidenceScope::ValidatedOptimizedProjection(optimized) => {
             optimized.fragment_publication()
         }
-        _ => None,
+        NativePhysicalEvidenceScope::Unavailable
+        | NativePhysicalEvidenceScope::UnoptimizedCompleteBoundaryEvidence => None,
     };
     let mut foreign_calls: Vec<(_, _)> = Vec::with_capacity(object.foreign_calls().len());
     let mut foreign_calls_strictly_increasing = true;

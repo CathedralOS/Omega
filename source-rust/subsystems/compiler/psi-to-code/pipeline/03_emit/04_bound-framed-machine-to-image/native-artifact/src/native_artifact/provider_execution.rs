@@ -348,14 +348,19 @@ pub(super) fn replay_provider_executions(
                     .machine(foreign.machine)
                     .into_iter()
                     .flat_map(|machine| &machine.blocks)
-                    .filter_map(|block| match &block.terminator {
-                        terminal_psi::Terminator::ExternalCompletion {
+                    .filter_map(|block| {
+                        if let terminal_psi::Terminator::ExternalCompletion {
                             edge,
                             boundary,
                             kind,
                             ..
-                        } if *edge == owner => Some((*boundary, *kind)),
-                        _ => None,
+                        } = &block.terminator
+                            && *edge == owner
+                        {
+                            Some((*boundary, *kind))
+                        } else {
+                            None
+                        }
                     });
                 let (Some((boundary, kind)), None) = (completions.next(), completions.next())
                 else {

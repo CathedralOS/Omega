@@ -37,6 +37,8 @@
 // `shared_component/shared_component.rs` owns `MH_DYLIB` export tries and
 // component emission. End-to-end tests live in `tests.rs`.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 pub(crate) use ::wire::codec_bytes;
 
 use diagnostics::Diagnostic;

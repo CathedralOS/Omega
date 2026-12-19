@@ -383,7 +383,7 @@ impl OutputBuffer {
                 RelocationKind::Absolute64 => match relocation.section {
                     FinalImageSection::Text => (FixupSection::Text, text_file_offset),
                     FinalImageSection::Data => (FixupSection::Data, data_file_offset),
-                    section => {
+                    section @ (FinalImageSection::Bss | FinalImageSection::None) => {
                         return Err(Diagnostic::error(format!(
                             "{output_name} {isa} absolute relocation targets non-materialized section {section:?}"
                         ))
@@ -404,7 +404,7 @@ impl OutputBuffer {
                     match relocation.section {
                         FinalImageSection::Text => (FixupSection::Text, text_file_offset),
                         FinalImageSection::Data => (FixupSection::Data, data_file_offset),
-                        section => {
+                        section @ (FinalImageSection::Bss | FinalImageSection::None) => {
                             return Err(Diagnostic::error(format!(
                                 "{output_name} {isa} relative relocation targets non-materialized section {section:?}"
                             ))

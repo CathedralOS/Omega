@@ -35,6 +35,7 @@
 // ELF bytes or unverified emission parts from impersonating self-contained
 // installable native artifacts.
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 pub(crate) use ::wire::codec_bytes;
 pub(crate) use ::wire::digest_encoder;

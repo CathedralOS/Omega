@@ -179,18 +179,16 @@ pub(super) fn derive_boundary_internal_call_child(
             )
         }
         InvocationSite::ExternalCompletion(source_edge) => {
-            let mut completions =
-                machine
-                    .blocks
-                    .iter()
-                    .filter_map(|block| match &block.terminator {
-                        terminal_psi::Terminator::ExternalCompletion { edge, boundary, .. }
-                            if *edge == source_edge =>
-                        {
-                            Some(boundary)
-                        }
-                        _ => None,
-                    });
+            let mut completions = machine.blocks.iter().filter_map(|block| {
+                if let terminal_psi::Terminator::ExternalCompletion { edge, boundary, .. } =
+                    &block.terminator
+                    && *edge == source_edge
+                {
+                    Some(boundary)
+                } else {
+                    None
+                }
+            });
             let (Some(boundary), None) = (completions.next(), completions.next()) else {
                 return Err(
                     "selected boundary internal call does not rejoin one Terminal completion edge",
