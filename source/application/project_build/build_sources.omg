@@ -274,17 +274,19 @@ public machine retain_with_extra<'stage, 'library>(
 {
     let product: bool = !(origin in Origin::Build);
     workspace.child = false;
-    workspace.successors.reservations = Reservations {
-        requests: |authored|::EntryImports { capture_only: true, .. },
-        ..
-    };
+    // Import storage stays in the workspace. Only the entry marks are
+    // indexed directly by slot and need clearing across captures.
+    |authored|::reset(@mutable workspace.successors.reservations.requests);
+    workspace.successors.reservations.requests.capture_only = true;
+    mutable empty_entries: [bool; |authored|::IMPORT_CAPACITY];
+    workspace.successors.reservations.entries = empty_entries;
     workspace.successors.captured.used = 0;
     workspace.original.length = 0;
     workspace.successor_name = |custody|::TextSpan { .. };
     workspace.source_length = 0;
     workspace.captured.product = product;
     workspace.retained = 0;
-    workspace.requests = |authored|::EntryImports { .. };
+    |authored|::reset(@mutable workspace.requests);
     workspace.prepared = |prelude|::PreparedSources { .. };
     workspace.files[0] = |custody|::SourceFile { .. };
     transition {
@@ -911,10 +913,9 @@ machine parse_retained<'source, 'catalog>(
     crashes? Trap
 {
     workspace.captured.product = false;
-    workspace.requests = |authored|::EntryImports { .. };
+    |authored|::reset(@mutable workspace.requests);
     workspace.prepared = |prelude|::PreparedSources { .. };
     workspace.files[0] = |custody|::SourceFile { .. };
-    workspace.captured.product = false;
     transition {
         length > workspace.pool.length -> |batch|::BatchResult::PageCapacity,
         |text|::validate_source_encoding(@workspace.pool[..length]) in |text|::SourceEncoding::Invalid -> |batch|::BatchResult::InvalidSource,
