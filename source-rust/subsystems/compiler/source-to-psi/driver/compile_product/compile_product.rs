@@ -1962,19 +1962,14 @@ fn compile_product_for_extent_target(
     };
     let mut entry_specialization = entry_specialization;
     let review_all = review_declarations.is_some();
-    let root_purpose = if explicit_entry_machine.is_some()
-        || review_all
-        || (entry_specialization.is_none()
-            && prepared_product.policy.native_export_machines.is_empty())
-    {
+    let declaration_only =
+        entry_specialization.is_none() && prepared_product.policy.native_export_machines.is_empty();
+    let root_purpose = if explicit_entry_machine.is_some() || review_all || declaration_only {
         terminal_check_tables::RootPurpose::Inspection
     } else {
         terminal_check_tables::RootPurpose::Execution
     };
-    if review_all
-        || (entry_specialization.is_none()
-            && prepared_product.policy.native_export_machines.is_empty())
-    {
+    if review_all || declaration_only {
         // Ordinary declaration products own roots only in their selected
         // subject. Dependency machines enter through calls and selected providers.
         // Explicit package review retains the entire selected graph.
@@ -3097,13 +3092,12 @@ fn compile_product_for_extent_target(
             service_owners,
         });
     } else {
-        // An entryless declaration-only module (for example `BuildProduct::Package`
-        // or a standalone declaration file checked with `--check`) has no concrete
-        // machines to execute. Route it through `PublicationPurpose::PackageReview`
-        // so `review_package_inventory` still checks every global synchronization
-        // obligation while `admit_psi_publication` / `publish_invocation` continue
-        // to refuse executable publication or dispatch.
-        if elaboration.module.entry.is_none() && elaboration.module.machines.is_empty() {
+        // Stage 05 may use a free machine to anchor diagnostics. A package
+        // without a selected entry still owns an inventory, even if it
+        // contains concrete helper bodies. Keep those bodies under review.
+        if (declaration_only && test_bindings.is_empty() && explicit_entry_machine.is_none())
+            || (elaboration.module.entry.is_none() && elaboration.module.machines.is_empty())
+        {
             extra_root_machines.prepare_inventory(&mut elaboration);
         }
         drop(typed);

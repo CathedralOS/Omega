@@ -467,6 +467,11 @@ pub struct Elaboration {
     /// Source spellings of closed data declarations for Build result readback.
     /// Ordered by structural type. Generic applications and generated storage keep their full label.
     pub build_record_names: Vec<(semantic_vocabulary::StructuralTypeId, String)>,
+    /// Authored data names in structural ID order for transient source inspection.
+    pub record_spans: Vec<(
+        semantic_vocabulary::StructuralTypeId,
+        source_text::SourceSpan,
+    )>,
     /// Sparse, in increasing boundary ID order. An ordinary boundary, including
     /// a user declaration with the same name, contributes no host authority.
     pub build_protocol_boundaries: Vec<(
