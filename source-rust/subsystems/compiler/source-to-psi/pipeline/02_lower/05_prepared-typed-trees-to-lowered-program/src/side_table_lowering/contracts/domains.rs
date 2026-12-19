@@ -293,6 +293,187 @@ pub(crate) fn lower_generic_width_requires(
     lowered
 }
 
+pub(crate) fn lower_open_generic_layout_requires(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    formal_names: &[String],
+    signature: &Signature,
+    requires_facts: &[ProofFact],
+    layout_slots: &[(
+        symbol_resolved_trees::side_table::SymbolId,
+        terminal_psi::LayoutMeasurement,
+        semantic_vocabulary::ValueId,
+    )],
+) -> Vec<Proposition> {
+    use language_core::data_layout_queries::DataLayoutQueryKind;
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarTerm, ScalarType};
+    use symbol_resolved_trees::side_table::CallRouteKind;
+    use syntax_trees::expression::ExpressionNode;
+    use terminal_psi::LayoutMeasurement;
+
+    let u64_int = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+    let u64_scalar = ScalarType::Integer(u64_int);
+    let formal_values = signature.formal_values();
+    let formal_count = formal_names.len();
+    let mut scope = ClauseScope {
+        machine_id,
+        spec_type_args: &[],
+        formal_names: formal_names.to_vec(),
+        formal_types: signature.parameters[..formal_count].to_vec(),
+        formal_domains: vec![None; formal_count],
+        formal_values: formal_values[..formal_count].to_vec(),
+        formal_places: vec![None; formal_count],
+        formal_is_borrowed: vec![false; formal_count],
+        result_value: None,
+        result_policy: None,
+        result_place: None,
+        self_structural: None,
+        self_data_definition: None,
+        self_scalar: None,
+        const_bindings: Vec::new(),
+        composite_const_bindings: Vec::new(),
+        type_param_bindings: Vec::new(),
+        active_case: None,
+        place_version: ContentPlaceVersion::Entry,
+        conformance: None,
+        is_state_signature: false,
+        is_boundary_ensures: false,
+        arg_substitutions: Vec::new(),
+        parent_substitutions: SubstitutionFrames::default(),
+        inline_depth: 0,
+        layout_queries: Vec::new(),
+    };
+
+    fn bind_open_layout_queries(
+        context: &SideTableContext<'_>,
+        expr: syntax_trees::expression::ExpressionHandle,
+        u64_scalar: ScalarType,
+        layout_slots: &[(
+            symbol_resolved_trees::side_table::SymbolId,
+            LayoutMeasurement,
+            semantic_vocabulary::ValueId,
+        )],
+        out: &mut Vec<(syntax_trees::expression::ExpressionHandle, ScalarTerm)>,
+    ) {
+        if !expr.is_valid() {
+            return;
+        }
+        let syntax = context.syntax;
+        match syntax.expressions.expression(expr) {
+            ExpressionNode::Call(call) => {
+                if let Some(CallRouteKind::DataLayout(query)) = context
+                    .resolved
+                    .call_route_for_expression(context.dense_index, expr)
+                    .map(|route| route.kind)
+                {
+                    let measurement = match query {
+                        DataLayoutQueryKind::Size => LayoutMeasurement::Size,
+                        DataLayoutQueryKind::Alignment => LayoutMeasurement::Alignment,
+                    };
+                    let args = if call.callee.is_valid()
+                        && let ExpressionNode::Name {
+                            application: Some(app),
+                            ..
+                        } = syntax.expressions.expression(call.callee)
+                    {
+                        &app.arguments[..]
+                    } else {
+                        &call.machine_arguments[..]
+                    };
+                    if let [operand] = args
+                        && operand.application.is_none()
+                    {
+                        let sym = if operand.type_reference.is_valid() {
+                            context
+                                .resolved
+                                .type_symbol(context.dense_index, operand.type_reference)
+                        } else {
+                            context
+                                .resolved
+                                .static_argument_symbol(context.dense_index, operand)
+                        };
+                        if let Some(sym) = sym
+                            && let Some(&(_, _, val_id)) = layout_slots
+                                .iter()
+                                .find(|&&(s, m, _)| s == sym && m == measurement)
+                            && !out.iter().any(|&(h, _)| h == expr)
+                        {
+                            out.push((expr, ScalarTerm::value(val_id, u64_scalar)));
+                        }
+                    }
+                }
+                for &arg in syntax.expressions.expression_handles(call.arguments) {
+                    bind_open_layout_queries(context, arg, u64_scalar, layout_slots, out);
+                }
+            }
+            ExpressionNode::Binary(binary) => {
+                bind_open_layout_queries(context, binary.left, u64_scalar, layout_slots, out);
+                bind_open_layout_queries(context, binary.right, u64_scalar, layout_slots, out);
+            }
+            ExpressionNode::Unary(unary) => {
+                bind_open_layout_queries(context, unary.operand, u64_scalar, layout_slots, out);
+            }
+            ExpressionNode::Cast(cast) => {
+                bind_open_layout_queries(context, cast.value, u64_scalar, layout_slots, out);
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_conjuncts(
+        syntax: &syntax_trees::SyntaxTrees,
+        expr: syntax_trees::expression::ExpressionHandle,
+        out: &mut Vec<ProofFact>,
+    ) {
+        if let syntax_trees::expression::ExpressionNode::Binary(binary) =
+            syntax.expressions.expression(expr)
+            && binary.operator == syntax_trees::expression::BinaryOperator::And
+        {
+            collect_conjuncts(syntax, binary.left, out);
+            collect_conjuncts(syntax, binary.right, out);
+            return;
+        }
+        out.push(ProofFact::Expression(expr));
+    }
+
+    let mut lowered = Vec::new();
+    for &(_, measurement, val_id) in layout_slots {
+        if measurement == LayoutMeasurement::Alignment {
+            lowered.push(Proposition::LessOrEqual(
+                ScalarTerm::Integer {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(1),
+                    scalar_type: u64_int,
+                },
+                ScalarTerm::value(val_id, u64_scalar),
+            ));
+        }
+    }
+
+    let mut facts = Vec::new();
+    for fact in requires_facts {
+        match fact {
+            ProofFact::Expression(expr) => {
+                bind_open_layout_queries(
+                    context,
+                    *expr,
+                    u64_scalar,
+                    layout_slots,
+                    &mut scope.layout_queries,
+                );
+                collect_conjuncts(context.syntax, *expr, &mut facts);
+            }
+            other => facts.push(other.clone()),
+        }
+    }
+    for fact in facts {
+        let mut clause_out = Vec::new();
+        if lower_proof_fact(context, &scope, fact, &mut clause_out).is_ok() {
+            lowered.extend(clause_out);
+        }
+    }
+    lowered
+}
+
 pub(crate) fn lower_data_requires(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,

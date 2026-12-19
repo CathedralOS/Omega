@@ -17,6 +17,56 @@ use syntax_trees::expression::{ExpressionHandle, TableCallExpression};
 use terminal_check_tables::{Checked, Construct, Refusal};
 use terminal_psi::ArrayExtent;
 
+fn lower_builtin_layout_operand(
+    machine_id: semantic_vocabulary::MachineId,
+    spelling: &str,
+) -> Checked<Option<Option<ValueType>>> {
+    match spelling {
+        "unit" | "Unit" => Ok(Some(None)),
+        "bool" => Ok(Some(Some(ValueType::plain(ScalarType::Boolean)))),
+        "char" => Ok(Some(Some(ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"),
+        ))))),
+        "f32" => Ok(Some(Some(ValueType::plain(ScalarType::IeeeFloat(
+            IeeeFloatFormat::Binary32,
+        ))))),
+        "f64" => Ok(Some(Some(ValueType::plain(ScalarType::IeeeFloat(
+            IeeeFloatFormat::Binary64,
+        ))))),
+        "address" => Ok(Some(Some(ValueType::plain(ScalarType::Integer(
+            IntegerType::address(64).expect("64-bit address type"),
+        ))))),
+        "usize" => Ok(Some(Some(ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).expect("usize"),
+        ))))),
+        "isize" => Ok(Some(Some(ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Signed, 64).expect("isize"),
+        ))))),
+        other => {
+            let Some(fixed) = numerics::integer_carrier::FixedInteger::from_decimal_spelling(other)
+            else {
+                return Ok(None);
+            };
+            let sign = if fixed.is_signed() {
+                IntegerSign::Signed
+            } else {
+                IntegerSign::Unsigned
+            };
+            let width = u16::try_from(fixed.width())
+                .ok()
+                .and_then(|bits| IntegerType::new(sign, bits).ok())
+                .ok_or_else(|| {
+                    refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type("unsupported integer width in layout query"),
+                    )
+                })?;
+            Ok(Some(Some(ValueType::plain(ScalarType::Integer(width)))))
+        }
+    }
+}
+
 impl BodyLowerer<'_, '_> {
     /// Lowers `code_layout::<SelectedMachine<Args>>()` into `ExpressionKind::NativeCodeLayout`.
     pub(super) fn try_lower_native_code_layout_query(
@@ -211,6 +261,30 @@ impl BodyLowerer<'_, '_> {
             DataLayoutQueryKind::Alignment => LayoutMeasurement::Alignment,
         };
         let u64_type = self.unsigned_type(64)?;
+        if !self.open_generic_layout_slots.is_empty() && operand.application.is_none() {
+            let operand_sym = if operand.type_reference.is_valid() {
+                self.context
+                    .resolved
+                    .type_symbol(self.context.dense_index, operand.type_reference)
+            } else {
+                self.context
+                    .resolved
+                    .static_argument_symbol(self.context.dense_index, operand)
+            };
+            if let Some(sym) = operand_sym
+                && let Some(&(_, _, slot)) = self
+                    .open_generic_layout_slots
+                    .iter()
+                    .find(|&&(param_sym, kind, _)| param_sym == sym && kind == measurement)
+            {
+                return Ok(Some(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Slot(slot),
+                    result: Some(u64_type),
+                    source,
+                }));
+            }
+        }
         let spec_type_args: Vec<u32> = self
             .active_spec
             .map(|spec_id| {
@@ -329,7 +403,7 @@ impl BodyLowerer<'_, '_> {
                     } else {
                         None
                     }
-                } else if !self
+                } else if self
                     .context
                     .item_for_symbol(symbol.raw())
                     .is_some_and(|item| {
@@ -340,66 +414,31 @@ impl BodyLowerer<'_, '_> {
                         )
                     })
                 {
+                    self.context
+                        .lower_named_type_symbol(self.machine_id, symbol.raw(), None)?
+                } else if operand.path.len() == 1
+                    && let Some(builtin) = lower_builtin_layout_operand(
+                        self.machine_id,
+                        last_ident.as_str(self.context.syntax),
+                    )?
+                {
+                    builtin
+                } else {
                     return Err(refuse(
                         self.machine_id,
                         Construct::Machine,
                         Unserved::Type("layout query requires a type declaration"),
                     ));
-                } else {
-                    self.context
-                        .lower_named_type_symbol(self.machine_id, symbol.raw(), None)?
                 }
             } else if operand.path.len() == 1 {
                 let spelling = last_ident.as_str(self.context.syntax);
-                match spelling {
-                    "unit" | "Unit" => None,
-                    "bool" => Some(ValueType::plain(ScalarType::Boolean)),
-                    "char" => Some(ValueType::plain(ScalarType::Integer(
-                        IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"),
-                    ))),
-                    "f32" => Some(ValueType::plain(ScalarType::IeeeFloat(
-                        IeeeFloatFormat::Binary32,
-                    ))),
-                    "f64" => Some(ValueType::plain(ScalarType::IeeeFloat(
-                        IeeeFloatFormat::Binary64,
-                    ))),
-                    "address" => Some(ValueType::plain(ScalarType::Integer(
-                        IntegerType::address(64).expect("64-bit address type"),
-                    ))),
-                    "usize" => Some(ValueType::plain(ScalarType::Integer(
-                        IntegerType::new(IntegerSign::Unsigned, 64).expect("usize"),
-                    ))),
-                    "isize" => Some(ValueType::plain(ScalarType::Integer(
-                        IntegerType::new(IntegerSign::Signed, 64).expect("isize"),
-                    ))),
-                    other => {
-                        let fixed =
-                            numerics::integer_carrier::FixedInteger::from_decimal_spelling(other)
-                                .ok_or_else(|| {
-                                refuse(
-                                    self.machine_id,
-                                    Construct::Machine,
-                                    Unserved::Type("unresolved layout query type operand"),
-                                )
-                            })?;
-                        let sign = if fixed.is_signed() {
-                            IntegerSign::Signed
-                        } else {
-                            IntegerSign::Unsigned
-                        };
-                        let width = u16::try_from(fixed.width())
-                            .ok()
-                            .and_then(|bits| IntegerType::new(sign, bits).ok())
-                            .ok_or_else(|| {
-                                refuse(
-                                    self.machine_id,
-                                    Construct::Machine,
-                                    Unserved::Type("unsupported integer width in layout query"),
-                                )
-                            })?;
-                        Some(ValueType::plain(ScalarType::Integer(width)))
-                    }
-                }
+                lower_builtin_layout_operand(self.machine_id, spelling)?.ok_or_else(|| {
+                    refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Type("unresolved layout query type operand"),
+                    )
+                })?
             } else {
                 return Err(refuse(
                     self.machine_id,

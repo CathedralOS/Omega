@@ -1394,13 +1394,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             | typed_trees::side_table::CoercionKind::UntypedIntMaterialize
                     )
                 }),
-            ExpressionNode::Call(_) => matches!(
-                self.context
-                    .resolved
-                    .call_route_for_expression(self.context.dense_index, handle)
-                    .map(|route| route.kind),
-                Some(symbol_resolved_trees::side_table::CallRouteKind::DataLayout(_))
-            ),
+
             _ => false,
         }
     }

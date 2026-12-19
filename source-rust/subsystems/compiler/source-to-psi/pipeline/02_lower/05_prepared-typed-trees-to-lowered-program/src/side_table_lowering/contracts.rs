@@ -32,6 +32,7 @@ mod propositions;
 pub(super) use domains::{domain_predicate, indexed_clauses};
 pub(crate) use domains::{
     lower_data_requires, lower_domain_entry_clauses, lower_generic_width_requires,
+    lower_open_generic_layout_requires,
 };
 pub(crate) use inheritance::propagate_conformance_trait_bound_contracts;
 pub(super) use inlining::{carrier_name_for_type_reference, resolved_inline_machine};

@@ -5589,7 +5589,12 @@ pub fn lower_side_table_declaration_forms(
                         .items
                         .type_parameters(machine_def.type_parameters)
                         .iter()
-                        .any(|tp| matches!(tp.kind, TypeParameterKind::Const { .. })) =>
+                        .any(|tp| {
+                            matches!(
+                                tp.kind,
+                                TypeParameterKind::Const { .. } | TypeParameterKind::Type
+                            )
+                        }) =>
             {
                 primary_generic_machines.push((idx, handle));
             }
@@ -5740,7 +5745,7 @@ pub fn lower_side_table_declaration_forms(
             input.prepared,
         );
         let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
-        for (idx, handle) in primary_generic_machines {
+        for &(idx, handle) in &primary_generic_machines {
             let Item::Machine(machine_def) = input.syntax.items.item(handle) else {
                 continue;
             };
@@ -5757,9 +5762,380 @@ pub fn lower_side_table_declaration_forms(
                     _ => None,
                 })
                 .collect();
+            fn record_width_param_symbol(
+                symbol: Option<SymbolId>,
+                const_params: &[(SymbolId, String)],
+                used: &mut Vec<usize>,
+            ) {
+                if let Some(symbol) = symbol
+                    && let Some(index) = const_params
+                        .iter()
+                        .position(|(binder, _)| *binder == symbol)
+                    && !used.contains(&index)
+                {
+                    used.push(index);
+                }
+            }
+
+            fn collect_width_parameters_in_static_arg(
+                context: &SideTableContext<'_>,
+                arg: &syntax_trees::expression::StaticMachineArgument,
+                const_params: &[(SymbolId, String)],
+                used: &mut Vec<usize>,
+            ) {
+                if arg.type_reference.is_valid() {
+                    collect_width_parameters(context, arg.type_reference, const_params, used);
+                }
+                if let Some(app) = &arg.application {
+                    let is_width_ctor = context
+                        .resolved
+                        .static_argument_symbol(context.dense_index, arg)
+                        .and_then(|symbol| context.resolved.intrinsic(symbol.raw()))
+                        .is_some_and(|kind| {
+                            matches!(
+                                kind,
+                                IntrinsicDeclaration::Signed | IntrinsicDeclaration::Unsigned
+                            )
+                        })
+                        || (arg.path.len() == 1
+                            && matches!(arg.path[0].as_str(context.syntax), "u" | "i"));
+                    if is_width_ctor && let [width] = &app.arguments[..] {
+                        if width.type_reference.is_valid() {
+                            let selected = match context
+                                .syntax
+                                .type_references
+                                .type_reference(width.type_reference)
+                            {
+                                TypeReferenceNode::Named(_) => context
+                                    .resolved
+                                    .type_symbol(context.dense_index, width.type_reference),
+                                TypeReferenceNode::ConstExpression(expression) => context
+                                    .resolved
+                                    .expression_symbol(context.dense_index, *expression),
+                                _ => None,
+                            };
+                            record_width_param_symbol(selected, const_params, used);
+                        } else {
+                            let selected = context
+                                .resolved
+                                .static_argument_symbol(context.dense_index, width);
+                            if selected.is_some() {
+                                record_width_param_symbol(selected, const_params, used);
+                            } else if width.path.len() == 1 {
+                                let name = width.path[0].as_str(context.syntax);
+                                if let Some(index) = const_params
+                                    .iter()
+                                    .position(|(_, param_name)| param_name == name)
+                                    && !used.contains(&index)
+                                {
+                                    used.push(index);
+                                }
+                            }
+                        }
+                    }
+                    for sub_arg in &app.arguments {
+                        collect_width_parameters_in_static_arg(
+                            context,
+                            sub_arg,
+                            const_params,
+                            used,
+                        );
+                    }
+                }
+            }
+
+            fn collect_width_parameters_in_expr(
+                context: &SideTableContext<'_>,
+                handle: syntax_trees::expression::ExpressionHandle,
+                const_params: &[(SymbolId, String)],
+                used: &mut Vec<usize>,
+            ) {
+                use syntax_trees::expression::ExpressionNode;
+                if !handle.is_valid() {
+                    return;
+                }
+                let syntax = context.syntax;
+                match syntax.expressions.expression(handle) {
+                    ExpressionNode::Name {
+                        application: Some(app),
+                        ..
+                    } => {
+                        for arg in &app.arguments {
+                            collect_width_parameters_in_static_arg(
+                                context,
+                                arg,
+                                const_params,
+                                used,
+                            );
+                        }
+                    }
+                    ExpressionNode::Call(call) => {
+                        collect_width_parameters_in_expr(context, call.callee, const_params, used);
+                        collect_width_parameters_in_expr(
+                            context,
+                            call.receiver,
+                            const_params,
+                            used,
+                        );
+                        for &arg in syntax.expressions.expression_handles(call.arguments) {
+                            collect_width_parameters_in_expr(context, arg, const_params, used);
+                        }
+                        for arg in &call.machine_arguments {
+                            collect_width_parameters_in_static_arg(
+                                context,
+                                arg,
+                                const_params,
+                                used,
+                            );
+                        }
+                    }
+                    ExpressionNode::Binary(binary) => {
+                        collect_width_parameters_in_expr(context, binary.left, const_params, used);
+                        collect_width_parameters_in_expr(context, binary.right, const_params, used);
+                    }
+                    ExpressionNode::Unary(unary) => {
+                        collect_width_parameters_in_expr(
+                            context,
+                            unary.operand,
+                            const_params,
+                            used,
+                        );
+                    }
+                    ExpressionNode::Cast(cast) => {
+                        collect_width_parameters_in_expr(context, cast.value, const_params, used);
+                        collect_width_parameters(context, cast.target_type, const_params, used);
+                    }
+                    ExpressionNode::Indexed(indexed) => {
+                        collect_width_parameters_in_expr(
+                            context,
+                            indexed.collection,
+                            const_params,
+                            used,
+                        );
+                        collect_width_parameters_in_expr(
+                            context,
+                            indexed.index,
+                            const_params,
+                            used,
+                        );
+                    }
+                    ExpressionNode::Member(member) => {
+                        collect_width_parameters_in_expr(
+                            context,
+                            member.receiver,
+                            const_params,
+                            used,
+                        );
+                    }
+                    ExpressionNode::Borrow(borrow) => {
+                        collect_width_parameters_in_expr(
+                            context,
+                            borrow.target,
+                            const_params,
+                            used,
+                        );
+                    }
+                    ExpressionNode::TypeExpression(type_ref)
+                    | ExpressionNode::ZeroValue(type_ref) => {
+                        collect_width_parameters(context, *type_ref, const_params, used);
+                    }
+                    ExpressionNode::Block(block) => {
+                        for &stmt in syntax.statements.block_statements(block.statements) {
+                            collect_width_parameters_in_stmt(context, stmt, const_params, used);
+                        }
+                        collect_width_parameters_in_expr(context, block.tail, const_params, used);
+                    }
+                    ExpressionNode::Match(match_expr) => {
+                        for &capture_handle in syntax.expressions.match_captures(*match_expr) {
+                            let capture = syntax.expressions.match_subject(capture_handle);
+                            collect_width_parameters_in_expr(
+                                context,
+                                capture.subject,
+                                const_params,
+                                used,
+                            );
+                        }
+                        for arm in syntax.expressions.match_arms(match_expr.arms) {
+                            collect_width_parameters_in_expr(
+                                context,
+                                arm.guard,
+                                const_params,
+                                used,
+                            );
+                            collect_width_parameters_in_expr(
+                                context,
+                                arm.value,
+                                const_params,
+                                used,
+                            );
+                        }
+                    }
+                    ExpressionNode::StructLiteral(lit) => {
+                        for field in syntax.expressions.struct_fields(lit.fields) {
+                            collect_width_parameters_in_expr(
+                                context,
+                                field.value,
+                                const_params,
+                                used,
+                            );
+                        }
+                    }
+                    ExpressionNode::ArrayLiteral(elements) => {
+                        for &element in syntax.expressions.expression_handles(*elements) {
+                            collect_width_parameters_in_expr(context, element, const_params, used);
+                        }
+                    }
+                    ExpressionNode::Membership(membership) => {
+                        collect_width_parameters_in_expr(
+                            context,
+                            membership.value,
+                            const_params,
+                            used,
+                        );
+                    }
+                    ExpressionNode::Range(range) => {
+                        collect_width_parameters_in_expr(context, range.start, const_params, used);
+                        collect_width_parameters_in_expr(context, range.end, const_params, used);
+                    }
+                    _ => {}
+                }
+            }
+
+            fn collect_width_parameters_in_stmt(
+                context: &SideTableContext<'_>,
+                stmt_handle: syntax_trees::statement::StatementHandle,
+                const_params: &[(SymbolId, String)],
+                used: &mut Vec<usize>,
+            ) {
+                use syntax_trees::statement::{StatementNode, TransitionGuardNode};
+                let syntax = context.syntax;
+                match syntax.statements.statement(stmt_handle) {
+                    StatementNode::LocalData(local) => {
+                        collect_width_parameters(context, local.type_reference, const_params, used);
+                        collect_width_parameters_in_expr(
+                            context,
+                            local.initial_value,
+                            const_params,
+                            used,
+                        );
+                    }
+                    StatementNode::Assignment(assignment) => {
+                        collect_width_parameters_in_expr(
+                            context,
+                            assignment.target,
+                            const_params,
+                            used,
+                        );
+                        collect_width_parameters_in_expr(
+                            context,
+                            assignment.value,
+                            const_params,
+                            used,
+                        );
+                    }
+                    StatementNode::Call(call) => {
+                        collect_width_parameters_in_expr(
+                            context,
+                            call.expression,
+                            const_params,
+                            used,
+                        );
+                    }
+                    StatementNode::ProofOutputBindingStatement(proof_stmt) => {
+                        collect_width_parameters_in_expr(
+                            context,
+                            proof_stmt.call,
+                            const_params,
+                            used,
+                        );
+                    }
+                    StatementNode::Expression(expr) => {
+                        collect_width_parameters_in_expr(context, *expr, const_params, used);
+                    }
+                    StatementNode::Transition(transition) => {
+                        if let TransitionGuardNode::When(expr) = transition.guard {
+                            collect_width_parameters_in_expr(context, expr, const_params, used);
+                        }
+                        if let Some(expr) = syntax
+                            .statements
+                            .transition_target(transition.target)
+                            .expression()
+                        {
+                            collect_width_parameters_in_expr(context, expr, const_params, used);
+                        }
+                    }
+                    StatementNode::Dispatch(dispatch_handle) => {
+                        let dispatch = syntax.statements.dispatch(*dispatch_handle);
+                        for &subject in syntax.statements.expression_handles(dispatch.subjects) {
+                            collect_width_parameters_in_expr(context, subject, const_params, used);
+                        }
+                        for arm in &dispatch.arms {
+                            if let TransitionGuardNode::When(expr) = arm.guard {
+                                collect_width_parameters_in_expr(context, expr, const_params, used);
+                            }
+                            if let Some(expr) =
+                                syntax.statements.transition_target(arm.target).expression()
+                            {
+                                collect_width_parameters_in_expr(context, expr, const_params, used);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            fn collect_width_parameters_in_contracts(
+                context: &SideTableContext<'_>,
+                contracts: arena::HandleSpan<syntax_trees::declarations::CapabilityContract>,
+                const_params: &[(SymbolId, String)],
+                used: &mut Vec<usize>,
+            ) {
+                for contract in context.syntax.items.capability_contracts(contracts) {
+                    for fact in context.syntax.items.proof_facts(contract.facts) {
+                        match fact {
+                            ProofFact::Expression(expr) => {
+                                collect_width_parameters_in_expr(
+                                    context,
+                                    *expr,
+                                    const_params,
+                                    used,
+                                );
+                            }
+                            ProofFact::Membership(membership) => {
+                                collect_width_parameters_in_expr(
+                                    context,
+                                    membership.value,
+                                    const_params,
+                                    used,
+                                );
+                                for &arg in context
+                                    .syntax
+                                    .type_references
+                                    .type_reference_handles(membership.domain_arguments)
+                                {
+                                    collect_width_parameters(context, arg, const_params, used);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             let mut used_width_params = Vec::new();
+            collect_width_parameters_in_contracts(
+                &context,
+                machine_def.contracts,
+                &const_params,
+                &mut used_width_params,
+            );
             for &state_handle in input.syntax.items.state_handles(machine_def.states) {
                 let state = input.syntax.items.state(state_handle);
+                collect_width_parameters_in_contracts(
+                    &context,
+                    state.contracts,
+                    &const_params,
+                    &mut used_width_params,
+                );
                 for &param_handle in input.syntax.items.state_parameters(state.parameters) {
                     let param = input.syntax.items.state_parameter(param_handle);
                     collect_width_parameters(
@@ -5776,16 +6152,12 @@ pub fn lower_side_table_declaration_forms(
                     &mut used_width_params,
                 );
                 for &stmt_handle in input.syntax.items.statements(state.statements) {
-                    if let syntax_trees::statement::StatementNode::LocalData(local) =
-                        input.syntax.statements.statement(stmt_handle)
-                    {
-                        collect_width_parameters(
-                            &context,
-                            local.type_reference,
-                            &const_params,
-                            &mut used_width_params,
-                        );
-                    }
+                    collect_width_parameters_in_stmt(
+                        &context,
+                        stmt_handle,
+                        &const_params,
+                        &mut used_width_params,
+                    );
                 }
             }
             if used_width_params.is_empty() {
@@ -5904,6 +6276,427 @@ pub fn lower_side_table_declaration_forms(
                 declared: Some(machine_def.name.source_span()),
                 state: String::from("entry"),
                 formals: all_formal_names,
+                ..Default::default()
+            };
+            let mut names = terminal_check_tables::CheckingRows::default();
+            names.push(machine_names);
+            elaboration.names = names;
+            elaboration.callback_bound_violations = context.callback_bound_violations.clone();
+            elaboration.boundary_display_names = context.boundary_display_names.clone();
+            elaboration
+                .boundary_display_names
+                .sort_unstable_by_key(|(id, _)| *id);
+
+            let symbol_idx = input
+                .resolved
+                .item_symbol(input.dense_index, handle)
+                .map_or(idx as u32 + 1, |s| s.raw());
+            forms.push(terminal_check_tables::compilation::GenericForms {
+                template: symbols::SymbolHandle::from_arena_index(symbol_idx),
+                name: machine_def.name.as_str(input.syntax).to_owned(),
+                forms: Ok(vec![elaboration]),
+                applies: Some(Vec::new()),
+            });
+        }
+    }
+
+    // 1b. Open-generic layout-query arithmetic/cast checks over rigid type parameters.
+    if !primary_generic_machines.is_empty() {
+        use language_core::data_layout_queries::DataLayoutQueryKind;
+        use symbol_resolved_trees::side_table::CallRouteKind;
+        use terminal_psi::LayoutMeasurement;
+
+        fn collect_type_param_layout_queries_in_expr(
+            context: &SideTableContext<'_>,
+            handle: syntax_trees::expression::ExpressionHandle,
+            type_params: &[SymbolId],
+            out: &mut Vec<(SymbolId, LayoutMeasurement)>,
+        ) {
+            use syntax_trees::expression::ExpressionNode;
+            if !handle.is_valid() {
+                return;
+            }
+            let syntax = context.syntax;
+            match syntax.expressions.expression(handle) {
+                ExpressionNode::Call(call) => {
+                    if let Some(CallRouteKind::DataLayout(query)) = context
+                        .resolved
+                        .call_route_for_expression(context.dense_index, handle)
+                        .map(|route| route.kind)
+                    {
+                        let measurement = match query {
+                            DataLayoutQueryKind::Size => LayoutMeasurement::Size,
+                            DataLayoutQueryKind::Alignment => LayoutMeasurement::Alignment,
+                        };
+                        let args = if call.callee.is_valid()
+                            && let ExpressionNode::Name {
+                                application: Some(app),
+                                ..
+                            } = syntax.expressions.expression(call.callee)
+                        {
+                            &app.arguments[..]
+                        } else {
+                            &call.machine_arguments[..]
+                        };
+                        if let [operand] = args
+                            && operand.application.is_none()
+                        {
+                            let sym = if operand.type_reference.is_valid() {
+                                context
+                                    .resolved
+                                    .type_symbol(context.dense_index, operand.type_reference)
+                            } else {
+                                context
+                                    .resolved
+                                    .static_argument_symbol(context.dense_index, operand)
+                            };
+                            if let Some(sym) = sym
+                                && type_params.contains(&sym)
+                                && !out.contains(&(sym, measurement))
+                            {
+                                out.push((sym, measurement));
+                            }
+                        }
+                    }
+                    collect_type_param_layout_queries_in_expr(
+                        context,
+                        call.callee,
+                        type_params,
+                        out,
+                    );
+                    collect_type_param_layout_queries_in_expr(
+                        context,
+                        call.receiver,
+                        type_params,
+                        out,
+                    );
+                    for &arg in syntax.expressions.expression_handles(call.arguments) {
+                        collect_type_param_layout_queries_in_expr(context, arg, type_params, out);
+                    }
+                }
+                ExpressionNode::Binary(binary) => {
+                    collect_type_param_layout_queries_in_expr(
+                        context,
+                        binary.left,
+                        type_params,
+                        out,
+                    );
+                    collect_type_param_layout_queries_in_expr(
+                        context,
+                        binary.right,
+                        type_params,
+                        out,
+                    );
+                }
+                ExpressionNode::Unary(unary) => {
+                    collect_type_param_layout_queries_in_expr(
+                        context,
+                        unary.operand,
+                        type_params,
+                        out,
+                    );
+                }
+                ExpressionNode::Cast(cast) => {
+                    collect_type_param_layout_queries_in_expr(
+                        context,
+                        cast.value,
+                        type_params,
+                        out,
+                    );
+                }
+                ExpressionNode::Block(block) => {
+                    for &stmt in syntax.statements.block_statements(block.statements) {
+                        collect_type_param_layout_queries_in_stmt(context, stmt, type_params, out);
+                    }
+                    collect_type_param_layout_queries_in_expr(
+                        context,
+                        block.tail,
+                        type_params,
+                        out,
+                    );
+                }
+                ExpressionNode::Match(match_expr) => {
+                    for &capture_handle in syntax.expressions.match_captures(*match_expr) {
+                        let capture = syntax.expressions.match_subject(capture_handle);
+                        collect_type_param_layout_queries_in_expr(
+                            context,
+                            capture.subject,
+                            type_params,
+                            out,
+                        );
+                    }
+                    for arm in syntax.expressions.match_arms(match_expr.arms) {
+                        collect_type_param_layout_queries_in_expr(
+                            context,
+                            arm.guard,
+                            type_params,
+                            out,
+                        );
+                        collect_type_param_layout_queries_in_expr(
+                            context,
+                            arm.value,
+                            type_params,
+                            out,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        fn collect_type_param_layout_queries_in_stmt(
+            context: &SideTableContext<'_>,
+            stmt_handle: syntax_trees::statement::StatementHandle,
+            type_params: &[SymbolId],
+            out: &mut Vec<(SymbolId, LayoutMeasurement)>,
+        ) {
+            use syntax_trees::statement::{StatementNode, TransitionGuardNode};
+            let syntax = context.syntax;
+            match syntax.statements.statement(stmt_handle) {
+                StatementNode::LocalData(local) => {
+                    collect_type_param_layout_queries_in_expr(
+                        context,
+                        local.initial_value,
+                        type_params,
+                        out,
+                    );
+                }
+                StatementNode::Assignment(assignment) => {
+                    collect_type_param_layout_queries_in_expr(
+                        context,
+                        assignment.target,
+                        type_params,
+                        out,
+                    );
+                    collect_type_param_layout_queries_in_expr(
+                        context,
+                        assignment.value,
+                        type_params,
+                        out,
+                    );
+                }
+                StatementNode::Call(call) => {
+                    collect_type_param_layout_queries_in_expr(
+                        context,
+                        call.expression,
+                        type_params,
+                        out,
+                    );
+                }
+                StatementNode::Expression(expr) => {
+                    collect_type_param_layout_queries_in_expr(context, *expr, type_params, out);
+                }
+                StatementNode::Transition(transition) => {
+                    if let TransitionGuardNode::When(expr) = transition.guard {
+                        collect_type_param_layout_queries_in_expr(context, expr, type_params, out);
+                    }
+                    if let Some(expr) = syntax
+                        .statements
+                        .transition_target(transition.target)
+                        .expression()
+                    {
+                        collect_type_param_layout_queries_in_expr(context, expr, type_params, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+        let u64_value_type = ValueType::plain(ScalarType::Integer(u64_type));
+        for &(idx, handle) in &primary_generic_machines {
+            let Item::Machine(machine_def) = input.syntax.items.item(handle) else {
+                continue;
+            };
+            let state_handles = input.syntax.items.state_handles(machine_def.states);
+            if state_handles.len() != 1 {
+                continue;
+            }
+            let type_params: Vec<SymbolId> = input
+                .syntax
+                .items
+                .type_parameters(machine_def.type_parameters)
+                .iter()
+                .filter_map(|tp| match tp.kind {
+                    TypeParameterKind::Type => {
+                        input.resolved.parameter_symbol(tp.name.source_span())
+                    }
+                    _ => None,
+                })
+                .collect();
+            if type_params.is_empty() {
+                continue;
+            }
+            let mut context = SideTableContext::new(
+                input.syntax,
+                input.dense_index,
+                input.resolved,
+                input.typed,
+                input.prepared,
+            );
+            context.target = target;
+            let entry_state = input.syntax.items.state(state_handles[0]).clone();
+            let mut used_queries = Vec::new();
+            for &stmt_handle in input.syntax.items.statements(entry_state.statements) {
+                collect_type_param_layout_queries_in_stmt(
+                    &context,
+                    stmt_handle,
+                    &type_params,
+                    &mut used_queries,
+                );
+            }
+            if used_queries.is_empty() {
+                continue;
+            }
+
+            let mut parameters = Vec::new();
+            let mut formal_names = Vec::new();
+            let mut params_ok = true;
+            for &param_handle in input.syntax.items.state_parameters(entry_state.parameters) {
+                let param = input.syntax.items.state_parameter(param_handle);
+                let Some(param_ty) =
+                    context
+                        .type_reference_type(param.type_reference)
+                        .and_then(|ty| {
+                            context
+                                .lower_type_for_reference(entry_id, param.type_reference, ty, &[])
+                                .ok()
+                                .flatten()
+                        })
+                else {
+                    params_ok = false;
+                    break;
+                };
+                if matches!(param_ty, ValueType::Rigid(_)) {
+                    params_ok = false;
+                    break;
+                }
+                parameters.push(param_ty);
+                formal_names.push(param.name.as_str(input.syntax).to_owned());
+            }
+            if !params_ok {
+                continue;
+            }
+            let result_type = if entry_state.return_type.is_valid() {
+                let Some(ret_ty) = context
+                    .type_reference_type(entry_state.return_type)
+                    .and_then(|ty| {
+                        context
+                            .lower_type_for_reference(entry_id, entry_state.return_type, ty, &[])
+                            .ok()
+                    })
+                else {
+                    continue;
+                };
+                if matches!(ret_ty, Some(ValueType::Rigid(_))) {
+                    continue;
+                }
+                ret_ty
+            } else {
+                None
+            };
+
+            let synthetic_base = parameters.len();
+            let mut open_slots = Vec::with_capacity(used_queries.len());
+            for (offset, &(sym, measurement)) in used_queries.iter().enumerate() {
+                let slot_idx = synthetic_base + offset;
+                parameters.push(u64_value_type);
+                formal_names.push(format!("__layout_{offset}"));
+                open_slots.push((sym, measurement, slot_idx));
+            }
+
+            let mut signature = Signature::unread();
+            signature.parameters = parameters;
+            signature.result = result_type;
+            let formal_values = signature.formal_values();
+            let layout_value_bindings: Vec<_> = open_slots
+                .iter()
+                .filter_map(|&(sym, measurement, slot_idx)| {
+                    Some((sym, measurement, formal_values[slot_idx]?))
+                })
+                .collect();
+
+            let mut requires_facts: Vec<ProofFact> = Vec::new();
+            for contract in input
+                .syntax
+                .items
+                .capability_contracts(machine_def.contracts)
+            {
+                if matches!(contract.kind, CapabilityContractKind::Requires) {
+                    requires_facts
+                        .extend_from_slice(input.syntax.items.proof_facts(contract.facts));
+                }
+            }
+            for contract in input
+                .syntax
+                .items
+                .capability_contracts(entry_state.contracts)
+            {
+                if matches!(contract.kind, CapabilityContractKind::Requires) {
+                    requires_facts
+                        .extend_from_slice(input.syntax.items.proof_facts(contract.facts));
+                }
+            }
+            signature.requires = contracts::lower_open_generic_layout_requires(
+                &context,
+                entry_id,
+                &formal_names,
+                &signature,
+                &requires_facts,
+                &layout_value_bindings,
+            );
+
+            let mut signatures = IdTable::default();
+            signatures.push(signature);
+            let Ok(body) = bodies::lower_open_generic_layout_body(
+                &mut context,
+                &signatures,
+                entry_id,
+                handle,
+                &entry_state,
+                open_slots,
+            ) else {
+                continue;
+            };
+            let mut check_bodies = IdTable::default();
+            check_bodies.push(body);
+            let empty_callables = crate::callables::CallableNamespace::default();
+            let empty_boundaries = crate::declare::boundaries::BoundaryNamespace::default();
+            let empty_field_openings = crate::read::field_openings::FieldOpenings::default();
+            let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
+                Some(entry_id),
+                &mut [],
+                &[],
+                &check_bodies,
+                &signatures,
+                &[],
+                &context.records,
+                &empty_callables,
+                &empty_boundaries,
+                &empty_field_openings,
+                &[],
+                &context.nominal,
+                &[],
+                &[],
+                &[],
+                terminal_codec::TerminalPublication::Portable,
+            ) else {
+                continue;
+            };
+            if crate::elaboration::finish_side_table_storage(entry_id, &mut elaboration).is_err() {
+                continue;
+            }
+            attach_single_form_declaration_and_envelope(
+                &mut elaboration,
+                entry_id,
+                machine_def.name.as_str(input.syntax),
+                "entry",
+            );
+            let machine_names = terminal_check_tables::names::MachineNames {
+                machine: machine_def.name.as_str(input.syntax).to_owned(),
+                declared: Some(machine_def.name.source_span()),
+                state: String::from("entry"),
+                formals: formal_names,
                 ..Default::default()
             };
             let mut names = terminal_check_tables::CheckingRows::default();

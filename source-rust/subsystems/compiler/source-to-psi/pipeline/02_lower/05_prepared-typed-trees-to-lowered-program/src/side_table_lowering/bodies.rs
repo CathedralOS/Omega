@@ -205,6 +205,7 @@ pub(crate) fn lower_const_initializer_body(
         skip_top_level_const_fold: true,
         erased_context: false,
         block_floor: None,
+        open_generic_layout_slots: Vec::new(),
     };
     let expr = lowerer.lower_expression(initializer)?;
     let source = expr.source;
@@ -217,6 +218,89 @@ pub(crate) fn lower_const_initializer_body(
             target: Target::Value(expr),
             source,
         }],
+    })
+}
+
+pub(crate) fn lower_open_generic_layout_body(
+    context: &mut SideTableContext<'_>,
+    signatures: &IdTable<MachineId, Signature>,
+    machine_id: MachineId,
+    item_handle: syntax_trees::item::ItemHandle,
+    state: &syntax_trees::item::State,
+    open_generic_layout_slots: Vec<(
+        symbol_resolved_trees::side_table::SymbolId,
+        terminal_psi::LayoutMeasurement,
+        usize,
+    )>,
+) -> Checked<Body> {
+    let mut scratch = BodyLoweringScratch::default();
+    let Some(signature) = signatures.get(machine_id) else {
+        return Err(refuse(
+            machine_id,
+            Construct::Machine,
+            Unserved::Machine("missing signature for open-generic layout check"),
+        ));
+    };
+    scratch.reset_for_machine(signature);
+    let param_handles: Vec<_> = context
+        .syntax
+        .items
+        .state_parameters(state.parameters)
+        .to_vec();
+    for (position, &param_handle) in param_handles.iter().enumerate() {
+        let param = context.syntax.items.state_parameter(param_handle);
+        let sym = context.resolved.parameter_symbol(param.name.source_span());
+        let name = param.name.as_str(context.syntax).to_owned();
+        scratch.scope.bind_formal(
+            position,
+            sym.map(symbol_resolved_trees::side_table::SymbolId::raw),
+            name,
+        );
+    }
+    scratch
+        .statement_handles
+        .extend_from_slice(context.syntax.items.statements(state.statements));
+    let borrowed_local_names = collect_borrowed_local_names(context, &scratch.statement_handles);
+    let mut collected_calls = Vec::new();
+    let mut lowerer = BodyLowerer {
+        context,
+        evidence: Default::default(),
+        signatures,
+        source: MachineSource::Item(item_handle),
+        state_index: 0,
+        machine_id,
+        active_spec: None,
+        active_synthetic_spec: None,
+        spec_type_args: &scratch.spec_type_args,
+        scope: &mut scratch.scope,
+        has_result: signature.result.is_some(),
+        result_type: signature.result,
+        return_type: state.return_type,
+        return_reference_access: None,
+        saved_subjects: &mut scratch.saved_subjects,
+        collected_calls: &mut collected_calls,
+        names: &mut scratch.names,
+        self_substitution: None,
+        active_domains: Vec::new(),
+        borrowed_local_names,
+        active_dispatch_case: None,
+        assembly_target_requirement: state.assembly_target_requirement,
+        skip_top_level_const_fold: false,
+        erased_context: false,
+        block_floor: None,
+        open_generic_layout_slots,
+    };
+    let statement_count = scratch.statement_handles.len();
+    let mut lowered_statements = Vec::with_capacity(statement_count);
+    for (index, &statement_handle) in scratch.statement_handles.iter().enumerate() {
+        let is_tail = index + 1 == statement_count;
+        lowerer.lower_statement(statement_handle, is_tail, &mut lowered_statements)?;
+    }
+    let body_slots = lowerer.scope.slots.clone();
+    Ok(Body {
+        assembly_target_requirement: state.assembly_target_requirement,
+        slots: body_slots,
+        statements: lowered_statements,
     })
 }
 
@@ -803,6 +887,11 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     skip_top_level_const_fold: bool, // True once for `const` initializers so Stage 06 checks `data requires`.
     erased_context: bool, // Permits reading `erased_slots` inside witness/erased-argument lowering.
     block_floor: Option<usize>, // Slot count on entry to an expression block; assignments below it use `Store`.
+    open_generic_layout_slots: Vec<(
+        symbol_resolved_trees::side_table::SymbolId,
+        terminal_psi::LayoutMeasurement,
+        usize,
+    )>,
 }
 
 fn lower_single_machine(
@@ -1006,6 +1095,7 @@ fn lower_single_machine(
         skip_top_level_const_fold: false,
         erased_context: false,
         block_floor: None,
+        open_generic_layout_slots: Vec::new(),
     };
 
     for (position, &handle) in param_handles.iter().enumerate() {
