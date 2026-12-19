@@ -1,6 +1,12 @@
-// Unified entrypoints for all 4 Stage 03 `domain_casts_and_queries` modules:
-// `cast_operand_and_view_accounting`, `domain_cast_accounting`,
-// `owner_and_step_accounting`, and `typing_queries`.
+// Package entry point for Stage 03 `types/domain_casts_and_queries`.
+//
+// Directory map:
+// - `domain_casts_and_queries.omg`: package entry point wiring domain cast accounting and typing queries.
+// - `cast_operand_and_view_accounting.omg`: cast operand and view accounting.
+// - `domain_cast_accounting.omg`: domain cast accounting rules.
+// - `owner_and_step_accounting.omg`: owner and step accounting helpers.
+// - `typing_queries.omg`: domain typing query helpers.
+// - `domain_casts_and_queries_test.omg`: Psi + native verification suite.
 
 use cast_operand_and_view_accounting.omg as cov;
 use domain_cast_accounting.omg as dca;

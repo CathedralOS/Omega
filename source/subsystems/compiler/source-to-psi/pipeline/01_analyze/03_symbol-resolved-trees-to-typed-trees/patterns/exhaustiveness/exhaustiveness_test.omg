@@ -1,7 +1,7 @@
 use matrix_search.omg as ms;
 use arm_dispatch.omg as ad;
 use subjects_and_stability.omg as ss;
-use exhaustiveness_entrypoints.omg as entry;
+use exhaustiveness.omg as entry;
 
 public trait ExhaustivenessTests {
     machine run()

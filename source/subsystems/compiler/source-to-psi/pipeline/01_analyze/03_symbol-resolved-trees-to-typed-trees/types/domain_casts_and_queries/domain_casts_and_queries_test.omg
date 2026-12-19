@@ -2,7 +2,7 @@ use cast_operand_and_view_accounting.omg as cov;
 use domain_cast_accounting.omg as dca;
 use owner_and_step_accounting.omg as osa;
 use typing_queries.omg;
-use domain_casts_and_queries_entrypoints.omg as dcqe;
+use domain_casts_and_queries.omg as dcqe;
 
 public trait DomainCastsAndQueriesTests {
     machine run()

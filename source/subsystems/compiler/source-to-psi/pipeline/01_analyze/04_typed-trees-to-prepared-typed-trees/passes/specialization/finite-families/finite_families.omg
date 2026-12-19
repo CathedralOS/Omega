@@ -1,8 +1,10 @@
-// 1:1 port of Stage 04 `passes/specialization/finite_families.rs`:
-// - `ContractTable` dense indexed lookup by `RuntimeCallableContractHandle`
-// - `callable_contract_of` cycle-safe peeling through `Constrained` wrappers
-// - `classify_call_arguments` static-row vs runtime-dispatch classification
-// - Canonical identity bytes and hash for descriptor record lookup
+// Package entry point for Stage 04 `passes/specialization/finite-families`.
+// Finite-family specialization identity keys and dispatch lowering.
+//
+// Directory map:
+// - `finite_families.omg`: package entry point for finite-family identity hashing and specialization.
+// - `dispatch_and_lowering.omg`: dispatch lifetime merge planning and machine-value rewrites.
+// - `finite_families_test.omg`: Psi + native verification suite.
 
 public const TY_NODE_OTHER: u8 = 0u8;
 public const TY_NODE_CONSTRAINED: u8 = 1u8;

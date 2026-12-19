@@ -1,7 +1,13 @@
-// Canonical entrypoint facade for Stage 03 `selections`, wiring all 5 direct
-// modules (`call_results_and_build_selections`, `casts_and_domain_selections`,
-// `equality_lowering_and_folding`, `equality_preparation`, and
-// `operator_calls`).
+// Package entry point for Stage 03 `expressions/selections`.
+//
+// Directory map:
+// - `selections.omg`: package entry point wiring call results, casts, equality, and operator selections.
+// - `call_results_and_build_selections.omg`: call result and build selection typing.
+// - `casts_and_domain_selections.omg`: cast and domain selection typing.
+// - `equality_lowering_and_folding.omg`: equality expression lowering and constant folding.
+// - `equality_preparation.omg`: equality operand preparation.
+// - `operator_calls.omg`: operator call selection typing.
+// - `selections_test.omg`: Psi + native verification suite.
 
 use call_results_and_build_selections.omg as sel_crb;
 use casts_and_domain_selections.omg as sel_cds;

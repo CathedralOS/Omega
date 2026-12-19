@@ -1,7 +1,7 @@
 use call_and_field_queries.omg;
 use projection_spine_and_fields.omg;
 use result_types.omg;
-use typing_queries_entrypoints.omg as entry;
+use typing_queries.omg as entry;
 
 public trait Stage03TypingQueriesTests {
     machine run()
