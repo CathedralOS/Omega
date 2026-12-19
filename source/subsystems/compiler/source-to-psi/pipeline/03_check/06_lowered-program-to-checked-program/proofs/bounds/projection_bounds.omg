@@ -415,21 +415,11 @@ machine same_path(
             let x: |ir|::LoweredInst = program.insts[a - 1];
             let y: |ir|::LoweredInst = program.insts[b - 1];
             transition {
-                x.op != y.op || x.type_id != y.type_id || x.imm_u64 != y.imm_u64 -> false,
-                x.op == |ir|::OP_FIELD_READ && x.arg_b == y.arg_b -> {
-                    let ordinal: u64 = match x.imm_u64 == 0 {
-                        true -> (x.arg_b as u64) + 1,
-                        false -> 0
-                    };
-                    same_path(program, history, x.arg_a, y.arg_a, ordinal, remaining - 1)
-                },
-                x.op == |ir|::OP_INDEX_READ && same_index(program, x.arg_b, y.arg_b) -> same_path(program, history, x.arg_a, y.arg_a, 0, remaining - 1),
-                x.op == |ir|::OP_DEREF -> same_path(program, history, x.arg_a, y.arg_a, 0, remaining - 1),
-                x.op == |ir|::OP_LOAD_LOCAL -> {
+                (x.op == |ir|::OP_LOAD_LOCAL || x.op == |ir|::OP_PARAM) && (y.op == |ir|::OP_LOAD_LOCAL || y.op == |ir|::OP_PARAM) && x.type_id == y.type_id && x.imm_u64 == y.imm_u64 -> {
                     // A mutable reference parameter is marked writable. Its
                     // identity alone cannot preserve a length across effects.
-                    let raw_left: u32 = |bounds|::loaded_local(program, left);
-                    let raw_right: u32 = |bounds|::loaded_local(program, right);
+                    let raw_left: u32 = local_subject(program, left);
+                    let raw_right: u32 = local_subject(program, right);
                     let canon_left: u32 = |bounds|::canonical_local(program, raw_left);
                     let canon_right: u32 = |bounds|::canonical_local(program, raw_right);
                     raw_left != 0 && raw_right != 0 && canon_left != 0 && canon_left == canon_right && unchanged(
@@ -442,6 +432,16 @@ machine same_path(
                         history.previous.length
                     ) && unchanged(program, history, history.latest, history.previous[b - 1], raw_right, field, history.previous.length)
                 },
+                x.op != y.op || x.type_id != y.type_id || x.imm_u64 != y.imm_u64 -> false,
+                x.op == |ir|::OP_FIELD_READ && x.arg_b == y.arg_b -> {
+                    let ordinal: u64 = match x.imm_u64 == 0 {
+                        true -> (x.arg_b as u64) + 1,
+                        false -> 0
+                    };
+                    same_path(program, history, x.arg_a, y.arg_a, ordinal, remaining - 1)
+                },
+                x.op == |ir|::OP_INDEX_READ && same_index(program, x.arg_b, y.arg_b) -> same_path(program, history, x.arg_a, y.arg_a, 0, remaining - 1),
+                x.op == |ir|::OP_DEREF -> same_path(program, history, x.arg_a, y.arg_a, 0, remaining - 1),
                 _ -> false
             }
         }
@@ -634,6 +634,117 @@ public machine narrow_local_field(
                     }
                 };
                 walk(program, typed, history, root_local, field_offset, branches, positive, negative, slot + 1u64, next)
+            }
+        }
+    }
+}
+
+// Prove that an unchanged single-field projection `(root_local, field_offset)`
+// is strictly below `receiver_local`'s length on a dominating branch edge.
+public machine guarded_field_below_length(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    history: @History,
+    index_value: u32,
+    receiver_local: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool {
+    let idx_slot: u64 = index_value as u64;
+    transition {
+        receiver_local == 0u32 || idx_slot == 0u64 || idx_slot >(program.inst_count as u64) || idx_slot > program.insts.length || idx_slot > history.previous.length ->
+            false,
+        _ -> {
+            let row: |ir|::LoweredInst = program.insts[idx_slot - 1u64];
+            let root_local: u32 = match row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 {
+                true -> local_subject(program, row.arg_a),
+                false -> 0u32
+            };
+            transition {
+                root_local == 0u32 -> false,
+                !unchanged_with_types(program, typed, history, history.latest, history.previous[idx_slot - 1u64], root_local, (row.arg_b as u64) + 1u64, history.previous.length) ->
+                    false,
+                _ -> walk(program, typed, history, root_local, row.arg_b, receiver_local, branches, positive, negative, 0u64)
+            }
+        }
+    }
+
+    machine matches_unchanged_field(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        history: @History,
+        root_local: u32,
+        field_offset: u32,
+        value: u32
+    ) -> bool {
+        let id: u64 = value as u64;
+        transition id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length && id <= history.previous.length {
+            false -> false,
+            true -> {
+                let row: |ir|::LoweredInst = program.insts[id - 1u64];
+                row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b == field_offset && local_subject(program, row.arg_a) == root_local
+                    && unchanged_with_types(
+                    program,
+                    typed,
+                    history,
+                    history.latest,
+                    history.previous[id - 1u64],
+                    root_local,
+                    (field_offset as u64) + 1u64,
+                    history.previous.length
+                )
+            }
+        }
+    }
+
+    machine walk(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        history: @History,
+        root_local: u32,
+        field_offset: u32,
+        receiver_local: u32,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        slot: u64
+    ) -> bool
+        requires slot <= branches.length
+        terminates by branches.length - slot
+    {
+        transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+            false -> false,
+            true -> {
+                let yes: bool = |bounds|::has_block(positive, slot);
+                let no: bool = |bounds|::has_block(negative, slot);
+                let proved: bool = match yes != no {
+                    false -> false,
+                    true -> {
+                        let branch: |bounds|::Branch = branches[slot];
+                        let left_strict_less: bool = (yes && branch.op == |ir|::OP_LT) || (!yes && branch.op == |ir|::OP_GE);
+                        let right_strict_less: bool = (yes && branch.op == |ir|::OP_GT) || (!yes && branch.op == |ir|::OP_LE);
+                        (left_strict_less && branch.right.local == receiver_local && branch.right.delta == 0i128 && matches_unchanged_field(
+                            program,
+                            typed,
+                            history,
+                            root_local,
+                            field_offset,
+                            branch.left_value
+                        )) || (right_strict_less && branch.left.local == receiver_local && branch.left.delta == 0i128 && matches_unchanged_field(
+                            program,
+                            typed,
+                            history,
+                            root_local,
+                            field_offset,
+                            branch.right_value
+                        ))
+                    }
+                };
+                transition proved {
+                    true -> true,
+                    false -> walk(program, typed, history, root_local, field_offset, receiver_local, branches, positive, negative, slot + 1u64)
+                }
             }
         }
     }
