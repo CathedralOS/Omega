@@ -84,6 +84,41 @@ nested_match_sum_ok = (
     "machine main()->u8{step(0,41,1)}"
 )
 
+def deferred_dependency_units(const_body, nested_requires):
+    # Closures >= 32 KiB index dependency units in deferred mode (mode 2).
+    # `consts.omg` has no demanded machines and stays Deferred, so its const
+    # initializer must remain intact. `nested.omg` is expanded on demand and
+    # must populate nested_parameter_len for prepare_nested_parameters.
+    main = (
+        "use {dep}/consts.omg as consts;\n"
+        "use {dep}/nested.omg as nested;\n"
+        "public machine main() -> u8 {\n"
+        "    let sub: u8 = |nested|::add_nested(10u8, 12u8);\n"
+        "    transition sub <= 200u8 {\n"
+        "        true -> match |consts|::BASE + sub == 42u8 { true -> 42u8, _ -> 1u8 },\n"
+        "        _ -> 1u8\n"
+        "    }\n"
+        "}\n" + " " * 33000
+    ).encode("utf-8")
+    consts = (
+        f"public const BASE: u8 = {const_body};\n"
+        "public machine unused_helper(v: u8) -> u8 { v }\n"
+    ).encode("utf-8")
+    nested = (
+        f"public machine add_nested(a: u8, b: u8) -> u8 {nested_requires} {{\n"
+        "    transition true { true -> combine(a, b) }\n"
+        f"    machine combine(x: u8, y: u8) -> u8 {nested_requires.replace('a', 'x').replace('b', 'y')} {{ x + y }}\n"
+        "}\n"
+    ).encode("utf-8")
+    return encode(
+        [("app", 0), ("dep", 0)],
+        [(0, 1, "dep")],
+        [(0, main), (1, consts), (1, nested)],
+        0, b"main",
+        paths=["main.omg", "consts.omg", "nested.omg"],
+    )[0]
+
+
 if __name__ == "__main__":
     run_cases(__doc__, [("cross-file", (caller + constants(0), provider + constants(250)), 42),
                         ("linked-payload", payload_units(), 42),
@@ -95,6 +130,11 @@ if __name__ == "__main__":
                          service_later_data_units(
                              "public data Target requires false {}",
                              "data Stale<'a> { bytes: @'a [u8]; }",
+                         ), 42),
+                        ("deferred-dep-const-and-nested-params",
+                         deferred_dependency_units(
+                             "20u8",
+                             "requires a <= 100u8, b <= 100u8",
                          ), 42)],
               [("cross-file-cycle", (caller, provider.replace("|main|::Seed", "|main|::Answer")), 1),
                ("named-const-sum-bound-unguarded",
@@ -111,4 +151,14 @@ if __name__ == "__main__":
                 service_later_data_units(
                     "public data Target<'a> { bytes: @'a [u8]; }",
                     "data Plain { x: u8; }",
-                ), 1)])
+                ), 1),
+               ("deferred-dep-const-bad-initializer",
+                deferred_dependency_units(
+                    "true",
+                    "requires a <= 100u8, b <= 100u8",
+                ), 1),
+               ("deferred-dep-nested-param-overflow",
+                deferred_dependency_units(
+                    "20u8",
+                    "",
+                ), 2)])

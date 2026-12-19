@@ -4505,7 +4505,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine enter_ordinary_body() {
-        transition (self.defer_free_bodies == 1) && (self.in_implementation == 0) &&
+        transition (self.defer_free_bodies >= 1) && (self.in_implementation == 0) &&
             (self.in_trait == 0) && (self.state_is_explicit == 0) && (self.machine_is_boundary == 0) {
             true -> defer_body()
             _ -> enter_full_state_body()
