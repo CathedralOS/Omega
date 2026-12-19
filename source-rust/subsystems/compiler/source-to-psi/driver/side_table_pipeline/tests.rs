@@ -7763,6 +7763,8 @@ fn generic_body_cast_keeps_the_placement_of_an_empty_run() {
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 
+data Slot [copy] { index: u32; }
+
 domain<T> T::Inbox;
 domain<T> T::Outbox;
 
@@ -7773,33 +7775,36 @@ public machine main(
 {
     let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(move storage, 0);
     let { taken, rest } = move parts;
-    let empty_run: |run|::Run<u8 in Inbox, u8> in |run|::Run::Live<u8 in Inbox, u8> =
-        |run|::empty::<u8 in Inbox, u8>(move taken);
+    let empty_run: |run|::Run<Element in Inbox, Element> in |run|::Run::Live<Element in Inbox, Element> =
+        |run|::empty::<Element in Inbox, Element>(move taken);
     let returned: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-        |run|::release_empty::<u8 in Inbox, u8>(move empty_run);
+        |run|::release_empty::<Element in Inbox, Element>(move empty_run);
     |extent|::merge_vacant_extents(move returned, move rest)
 }
 "#;
-    let _artifact = publish_inline_with_bundled_library("empty_run_placement", source)
-        .unwrap_or_else(|errors| panic!("empty and release must agree on Inbox: {errors:?}"));
-    let crossed = source.replace(
-        "release_empty::<u8 in Inbox",
-        "release_empty::<u8 in Outbox",
-    );
-    let errors = publish_inline_with_bundled_library("crossed_empty_run", &crossed)
-        .expect_err("an Inbox run cannot be released as an Outbox run");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("Run::Live")
-                && error.message.contains("Inbox")
-                && error.message.contains("Outbox")
-                && error
-                    .source_span
-                    .is_some_and(|source| crossed.get(source.span.start..source.span.end)
-                        == Some("empty_run"))),
-        "{errors:?}"
-    );
+    for element in ["u8", "Slot"] {
+        let source = source.replace("Element", element);
+        let _artifact = publish_inline_with_bundled_library("empty_run_placement", &source)
+            .unwrap_or_else(|errors| panic!("empty and release must agree on Inbox: {errors:?}"));
+        let crossed = source.replace(
+            &format!("release_empty::<{element} in Inbox"),
+            &format!("release_empty::<{element} in Outbox"),
+        );
+        let errors = publish_inline_with_bundled_library("crossed_empty_run", &crossed)
+            .expect_err("an Inbox run cannot be released as an Outbox run");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("Run::Live")
+                    && error.message.contains("Inbox")
+                    && error.message.contains("Outbox")
+                    && error
+                        .source_span
+                        .is_some_and(|source| crossed.get(source.span.start..source.span.end)
+                            == Some("empty_run"))),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]

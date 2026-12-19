@@ -249,6 +249,15 @@ impl<'a> SideTableContext<'a> {
             _ => carrier,
         };
         let carrier_matches = match subject_row.kind {
+            // In `domain<T> T::Marker`, the application supplies T through
+            // its carrier. The enclosing machine's arguments bind the
+            // indices below, never the domain declaration's own subject.
+            TypeKind::GenericParam => syntax
+                .items
+                .type_parameters(definition.type_parameters)
+                .get(subject_row.data_second as usize)
+                .and_then(|parameter| self.resolved.parameter_symbol(parameter.name.source_span()))
+                .is_some_and(|parameter| parameter.raw() == subject_row.data_first),
             TypeKind::Data | TypeKind::GenericInstance => {
                 self.record_for_symbol(subject_row.data_first) == Some(effective_carrier)
                     || self
