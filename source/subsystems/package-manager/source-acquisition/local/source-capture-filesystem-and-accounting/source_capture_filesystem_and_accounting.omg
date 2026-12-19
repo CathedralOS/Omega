@@ -637,3 +637,358 @@ public machine is_canonical_unix_absolute_path(
         }
     }
 }
+
+// =========================================================================
+// #21538 `SourceReads` invocation-owned observed-file inventory
+// (append-only `Observation` rows, sorted compact `by_path: [u32]` index,
+//  unchanged-metadata verification, and absolute entry/byte budgets)
+// =========================================================================
+
+public const SOURCE_ENTRY_ABSOLUTE_LIMIT: u64 = 65536u64;
+public const SOURCE_BYTE_ABSOLUTE_LIMIT: u64 = 536870912u64;
+
+const PATH_CMP_LESS: i8 = -1i8;
+const PATH_CMP_EQUAL: i8 = 0i8;
+const PATH_CMP_GREATER: i8 = 1i8;
+
+public data ObservedFileMetadata [copy] {
+    is_regular_file: bool;
+    device_id: u64;
+    inode_id: u64;
+    byte_len: u64;
+    mtime_secs: i64;
+    mtime_nanos: u32;
+    ctime_secs: i64;
+    ctime_nanos: u32;
+}
+
+public data ObservedFileRow [copy] {
+    path_start: u64;
+    path_len: u64;
+    metadata: ObservedFileMetadata;
+    text_start: u64;
+    text_len: u64;
+}
+
+public data SourceReadsInventoryState [copy] {
+    file_count: u64;
+    retained_bytes: u64;
+    path_pool_len: u64;
+    text_pool_len: u64;
+}
+
+public data ObservedLookupResult [copy] {
+    found: bool;
+    file_index: u64;
+    text_start: u64;
+    text_len: u64;
+}
+
+public data ObservedRetainResult [copy] {
+    retained: bool;
+    file_index: u64;
+}
+
+data PathSearchResult [copy] {
+    found: bool;
+    pos: u64;
+}
+
+/// 1:1 port of `require_unchanged_entry`: verifies both observations refer to
+/// the same regular file with unchanged device, inode, length, mtime, and ctime.
+public machine observed_metadata_unchanged(
+    before: ObservedFileMetadata,
+    after: ObservedFileMetadata
+) -> bool
+    reaches none
+{
+    before.is_regular_file && after.is_regular_file && before.device_id == after.device_id && before.inode_id == after.inode_id && before.byte_len == after.byte_len
+        && before.mtime_secs == after.mtime_secs && before.mtime_nanos == after.mtime_nanos && before.ctime_secs == after.ctime_secs && before.ctime_nanos == after.ctime_nanos
+}
+
+public machine source_reads_inventory_new(
+) -> SourceReadsInventoryState
+    reaches none
+{
+    SourceReadsInventoryState {
+        file_count: 0u64,
+        retained_bytes: 0u64,
+        path_pool_len: 0u64,
+        text_pool_len: 0u64
+    }
+}
+
+machine compare_pool_path_loop(
+    pool: @[u8],
+    start: u64,
+    len: u64,
+    target: @[u8],
+    idx: u64,
+    min_len: u64
+) -> i8
+    requires start <= pool.length && len <= pool.length - start
+    requires min_len <= len && min_len <= target.length && idx <= min_len
+    reaches none
+    terminates by min_len - idx
+{
+    transition idx < min_len {
+        false ->
+            match len < target.length {
+                true -> PATH_CMP_LESS,
+                false ->
+                    match len > target.length {
+                        true -> PATH_CMP_GREATER,
+                        false -> PATH_CMP_EQUAL
+                    }
+            },
+        true -> {
+            let a: u8 = pool[start + idx];
+            let b: u8 = target [idx];
+            match a < b {
+                true -> PATH_CMP_LESS,
+                false ->
+                    match a > b {
+                        true -> PATH_CMP_GREATER,
+                        false -> compare_pool_path_loop(pool, start, len, target, idx + 1u64, min_len)
+                    }
+            }
+        }
+    }
+}
+
+machine compare_row_path(
+    pool: @[u8],
+    row: ObservedFileRow,
+    target: @[u8]
+) -> i8
+    reaches none
+{
+    let start: u64 = row.path_start;
+    let len: u64 = row.path_len;
+    transition start <= pool.length && len <= pool.length - start {
+        false -> PATH_CMP_LESS,
+        true -> {
+            let min_len: u64 = match len < target.length {
+                true -> len,
+                false -> target.length
+            };
+            compare_pool_path_loop(pool, start, len, target, 0u64, min_len)
+        }
+    }
+}
+
+machine bsearch_by_path(
+    files: @[ObservedFileRow],
+    by_path: @[u32],
+    path_pool: @[u8],
+    target: @[u8],
+    low: u64,
+    span: u64
+) -> PathSearchResult
+    requires low <= by_path.length && span <= by_path.length - low
+    ensures result.pos <= by_path.length
+    reaches none
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> PathSearchResult { found: false, pos: low },
+        false -> {
+            let half: u64 = span / 2u64;
+            let span_m1: u64 = span - 1u64;
+            transition half <= span_m1 && half < by_path.length - low {
+                false -> PathSearchResult { found: false, pos: low },
+                true -> {
+                    let mid: u64 = low + half;
+                    let file_idx: u64 = by_path[mid] as u64;
+                    transition file_idx < files.length {
+                        false -> PathSearchResult { found: false, pos: mid },
+                        true -> {
+                            let ord: i8 = compare_row_path(path_pool, files[file_idx], target);
+                            match ord == PATH_CMP_EQUAL {
+                                true -> PathSearchResult { found: true, pos: mid },
+                                false ->
+                                    match ord == PATH_CMP_LESS {
+                                        true -> bsearch_by_path(files, by_path, path_pool, target, mid + 1u64, span_m1 - half),
+                                        false -> bsearch_by_path(files, by_path, path_pool, target, low, half)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_bytes_into_observed_pool(
+    dst: @mutable [u8],
+    dst_start: u64,
+    src: @[u8],
+    idx: u64
+)
+    requires idx <= src.length && dst_start <= dst.length && src.length <= dst.length - dst_start
+    reaches none
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        false -> {},
+        true -> {
+            dst[dst_start + idx] = src[idx];
+            copy_bytes_into_observed_pool(dst, dst_start, src, idx + 1u64)
+        }
+    }
+}
+
+machine shift_by_path_right(
+    by_path: @mutable [u32],
+    insert_pos: u64,
+    cursor: u64
+)
+    requires insert_pos <= cursor && cursor < by_path.length
+    reaches none
+    terminates by cursor - insert_pos
+{
+    transition cursor > insert_pos {
+        false -> {},
+        true -> {
+            by_path[cursor] = by_path[cursor - 1u64];
+            shift_by_path_right(by_path, insert_pos, cursor - 1u64)
+        }
+    }
+}
+
+/// 1:1 port of `#21538` `SourceReads::lookup`: O(log N) binary search over
+/// `by_path[0..inv.file_count]` followed by unchanged-metadata verification.
+public machine source_reads_lookup(
+    inv: @SourceReadsInventoryState,
+    files: @[ObservedFileRow],
+    by_path: @[u32],
+    path_pool: @[u8],
+    path: @[u8],
+    current_meta: ObservedFileMetadata
+) -> ObservedLookupResult
+    reaches none
+{
+    let count: u64 = inv.file_count;
+    transition count <= files.length && count <= by_path.length {
+        false -> ObservedLookupResult {
+                found: false,
+                file_index: 0u64,
+                text_start: 0u64,
+                text_len: 0u64
+            },
+        true -> {
+            let search: PathSearchResult = bsearch_by_path(files, @by_path[0u64..count], path_pool, path, 0u64, count);
+            transition search.found && search.pos < count {
+                false -> ObservedLookupResult {
+                        found: false,
+                        file_index: 0u64,
+                        text_start: 0u64,
+                        text_len: 0u64
+                    },
+                true -> {
+                    let f_idx: u64 = by_path[search.pos] as u64;
+                    transition f_idx < count {
+                        false -> ObservedLookupResult {
+                                found: false,
+                                file_index: 0u64,
+                                text_start: 0u64,
+                                text_len: 0u64
+                            },
+                        true -> {
+                            let row: ObservedFileRow = files[f_idx];
+                            match observed_metadata_unchanged(row.metadata, current_meta) {
+                                false -> ObservedLookupResult {
+                                        found: false,
+                                        file_index: 0u64,
+                                        text_start: 0u64,
+                                        text_len: 0u64
+                                    },
+                                true -> ObservedLookupResult {
+                                        found: true,
+                                        file_index: f_idx,
+                                        text_start: row.text_start,
+                                        text_len: row.text_len
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `#21538` `discovery_text` + `SourceReads::retain`: verifies the
+/// file was a stable regular file matching `text.length`, enforces absolute
+/// entry/byte budgets and caller buffer capacities, appends the observation once
+/// into `files`, and inserts its compact `u32` index into sorted `by_path`.
+public machine source_reads_retain(
+    inv: @mutable SourceReadsInventoryState,
+    files: @mutable [ObservedFileRow],
+    by_path: @mutable [u32],
+    path_pool: @mutable [u8],
+    text_pool: @mutable [u8],
+    path: @[u8],
+    before_meta: ObservedFileMetadata,
+    after_meta: ObservedFileMetadata,
+    text: @[u8]
+) -> ObservedRetainResult
+    reaches none
+{
+    let stable: bool = before_meta.is_regular_file && before_meta.byte_len == text.length && observed_metadata_unchanged(before_meta, after_meta);
+    transition !stable {
+        true -> ObservedRetainResult { retained: false, file_index: 0u64 },
+        false -> {
+            let count: u64 = inv.file_count;
+            let ret_bytes: u64 = inv.retained_bytes;
+            let p_used: u64 = inv.path_pool_len;
+            let t_used: u64 = inv.text_pool_len;
+            transition count <= files.length && count <= by_path.length && ret_bytes <= SOURCE_BYTE_ABSOLUTE_LIMIT {
+                false -> ObservedRetainResult { retained: false, file_index: 0u64 },
+                true -> {
+                    let search: PathSearchResult = bsearch_by_path(@files[..], @by_path[0u64..count], @path_pool[..], path, 0u64, count);
+                    transition search.found {
+                        true -> {
+                            let existing: u64 = match search.pos < count {
+                                true -> by_path[search.pos] as u64,
+                                false -> 0u64
+                            };
+                            ObservedRetainResult { retained: false, file_index: existing }
+                        },
+                        false -> {
+                            let fits_limits: bool = count < SOURCE_ENTRY_ABSOLUTE_LIMIT && count < files.length && count < by_path.length && count <= 4294967295u64
+                                && before_meta.byte_len <= SOURCE_BYTE_ABSOLUTE_LIMIT - ret_bytes;
+                            let fits_pools: bool = p_used <= path_pool.length && path.length <= path_pool.length - p_used && t_used <= text_pool.length
+                                && text.length <= text_pool.length - t_used;
+                            transition fits_limits && fits_pools && search.pos <= count {
+                                false -> ObservedRetainResult { retained: false, file_index: 0u64 },
+                                true -> {
+                                    let next_p_used: u64 = p_used + path.length;
+                                    let next_t_used: u64 = t_used + text.length;
+                                    let next_ret_bytes: u64 = ret_bytes + before_meta.byte_len;
+                                    copy_bytes_into_observed_pool(path_pool, p_used, path, 0u64);
+                                    copy_bytes_into_observed_pool(text_pool, t_used, text, 0u64);
+                                    files[count] = ObservedFileRow {
+                                        path_start: p_used,
+                                        path_len: path.length,
+                                        metadata: before_meta,
+                                        text_start: t_used,
+                                        text_len: text.length
+                                    };
+                                    shift_by_path_right(by_path, search.pos, count);
+                                    by_path[search.pos] = count as u32;
+                                    inv.file_count = count + 1u64;
+                                    inv.retained_bytes = next_ret_bytes;
+                                    inv.path_pool_len = next_p_used;
+                                    inv.text_pool_len = next_t_used;
+                                    ObservedRetainResult { retained: true, file_index: count }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

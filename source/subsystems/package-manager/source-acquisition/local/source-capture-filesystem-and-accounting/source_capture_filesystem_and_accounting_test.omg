@@ -19,6 +19,19 @@ machine assert_eq_u64(
     }
 }
 
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_capture_root_validation_and_exact_mounts()
     satisfies SourceCaptureFilesystemAndAccountingTests::run
     crashes? Trap
@@ -517,4 +530,176 @@ public machine test_unbounded_slice_mounts_routing_and_sorted_join_48()
     let conflict: |scfa|::JoinCapturesOutcome = |scfa|::join_sorted_captures_slice(@existing[..], @supplied[..], @mutable merged[..]);
     assert_eq_u64(conflict.status, |scfa|::ERR_CAPTURE_DISAGREES);
     assert_eq_u64(merged[0u64].root_id, 2u64);
+}
+
+machine make_obs_meta(
+    inode: u64,
+    byte_len: u64,
+    mtime_nanos: u32
+) -> |scfa|::ObservedFileMetadata {
+    |scfa|::ObservedFileMetadata {
+        is_regular_file: true,
+        device_id: 7u64,
+        inode_id: inode,
+        byte_len: byte_len,
+        mtime_secs: 1700000000i64,
+        mtime_nanos: mtime_nanos,
+        ctime_secs: 1700000000i64,
+        ctime_nanos: mtime_nanos
+    }
+}
+
+public machine test_source_reads_observed_inventory_lookup_and_budgets()
+    satisfies SourceCaptureFilesystemAndAccountingTests::run
+    crashes? Trap
+{
+    mutable inv: |scfa|::SourceReadsInventoryState = |scfa|::source_reads_inventory_new();
+    mutable files: [|scfa|::ObservedFileRow; 8];
+    mutable by_path: [u32; 8];
+    mutable path_pool: [u8; 128];
+    mutable text_pool: [u8; 128];
+
+    let m0: |scfa|::ObservedFileMetadata = make_obs_meta(100u64, 5u64, 10u32);
+    let m1: |scfa|::ObservedFileMetadata = make_obs_meta(101u64, 7u64, 20u32);
+    let m2: |scfa|::ObservedFileMetadata = make_obs_meta(102u64, 4u64, 30u32);
+    let m3: |scfa|::ObservedFileMetadata = make_obs_meta(103u64, 9u64, 40u32);
+    let m4: |scfa|::ObservedFileMetadata = make_obs_meta(104u64, 6u64, 50u32);
+
+    // 1. Retain 5 files in unsorted order: compact `by_path` sorts without moving `files`.
+    let r0: |scfa|::ObservedRetainResult = |scfa|::source_reads_retain(
+        @mutable inv,
+        @mutable files[..],
+        @mutable by_path[..],
+        @mutable path_pool[..],
+        @mutable text_pool[..],
+        "z.omg",
+        m0,
+        m0,
+        "zeta!"
+    );
+    let r1: |scfa|::ObservedRetainResult = |scfa|::source_reads_retain(
+        @mutable inv,
+        @mutable files[..],
+        @mutable by_path[..],
+        @mutable path_pool[..],
+        @mutable text_pool[..],
+        "a/main.omg",
+        m1,
+        m1,
+        "main(){"
+    );
+    let r2: |scfa|::ObservedRetainResult = |scfa|::source_reads_retain(
+        @mutable inv,
+        @mutable files[..],
+        @mutable by_path[..],
+        @mutable path_pool[..],
+        @mutable text_pool[..],
+        "m.omg",
+        m2,
+        m2,
+        "mid!"
+    );
+    let r3: |scfa|::ObservedRetainResult = |scfa|::source_reads_retain(
+        @mutable inv,
+        @mutable files[..],
+        @mutable by_path[..],
+        @mutable path_pool[..],
+        @mutable text_pool[..],
+        "a/build.omg",
+        m3,
+        m3,
+        "build_omg"
+    );
+    let r4: |scfa|::ObservedRetainResult = |scfa|::source_reads_retain(
+        @mutable inv,
+        @mutable files[..],
+        @mutable by_path[..],
+        @mutable path_pool[..],
+        @mutable text_pool[..],
+        "b.omg",
+        m4,
+        m4,
+        "beta!!"
+    );
+
+    assert_true(r0.retained && r0.file_index == 0u64);
+    assert_true(r1.retained && r1.file_index == 1u64);
+    assert_true(r2.retained && r2.file_index == 2u64);
+    assert_true(r3.retained && r3.file_index == 3u64);
+    assert_true(r4.retained && r4.file_index == 4u64);
+    assert_eq_u64(inv.file_count, 5u64);
+    assert_eq_u64(inv.retained_bytes, 31u64);
+
+    // Sorted `by_path` order: "a/build.omg"(3), "a/main.omg"(1), "b.omg"(4), "m.omg"(2), "z.omg"(0).
+    assert_true(by_path[0u64] == 3u32 && by_path[1u64] == 1u32 && by_path[2u64] == 4u32 && by_path[3u64] == 2u32 && by_path[4u64] == 0u32);
+
+    // 2. O(log N) lookups hit all 5 retained files when metadata matches.
+    let lk3: |scfa|::ObservedLookupResult = |scfa|::source_reads_lookup(@inv, @files[..], @by_path[..], @path_pool[..], "a/build.omg", m3);
+    assert_true(lk3.found && lk3.file_index == 3u64 && lk3.text_start == 16u64 && lk3.text_len == 9u64 && text_pool[16u64] == 98u8);
+    let lk0: |scfa|::ObservedLookupResult = |scfa|::source_reads_lookup(@inv, @files[..], @by_path[..], @path_pool[..], "z.omg", m0);
+    assert_true(lk0.found && lk0.file_index == 0u64 && lk0.text_start == 0u64 && lk0.text_len == 5u64 && text_pool[0u64] == 122u8);
+
+    // Negative twin 1: changed mtime or inode fails unchanged-entry check cleanly.
+    let stale_m3: |scfa|::ObservedFileMetadata = make_obs_meta(103u64, 9u64, 41u32);
+    assert_true(!|scfa|::source_reads_lookup(@inv, @files[..], @by_path[..], @path_pool[..], "a/build.omg", stale_m3).found);
+    let wrong_ino: |scfa|::ObservedFileMetadata = make_obs_meta(999u64, 9u64, 40u32);
+    assert_true(!|scfa|::source_reads_lookup(@inv, @files[..], @by_path[..], @path_pool[..], "a/build.omg", wrong_ino).found);
+    assert_true(!|scfa|::source_reads_lookup(@inv, @files[..], @by_path[..], @path_pool[..], "missing.omg", m0).found);
+
+    // Negative twin 2: unstable read (before != after) or mismatched byte_len refuses retention.
+    let m5_before: |scfa|::ObservedFileMetadata = make_obs_meta(105u64, 3u64, 60u32);
+    let m5_after: |scfa|::ObservedFileMetadata = make_obs_meta(105u64, 3u64, 61u32);
+    let r_unstable: |scfa|::ObservedRetainResult = |scfa|::source_reads_retain(
+        @mutable inv,
+        @mutable files[..],
+        @mutable by_path[..],
+        @mutable path_pool[..],
+        @mutable text_pool[..],
+        "c.omg",
+        m5_before,
+        m5_after,
+        "abc"
+    );
+    assert_true(!r_unstable.retained && inv.file_count == 5u64);
+    let r_len_bad: |scfa|::ObservedRetainResult = |scfa|::source_reads_retain(
+        @mutable inv,
+        @mutable files[..],
+        @mutable by_path[..],
+        @mutable path_pool[..],
+        @mutable text_pool[..],
+        "c.omg",
+        m5_before,
+        m5_before,
+        "abcd"
+    );
+    assert_true(!r_len_bad.retained && inv.file_count == 5u64);
+
+    // Negative twin 3: duplicate path does not overwrite or grow inventory.
+    let r_dup: |scfa|::ObservedRetainResult = |scfa|::source_reads_retain(
+        @mutable inv,
+        @mutable files[..],
+        @mutable by_path[..],
+        @mutable path_pool[..],
+        @mutable text_pool[..],
+        "m.omg",
+        m2,
+        m2,
+        "mid!"
+    );
+    assert_true(!r_dup.retained && r_dup.file_index == 2u64 && inv.file_count == 5u64);
+
+    // Negative twin 4: SOURCE_BYTE_ABSOLUTE_LIMIT exhaustion fails closed cleanly.
+    inv.retained_bytes = |scfa|::SOURCE_BYTE_ABSOLUTE_LIMIT - 2u64;
+    let r_budget: |scfa|::ObservedRetainResult = |scfa|::source_reads_retain(
+        @mutable inv,
+        @mutable files[..],
+        @mutable by_path[..],
+        @mutable path_pool[..],
+        @mutable text_pool[..],
+        "d.omg",
+        m5_before,
+        m5_before,
+        "abc"
+    );
+    assert_true(!r_budget.retained && inv.file_count == 5u64);
 }
