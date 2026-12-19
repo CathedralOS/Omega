@@ -17,6 +17,7 @@ use {psi_declaration_encoding}/error.omg;
 use {psi_callable_encoding}/machine_declarations.omg as declaration;
 
 public data ScalarDeclarationLayout [copy] {
+    may_block: bool;
     local_terminates: bool;
     envelope_terminates: bool;
     machine: u64;
@@ -41,6 +42,7 @@ machine locate(
     row: CheckedScalar
 ) -> ScalarDeclarationLayout {
     ScalarDeclarationLayout {
+        may_block: false,
         local_terminates: false,
         envelope_terminates: false,
         machine: 0,
@@ -59,6 +61,7 @@ machine checked_row(
     pos: @mutable |cursor|::Cursor,
     identities: @[|prefix|::IdentitySlot],
     parameters: @mutable [u32],
+    supplies_body: bool,
     row: @mutable CheckedScalar
 ) -> bool {
     transition byte_is(bytes, pos, 2) {
@@ -68,7 +71,8 @@ machine checked_row(
             let decl: |declaration|::DecodeMachineDeclResult = |declaration|::decode_machine_declaration(bytes, start, parameters);
             let header: @|declaration|::CheckedMachineDeclaration = @decl.declaration;
             transition {
-                decl.status != |declaration|::CALLABLE_OK || !|body|::supports_declaration(bytes, identities, header) -> false,
+                decl.status != |declaration|::CALLABLE_OK || (!supplies_body && header.published_may_block) || !|body|::supports_declaration(bytes, identities, header) ->
+                    false,
                 !known(header.machine, identities.length) || !known(header.state, identities.length) || !known(header.semantic_declaration, identities.length) || !known(header.callable, identities.length) || !known(header.result_type, identities.length) ->
                     false,
                 header.parameter_count > parameters.length || !known_parameters(parameters, identities.length, header.parameter_count, 0) -> false,
@@ -154,7 +158,7 @@ machine empty_lists(
 // until the body reader can bind the predicates to every incoming call.
 public data CallableHeader {
     case OtherShape;
-    case Checked(entry_requires: bool, local_terminates: bool, services: u64);
+    case Checked(entry_requires: bool, local_terminates: bool, services: u64, may_block: bool);
 }
 
 public machine callable_header(
@@ -252,7 +256,7 @@ machine evaluation(
             transition {
                 !count.ok || (count.value != 0 && !supplies_body) || count.value as u64 > names.length -> CallableHeader::OtherShape,
                 !service_names(bytes, pos, @mutable names[..count.value as u64], 0) -> CallableHeader::OtherShape,
-                _ -> evaluation_flags(bytes, pos, start)
+                _ -> evaluation_flags(bytes, pos, start, supplies_body)
             }
         }
     }
@@ -287,11 +291,13 @@ machine service_names(
 machine evaluation_flags(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
-    start: u64
+    start: u64,
+    supplies_body: bool
 ) -> CallableHeader {
+    let suspend: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    let blocking: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
     transition {
-        // No suspension or blocking. Check local termination against the body.
-        !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> CallableHeader::OtherShape,
+        !suspend.ok || suspend.value != 0 || !blocking.ok || blocking.value > 1 || (!supplies_body && blocking.value != 0) -> CallableHeader::OtherShape,
         _ -> {
             let local: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
             let entry: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
@@ -300,9 +306,11 @@ machine evaluation_flags(
                 // No linear carrier or refusal, and both request lists are empty.
                 !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> CallableHeader::OtherShape,
                 !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> CallableHeader::OtherShape,
-                _ -> CallableHeader::Checked {
+                _ ->
+                    CallableHeader::Checked {
                         entry_requires: entry.value == 1,
                         local_terminates: local.value == 1,
+                        may_block: blocking.value == 1,
                         services: start
                     }
             }
@@ -1036,7 +1044,7 @@ machine declarations(
         row_index == declared.length -> true,
         _ -> {
             mutable row: CheckedScalar;
-            transition checked_row(bytes, p, identities, parameters, @mutable row) && row_index < declared.length {
+            transition checked_row(bytes, p, identities, parameters, row_index < graph.count, @mutable row) && row_index < declared.length {
                 false -> false,
                 true -> {
                     declared[row_index] = row.callable as u64;
@@ -1075,9 +1083,10 @@ machine headers(
                 identity >= names.length || identity > 4294967295u64 -> false,
                 _ ->
                     match callable_header(bytes, p, (row_index + 1) as u32, identity as u32, row_index < graph.count, names[identity]) {
-                        CallableHeader::Checked { entry_requires, local_terminates, services } -> {
+                        CallableHeader::Checked { entry_requires, local_terminates, services, may_block } -> {
                             match row_index < graph.count && row_index < graph.rows.length {
                                 true -> {
+                                    graph.rows[row_index].decl.may_block = may_block;
                                     graph.rows[row_index].decl.local_terminates = local_terminates;
                                     graph.rows[row_index].entry_requires = entry_requires;
                                     graph.rows[row_index].evaluation_services = services;
@@ -1408,6 +1417,7 @@ machine summary_calls(
                     // provider installation must supply its executable callee.
                     graph.progress[site_index] = false;
                     graph.sites[site_index] = |body|::CallSite {
+                        may_block: index < graph.count && index < graph.rows.length && graph.rows[index].decl.may_block,
                         callee: match index < graph.count && index < graph.rows.length {
                             true -> graph.rows[index].decl.machine,
                             false -> 0
@@ -1636,7 +1646,7 @@ machine bind_machines(
                     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: behavior.operations_start };
                     transition {
                         row.decl.machine != tables.machines[slot].body.machine_id || start >= end || end > bytes.length -> false,
-                        !envelope.present || envelope.owner_id != row.decl.machine || !closed_reach(bytes, roots, owner == root, envelope.envelope) || envelope.envelope.invocation_count != 0 || envelope.envelope.suspends || envelope.envelope.blocks || envelope.envelope.termination_premise_count != 0 ->
+                        !envelope.present || envelope.owner_id != row.decl.machine || !closed_reach(bytes, roots, owner == root, envelope.envelope) || envelope.envelope.invocation_count != 0 || envelope.envelope.suspends || envelope.envelope.blocks != row.decl.may_block || tables.machines[slot].contract.published_may_block != row.decl.may_block || envelope.envelope.termination_premise_count != 0 ->
                             false,
                         !evaluation_reach(bytes, tables, identities, service_count, row.evaluation_services, envelope.envelope) -> false,
                         behavior.machine_id != row.decl.machine || behavior.operation_count < row.call_count -> false,

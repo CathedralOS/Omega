@@ -262,6 +262,39 @@ public machine order_unique_identities(
     }
 }
 
+// Search a half-open interval of sorted identities. Absence returns the full slice length.
+public machine bsearch_u64(
+    sorted: @[u64],
+    needle: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi
+    ensures result <= sorted.length
+    terminates by hi - lo
+{
+    match lo >= hi {
+        true -> sorted.length,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < sorted.length {
+                false -> sorted.length,
+                true -> {
+                    let cur: u64 = sorted[mid];
+                    match cur == needle {
+                        true -> mid,
+                        false ->
+                            match cur < needle {
+                                true -> bsearch_u64(sorted, needle, mid + 1u64, hi),
+                                false -> bsearch_u64(sorted, needle, lo, mid)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // 1:1 with `validate_boundary_application_operations`:
 // demands are assumed sorted strictly increasing by op_id.
 public machine validate_boundary_application_operations(
@@ -299,38 +332,6 @@ public machine validate_boundary_application_operations(
             false -> {
                 flags[idx] = false;
                 clear_flags(flags, len, idx + 1u64)
-            }
-        }
-    }
-
-    machine bsearch_u64(
-        sorted: @[u64],
-        needle: u64,
-        lo: u64,
-        hi: u64
-    ) -> u64
-        requires lo <= hi
-        ensures result <= sorted.length
-        terminates by hi - lo
-    {
-        match lo >= hi {
-            true -> sorted.length,
-            false -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < sorted.length {
-                    false -> sorted.length,
-                    true -> {
-                        let cur: u64 = sorted[mid];
-                        match cur == needle {
-                            true -> mid,
-                            false ->
-                                match cur < needle {
-                                    true -> bsearch_u64(sorted, needle, mid + 1u64, hi),
-                                    false -> bsearch_u64(sorted, needle, lo, mid)
-                                }
-                        }
-                    }
-                }
             }
         }
     }

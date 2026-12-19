@@ -5880,7 +5880,18 @@ machine scan_machines_sync(
                 },
                 false -> {
                     match sync_machine_has_trailing_row(@row.contract) {
-                        true -> |machine_body|::sync_observe_row(state, out, mode, 121u8),
+                        true -> {
+                            // MayBlock and a suspension both print tag 121. Only the
+                            // former is reviewed by the synchronous call reader.
+                            match mode == |machine_body|::SYNC_SCAN_STATS && row.contract.published_may_block && !row.contract.published_may_suspend
+                                    && !row.contract.declared_must_block && !row.contract.declared_must_suspend {
+                                true -> {
+                                    state.may_block_rows = state.may_block_rows +| 1;
+                                },
+                                false -> {}
+                            };
+                            |machine_body|::sync_observe_row(state, out, mode, 121u8);
+                        },
                         false -> {}
                     };
                     scan_machines_sync(semantic, machines, local_catalog, mode, state, out, idx + 1u64)
@@ -5899,7 +5910,7 @@ public machine synchronization_free(
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables
 ) -> bool {
-    matches_sync_obligation_count(semantic, summary, tables, 0)
+    classify_calls(semantic, summary, tables, 0, CallReview::NoEffects) in ExecutionCalls::Ready
 }
 
 // Mirrors Rust `#19776` (`synchronization.rs::review_inventory` for entryless
@@ -5933,15 +5944,15 @@ public machine review_declaration_only_inventory(
 
 // Each boundary call contributes one obligation. The source host must
 // independently match exactly that many call sites in the complete graph.
-// Together the checks leave no room for any other obligation, even a
-// boundary exit. This count alone never admits a site for execution.
+// After reviewing MayBlock rows the only remaining obligations must
+// be those exact calls. This count alone never admits a site for execution.
 public machine matches_sync_obligation_count(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     expected_calls: u64
 ) -> bool {
-    classify_calls(semantic, summary, tables, expected_calls, false) in ExecutionCalls::Ready
+    classify_calls(semantic, summary, tables, expected_calls, CallReview::Direct) in ExecutionCalls::Ready
 }
 
 // A saved program can also discharge a catalog call when every possible
@@ -5970,7 +5981,13 @@ public machine execution_calls(
     tables: @|catalog|::ModuleCatalogTables,
     expected_calls: u64
 ) -> ExecutionCalls {
-    classify_calls(semantic, summary, tables, expected_calls, expected_calls == 0)
+    classify_calls(semantic, summary, tables, expected_calls, CallReview::Execution)
+}
+
+data CallReview {
+    case NoEffects;
+    case Direct;
+    case Execution;
 }
 
 machine classify_calls(
@@ -5978,8 +5995,9 @@ machine classify_calls(
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     expected_calls: u64,
-    allow_catalog: bool
+    review: CallReview
 ) -> ExecutionCalls {
+    let allow_catalog: bool = review in CallReview::Execution && expected_calls == 0;
     let count: u64 = summary.counts.machine_count;
     let descriptors: u64 = summary.counts.callable_descriptor_count;
     transition {
@@ -5993,9 +6011,14 @@ machine classify_calls(
             observe_global_sync_rows(summary, machines, @mutable stats, @mutable unused[..0u64], |machine_body|::SYNC_SCAN_STATS);
             let local: bool = allow_catalog && descriptors != 0 && sync_all_descriptors_local(@tables.callable_descriptors[..descriptors], machines, 0);
             scan_machines_sync(semantic, machines, local, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64);
-            let outstanding: u64 = stats.obligations -| stats.catalog_calls;
+            let reviewed: u64 = match review {
+                CallReview::NoEffects -> 0,
+                CallReview::Direct -> stats.may_block_rows,
+                CallReview::Execution -> stats.catalog_calls +| stats.may_block_rows
+            };
+            let outstanding: u64 = stats.obligations -| reviewed;
             match {
-                !stats.out_ok || stats.rows == 0 || stats.catalog_calls > stats.obligations -> ExecutionCalls::Refused,
+                !stats.out_ok || stats.rows == 0 || reviewed > stats.obligations -> ExecutionCalls::Refused,
                 outstanding == expected_calls && stats.has_slots == (expected_calls != 0) -> ExecutionCalls::Ready,
                 allow_catalog && expected_calls == 0 && stats.has_slots && stats.boundary_calls != 0 && outstanding == stats.boundary_calls ->
                     ExecutionCalls::NeedsProviders,

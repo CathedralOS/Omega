@@ -778,6 +778,14 @@ public machine test_toolchain_callable_header()
     row[38] = 1;
     row[43] = 1;
     require_true(machine_header_matches(@row[..], false, true));
+    row[33] = 1;
+    require_true(machine_header_matches(@row[..], false, true));
+    row[33] = 2;
+    require_true(!machine_header_matches(@row[..], false, true));
+    row[33] = 0;
+    row[32] = 1;
+    require_true(!machine_header_matches(@row[..], false, true));
+    row[32] = 0;
     // A hosted machine may name its evaluation services before the flags.
     mutable named: [u8; 53];
     require_true(|bytes|::write_bytes(@mutable named[..], 0, @row[..32]).ok);
