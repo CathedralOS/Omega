@@ -37,6 +37,7 @@ use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_result_wire}/structural_result_wire.omg as results;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 
 public trait ScalarMachineBodyTests {
     machine run()
@@ -8818,4 +8819,319 @@ public machine test_replace_record_array_element_and_affine_copy_member()
     locals.closed = true;
     let closed_member: |homes|::Member = |homes|::copy_member(@locals, 3, @path);
     require_true(closed_member.storage == 0);
+}
+
+public machine test_record_view_declarations_read_write_subslice_and_borrow()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Wire payload for packed record Mix { a: u8 (id=1, identity=10), b: u32 (id=2, identity=11), c: u8 (id=3, identity=12) }:
+    //   [0..4)     field_count = 3u32 LE
+    //   [4..27)    field 1: id=1, identity=10, decl=10, rel=RELEVANT, inline=0, TAG_FIELD_SCALAR, (INT, UNSIGNED, 8)
+    //   [27..50)   field 2: id=2, identity=11, decl=11, rel=RELEVANT, inline=0, TAG_FIELD_SCALAR, (INT, UNSIGNED, 32)
+    //   [50..73)   field 3: id=3, identity=12, decl=12, rel=RELEVANT, inline=0, TAG_FIELD_SCALAR, (INT, UNSIGNED, 8)
+    //   [73..148)  place declarations: count=3u32 LE:
+    //              place 1: parameter 0 (@mutable [Mix], type_id=3) -> 13B [77..90)
+    //              place 2: operation result (op=10, @[Mix], type_id=2) -> 25B [90..115)
+    //              place 3: operation result (op=11, @mutable [Mix], type_id=3) -> 25B [115..140)
+    mutable wire: [u8; 140];
+    wire[0] = 3u8;
+
+    // Field 1 (u8): offset 4..27
+    wire[4] = 1u8;
+    wire[12] = 10u8;
+    wire[16] = 10u8;
+    wire[20] = |sfield|::TAG_RELEVANCE_RELEVANT;
+    wire[21] = 0u8;
+    wire[22] = |sfield|::TAG_FIELD_SCALAR;
+    wire[23] = |places|::SCALAR_INTEGER;
+    wire[24] = |places|::INT_WIRE_UNSIGNED;
+    wire[25] = 8u8;
+
+    // Field 2 (u32): offset 27..50
+    wire[27] = 2u8;
+    wire[35] = 11u8;
+    wire[39] = 11u8;
+    wire[43] = |sfield|::TAG_RELEVANCE_RELEVANT;
+    wire[44] = 0u8;
+    wire[45] = |sfield|::TAG_FIELD_SCALAR;
+    wire[46] = |places|::SCALAR_INTEGER;
+    wire[47] = |places|::INT_WIRE_UNSIGNED;
+    wire[48] = 32u8;
+
+    // Field 3 (u8): offset 50..73
+    wire[50] = 3u8;
+    wire[58] = 12u8;
+    wire[62] = 12u8;
+    wire[66] = |sfield|::TAG_RELEVANCE_RELEVANT;
+    wire[67] = 0u8;
+    wire[68] = |sfield|::TAG_FIELD_SCALAR;
+    wire[69] = |places|::SCALAR_INTEGER;
+    wire[70] = |places|::INT_WIRE_UNSIGNED;
+    wire[71] = 8u8;
+
+    // Place declarations at offset 73: count = 3.
+    wire[73] = 3u8;
+    // Place 1: id=1, PLACE_PARAMETER(1), ordinal=0.
+    wire[77] = 1u8;
+    wire[85] = |places|::PLACE_PARAMETER;
+    // Place 2: id=2, PLACE_OPERATION_RESULT(2), op=10, storage=2 (@[Mix]).
+    wire[90] = 2u8;
+    wire[98] = |places|::PLACE_OPERATION_RESULT;
+    wire[99] = 10u8;
+    wire[107] = 2u8;
+    // Place 3: id=3, PLACE_OPERATION_RESULT(2), op=11, storage=3 (@mutable [Mix]).
+    wire[115] = 3u8;
+    wire[123] = |places|::PLACE_OPERATION_RESULT;
+    wire[124] = 11u8;
+    wire[132] = 3u8;
+
+    let records: [|catalog|::StructuralRow; 3] = [
+        |catalog|::StructuralRow {
+            header: |stype|::DeclarationHeader {
+                type_id: 1u64,
+                identity: 5u32,
+                declaration_identity: 5u32,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                shape: |stype|::ShapeHeaderDecoded { shape_tag: |stype|::TAG_RECORD_PACKED, offset: 0u64, .. },
+                ..
+            },
+            field_count: 3u64,
+            payload_end: 73u64,
+            end: 73u64,
+            ..
+        },
+        |catalog|::StructuralRow {
+            header: |stype|::DeclarationHeader {
+                type_id: 2u64,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                shape: |stype|::ShapeHeaderDecoded { shape_tag: |stype|::TAG_ELEMENT_VIEW, offset: 73u64, .. },
+                ..
+            },
+            payload_end: 73u64,
+            end: 73u64,
+            target_type: 1u64,
+            target_access: |sfield|::TAG_ACCESS_SHARED_BORROW,
+            ..
+        },
+        |catalog|::StructuralRow {
+            header: |stype|::DeclarationHeader {
+                type_id: 3u64,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                multiplicity: |tags|::MULTIPLICITY_AFFINE,
+                shape: |stype|::ShapeHeaderDecoded { shape_tag: |stype|::TAG_ELEMENT_VIEW, offset: 73u64, .. },
+                ..
+            },
+            payload_end: 73u64,
+            end: 73u64,
+            target_type: 1u64,
+            target_access: |sfield|::TAG_ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    ];
+
+    mutable locals: |homes|::Locals;
+    mutable params: [|inputs|::Input; 1];
+    params[0] = |inputs|::Input {
+        place: 1u64,
+        storage: 3u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 73u64 };
+    require_true(|homes|::declarations(@wire[..], @mutable pos, @records[..], @mutable locals, @mutable params[..]));
+    // Parameter ABI count stays 2 ([address, u64]) and is not inflated by the 3 record fields.
+    require_true(pos.offset == wire.length && params[0].count == 2u64 && locals.parameter_fields == 2u64);
+    require_true(locals.slots[0].byte_view && locals.slots[0].view_mutable && locals.slots[0].view_field_count == 3u64 && locals.slots[0].view_stride == 12u64);
+    require_true(locals.slots[1].byte_view && !locals.slots[1].view_mutable && locals.slots[1].view_field_count == 3u64 && locals.slots[1].view_stride == 12u64);
+    require_true(locals.view_fields[0].identity == 10u64 && locals.view_fields[0].byte_offset == 0u64 && locals.view_fields[0].byte_size == 1u64);
+    require_true(locals.view_fields[1].identity == 11u64 && locals.view_fields[1].byte_offset == 4u64 && locals.view_fields[1].byte_size == 4u64);
+    require_true(locals.view_fields[2].identity == 12u64 && locals.view_fields[2].byte_offset == 8u64 && locals.view_fields[2].byte_size == 1u64);
+
+    // 1. OP_ELEMENT_VIEW_READ_PROJECTED on field b (identity=11, u32):
+    //    place=1(8B), index=4(8B), length=5(8B), obligation=9(8B), path_len=1(4B), SEG_FIELD(1)(1B), identity=11(4B) = 41B.
+    mutable read_wire: [u8; 41];
+    read_wire[0] = 1u8;
+    read_wire[8] = 4u8;
+    read_wire[16] = 5u8;
+    read_wire[24] = 9u8;
+    read_wire[32] = 1u8;
+    read_wire[36] = |places|::SEG_FIELD;
+    read_wire[37] = 11u8;
+
+    mutable read_pos: |cursor|::Cursor;
+    mutable read_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 20,
+        kind: |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED,
+        result: |body|::ScalarValue { id: 6, scalar_type: |body|::unsigned_type(32) },
+        ..
+    };
+    require_true(|body|::read_collection(@read_wire[..], @mutable read_pos, @mutable read_op, @locals));
+    require_true(read_pos.offset == read_wire.length && read_op.kind == |structural|::OP_BYTE_SEQUENCE_READ);
+    require_true(read_op.left == 1u64 && read_op.constant == 12u64 && read_op.constant_high == 4u64);
+    require_true(read_op.runtime_index.value == 4u64 && read_op.runtime_index.measurement == 5u64 && read_op.runtime_index.obligation == 9u64);
+
+    // Negative twin 1: mismatched result scalar type (u8 instead of u32 for field b) fails closed.
+    read_pos.offset = 0;
+    mutable bad_type_read: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 21,
+        kind: |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED,
+        result: |body|::ScalarValue { id: 7, scalar_type: |body|::unsigned_type(8) },
+        ..
+    };
+    require_true(!|body|::read_collection(@read_wire[..], @mutable read_pos, @mutable bad_type_read, @locals));
+
+    // Negative twin 2: unknown field identity (99) fails closed.
+    read_wire[37] = 99u8;
+    read_pos.offset = 0;
+    mutable bad_field_read: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 22,
+        kind: |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED,
+        result: |body|::ScalarValue { id: 8, scalar_type: |body|::unsigned_type(32) },
+        ..
+    };
+    require_true(!|body|::read_collection(@read_wire[..], @mutable read_pos, @mutable bad_field_read, @locals));
+
+    // Negative twin 3: unprojected OP_ELEMENT_VIEW_READ on a record view fails closed.
+    mutable raw_read_wire: [u8; 32];
+    raw_read_wire[0] = 1u8;
+    raw_read_wire[8] = 4u8;
+    raw_read_wire[16] = 5u8;
+    raw_read_wire[24] = 9u8;
+    read_pos.offset = 0;
+    mutable unproj_read: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 23,
+        kind: |storage_ops|::OP_ELEMENT_VIEW_READ,
+        result: |body|::ScalarValue { id: 9, scalar_type: |body|::unsigned_type(8) },
+        ..
+    };
+    require_true(!|body|::read_collection(@raw_read_wire[..], @mutable read_pos, @mutable unproj_read, @locals));
+
+    // 2. OP_ELEMENT_VIEW_WRITE on field c (identity=12, u8):
+    //    place=1(8B), access=MUTABLE(3)(1B), dest_path_len=0(4B), elem_path_len=1(4B), SEG_FIELD(1)(1B), identity=12(4B),
+    //    index=4(8B), value=7(8B), length=5(8B), obligation=9(8B) = 54B.
+    mutable write_wire: [u8; 54];
+    write_wire[0] = 1u8;
+    write_wire[8] = |tags|::ACCESS_MUTABLE_BORROW;
+    write_wire[13] = 1u8;
+    write_wire[17] = |places|::SEG_FIELD;
+    write_wire[18] = 12u8;
+    write_wire[22] = 4u8;
+    write_wire[30] = 7u8;
+    write_wire[38] = 5u8;
+    write_wire[46] = 9u8;
+
+    mutable write_pos: |cursor|::Cursor;
+    mutable write_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 24,
+        kind: |structural|::OP_ELEMENT_VIEW_WRITE,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+    require_true(|body|::write_element_view(@write_wire[..], @mutable write_pos, @mutable write_op, @locals));
+    require_true(write_pos.offset == write_wire.length && write_op.left == 1u64 && write_op.right == 7u64);
+    require_true(write_op.constant == 12u64 && write_op.constant_high == 8u64);
+    require_true(write_op.runtime_index.field == 3u64 && write_op.runtime_index.extent == 1u64);
+
+    // Negative twin 4: empty element_path on a record view write fails closed.
+    mutable empty_write_wire: [u8; 49];
+    empty_write_wire[0] = 1u8;
+    empty_write_wire[8] = |tags|::ACCESS_MUTABLE_BORROW;
+    empty_write_wire[17] = 4u8;
+    empty_write_wire[25] = 7u8;
+    empty_write_wire[33] = 5u8;
+    empty_write_wire[41] = 9u8;
+    write_pos.offset = 0;
+    mutable bad_write_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 25,
+        kind: |structural|::OP_ELEMENT_VIEW_WRITE,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+    require_true(!|body|::write_element_view(@empty_write_wire[..], @mutable write_pos, @mutable bad_write_op, @locals));
+
+    // 3. OP_ELEMENT_VIEW_SUBSLICE from @mutable [Mix] (place 1) to @[Mix] (place 2):
+    //    place=1(8B), access=SHARED(2)(1B), path_len=0(4B), start=4(8B), end=5(8B), length=6(8B), obligation=9(8B) = 45B.
+    mutable sub_wire: [u8; 45];
+    sub_wire[0] = 1u8;
+    sub_wire[8] = |tags|::ACCESS_SHARED_BORROW;
+    sub_wire[13] = 4u8;
+    sub_wire[21] = 5u8;
+    sub_wire[29] = 6u8;
+    sub_wire[37] = 9u8;
+    let sub_produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 2u64,
+            structural_type: 2u64,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED
+        },
+        ..
+    };
+    // Negative twin 5: OP_BYTE_SEQUENCE_SUBSLICE on a record view fails closed.
+    mutable sub_pos: |cursor|::Cursor;
+    mutable bad_sub: |body|::ScalarOperation = |body|::ScalarOperation { id: 10, kind: |structural|::OP_BYTE_SEQUENCE_SUBSLICE, .. };
+    require_true(!|body|::subslice(@sub_wire[..], @mutable sub_pos, @mutable bad_sub, @mutable locals, @sub_produced));
+
+    // Positive: OP_ELEMENT_VIEW_SUBSLICE preserves element stride 12.
+    sub_pos.offset = 0;
+    mutable sub_op: |body|::ScalarOperation = |body|::ScalarOperation { id: 10, kind: |structural|::OP_ELEMENT_VIEW_SUBSLICE, .. };
+    require_true(|body|::subslice(@sub_wire[..], @mutable sub_pos, @mutable sub_op, @mutable locals, @sub_produced));
+    require_true(sub_pos.offset == sub_wire.length && sub_op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE && sub_op.constant == 12u64);
+
+    // 4. OP_ESTABLISH_MUTABLE_ELEMENT_VIEW borrowing a 1D [Mix; 2] record array (place 4) into @mutable [Mix] (place 3).
+    locals.open_reference = 0;
+    locals.count = 4;
+    locals.slots[3] = |homes|::Place {
+        live: true,
+        storage: 4u64,
+        record_element: 1u64,
+        extent: 2u64,
+        fields_per_element: 3u64,
+        count: 3u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    // Wire: dest=3(8B), src_place=4(8B), access=MUTABLE(3)(1B), path_len=0(4B), elem_type=1(8B), region=WHOLE(0)(1B) = 30B.
+    mutable borrow_wire: [u8; 30];
+    borrow_wire[0] = 3u8;
+    borrow_wire[8] = 4u8;
+    borrow_wire[16] = |tags|::ACCESS_MUTABLE_BORROW;
+    borrow_wire[21] = 1u8;
+    borrow_wire[29] = |structural|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION;
+    let borrow_produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 3u64,
+            structural_type: 3u64,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE
+        },
+        ..
+    };
+    mutable field_layout: |body|::FieldLayout;
+    mutable call_records: |inputs|::Table;
+    mutable borrow_pos: |cursor|::Cursor;
+    mutable borrow_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 11,
+        kind: |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
+        ..
+    };
+    require_true(|body|::establish_byte_view(
+        @borrow_wire[..],
+        @mutable borrow_pos,
+        @mutable borrow_op,
+        @mutable locals,
+        @borrow_produced,
+        @field_layout,
+        true,
+        @mutable call_records
+    ));
+    require_true(borrow_pos.offset == borrow_wire.length && borrow_op.left == 3u64 && borrow_op.right == 4u64);
+    require_true(borrow_op.constant == 2u64 && borrow_op.runtime_index.field == 1u64);
 }
