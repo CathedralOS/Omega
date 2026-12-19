@@ -873,17 +873,24 @@ fn compute_wide_chunk_liveness(
                         analysis.ptr_to_slot_global.get(&op0.virtual_register)
                     && let Some(range) = chunk_range_for(s)
                 {
-                    let total_off = off.saturating_add(byte_offset);
-                    for ci in range {
-                        let mask =
-                            overlap_mask(chunks[ci].1, total_off, width as u32, vector_bytes);
-                        if mask != 0 {
-                            if writes {
-                                written_mask[ci] |= mask;
-                                if written_mask[ci] == full_mask {
-                                    chunk_kill[row_base + (ci >> 6)] |= 1u64 << (ci & 63);
+                    if let Some(total_off) = off.checked_add(byte_offset) {
+                        for ci in range {
+                            let mask =
+                                overlap_mask(chunks[ci].1, total_off, width as u32, vector_bytes);
+                            if mask != 0 {
+                                if writes {
+                                    written_mask[ci] |= mask;
+                                    if written_mask[ci] == full_mask {
+                                        chunk_kill[row_base + (ci >> 6)] |= 1u64 << (ci & 63);
+                                    }
+                                } else if (mask & !written_mask[ci]) != 0 {
+                                    chunk_use[row_base + (ci >> 6)] |= 1u64 << (ci & 63);
                                 }
-                            } else if (mask & !written_mask[ci]) != 0 {
+                            }
+                        }
+                    } else {
+                        for ci in range {
+                            if written_mask[ci] != full_mask {
                                 chunk_use[row_base + (ci >> 6)] |= 1u64 << (ci & 63);
                             }
                         }
@@ -1863,39 +1870,57 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         let ptr = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         let can_forward_load = !obligation_read_insts.contains(&inst.id)
-                            && inst.provenance.obligations.is_empty();
-                        if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr)
-                            && let Some(total_off) = base_off.checked_add(byte_offset)
-                        {
-                            if can_forward_load
-                                && let Some(&cached) =
-                                    sorted_map_get(&slot_vectors, (slot, total_off))
-                            {
-                                inst.kind = copy_kind;
-                                inst.constraint = vector_keys.copy_key;
-                                inst.operands = make_operands(vector_keys.copy_row, &[cached, dst]);
-                                inst.implicit_uses = vector_keys.copy_row.implicit_uses.clone();
-                                inst.implicit_defs = vector_keys.copy_row.implicit_defs.clone();
-                                inst.clobbers = vector_keys.copy_row.clobbers.clone();
-                                mem_delete.insert(inst.id);
-                                out.push(inst);
-                                continue;
-                            }
-                            flush_overlapping(
-                                slot,
-                                total_off,
-                                vector_bytes,
-                                flags_live_here,
-                                &mut out,
-                                &slot_vectors,
-                                &mut pending_flush,
-                                &mut local_addr,
-                                next_inst_id,
-                                next_vreg_id,
-                                &mut added_vregs,
-                            );
-                            if !multi_def_vregs.contains(&dst) {
-                                sorted_map_insert(&mut slot_vectors, (slot, total_off), dst);
+                            && !inst.provenance.has_any_obligations()
+                            && inst.implicit_uses.is_empty()
+                            && inst.implicit_defs.is_empty();
+                        if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr) {
+                            if let Some(total_off) = base_off.checked_add(byte_offset) {
+                                if can_forward_load
+                                    && let Some(&cached) =
+                                        sorted_map_get(&slot_vectors, (slot, total_off))
+                                {
+                                    inst.kind = copy_kind;
+                                    inst.constraint = vector_keys.copy_key;
+                                    inst.operands =
+                                        make_operands(vector_keys.copy_row, &[cached, dst]);
+                                    inst.implicit_uses = vector_keys.copy_row.implicit_uses.clone();
+                                    inst.implicit_defs = vector_keys.copy_row.implicit_defs.clone();
+                                    inst.clobbers = vector_keys.copy_row.clobbers.clone();
+                                    mem_delete.insert(inst.id);
+                                    out.push(inst);
+                                    continue;
+                                }
+                                flush_overlapping(
+                                    slot,
+                                    total_off,
+                                    vector_bytes,
+                                    flags_live_here,
+                                    &mut out,
+                                    &slot_vectors,
+                                    &mut pending_flush,
+                                    &mut local_addr,
+                                    next_inst_id,
+                                    next_vreg_id,
+                                    &mut added_vregs,
+                                );
+                                if !multi_def_vregs.contains(&dst) {
+                                    sorted_map_insert(&mut slot_vectors, (slot, total_off), dst);
+                                }
+                            } else {
+                                let sz = slot_sizes.get(&slot).copied().unwrap_or(0) as u32;
+                                flush_overlapping(
+                                    slot,
+                                    0,
+                                    sz,
+                                    flags_live_here,
+                                    &mut out,
+                                    &slot_vectors,
+                                    &mut pending_flush,
+                                    &mut local_addr,
+                                    next_inst_id,
+                                    next_vreg_id,
+                                    &mut added_vregs,
+                                );
                             }
                             out.push(inst);
                             continue;
@@ -1928,47 +1953,71 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     {
                         let ptr = inst.operands[0].virtual_register;
                         let val = inst.operands[1].virtual_register;
-                        if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr)
-                            && let Some(total_off) = base_off.checked_add(byte_offset)
-                        {
-                            // Flush any partially overlapping pending chunks (not exact match).
-                            if !pending_flush.is_empty() {
-                                let end = total_off.saturating_add(vector_bytes);
-                                pending_scratch.clear();
-                                pending_scratch.extend(pending_flush.iter().copied().filter(
-                                    |&(s, off)| {
-                                        s == slot
-                                            && off != total_off
-                                            && off < end
-                                            && total_off < off.saturating_add(vector_bytes)
-                                    },
-                                ));
-                                for &(flush_slot, off) in &pending_scratch {
-                                    flush_chunk(
-                                        flush_slot,
-                                        off,
-                                        flags_live_here,
-                                        &mut out,
-                                        &slot_vectors,
-                                        &mut pending_flush,
-                                        &mut local_addr,
-                                        next_inst_id,
-                                        next_vreg_id,
-                                        &mut added_vregs,
-                                    );
+                        if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr) {
+                            if let Some(total_off) = base_off.checked_add(byte_offset) {
+                                // Flush any partially overlapping pending chunks (not exact match).
+                                if !pending_flush.is_empty() {
+                                    let end = total_off.saturating_add(vector_bytes);
+                                    pending_scratch.clear();
+                                    pending_scratch.extend(pending_flush.iter().copied().filter(
+                                        |&(s, off)| {
+                                            s == slot
+                                                && off != total_off
+                                                && off < end
+                                                && total_off < off.saturating_add(vector_bytes)
+                                        },
+                                    ));
+                                    for &(flush_slot, off) in &pending_scratch {
+                                        flush_chunk(
+                                            flush_slot,
+                                            off,
+                                            flags_live_here,
+                                            &mut out,
+                                            &slot_vectors,
+                                            &mut pending_flush,
+                                            &mut local_addr,
+                                            next_inst_id,
+                                            next_vreg_id,
+                                            &mut added_vregs,
+                                        );
+                                    }
                                 }
-                            }
-                            invalidate_overlapping(
-                                slot,
-                                total_off,
-                                vector_bytes,
-                                &mut slot_vectors,
-                                &mut slot_qwords,
-                                &mut slot_splats,
-                                &mut pending_flush,
-                            );
-                            if !multi_def_vregs.contains(&val) {
-                                sorted_map_insert(&mut slot_vectors, (slot, total_off), val);
+                                invalidate_overlapping(
+                                    slot,
+                                    total_off,
+                                    vector_bytes,
+                                    &mut slot_vectors,
+                                    &mut slot_qwords,
+                                    &mut slot_splats,
+                                    &mut pending_flush,
+                                );
+                                if !multi_def_vregs.contains(&val) {
+                                    sorted_map_insert(&mut slot_vectors, (slot, total_off), val);
+                                }
+                            } else {
+                                let sz = slot_sizes.get(&slot).copied().unwrap_or(0) as u32;
+                                flush_overlapping(
+                                    slot,
+                                    0,
+                                    sz,
+                                    flags_live_here,
+                                    &mut out,
+                                    &slot_vectors,
+                                    &mut pending_flush,
+                                    &mut local_addr,
+                                    next_inst_id,
+                                    next_vreg_id,
+                                    &mut added_vregs,
+                                );
+                                invalidate_overlapping(
+                                    slot,
+                                    0,
+                                    sz,
+                                    &mut slot_vectors,
+                                    &mut slot_qwords,
+                                    &mut slot_splats,
+                                    &mut pending_flush,
+                                );
                             }
                         } else {
                             external_vectors.clear();
@@ -1980,41 +2029,58 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         let ptr = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         sorted_map_remove(&mut gpr_qword, dst);
-                        if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr)
-                            && let Some(total_off) = base_off.checked_add(byte_offset)
-                        {
-                            if !multi_def_vregs.contains(&dst) {
-                                let min_chunk_offset =
-                                    total_off.saturating_sub(vector_bytes.saturating_sub(1));
-                                let start_index =
-                                    slot_vectors.partition_point(|&((s, c_off), _)| {
-                                        (s, c_off) < (slot, min_chunk_offset)
-                                    });
-                                let matched = slot_vectors[start_index..]
-                                    .iter()
-                                    .take_while(|&&((s, c_off), _)| s == slot && c_off <= total_off)
-                                    .find_map(|&((_, c_off), vector_register)| {
-                                        let delta = total_off - c_off;
-                                        (delta < vector_bytes && delta.is_multiple_of(8))
-                                            .then_some((vector_register, (delta / 8) as u8))
-                                    });
-                                if let Some(qw) = matched {
-                                    sorted_map_insert(&mut gpr_qword, dst, qw);
+                        if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr) {
+                            if let Some(total_off) = base_off.checked_add(byte_offset) {
+                                if !multi_def_vregs.contains(&dst) {
+                                    let min_chunk_offset =
+                                        total_off.saturating_sub(vector_bytes.saturating_sub(1));
+                                    let start_index =
+                                        slot_vectors.partition_point(|&((s, c_off), _)| {
+                                            (s, c_off) < (slot, min_chunk_offset)
+                                        });
+                                    let matched = slot_vectors[start_index..]
+                                        .iter()
+                                        .take_while(|&&((s, c_off), _)| {
+                                            s == slot && c_off <= total_off
+                                        })
+                                        .find_map(|&((_, c_off), vector_register)| {
+                                            let delta = total_off - c_off;
+                                            (delta < vector_bytes && delta.is_multiple_of(8))
+                                                .then_some((vector_register, (delta / 8) as u8))
+                                        });
+                                    if let Some(qw) = matched {
+                                        sorted_map_insert(&mut gpr_qword, dst, qw);
+                                    }
                                 }
+                                flush_overlapping(
+                                    slot,
+                                    total_off,
+                                    8,
+                                    flags_live_here,
+                                    &mut out,
+                                    &slot_vectors,
+                                    &mut pending_flush,
+                                    &mut local_addr,
+                                    next_inst_id,
+                                    next_vreg_id,
+                                    &mut added_vregs,
+                                );
+                            } else {
+                                let sz = slot_sizes.get(&slot).copied().unwrap_or(0) as u32;
+                                flush_overlapping(
+                                    slot,
+                                    0,
+                                    sz,
+                                    flags_live_here,
+                                    &mut out,
+                                    &slot_vectors,
+                                    &mut pending_flush,
+                                    &mut local_addr,
+                                    next_inst_id,
+                                    next_vreg_id,
+                                    &mut added_vregs,
+                                );
                             }
-                            flush_overlapping(
-                                slot,
-                                total_off,
-                                8,
-                                flags_live_here,
-                                &mut out,
-                                &slot_vectors,
-                                &mut pending_flush,
-                                &mut local_addr,
-                                next_inst_id,
-                                next_vreg_id,
-                                &mut added_vregs,
-                            );
                         }
                         out.push(inst);
                         continue;
@@ -2025,74 +2091,100 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     } if matches!(byte_size, 1 | 2 | 4 | 8) && inst.operands.len() == 2 => {
                         let ptr = inst.operands[0].virtual_register;
                         let val = inst.operands[1].virtual_register;
-                        if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr)
-                            && let Some(total_off) = base_off.checked_add(byte_offset)
-                        {
-                            flush_overlapping(
-                                slot,
-                                total_off,
-                                u32::from(byte_size),
-                                flags_live_here,
-                                &mut out,
-                                &slot_vectors,
-                                &mut pending_flush,
-                                &mut local_addr,
-                                next_inst_id,
-                                next_vreg_id,
-                                &mut added_vregs,
-                            );
-                            out.push(inst);
-                            if byte_size == 8
-                                && let Some(&(vector_register, q)) = sorted_map_get(&gpr_qword, val)
-                                && let Some(chunk_off) = total_off.checked_sub(u32::from(q) * 8)
-                                && (chunk_off as usize) + vector_bytes as usize
-                                    <= slot_sizes.get(&slot).copied().unwrap_or(0)
-                            {
-                                let end = total_off.saturating_add(8);
-                                slot_vectors.retain(|&((s, off), _)| {
-                                    !(s == slot
-                                        && off < end
-                                        && total_off < off.saturating_add(vector_bytes))
-                                });
-                                slot_splats.retain(|&((s, off), _)| {
-                                    !(s == slot
-                                        && off < end
-                                        && total_off < off.saturating_add(vector_bytes))
-                                });
-                                slot_qwords.retain(|&((s, off), _)| {
-                                    !(s == slot
-                                        && off != chunk_off
-                                        && off < end
-                                        && total_off < off.saturating_add(vector_bytes))
-                                });
-                                let entry = sorted_map_get_or_insert(
-                                    &mut slot_qwords,
-                                    (slot, chunk_off),
-                                    [None; WORDS],
-                                );
-                                entry[q as usize] = Some(vector_register);
-                                if *entry == [Some(vector_register); WORDS] {
-                                    sorted_map_insert(
-                                        &mut slot_vectors,
-                                        (slot, chunk_off),
-                                        vector_register,
-                                    );
-                                }
-                            } else {
-                                record_splat_store(
+                        if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr) {
+                            if let Some(total_off) = base_off.checked_add(byte_offset) {
+                                flush_overlapping(
                                     slot,
                                     total_off,
-                                    byte_size,
-                                    val,
+                                    u32::from(byte_size),
+                                    flags_live_here,
                                     &mut out,
-                                    &mut slot_vectors,
-                                    &mut slot_qwords,
-                                    &mut slot_splats,
+                                    &slot_vectors,
                                     &mut pending_flush,
+                                    &mut local_addr,
                                     next_inst_id,
                                     next_vreg_id,
                                     &mut added_vregs,
                                 );
+                                out.push(inst);
+                                if byte_size == 8
+                                    && let Some(&(vector_register, q)) =
+                                        sorted_map_get(&gpr_qword, val)
+                                    && let Some(chunk_off) = total_off.checked_sub(u32::from(q) * 8)
+                                    && (chunk_off as usize) + vector_bytes as usize
+                                        <= slot_sizes.get(&slot).copied().unwrap_or(0)
+                                {
+                                    let end = total_off.saturating_add(8);
+                                    slot_vectors.retain(|&((s, off), _)| {
+                                        !(s == slot
+                                            && off < end
+                                            && total_off < off.saturating_add(vector_bytes))
+                                    });
+                                    slot_splats.retain(|&((s, off), _)| {
+                                        !(s == slot
+                                            && off < end
+                                            && total_off < off.saturating_add(vector_bytes))
+                                    });
+                                    slot_qwords.retain(|&((s, off), _)| {
+                                        !(s == slot
+                                            && off != chunk_off
+                                            && off < end
+                                            && total_off < off.saturating_add(vector_bytes))
+                                    });
+                                    let entry = sorted_map_get_or_insert(
+                                        &mut slot_qwords,
+                                        (slot, chunk_off),
+                                        [None; WORDS],
+                                    );
+                                    entry[q as usize] = Some(vector_register);
+                                    if *entry == [Some(vector_register); WORDS] {
+                                        sorted_map_insert(
+                                            &mut slot_vectors,
+                                            (slot, chunk_off),
+                                            vector_register,
+                                        );
+                                    }
+                                } else {
+                                    record_splat_store(
+                                        slot,
+                                        total_off,
+                                        byte_size,
+                                        val,
+                                        &mut out,
+                                        &mut slot_vectors,
+                                        &mut slot_qwords,
+                                        &mut slot_splats,
+                                        &mut pending_flush,
+                                        next_inst_id,
+                                        next_vreg_id,
+                                        &mut added_vregs,
+                                    );
+                                }
+                            } else {
+                                let sz = slot_sizes.get(&slot).copied().unwrap_or(0) as u32;
+                                flush_overlapping(
+                                    slot,
+                                    0,
+                                    sz,
+                                    flags_live_here,
+                                    &mut out,
+                                    &slot_vectors,
+                                    &mut pending_flush,
+                                    &mut local_addr,
+                                    next_inst_id,
+                                    next_vreg_id,
+                                    &mut added_vregs,
+                                );
+                                invalidate_overlapping(
+                                    slot,
+                                    0,
+                                    sz,
+                                    &mut slot_vectors,
+                                    &mut slot_qwords,
+                                    &mut slot_splats,
+                                    &mut pending_flush,
+                                );
+                                out.push(inst);
                             }
                         } else {
                             external_vectors.clear();
@@ -2242,41 +2334,68 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     && let Some(&(slot, base_off)) =
                         sorted_map_get(&ptr_origin, op0.virtual_register)
                 {
-                    let total_off = base_off.saturating_add(byte_offset);
-                    flush_overlapping(
-                        slot,
-                        total_off,
-                        width as u32,
-                        flags_live_here,
-                        &mut out,
-                        &slot_vectors,
-                        &mut pending_flush,
-                        &mut local_addr,
-                        next_inst_id,
-                        next_vreg_id,
-                        &mut added_vregs,
-                    );
-                    // A scalar observation after a promoted loop can use the
-                    // address just materialized for its flush. This releases
-                    // the otherwise loop-live address of the original slot.
-                    if use_zmm
-                        && !writes
-                        && !has_fixed_or_tied(&inst)
-                        && matches!(op0.access, RegisterOperandAccess::Use)
-                        && let Some(&address) = sorted_map_get(&local_addr, (slot, base_off))
-                    {
-                        inst.operands[0].virtual_register = address;
-                    }
-                    if writes {
-                        invalidate_overlapping(
+                    if let Some(total_off) = base_off.checked_add(byte_offset) {
+                        flush_overlapping(
                             slot,
                             total_off,
                             width as u32,
-                            &mut slot_vectors,
-                            &mut slot_qwords,
-                            &mut slot_splats,
+                            flags_live_here,
+                            &mut out,
+                            &slot_vectors,
                             &mut pending_flush,
+                            &mut local_addr,
+                            next_inst_id,
+                            next_vreg_id,
+                            &mut added_vregs,
                         );
+                        // A scalar observation after a promoted loop can use the
+                        // address just materialized for its flush. This releases
+                        // the otherwise loop-live address of the original slot.
+                        if use_zmm
+                            && !writes
+                            && !has_fixed_or_tied(&inst)
+                            && matches!(op0.access, RegisterOperandAccess::Use)
+                            && let Some(&address) = sorted_map_get(&local_addr, (slot, base_off))
+                        {
+                            inst.operands[0].virtual_register = address;
+                        }
+                        if writes {
+                            invalidate_overlapping(
+                                slot,
+                                total_off,
+                                width as u32,
+                                &mut slot_vectors,
+                                &mut slot_qwords,
+                                &mut slot_splats,
+                                &mut pending_flush,
+                            );
+                        }
+                    } else {
+                        let sz = slot_sizes.get(&slot).copied().unwrap_or(0) as u32;
+                        flush_overlapping(
+                            slot,
+                            0,
+                            sz,
+                            flags_live_here,
+                            &mut out,
+                            &slot_vectors,
+                            &mut pending_flush,
+                            &mut local_addr,
+                            next_inst_id,
+                            next_vreg_id,
+                            &mut added_vregs,
+                        );
+                        if writes {
+                            invalidate_overlapping(
+                                slot,
+                                0,
+                                sz,
+                                &mut slot_vectors,
+                                &mut slot_qwords,
+                                &mut slot_splats,
+                                &mut pending_flush,
+                            );
+                        }
                     }
                 } else if writes {
                     external_vectors.clear();
@@ -2406,6 +2525,19 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     {
                         existing_vreg
                     } else {
+                        flush_overlapping(
+                            vp.slot,
+                            vp.offset,
+                            vector_bytes,
+                            flags_live_at_terminator,
+                            &mut out,
+                            &slot_vectors,
+                            &mut pending_flush,
+                            &mut local_addr,
+                            next_inst_id,
+                            next_vreg_id,
+                            &mut added_vregs,
+                        );
                         let address = emit_local_addr(
                             vp.slot,
                             vp.offset,

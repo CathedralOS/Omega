@@ -1919,9 +1919,17 @@ fn promote_function(
         }
     }
     let mut obligation_read_insts = InstSet::new();
+    let mut obligation_mem_insts = InstSet::new();
+    let mut obligation_mem_ids: Vec<SelectedInstructionId> = Vec::new();
     for access in &function.memory_accesses {
         if licm::is_obligation_read_role(&access.role) {
             obligation_read_insts.insert(access.instruction);
+        }
+        if external_coalescing::is_obligation_memory_role(&access.role)
+            && !obligation_mem_insts.contains(&access.instruction)
+        {
+            obligation_mem_insts.insert(access.instruction);
+            obligation_mem_ids.push(access.instruction);
         }
     }
     let flag_units = environment
@@ -2776,9 +2784,21 @@ fn promote_function(
             }
         }
 
+        let mut remapped_obligation_mem = InstSet::new();
+        for &orig in &obligation_mem_ids {
+            if let Some(targets) = ctx.mem_remap.get(&orig) {
+                for &(_, new_id) in targets {
+                    remapped_obligation_mem.insert(new_id);
+                }
+            }
+        }
+        let is_obligation_mem = |id: SelectedInstructionId| -> bool {
+            !obligation_mem_ids.is_empty()
+                && (obligation_mem_insts.contains(&id) || remapped_obligation_mem.contains(&id))
+        };
         coalesce_external_stores(
             &mut out,
-            |id| ctx.ext_store_info.get(&id).copied(),
+            |id| (!is_obligation_mem(id)).then(|| ctx.ext_store_info.get(&id).copied())?,
             environment,
             packed_keys,
             vec128_class,
@@ -2814,6 +2834,7 @@ fn promote_function(
             block_idx,
             &function.blocks,
             |vreg| multi_def_vregs.contains(&vreg),
+            is_obligation_mem,
             |old_id, packed_id, rewrite_chain| {
                 if rewrite_chain {
                     for targets in ctx.mem_remap.values_mut() {
@@ -4049,7 +4070,8 @@ fn fuse_movemask_bitwise_ops(
 
             for (i_idx, inst) in block.instructions.iter().enumerate() {
                 if inst.operands.iter().any(|o| o.fixed_view.is_some())
-                    || !inst.provenance.obligations.is_empty()
+                    || inst.provenance.has_any_obligations()
+                    || !inst.implicit_uses.is_empty()
                 {
                     continue;
                 }
@@ -4058,6 +4080,7 @@ fn fuse_movemask_bitwise_ops(
                 match inst.kind {
                     SelectedInstructionKind::PackedMovemaskU8x16Reg
                         if inst.operands.len() == 2
+                            && inst.implicit_defs.is_empty()
                             && inst.operands.iter().all(|o| o.tied_to.is_none()) =>
                     {
                         let src = inst.operands[0].virtual_register;
@@ -4072,6 +4095,7 @@ fn fuse_movemask_bitwise_ops(
                     }
                     SelectedInstructionKind::CopyI64 | SelectedInstructionKind::ZeroExtendU32
                         if inst.operands.len() == 2
+                            && inst.implicit_defs.is_empty()
                             && inst.operands.iter().all(|o| o.tied_to.is_none()) =>
                     {
                         let src = inst.operands[0].virtual_register;
@@ -4156,6 +4180,29 @@ fn fuse_movemask_bitwise_ops(
                             && chain_a.iter().all(|&idx| !deleted.contains(idx as u32))
                             && chain_b.iter().all(|&idx| !deleted.contains(idx as u32))
                         {
+                            let mut prov_ok = true;
+                            let mut merged_prov = inst.provenance.clone();
+                            for &idx in chain_a.iter().chain(chain_b.iter()) {
+                                let src_prov = &block.instructions[idx].provenance;
+                                if !src_prov.work.is_empty()
+                                    && (idx + 1..i_idx).any(|k| {
+                                        !chain_a.contains(&k)
+                                            && !chain_b.contains(&k)
+                                            && (block.instructions[k]
+                                                .provenance
+                                                .has_any_obligations()
+                                                || block.instructions[k].kind.is_call_or_barrier()
+                                                || block.instructions[k].kind.effect().may_trap)
+                                    })
+                                {
+                                    prov_ok = false;
+                                    break;
+                                }
+                                cleanup::merge_provenance_into(&mut merged_prov, src_prov.clone());
+                            }
+                            if !prov_ok || !merged_prov.work_settles_only_claimed_sites() {
+                                continue;
+                            }
                             let mut merged_del = Vec::with_capacity(chain_a.len() + chain_b.len());
                             for &idx in chain_a.iter().chain(chain_b.iter()) {
                                 deleted.insert(idx as u32);
