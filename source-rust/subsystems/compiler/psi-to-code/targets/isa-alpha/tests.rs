@@ -344,3 +344,62 @@ fn tape_relocates_runtime_helper_labels_and_rejects_duplicates() {
     unresolved.append(&[Instruction::Call(helper)]).unwrap();
     assert!(unresolved.finish().is_err());
 }
+
+#[test]
+fn compact_code_pools_hot_constants_folds_straight_line_scratch_and_elides_fallthrough_jumps() {
+    let machine_id = MachineId::new(1).expect("valid machine id");
+    let function = Label::Function(machine_id);
+    let next_block = Label::Block(machine_id, BlockId::new(2).expect("valid block id"));
+    let far_block = Label::Block(machine_id, BlockId::new(3).expect("valid block id"));
+    let code = vec![
+        Instruction::Label(function),
+        // Hot constant 42 appears 3 times; WORD_BYTES (8) reuses R2 with zero startup init.
+        Instruction::Imm(Fixed(16), 42),
+        // Straight-line scratch fold: R3 is immediately overwritten by Imm(R3, 8).
+        Instruction::Imm(Fixed(3), 42),
+        Instruction::Add(Fixed(16), Fixed(3)),
+        Instruction::Imm(Fixed(3), 8),
+        Instruction::Sub(Fixed(16), Fixed(3)),
+        Instruction::Imm(Fixed(3), 42),
+        // Must NOT fold across a conditional branch because the taken path skips index+2.
+        Instruction::JumpEqual(Fixed(16), Fixed(3), far_block),
+        Instruction::Imm(Fixed(3), 99),
+        // Fallthrough jump to immediately following label must be elided.
+        Instruction::Jump(next_block),
+        Instruction::Label(next_block),
+        Instruction::Mov(Fixed(0), Fixed(16)),
+        Instruction::Return,
+        Instruction::Label(far_block),
+        Instruction::Mov(Fixed(0), Fixed(3)),
+        Instruction::Return,
+    ];
+
+    let (startup, compacted) = Tape::compact_code(code);
+    // Only 42 qualifies (count=3); 8 uses R2 (no startup init); 99 has count=1 (not pooled).
+    assert_eq!(startup, vec![Instruction::Imm(Fixed(32), 42)]);
+    assert_eq!(
+        compacted,
+        vec![
+            Instruction::Label(function),
+            Instruction::Mov(Fixed(16), Fixed(32)),
+            Instruction::Add(Fixed(16), Fixed(32)),
+            Instruction::Sub(Fixed(16), Fixed(2)),
+            Instruction::Mov(Fixed(3), Fixed(32)),
+            Instruction::JumpEqual(Fixed(16), Fixed(3), far_block),
+            Instruction::Imm(Fixed(3), 99),
+            Instruction::Label(next_block),
+            Instruction::Mov(Fixed(0), Fixed(16)),
+            Instruction::Return,
+            Instruction::Label(far_block),
+            Instruction::Mov(Fixed(0), Fixed(3)),
+            Instruction::Return,
+        ]
+    );
+
+    let mut tape = Tape::begin_entry_with_constants(machine_id, &startup)
+        .expect("startup sequence should encode");
+    tape.append(&compacted)
+        .expect("compacted code should encode");
+    let bytes = tape.finish().expect("fixups should resolve");
+    assert!(!bytes.is_empty());
+}

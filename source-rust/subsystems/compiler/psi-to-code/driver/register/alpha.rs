@@ -80,7 +80,8 @@ fn lower(
             .map(|function| function.instruction_count() as u64)
             .sum()
     };
-    let ((mut tape, code), _) = prepare_register_body(
+    let entry_machine = target.plan.execution_plan().plan().entry;
+    let (((), code), _) = prepare_register_body(
         target,
         observation,
         String::from,
@@ -89,23 +90,23 @@ fn lower(
             if !plan.installation_operations.is_empty() {
                 return Err("Alpha cannot install interrupt handlers".into());
             }
-            let tape = Tape::begin(plan)?;
+            let _ = Tape::begin(plan)?;
             let functions = plan
                 .scalar_functions
                 .iter()
                 .map(|function| isa_alpha::select_with_descriptors(function, descriptors))
                 .collect::<Result<Vec<_>, _>>()?;
             let size = count(&functions);
-            Ok(((tape, functions), size))
+            Ok((((), functions), size))
         },
-        |(tape, mut functions)| {
+        |((), mut functions)| {
             for function in &mut functions {
                 function.optimize();
             }
             let size = count(&functions);
-            Ok(((tape, functions), size))
+            Ok((((), functions), size))
         },
-        |(tape, functions)| {
+        |((), functions)| {
             let mut uses_indirect_dispatch = false;
             let mut indirect_targets = Vec::new();
             for function in &functions {
@@ -149,11 +150,13 @@ fn lower(
             // (possibly across adjacent zero-width label markers).
             elide_fallthrough_jumps(&mut code);
             let size = code.len() as u64;
-            Ok(((tape, code), size))
+            Ok((((), code), size))
         },
     )?;
     observation.enter(NativePipelineStage::SelectedFormEncoding);
-    tape.append(&code)?;
+    let (constant_inits, compacted) = Tape::compact_code(code);
+    let mut tape = Tape::begin_entry_with_constants(entry_machine, &constant_inits)?;
+    tape.append(&compacted)?;
     observation.enter(NativePipelineStage::ImageEmission);
     tape.finish()
 }
