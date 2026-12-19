@@ -1,4 +1,10 @@
-// Unified package entrypoints for compiler build provider and native bindings.
+// Package entry point for `provider_and_native_bindings`.
+//
+// Directory map (`source/subsystems/compiler/build/inputs/package/provider-and-native-bindings/`):
+// - `provider_and_native_bindings.omg` (this file) — package entry point
+// - `native_bindings.omg` — native build output declaration and intent validation
+// - `provider_selections.omg` — reached provider source seed collection
+// - `provider_and_native_bindings_test.omg` — package tests
 use native_bindings.omg;
 use provider_selections.omg;
 

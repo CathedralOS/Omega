@@ -1,5 +1,5 @@
 use canonical_fs.omg as cfs;
-use source_entry_and_canonical_fs_entrypoints.omg as entrypoints;
+use source_entry_and_canonical_fs.omg as entrypoints;
 use stage_entry_roots.omg as entry;
 
 public trait SourceEntryAndCanonicalFsTests {

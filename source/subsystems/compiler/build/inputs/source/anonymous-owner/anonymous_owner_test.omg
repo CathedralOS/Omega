@@ -1,7 +1,6 @@
 use {build_input_trees}/staged_output_tree.omg as tree;
 use {wire}/hashes/digest_encoder.omg as dde;
 use anonymous_owner.omg as ao;
-use anonymous_owner_entrypoints.omg as entrypoints;
 use selected_files.omg as selected;
 use canonical_fs.omg as cfs;
 
@@ -222,11 +221,11 @@ public machine test_wired_anonymous_owner_entrypoints()
     mutable inputs: |ao|::SemanticInputs;
     mutable rev: [u8; 32];
     rev[0u64] = 7u8;
-    require_true(|entrypoints|::retain_revision(@mutable inputs, rev));
+    require_true(|ao|::retain_revision(@mutable inputs, rev));
     require_true(inputs.count == 1u64);
 
-    require_true(|entrypoints|::require_canonical_mode(292u32, 292u32));
-    require_true(!|entrypoints|::require_canonical_mode(511u32, 292u32));
+    require_true(|ao|::require_canonical_mode(292u32, 292u32));
+    require_true(!|ao|::require_canonical_mode(511u32, 292u32));
 
     let pool: [u8; 5] = [97u8, 46u8, 111u8, 109u8, 103u8];
     mutable cap: |selected|::Selection;
@@ -238,7 +237,7 @@ public machine test_wired_anonymous_owner_entrypoints()
         payload_len: 0u64,
         executable: false
     };
-    require_true(!|entrypoints|::retain_file(@pool[..], bad_file, @mutable cap));
+    require_true(!|ao|::retain_file(@pool[..], bad_file, @mutable cap));
 }
 
 machine insert_revs_reverse(
@@ -256,7 +255,7 @@ machine insert_revs_reverse(
             mutable rev: [u8; 32];
             rev[0u64] = (v / 256u64) as u8;
             rev[1u64] = (v % 256u64) as u8;
-            match |entrypoints|::retain_revision_in_slice(rows, count, rev) {
+            match |ao|::retain_revision_in_slice(rows, count, rev) {
                 false -> false,
                 true -> insert_revs_reverse(rows, count, v)
             }
@@ -300,14 +299,14 @@ public machine test_retain_revision_in_slice_above_256()
     mutable dup_rev: [u8; 32];
     dup_rev[0u64] = 1u8;
     dup_rev[1u64] = 43u8;
-    require_true(|entrypoints|::retain_revision_in_slice(@mutable rows[..], @mutable count, dup_rev));
+    require_true(|ao|::retain_revision_in_slice(@mutable rows[..], @mutable count, dup_rev));
     require_true(count == 300u64);
 
     // Inserting a 301st distinct revision fails closed at capacity without modifying count.
     mutable extra_rev: [u8; 32];
     extra_rev[0u64] = 2u8;
     extra_rev[1u64] = 0u8;
-    require_true(!|entrypoints|::retain_revision_in_slice(@mutable rows[..], @mutable count, extra_rev));
+    require_true(!|ao|::retain_revision_in_slice(@mutable rows[..], @mutable count, extra_rev));
     require_true(count == 300u64);
 }
 

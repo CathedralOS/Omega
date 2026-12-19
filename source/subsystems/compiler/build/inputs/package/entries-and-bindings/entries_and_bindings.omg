@@ -1,4 +1,10 @@
-// Unified package entrypoints for compiler build package entries and bindings.
+// Package entry point for `build_package_entries_and_bindings`.
+//
+// Directory map (`source/subsystems/compiler/build/inputs/package/entries-and-bindings/`):
+// - `entries_and_bindings.omg` (this file) — package entry point
+// - `package_bindings.omg` — package source binding rows and validation
+// - `package_build_entries.omg` — package build entry capture verification
+// - `package_entries_and_bindings_test.omg` — package tests
 use package_bindings.omg;
 use package_build_entries.omg;
 

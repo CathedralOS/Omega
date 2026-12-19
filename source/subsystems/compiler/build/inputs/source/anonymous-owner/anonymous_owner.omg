@@ -1,11 +1,20 @@
-// Anonymous Build owner sealing (`provisional_check_owner`, `derive_anonymous_content_owner`,
+// Package entry point for `compiler_build_inputs_anonymous_owner`: anonymous Build
+// owner sealing (`provisional_check_owner`, `derive_anonymous_content_owner`,
 // `core_snapshot_identity`).
 // Mirrors `source-rust/subsystems/compiler/build/inputs/source/anonymous_owner.rs` 1:1.
+//
+// Directory map (`source/subsystems/compiler/build/inputs/source/anonymous-owner/`):
+// - `anonymous_owner.omg` (this file) — package entry point and owner sealing
+// - `canonical_fs.omg` — canonical physical source permission modes and build entry kinds
+// - `selected_files.omg` — selected file capture retention
+// - `anonymous_owner_test.omg` — package tests
 
 use {build_input_trees}/staged_output_tree.omg as tree;
 use {wire}/hashes/digest_encoder.omg as dde;
 use {wire}/record_views.omg as views;
 use {wire}/cursor.omg;
+use canonical_fs.omg;
+use selected_files.omg;
 
 // Use the same ordered path and payload spans as captured_source.
 
@@ -647,4 +656,19 @@ machine check_edges(
         },
         _ -> ANON_OWNER_OK
     }
+}
+
+public machine require_canonical_mode(
+    raw_mode: u32,
+    expected_mode: u32
+) -> bool {
+    |canonical_fs|::require_canonical_mode(raw_mode, expected_mode)
+}
+
+public machine retain_file(
+    pool: @[u8],
+    file: |tree|::TreeEntryRef,
+    capture: @mutable |selected_files|::Selection
+) -> bool {
+    |selected_files|::retain_file(pool, file, capture)
 }

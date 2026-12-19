@@ -1,0 +1,22 @@
+// Package entry point for `build_inputs_import_resolution`.
+//
+// Directory map (`source/subsystems/compiler/build/inputs/source/import-resolution/`):
+// - `import_resolution.omg` (this file) — package entry point
+// - `file_imports.omg` — build/source file import classification and path handling
+// - `import_bindings.omg` — import binding scope ordering and resolution
+// - `import_resolution_test.omg` — package tests
+use file_imports.omg;
+use import_bindings.omg;
+
+public machine is_build_file(
+    root_is_omega: bool,
+    relative: @[u8]
+) -> bool {
+    |file_imports|::is_build_file(root_is_omega, relative)
+}
+
+public machine scope_order(
+    scope: u8
+) -> u8 {
+    |import_bindings|::scope_order(scope)
+}

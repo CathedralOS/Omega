@@ -1,9 +1,16 @@
-// Domain-separated, length-prefixed, chunked BLAKE3 hashing and store entry naming
-// for local core-state and toolchain parse stores.
+// Package entry point for `compiler_build_inputs_core_artifact_store`: domain-separated,
+// length-prefixed, chunked BLAKE3 hashing and store entry naming for local core-state
+// and toolchain parse stores.
 // Mirrors `source-rust/subsystems/compiler/build/inputs/core_artifact_store.rs` 1:1.
+//
+// Directory map (`source/subsystems/compiler/build/inputs/source/core-artifact-store/`):
+// - `core_artifact_store.omg` (this file) — package entry point and chunked store hashing
+// - `declaration_queries.omg` — product declaration alias extraction and profile deduplication
+// - `core_artifact_store_test.omg` — package tests
 
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;
+use declaration_queries.omg;
 
 // 1 MiB leaf chunk size (`core_artifact_store.rs:11`).
 public const PARALLEL_HASH_CHUNK_BYTES: u64 = 1048576u64;
@@ -382,4 +389,10 @@ public machine hash_declaration_source_key_v2(
             }
         }
     }
+}
+
+public machine extract_qualified_alias(
+    name: @[u8]
+) -> |declaration_queries|::AliasSpanResult {
+    |declaration_queries|::extract_qualified_alias(name)
 }

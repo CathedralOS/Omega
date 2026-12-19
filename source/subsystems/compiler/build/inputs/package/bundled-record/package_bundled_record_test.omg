@@ -1,5 +1,5 @@
 use bundled_record_codec.omg as br;
-use package_bundled_record_entrypoints.omg as entrypoints;
+use bundled_record.omg as entrypoints;
 use package_input_errors.omg as pe;
 
 public trait PackageBundledRecordTests {
