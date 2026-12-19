@@ -49,6 +49,17 @@ public data RunOptions [copy] {
     work_budget: u64;
     target_arg_index: u64;
     outputs_arg_index: u64;
+    profile_arg_index: u64;
+    keep: bool;
+    group_count: u64;
+    tag_count: u64;
+    exclude_tag_count: u64;
+    inputs_arg_index: u64;
+    input_file_count: u64;
+    build_dir_mapping_count: u64;
+    run_dir_mapping_count: u64;
+    run_allow_program_launch: bool;
+    run_program_count: u64;
 }
 
 public data RunUsageReason [copy] {
@@ -61,6 +72,22 @@ public data RunUsageReason [copy] {
     case DuplicateWorkBudget;
     case DuplicateTrustedArtifact;
     case DuplicateTarget;
+    case DuplicateProfile;
+    case DuplicateKeep;
+    case DuplicateInputs;
+    case TestSelectorsRequireTests;
+    case ConflictingInputSources;
+    case MissingOutputsForCases;
+    case BuildDirsRequireSource;
+    case ProfileRequiresSource;
+    case InvalidDirectoryMapping;
+    case InvalidGrantService;
+    case DuplicateAllow;
+    case InvalidGrantCombination;
+    case InvalidProgramTimeout;
+    case DuplicateProgramTimeout;
+    case DuplicateArtifactStore;
+    case ModifierRequiresProgram;
     case MissingValue;
     case InvalidMaxBytes;
     case InvalidWorkBudget;

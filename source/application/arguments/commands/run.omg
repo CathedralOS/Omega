@@ -18,6 +18,8 @@ data RunParseState {
     options: |request|::RunOptions;
     has_trusted_artifact: bool;
     trusted_arg_index: u64;
+    current_program_has_timeout: bool;
+    current_program_has_artifact_store: bool;
 }
 
 machine finalize_run(
@@ -25,24 +27,43 @@ machine finalize_run(
     inputs: @|capture|::Inventory
 ) -> |request|::Invocation {
     let issue: |capture|::Issue = |capture|::finish(inputs);
+    let has_test_selectors: bool = state.options.group_count > 0u64 || state.options.tag_count > 0u64 || state.options.exclude_tag_count > 0u64;
+    let grant_verdict: |policies|::GrantValidation = |policies|::validate_program_network_grants(
+        state.options.run_program_count > 0u64,
+        state.options.run_allow_program_launch,
+        false,
+        false,
+        false
+    );
     transition {
         state.help -> |request|::Invocation::RunHelp,
         !state.has_root -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingRootPath },
         !(issue in |capture|::Issue::None) -> |request|::Invocation::InputUsage { issue: issue, run: true },
-        state.root_is_psi_ext && !state.tests && inputs.count > 0 -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InputsRequireSource },
+        !state.tests && has_test_selectors -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::TestSelectorsRequireTests },
+        state.root_is_psi_ext && state.options.profile_arg_index != 0u64 ->
+            |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::ProfileRequiresSource },
+        !(grant_verdict in |policies|::GrantValidation::Valid) -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidGrantCombination },
         _ ->
             match |policies|::validate_run_flag_combinations(
-                    false,
-                    false,
-                    state.options.outputs_arg_index != 0,
+                    state.options.inputs_arg_index != 0u64,
+                    state.options.input_file_count > 0u64,
+                    state.options.outputs_arg_index != 0u64,
                     state.root_is_psi_ext,
-                    false,
-                    false,
+                    state.options.build_dir_mapping_count > 0u64,
+                    inputs.count > 0u64,
                     state.has_trusted_artifact,
                     state.has_max_bytes,
                     state.tests
                 ) {
+                |policies|::RunFlagValidation::ConflictingInputSources ->
+                    |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::ConflictingInputSources },
+                |policies|::RunFlagValidation::MissingOutputsForCases ->
+                    |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingOutputsForCases },
                 |policies|::RunFlagValidation::TestsRequireSource -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::TestsRequireSource },
+                |policies|::RunFlagValidation::BuildDirsRequireSource ->
+                    |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::BuildDirsRequireSource },
+                |policies|::RunFlagValidation::BuildInputsRequireSource ->
+                    |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InputsRequireSource },
                 |policies|::RunFlagValidation::TrustedRequiresSavedPsi ->
                     |request|::Invocation::RunUsage {
                         reason: |request|::RunUsageReason::TrustedArtifactRequiresPsi
@@ -65,8 +86,7 @@ machine finalize_run(
                                 trusted_arg_index: state.trusted_arg_index,
                                 options: state.options
                             }
-                    },
-                _ -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::UnknownFlag }
+                    }
             }
     }
 }
@@ -168,6 +188,266 @@ machine parse_run_loop(
                             }
                         },
                         |tokens|::bytes_equal(token, "--offline") -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::OfflineUnsupported },
+                        |tokens|::bytes_equal(token, "--keep") -> {
+                            match state.options.keep {
+                                true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateKeep },
+                                false -> {
+                                    state.options.keep = true;
+                                    parse_run_loop(args, output, scratch, inputs, state)
+                                }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--profile") -> {
+                            match state.options.profile_arg_index != 0u64 {
+                                true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateProfile },
+                                false -> {
+                                    let val_index: u64 = args.index;
+                                    match |cursor|::next_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as val_len } -> {
+                                            transition val_len <= scratch.length {
+                                                false -> |request|::Invocation::ReadError,
+                                                true ->
+                                                    match |policies|::take_value_admissible(@scratch[0u64..val_len]) {
+                                                        false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                                        true -> {
+                                                            state.options.profile_arg_index = val_index;
+                                                            parse_run_loop(args, output, scratch, inputs, state)
+                                                        }
+                                                    }
+                                            }
+                                        },
+                                        |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                        _ -> |request|::Invocation::ReadError
+                                    }
+                                }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--group") || |tokens|::bytes_equal(token, "--tag") || |tokens|::bytes_equal(token, "--exclude-tag") -> {
+                            let is_group: bool = |tokens|::bytes_equal(token, "--group");
+                            let is_tag: bool = |tokens|::bytes_equal(token, "--tag");
+                            match |cursor|::next_value(args, scratch) {
+                                |argv|::ArgumentRead::Ok { length as val_len } -> {
+                                    transition val_len <= scratch.length {
+                                        false -> |request|::Invocation::ReadError,
+                                        true ->
+                                            match |policies|::take_value_admissible(@scratch[0u64..val_len]) {
+                                                false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                                true -> {
+                                                    match is_group {
+                                                        true -> {
+                                                            state.options.group_count = state.options.group_count +| 1u64;
+                                                        },
+                                                        false ->
+                                                            match is_tag {
+                                                                true -> {
+                                                                    state.options.tag_count = state.options.tag_count +| 1u64;
+                                                                },
+                                                                false -> {
+                                                                    state.options.exclude_tag_count = state.options.exclude_tag_count +| 1u64;
+                                                                }
+                                                            }
+                                                    };
+                                                    parse_run_loop(args, output, scratch, inputs, state)
+                                                }
+                                            }
+                                    }
+                                },
+                                |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                _ -> |request|::Invocation::ReadError
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--inputs") -> {
+                            match state.options.inputs_arg_index != 0u64 {
+                                true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateInputs },
+                                false -> {
+                                    let val_index: u64 = args.index;
+                                    match |cursor|::next_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as val_len } -> {
+                                            transition val_len <= scratch.length {
+                                                false -> |request|::Invocation::ReadError,
+                                                true ->
+                                                    match |policies|::option_value_admissible(@scratch[0u64..val_len]) {
+                                                        false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                                        true -> {
+                                                            state.options.inputs_arg_index = val_index;
+                                                            parse_run_loop(args, output, scratch, inputs, state)
+                                                        }
+                                                    }
+                                            }
+                                        },
+                                        |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                        _ -> |request|::Invocation::ReadError
+                                    }
+                                }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--input") -> {
+                            match |cursor|::next_value(args, scratch) {
+                                |argv|::ArgumentRead::Ok { length as val_len } -> {
+                                    transition val_len <= scratch.length {
+                                        false -> |request|::Invocation::ReadError,
+                                        true ->
+                                            match |policies|::option_value_admissible(@scratch[0u64..val_len]) {
+                                                false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                                true -> {
+                                                    state.options.input_file_count = state.options.input_file_count +| 1u64;
+                                                    parse_run_loop(args, output, scratch, inputs, state)
+                                                }
+                                            }
+                                    }
+                                },
+                                |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                _ -> |request|::Invocation::ReadError
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") || |tokens|::bytes_equal(token, "--run-directories-readonly") || |tokens|::bytes_equal(token, "--run-directories-readwrite") -> {
+                            let is_build_dir: bool = |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(
+                                token,
+                                "--build-directories-readwrite"
+                            );
+                            match |cursor|::next_value(args, scratch) {
+                                |argv|::ArgumentRead::Ok { length as val_len } -> {
+                                    transition val_len <= scratch.length {
+                                        false -> |request|::Invocation::ReadError,
+                                        true -> {
+                                            let sep: |policies|::OptionalU64 = |policies|::find_directory_mapping_separator(@scratch[0u64..val_len]);
+                                            match |policies|::option_value_admissible(@scratch[0u64..val_len]) && sep.found {
+                                                false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidDirectoryMapping },
+                                                true -> {
+                                                    match is_build_dir {
+                                                        true -> {
+                                                            state.options.build_dir_mapping_count = state.options.build_dir_mapping_count +| 1u64;
+                                                        },
+                                                        false -> {
+                                                            state.options.run_dir_mapping_count = state.options.run_dir_mapping_count +| 1u64;
+                                                        }
+                                                    };
+                                                    parse_run_loop(args, output, scratch, inputs, state)
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                _ -> |request|::Invocation::ReadError
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--run-allow") -> {
+                            match |cursor|::next_value(args, scratch) {
+                                |argv|::ArgumentRead::Ok { length as val_len } -> {
+                                    transition val_len <= scratch.length {
+                                        false -> |request|::Invocation::ReadError,
+                                        true ->
+                                            match |tokens|::classify_grant_service(|tokens|::GrantScope::RuntimeProduct, @scratch[0u64..val_len]) {
+                                                |tokens|::GrantService::ProgramLaunch ->
+                                                    match state.options.run_allow_program_launch {
+                                                        true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateAllow },
+                                                        false -> {
+                                                            state.options.run_allow_program_launch = true;
+                                                            parse_run_loop(args, output, scratch, inputs, state)
+                                                        }
+                                                    },
+                                                |tokens|::GrantService::Network ->
+                                                    |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidGrantService },
+                                                |tokens|::GrantService::Unsupported ->
+                                                    |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidGrantService }
+                                            }
+                                    }
+                                },
+                                |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                _ -> |request|::Invocation::ReadError
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--run-program") -> {
+                            match |cursor|::next_value(args, scratch) {
+                                |argv|::ArgumentRead::Ok { length as first_len } -> {
+                                    transition first_len <= scratch.length {
+                                        false -> |request|::Invocation::ReadError,
+                                        true ->
+                                            match |policies|::take_value_admissible(@scratch[0u64..first_len]) {
+                                                false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                                true ->
+                                                    match |cursor|::next_value(args, scratch) {
+                                                        |argv|::ArgumentRead::Ok { length as second_len } -> {
+                                                            transition second_len <= scratch.length {
+                                                                false -> |request|::Invocation::ReadError,
+                                                                true ->
+                                                                    match |policies|::option_value_admissible(@scratch[0u64..second_len]) {
+                                                                        false ->
+                                                                            |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                                                        true -> {
+                                                                            state.options.run_program_count = state.options.run_program_count +| 1u64;
+                                                                            state.current_program_has_timeout = false;
+                                                                            state.current_program_has_artifact_store = false;
+                                                                            parse_run_loop(args, output, scratch, inputs, state)
+                                                                        }
+                                                                    }
+                                                            }
+                                                        },
+                                                        |argv|::ArgumentRead::End ->
+                                                            |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                                        _ -> |request|::Invocation::ReadError
+                                                    }
+                                            }
+                                    }
+                                },
+                                |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                _ -> |request|::Invocation::ReadError
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--run-program-read") || |tokens|::bytes_equal(token, "--run-program-write") || |tokens|::bytes_equal(token, "--run-program-timeout") || |tokens|::bytes_equal(token, "--run-program-artifact-store") -> {
+                            let is_timeout: bool = |tokens|::bytes_equal(token, "--run-program-timeout");
+                            let is_artifact_store: bool = |tokens|::bytes_equal(token, "--run-program-artifact-store");
+                            match |cursor|::next_value(args, scratch) {
+                                |argv|::ArgumentRead::Ok { length as val_len } -> {
+                                    transition val_len <= scratch.length {
+                                        false -> |request|::Invocation::ReadError,
+                                        true -> {
+                                            let val_slice: @[u8] = @scratch[0u64..val_len];
+                                            let timeout_valid: bool = is_timeout && |tokens|::is_positive_u64_decimal(val_slice);
+                                            match |policies|::option_value_admissible(val_slice) {
+                                                false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                                true ->
+                                                    match |tokens|::validate_program_modifier(
+                                                            state.options.run_program_count > 0u64,
+                                                            is_artifact_store,
+                                                            state.current_program_has_artifact_store,
+                                                            is_timeout,
+                                                            state.current_program_has_timeout,
+                                                            timeout_valid
+                                                        ) {
+                                                        |tokens|::ProgramModifierStatus::Valid -> {
+                                                            match is_timeout {
+                                                                true -> {
+                                                                    state.current_program_has_timeout = true;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            match is_artifact_store {
+                                                                true -> {
+                                                                    state.current_program_has_artifact_store = true;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            parse_run_loop(args, output, scratch, inputs, state)
+                                                        },
+                                                        |tokens|::ProgramModifierStatus::MissingPrecedingBinding ->
+                                                            |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::ModifierRequiresProgram },
+                                                        |tokens|::ProgramModifierStatus::DuplicateArtifactStore ->
+                                                            |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateArtifactStore },
+                                                        |tokens|::ProgramModifierStatus::InvalidTimeoutMs ->
+                                                            |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidProgramTimeout },
+                                                        |tokens|::ProgramModifierStatus::DuplicateTimeout ->
+                                                            |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateProgramTimeout }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                },
+                                |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                _ -> |request|::Invocation::ReadError
+                            }
+                        },
                         |tokens|::bytes_equal(token, "--max-psi-input-bytes") -> {
                             match state.has_max_bytes {
                                 true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateMaxBytes },
@@ -344,7 +624,9 @@ public machine parse_run(
         max_bytes: 0u64,
         options: |request|::RunOptions { .. },
         has_trusted_artifact: false,
-        trusted_arg_index: 0u64
+        trusted_arg_index: 0u64,
+        current_program_has_timeout: false,
+        current_program_has_artifact_store: false
     };
     parse_run_loop(args, output, @mutable scratch[..], inputs, @mutable state)
 }
