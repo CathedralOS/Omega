@@ -1,7 +1,7 @@
 // 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/bundled_files.rs`.
-// Package-relative identities of the 53 bundled core library files and 5 Build companion files.
+// Package-relative identities of the 54 bundled core library files and 5 Build companion files.
 
-public const BUNDLED_FILE_COUNT: u64 = 53u64;
+public const BUNDLED_FILE_COUNT: u64 = 54u64;
 
 public const BF_CORE_ACCESS: u8 = 0u8;
 public const BF_CORE_ACTIVATION: u8 = 1u8;
@@ -56,9 +56,10 @@ public const BF_CORE_X86_64: u8 = 49u8;
 public const BF_CORE_NATURAL_PROJECTION: u8 = 50u8;
 public const BF_CORE_PRESENTATION_AUTHORITY: u8 = 51u8;
 public const BF_CORE_TIME_AUTHORITY: u8 = 52u8;
+public const BF_CORE_ALPHA_PRIMITIVES: u8 = 53u8;
 
-// Exact 17-bit mask of bundled core files with pinned toolchain source revisions.
-const PINNED_REVISION_MASK: u64 = 0x7823f4845002u64;
+// Mask of bundled core files with pinned toolchain source revisions.
+const PINNED_REVISION_MASK: u64 = 0x207823f4845002u64;
 
 public data BundledFileResult [copy] {
     found: bool;
@@ -164,6 +165,7 @@ public machine bundled_file_core_relative_path(
         50u8 -> "math/natural_projection.omg",
         51u8 -> "authority/presentation_authority.omg",
         52u8 -> "authority/time_authority.omg",
+        53u8 -> "alpha_primitives.omg",
         _ -> ""
     }
 }
@@ -188,6 +190,7 @@ public machine bundled_file_from_core_relative_path(
         match path[0] {
             97u8 ->
                 match path.length {
+                    20u64 -> match_bundled(path, BF_CORE_ALPHA_PRIMITIVES),
                     28u64 -> match_bundled(path, BF_CORE_TIME_AUTHORITY),
                     31u64 -> {
                         transition {
