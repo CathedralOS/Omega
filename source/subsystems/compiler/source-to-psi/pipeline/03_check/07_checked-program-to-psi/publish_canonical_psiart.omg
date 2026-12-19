@@ -1379,7 +1379,22 @@ machine mark_value_uses(
                         instruction.op == |lowered_ir|::OP_DEREF || (instruction.op == |lowered_ir|::OP_CAST && |projection|::nominal(@typed.pool, instruction.type_id)) ->
                             mark(needed, instruction.arg_a),
                         instruction.op == |lowered_ir|::OP_STORE_LOCAL || instruction.op == |lowered_ir|::OP_FIELD_WRITE -> mark(needed, instruction.arg_b),
-                        instruction.op == |lowered_ir|::OP_INDEX_WRITE && instruction.imm_u64 <= 4294967295 -> mark(needed, instruction.imm_u64 as u32),
+                        instruction.op == |lowered_ir|::OP_INDEX_WRITE -> {
+                            match instruction.imm_u64 <= 4294967295 {
+                                true -> mark(needed, instruction.imm_u64 as u32),
+                                false -> {}
+                            };
+                            match instruction.arg_a > 0 && instruction.arg_a as u64 <= index {
+                                true -> {
+                                    let source: |lowered_ir|::LoweredInst = program.insts[(instruction.arg_a as u64) - 1];
+                                    match source.op == |lowered_ir|::OP_LOAD_LOCAL {
+                                        true -> record_storage_use(last_storage_use, source.arg_a, (index + 1) as u32),
+                                        false -> {}
+                                    }
+                                },
+                                false -> {}
+                            }
+                        },
                         _ -> {}
                     }
                 },
@@ -1761,6 +1776,12 @@ machine emit_replacement(
                 ..
             };
             workspace.input.op_count = target + 1;
+            match destination > 0 && destination <= workspace.changed_homes.length {
+                true -> {
+                    workspace.changed_homes[destination - 1] = true;
+                },
+                false -> {}
+            };
             block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id)
         }
     }

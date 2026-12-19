@@ -9688,3 +9688,88 @@ public machine test_fixed_byte_window_reference_recast_publishes_and_fails_close
         }
     }
 }
+
+public machine test_initialized_mutable_scalar_array_fixed_and_runtime_writes()
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    mutable bufs: CanonicalPsiartTestBufs;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    |resolved_table|::init_side_table(@mutable resolved);
+    |typed_table|::init_typed_side_table(@mutable typed);
+    |lowered_ir|::init_lowered_program(@mutable program);
+
+    let main_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "main");
+    require_ok(main_sym > 0);
+    let array_ty: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_U8, |typed_table|::FixedArrayLength::Literal { value: 3 });
+
+    // Param 1: idx: u64 (local 1). Local 2: mutable a: [u8; 3] = [10u8, 12u8, 0u8].
+    let loc_idx: u32 = |lowered_ir|::append_local(@mutable program, 10u32, |typed_table|::TYPE_U64, true, false);
+    let loc_arr: u32 = |lowered_ir|::append_local(@mutable program, 11u32, array_ty, false, true);
+
+    let b0: u32 = |lowered_ir|::append_block(@mutable program);
+    let idx_param: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_PARAM, |typed_table|::TYPE_U64, loc_idx, 0u32, 0u64);
+    let c0: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U8, 0u32, 0u32, 10u64);
+    let c1: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U8, 0u32, 0u32, 12u64);
+    let c2: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U8, 0u32, 0u32, 0u64);
+    let elem_start: u32 = program.arg_count as u32;
+    require_ok(|lowered_ir|::append_arg(@mutable program, c0));
+    require_ok(|lowered_ir|::append_arg(@mutable program, c1));
+    require_ok(|lowered_ir|::append_arg(@mutable program, c2));
+    let arr_init: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_ARRAY_INIT, array_ty, elem_start, 3u32, 3u64);
+    _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_STORE_LOCAL, array_ty, loc_arr, arr_init, 0u64);
+    let load_arr: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_LOAD_LOCAL, array_ty, loc_arr, 0u32, 0u64);
+    let c_val: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U8, 0u32, 0u32, 20u64);
+    let c_two: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 2u64);
+    // Fixed write a[2] = 20u8 and runtime write a[idx] = 20u8, then read a[2].
+    _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_INDEX_WRITE, |typed_table|::TYPE_U8, load_arr, c_two, c_val as u64);
+    _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_INDEX_WRITE, |typed_table|::TYPE_U8, load_arr, idx_param, c_val as u64);
+    let read_back: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_INDEX_READ, |typed_table|::TYPE_U8, load_arr, c_two, 0u64);
+    |lowered_ir|::set_block_terminator(@mutable program, b0, |lowered_ir|::TERM_RETURN, read_back, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |lowered_ir|::LoweredMachine {
+        sym_id: main_sym,
+        spec_id: 1u32,
+        return_type: |typed_table|::TYPE_U8,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        param_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.checked_machine_count = 1u32;
+    require_ok(idx_param > 0 && (idx_param as u64) <= verdict.ranges.length);
+    verdict.ranges[(idx_param as u64) - 1] = |checked_verdict|::unsigned_interval(0u64, 2u64);
+
+    let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    let publication: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    let written: u64 = publication.result.written;
+    require_ok(publication.result.ok && written > 0 && written <= bufs.out_bytes.length);
+    require_ok(local_admission(@bufs.out_bytes[..written], @publication.closed_module.identity, 1, 1));
+
+    // Negative twin 1: runtime index range exceeding extent 3 must fail closed.
+    verdict.ranges[(idx_param as u64) - 1] = |checked_verdict|::unsigned_interval(0u64, 3u64);
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // Negative twin 2: writing into an immutable scalar array local must fail closed.
+    verdict.ranges[(idx_param as u64) - 1] = |checked_verdict|::unsigned_interval(0u64, 2u64);
+    program.locals[1].is_mutable = false;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
