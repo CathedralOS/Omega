@@ -1,4 +1,4 @@
-use lowered_program_entrypoints.omg as ep;
+use lowered_program.omg as ep;
 use lowered_program_ir.omg as lpir;
 use lowered_program_subpackages.omg as sub;
 use {lowered_program_contracts_and_math}/contracts_and_math.omg as lp_cm;

@@ -1,6 +1,6 @@
 // Unit & parity tests for `lowered-program/names.omg`.
 
-use lowered_program_entrypoints.omg as ep;
+use lowered_program.omg as ep;
 use values/names.omg as nm;
 
 public data NamesTestBufs {

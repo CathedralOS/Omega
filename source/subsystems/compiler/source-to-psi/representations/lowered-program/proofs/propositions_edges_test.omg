@@ -2,7 +2,7 @@
 
 use control_flow/edges.omg as ed;
 use proofs/propositions.omg as pr;
-use lowered_program_entrypoints.omg as lpe;
+use lowered_program.omg as lpe;
 
 public data PropEdgeTestBufs {
     mp: |pr|::MachinePropositions;
