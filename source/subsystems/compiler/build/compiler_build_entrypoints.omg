@@ -4,9 +4,9 @@
 use compiler_build.omg;
 use compiler_build_envelope.omg as build_envelope;
 use {build_package_review}/package_review_entrypoints.omg as pkg_review;
-use {build_host_native_bindings}/native_bindings_entrypoints.omg as host_native;
+use {build_host_native_bindings}/native_bindings.omg as host_native;
 use {build_host_native_bindings}/snapshot_reader.omg as host_snap;
-use {build_host_requests}/host_requests_entrypoints.omg as host_req;
+use {build_host_requests}/requests.omg as host_req;
 use {build_host_requests}/activation_handles.omg as host_handles;
 use {build_evaluation_host_results}/results.omg as host_res;
 use {compiler_project_build_driver}/driver.omg as pb_drv;

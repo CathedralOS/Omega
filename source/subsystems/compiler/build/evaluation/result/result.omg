@@ -1,6 +1,10 @@
-// Unified entrypoints for all 4 `build_evaluation_result` modules:
-// `bundled_record_codec`, `compile_failure`, `evaluation_config`, and
-// `executed_bindings`.
+// Package entry point for `build_evaluation_result` (`compiler/build/evaluation/result`).
+//
+// Directory map:
+// - `bundled_record_codec.omg` — bundled record codec
+// - `compile_failure.omg`      — compilation failure records
+// - `evaluation_config.omg`    — evaluation configuration
+// - `executed_bindings.omg`    — executed build bindings
 
 use {omega_record_storage}/limits.omg as lim;
 use {omega_record_storage}/writer.omg as rw;

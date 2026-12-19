@@ -1,8 +1,19 @@
+// Package entry point for `build_filesystem_authority` (`compiler/build/evaluation/authority/filesystem`).
+//
+// Directory map:
+// - `filesystem_authority.omg` — host operation vocabulary, observation framing codec, and package facade
+// - `grants.omg`               — filesystem grant root validation
+// - `metadata.omg`             — canonical filesystem metadata paths
+// - `staging.omg`              — filesystem sponsor limits and staging
+//
 // Build filesystem host operation vocabulary and observation framing codec.
 // Mirrors `source-rust/subsystems/compiler/build/evaluation/authority/filesystem/filesystem_authority.rs`
 // and `observation_codec.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
+use grants.omg as gr;
+use metadata.omg as md;
+use staging.omg as st;
 
 public const FILESYSTEM_OPERATION_ATTEMPT_SCHEMA_VERSION: u32 = 20;
 public const MAX_BUILD_OUTPUT_OBLIGATIONS: u64 = 4096;
@@ -499,4 +510,28 @@ public machine push_framed(
             }
         }
     }
+}
+
+public machine fs_auth_operation_from_canonical_name(
+    name: @[u8]
+) -> u16 {
+    operation_from_canonical_name(name)
+}
+
+public machine fs_auth_grant_root_identity_is_valid(
+    value: u32
+) -> bool {
+    |gr|::grant_root_identity_is_valid(value)
+}
+
+public machine fs_auth_metadata_path_is_canonical(
+    relative: @[u8],
+    allow_empty: bool
+) -> bool {
+    |md|::canonical_filesystem_metadata_path_is_canonical(relative, allow_empty)
+}
+
+public machine fs_auth_default_sponsor_limits(
+) -> |st|::FilesystemSponsorLimits {
+    |st|::default_sponsor_limits()
 }

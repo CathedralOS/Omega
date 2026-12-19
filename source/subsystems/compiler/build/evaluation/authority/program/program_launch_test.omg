@@ -2,7 +2,7 @@ use {wire}/codec_bytes.omg as cb;
 use ipc_codec.omg as ipc;
 use image_and_path_guards.omg as img;
 use host_binding_and_case_index.omg as hbc;
-use program_authority_entrypoints.omg as entrypoints;
+use program.omg as entrypoints;
 
 public trait ProgramLaunchTests {
     machine run()

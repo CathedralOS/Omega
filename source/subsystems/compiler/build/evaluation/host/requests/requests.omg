@@ -1,6 +1,10 @@
-// Unified entrypoints for all 4 `build_host_requests` modules:
-// `activation_handles`, `dependency_options`, `registrations`, and
-// `workspace_catalogs`.
+// Package entry point for `build_host_requests` (`compiler/build/evaluation/host/requests`).
+//
+// Directory map:
+// - `activation_handles.omg` — activation handle allocation and lookup
+// - `dependency_options.omg` — dependency option handling
+// - `registrations.omg`      — host request registrations
+// - `workspace_catalogs.omg` — workspace catalog queries
 
 use activation_handles.omg as ah;
 use dependency_options.omg as opts;

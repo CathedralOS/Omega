@@ -2,7 +2,7 @@ use activation_handles.omg as ah;
 use registrations.omg;
 use workspace_catalogs.omg as wc;
 use dependency_options.omg as opts;
-use host_requests_entrypoints.omg as hre;
+use requests.omg as hre;
 
 public trait BuildHostRequestsTests {
     machine run()

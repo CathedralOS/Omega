@@ -1,4 +1,4 @@
-use admission_entrypoints.omg as entrypoints;
+use admission.omg as entrypoints;
 use checking_and_admission.omg;
 use provider_execution.omg;
 use program_admission.omg;

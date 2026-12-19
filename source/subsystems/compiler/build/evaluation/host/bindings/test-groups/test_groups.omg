@@ -1,7 +1,14 @@
+// Package entry point for `compiler/build/evaluation/host/bindings/test-groups`.
+//
+// Directory map:
+// - `test_groups.omg`   — test-group tag validation, engine policy, target upsert, and package facade
+// - `test_fixtures.omg` — test fixture request validation
+//
 // Build host test-group tag validation, engine configuration decoding, and sorted target upsert.
 // Mirrors `source-rust/subsystems/compiler/build/evaluation/host/bindings/test_groups.rs` 1:1.
 
 use {omega}/language/core/collections/byte_observation.omg as bytes;
+use test_fixtures.omg;
 
 public machine valid_test_group_tag(
     tag: @[u8]
@@ -279,4 +286,28 @@ public machine upsert_test_target_engine(
             }
         }
     }
+}
+
+public machine test_groups_validate_fixture_request(
+    setting: u64,
+    path_length: u64,
+    path_is_canonical_relative: bool,
+    maximum_segment_length: u64,
+    payload_length: u64
+) -> u8 {
+    |test_fixtures|::validate_fixture_request(setting, path_length, path_is_canonical_relative, maximum_segment_length, payload_length)
+}
+
+public machine test_groups_valid_group_tag(
+    tag: @[u8]
+) -> bool {
+    valid_test_group_tag(tag)
+}
+
+public machine test_groups_apply_engine_policy(
+    row: TestTargetEngineRow,
+    is_native: bool,
+    policy: u8
+) -> TestTargetEngineRow {
+    apply_engine_policy(row, is_native, policy)
 }

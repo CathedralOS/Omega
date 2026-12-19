@@ -1,5 +1,5 @@
 use locator_decoder.omg as ld;
-use native_bindings_entrypoints.omg as entrypoints;
+use native_bindings.omg as entrypoints;
 use snapshot_reader.omg as sr;
 
 public trait NativeBindingsTests {

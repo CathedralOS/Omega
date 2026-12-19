@@ -3,7 +3,7 @@ use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {wire}/record_views.omg as views;
 use product_queries.omg;
 use group_providers.omg;
-use product_queries_entrypoints.omg as entry;
+use product_queries.omg as entry;
 
 public trait BuildEvaluationHostProductQueriesTests {
     machine run()

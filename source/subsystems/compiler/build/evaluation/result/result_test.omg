@@ -5,7 +5,7 @@ use executed_bindings.omg as eb;
 use compile_failure.omg as cf;
 use evaluation_config.omg as cfg;
 use bundled_record_codec.omg as br;
-use result_entrypoints.omg as rep;
+use result.omg as rep;
 
 public trait BuildEvaluationResultTests {
     machine run()

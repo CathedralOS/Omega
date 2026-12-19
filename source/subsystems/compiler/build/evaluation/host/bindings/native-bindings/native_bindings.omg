@@ -1,4 +1,9 @@
-// Unified package entrypoints for compiler build native host bindings.
+// Package entry point for `build_host_native_bindings` (`compiler/build/evaluation/host/bindings/native-bindings`).
+//
+// Directory map:
+// - `locator_decoder.omg` — foreign export locator decoder
+// - `snapshot_reader.omg` — native binding snapshot reader
+
 use locator_decoder.omg;
 use snapshot_reader.omg;
 
