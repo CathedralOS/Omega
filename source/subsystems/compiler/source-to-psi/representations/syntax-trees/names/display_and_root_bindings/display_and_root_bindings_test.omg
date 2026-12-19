@@ -1,6 +1,6 @@
 use operator_display.omg as opd;
 use root_binding_rules.omg as rbr;
-use display_and_root_bindings_entrypoints.omg as ep;
+use display_and_root_bindings.omg as ep;
 
 public trait DisplayAndRootBindingsTests {
     machine run()

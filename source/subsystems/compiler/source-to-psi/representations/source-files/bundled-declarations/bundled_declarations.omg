@@ -1,6 +1,10 @@
-// Exact library byte & digest recognition for bundled core declarations
-// after source admission establishes toolchain ownership.
-// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/source-files/bundled-declarations/src/{lib,core_vocabulary,sealed_intrinsics}.rs` 1:1.
+// Package entry point for `bundled-declarations`.
+// Bundled language-core declaration recognition and vocabulary classification.
+//
+// Directory map:
+// - `bundled_declarations.omg`: package entry point for bundled core file and vocabulary queries.
+// - `hardware.omg`: bundled architecture-specific hardware declaration sources.
+// - `bundled_declarations_test.omg`: Psi + native verification suite.
 
 use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_foundation}/language-core/bundled_files.omg as bf;

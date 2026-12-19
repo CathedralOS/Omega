@@ -1,6 +1,6 @@
 use region_scopes_and_retention.omg as rs;
 use service_projection_correspondence.omg as sp;
-use region_scopes_and_projection_entrypoints.omg as ep;
+use region_scopes_and_projection.omg as ep;
 
 public trait RegionScopesAndProjectionTests {
     machine run()

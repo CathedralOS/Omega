@@ -1,5 +1,10 @@
-// Unified package entrypoints for `source-to-psi/representations/typed-trees/expressions/native_locators_and_expression_spans`.
-// Wires `expression_span_storage.omg` and `native_locator_shapes.omg` behind a single package facade.
+// Package entry point for `native_locators_and_expression_spans`.
+//
+// Directory map:
+// - `native_locators_and_expression_spans.omg`: package entry point wiring span storage and locator shapes.
+// - `expression_span_storage.omg`: expression span arena allocation and in-place updates.
+// - `native_locator_shapes.omg`: native binding locator shape classification.
+// - `native_locators_and_expression_spans_test.omg`: Psi + native verification suite.
 
 use expression_span_storage.omg as spans;
 use native_locator_shapes.omg as loc;

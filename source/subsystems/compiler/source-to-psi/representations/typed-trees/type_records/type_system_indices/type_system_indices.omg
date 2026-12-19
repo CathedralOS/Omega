@@ -1,5 +1,12 @@
-// Package facade wiring all sibling `typed-trees/type_records/type_system_indices` modules
-// (`slice_view_and_policy_indices.omg`, `substitution.omg`, `typed_syntax_side_table.omg`).
+// Package entry point for `type_system_indices`.
+//
+// Directory map:
+// - `type_system_indices.omg`: package entry point wiring type handle, substitution, and side-table indices.
+// - `slice_view_and_policy_indices.omg`: type handle, slice view, and policy index tables.
+// - `substitution.omg`: type parameter substitution representation and lookup.
+// - `typed_syntax_side_table.omg`: typed syntax side-table indexed by resolved syntax handles.
+// - `type_system_indices_test.omg`: Psi + native verification suite.
+
 use slice_view_and_policy_indices.omg as idx;
 use substitution.omg as sub;
 use typed_syntax_side_table.omg as side;

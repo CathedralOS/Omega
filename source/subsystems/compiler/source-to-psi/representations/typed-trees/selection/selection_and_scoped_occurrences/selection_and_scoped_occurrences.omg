@@ -1,5 +1,10 @@
-// Unified package entrypoints for `source-to-psi/representations/typed-trees/selection/selection_and_scoped_occurrences`.
-// Wires `declaration_selection.omg` and `scoped_occurrences.omg` behind a single package facade.
+// Package entry point for `selection_and_scoped_occurrences`.
+//
+// Directory map:
+// - `selection_and_scoped_occurrences.omg`: package entry point wiring declaration selection and occurrence tables.
+// - `declaration_selection.omg`: symbol key ordering and declaration selection helpers.
+// - `scoped_occurrences.omg`: scoped symbol occurrence recording and queries.
+// - `selection_and_scoped_occurrences_test.omg`: Psi + native verification suite.
 
 use declaration_selection.omg as ds;
 use scoped_occurrences.omg as so;

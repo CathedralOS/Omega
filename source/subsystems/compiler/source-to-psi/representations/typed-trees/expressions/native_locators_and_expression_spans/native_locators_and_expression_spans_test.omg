@@ -1,6 +1,6 @@
 use native_locator_shapes.omg as loc;
 use expression_span_storage.omg as spans;
-use native_locators_and_expression_spans_entrypoints.omg as ep;
+use native_locators_and_expression_spans.omg as ep;
 
 public trait NativeLocatorsAndExpressionSpansTests {
     machine run()
