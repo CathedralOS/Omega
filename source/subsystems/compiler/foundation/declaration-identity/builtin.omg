@@ -576,7 +576,7 @@ public machine atom_is_builtin_type_spelling(
             _ ->
                 match b0 {
                     97u8 -> str_eq(name, "address"),
-                    98u8 -> str_eq(name, "bool"),
+                    98u8 -> name.length >= 4u64 && str_eq(@name[..4u64], "bool") && all_ascii_digits(name, 4u64),
                     102u8 -> str_eq(name, "f32") || str_eq(name, "f64"),
                     65u8 ->
                         match name.length {
