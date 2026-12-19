@@ -30,9 +30,12 @@ public machine evaluate(
     fields: @[Field]
 ) -> Field {
     mutable reader: |wire|::WireReader;
-    let count: u32 = |wire|::read_u32(@mutable reader, bytes).value;
+    let count_res: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
     mutable stack: [Field; 256];
-    rows(bytes, @mutable reader, subject, fields, @mutable stack[..], 0, count)
+    transition count_res.status == |err|::CODEC_OK && count_res.value <= 4294967295u64 {
+        false -> Field { .. },
+        true -> rows(bytes, @mutable reader, subject, fields, @mutable stack[..], 0, count_res.value as u32)
+    }
 
     machine rows(
         bytes: @[u8],

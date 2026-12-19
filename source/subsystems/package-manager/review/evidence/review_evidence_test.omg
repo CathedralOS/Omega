@@ -526,6 +526,15 @@ public machine test_baseline_semantic_demands_assumptions_and_audits(
     ];
     assert_true(|bv|::validate_semantic_dependencies(|bv|::PACKAGE_POLICY_BASELINE_VERSION, 7u64, @callables[..], @deps_bad_supplier[..]) == |bv|::BASELINE_ERR_CARRIED_TYPE_SUPPLIER_MISMATCH);
 
+    // Fail-closed on unknown dependency kind and unknown consumer kind.
+    mutable deps_bad_kind: [|bv|::SemanticDependencyRow; 1] = [deps_ok[0]];
+    deps_bad_kind[0].kind = 99u8;
+    assert_true(|bv|::validate_semantic_dependencies(|bv|::PACKAGE_POLICY_BASELINE_VERSION, 7u64, @callables[..], @deps_bad_kind[..]) == |bv|::BASELINE_ERR_UNRESOLVED_IDENTITY);
+
+    mutable deps_bad_consumer: [|bv|::SemanticDependencyRow; 1] = [deps_ok[0]];
+    deps_bad_consumer[0].consumer_kind = 99u8;
+    assert_true(|bv|::validate_semantic_dependencies(|bv|::PACKAGE_POLICY_BASELINE_VERSION, 7u64, @callables[..], @deps_bad_consumer[..]) == |bv|::BASELINE_ERR_PRIVATE_CONSUMER_PUBLIC_EXPOSURE);
+
     // Symbolic demand against local boundary operator.
     let ops: [|bv|::BoundaryOperatorSummary; 1] = [|bv|::BoundaryOperatorSummary { operator_id: 500u64, is_boundary: true, type_param_start: 2u64, type_param_len: 1u64 }];
     let demands_ok: [|bv|::SymbolicDemandRow; 1] = [|bv|::SymbolicDemandRow { producer_callable_id: 100u64, operator_owner_kind: |bv|::OWNER_KIND_PACKAGE, operator_owner_pkg_id: 7u64, operator_id: 500u64, arg_start: 0u64, arg_len: 1u64 }];
@@ -1154,6 +1163,16 @@ public machine test_callable_policy_and_crash_route_guards(
     };
     let callables_private_checked_bad_supply: [|pcv|::CallablePolicyRow; 1] = [c_private_checked_bad_supply];
     assert_true(|pcv|::validate_callable_policy(7u64, @callables_private_checked_bad_supply[..], @svc_pool[..], @flow_pool[..], @routes_ok[..], @guards_ok[..]) == |pcv|::PUB_ERR_ROLE_SUPPLY_MISMATCH);
+
+    // Unknown role or unknown supply tags must fail closed with PUB_ERR_ROLE_SUPPLY_MISMATCH.
+    mutable callables_unknown_role: [|pcv|::CallablePolicyRow; 1] = [callables_private_checked_bad_supply[0]];
+    callables_unknown_role[0].role = 99u8;
+    assert_true(|pcv|::validate_callable_policy(7u64, @callables_unknown_role[..], @svc_pool[..], @flow_pool[..], @routes_ok[..], @guards_ok[..]) == |pcv|::PUB_ERR_ROLE_SUPPLY_MISMATCH);
+
+    mutable callables_unknown_supply: [|pcv|::CallablePolicyRow; 1] = [callables_private_checked_bad_supply[0]];
+    callables_unknown_supply[0].role = |bv|::CALLABLE_ROLE_PUBLIC;
+    callables_unknown_supply[0].supply = 99u8;
+    assert_true(|pcv|::validate_callable_policy(7u64, @callables_unknown_supply[..], @svc_pool[..], @flow_pool[..], @routes_ok[..], @guards_ok[..]) == |pcv|::PUB_ERR_ROLE_SUPPLY_MISMATCH);
 
     // Public callable cannot use InternalInferred crash interface -> PUB_ERR_CRASH_INTERFACE_OWNER.
     let c_public_internal_crash: |pcv|::CallablePolicyRow = |pcv|::CallablePolicyRow {

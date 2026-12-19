@@ -7798,7 +7798,8 @@ machine execute_selected(
                 |report|::ExecutionCalls::NeedsProviders -> {
                     vm.provider_count = selected.counts.boundary_machine_count;
                 },
-                _ -> {}
+                |report|::ExecutionCalls::Ready -> {},
+                |report|::ExecutionCalls::Refused -> {}
             };
             let event: RunEvent = step_until_event(semantic, selected, tables, vm, calls, @mutable input.pending);
             match input.pending.available {

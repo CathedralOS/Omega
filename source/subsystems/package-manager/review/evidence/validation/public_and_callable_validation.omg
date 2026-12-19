@@ -390,8 +390,13 @@ public machine validate_callable_policy(
                             false -> {
                                 let boundary_supply: bool = c.supply == |bv|::CALLABLE_SUPPLY_BOUNDARY || c.supply == |bv|::CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT
                                     || c.supply == |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM;
-                                let bad_role_supply: bool = (c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION && c.supply != |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM)
-                                    || (c.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL && c.supply != |bv|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION)
+                                let known_role: bool = c.role == |bv|::CALLABLE_ROLE_PUBLIC || c.role == |bv|::CALLABLE_ROLE_BUILD || c.role == |bv|::CALLABLE_ROLE_BOUNDARY
+                                    || c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION || c.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL || c.role == |bv|::CALLABLE_ROLE_PRIVATE_CHECKED;
+                                let known_supply: bool = c.supply == |bv|::CALLABLE_SUPPLY_CHECKED_BODY || c.supply == |bv|::CALLABLE_SUPPLY_BOUNDARY
+                                    || c.supply == |bv|::CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT || c.supply == |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM
+                                    || c.supply == |bv|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION || c.supply == |bv|::CALLABLE_SUPPLY_REQUIREMENT;
+                                let bad_role_supply: bool = !known_role || !known_supply || (c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
+                                    && c.supply != |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM) || (c.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL && c.supply != |bv|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION)
                                     || (c.role == |bv|::CALLABLE_ROLE_PRIVATE_CHECKED && c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY) || (c.role == |bv|::CALLABLE_ROLE_BOUNDARY
                                     && !boundary_supply) || (c.role == |bv|::CALLABLE_ROLE_PUBLIC && boundary_supply);
                                 match bad_role_supply {

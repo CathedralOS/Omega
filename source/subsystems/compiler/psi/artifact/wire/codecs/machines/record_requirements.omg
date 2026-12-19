@@ -81,9 +81,13 @@ machine evaluate(
     fields: @[|predicates|::Field],
     full: |ranges|::ScalarInterval
 ) -> Fact {
-    let count: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+    let min_entry_bytes: u64 = match numbered {
+        true -> 9u64,
+        false -> 1u64
+    };
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, min_entry_bytes);
     mutable values: [Fact; 256];
-    transition count.status == |err|::CODEC_OK && count.value != 0 {
+    transition count.status == |err|::CODEC_OK && count.value != 0u64 && count.value <= 4294967295u64 {
         true ->
             check(
                 bytes,
@@ -96,7 +100,7 @@ machine evaluate(
                 fields,
                 full,
                 @mutable values[..],
-                count.value,
+                count.value as u32,
                 Fact { proved: true, possible: true, bounds: full }
             ),
         false -> Fact { .. }

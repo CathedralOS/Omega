@@ -807,23 +807,44 @@ public machine validate_semantic_dependencies(
                 match d.dep_owner_kind == OWNER_KIND_UNRESOLVED {
                     true -> BASELINE_ERR_UNRESOLVED_IDENTITY,
                     false ->
-                        match d.kind == SEMANTIC_DEP_DECLARATION {
-                            true ->
-                                match d.consumer_kind == SEMANTIC_CONSUMER_CALLABLE {
-                                    true ->
-                                        match find_callable_by_id(callables, d.consumer_callable_id) >= callables.length {
+                        match d.kind {
+                            0u8 ->
+                                match d.consumer_kind {
+                                    0u8 -> {
+                                        let ci: u64 = find_callable_by_id(callables, d.consumer_callable_id);
+                                        match ci >= callables.length {
                                             true -> BASELINE_ERR_MISSING_CALLABLE,
-                                            false ->
-                                                check(package_id, callables, deps, idx + 1u64, has_prev_carried, prev_owner_pkg, prev_dep_id, prev_commitment)
-                                        },
-                                    false ->
+                                            false -> {
+                                                let consumer: CallableSummary = callables[ci];
+                                                let is_private_callable: bool = consumer.role == CALLABLE_ROLE_PRIVATE_ASSUMPTION || consumer.role == CALLABLE_ROLE_PRIVATE_EXTERNAL
+                                                    || consumer.role == CALLABLE_ROLE_PRIVATE_CHECKED;
+                                                let exposure_valid: bool = d.exposure == EXPOSURE_PUBLIC || d.exposure == EXPOSURE_PRIVATE_IMPL;
+                                                match !exposure_valid || (is_private_callable && d.exposure != EXPOSURE_PRIVATE_IMPL) {
+                                                    true -> BASELINE_ERR_PRIVATE_CONSUMER_PUBLIC_EXPOSURE,
+                                                    false ->
+                                                        check(
+                                                            package_id,
+                                                            callables,
+                                                            deps,
+                                                            idx + 1u64,
+                                                            has_prev_carried,
+                                                            prev_owner_pkg,
+                                                            prev_dep_id,
+                                                            prev_commitment
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    1u8 ->
                                         match d.exposure != EXPOSURE_PRIVATE_IMPL {
                                             true -> BASELINE_ERR_PRIVATE_CONSUMER_PUBLIC_EXPOSURE,
                                             false ->
                                                 check(package_id, callables, deps, idx + 1u64, has_prev_carried, prev_owner_pkg, prev_dep_id, prev_commitment)
-                                        }
+                                        },
+                                    _ -> BASELINE_ERR_PRIVATE_CONSUMER_PUBLIC_EXPOSURE
                                 },
-                            false ->
+                            1u8 ->
                                 match d.dep_owner_kind != OWNER_KIND_PACKAGE || d.dep_owner_pkg_id == package_id {
                                     true -> BASELINE_ERR_CARRIED_TYPE_OWNER,
                                     false -> {
@@ -835,7 +856,8 @@ public machine validate_semantic_dependencies(
                                                 check(package_id, callables, deps, idx + 1u64, true, d.dep_owner_pkg_id, d.dep_id, d.supplier_commitment_id)
                                         }
                                     }
-                                }
+                                },
+                            _ -> BASELINE_ERR_UNRESOLVED_IDENTITY
                         }
                 }
             }

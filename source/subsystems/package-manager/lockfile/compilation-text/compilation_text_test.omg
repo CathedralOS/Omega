@@ -863,6 +863,16 @@ public machine test_lock_text_reader_identity_reuse_and_aggregate_limits()
     };
     assert_true(is_graph_err);
 
+    // 4b. Zero source_graph_digest rejected fail-closed even for a single target
+    targets[0u64].source_graph_digest = 0u64;
+    let zero_digest: |lr|::LockRecoveryOutcome = |lr|::recover_lock_targets_and_aggregate_limits(@targets[..], 1u64, @occurrences[..], limits);
+    let is_zero_digest_err: bool = match zero_digest.verdict {
+        |lr|::LockReaderVerdict::SourceGraphMismatch -> true,
+        _ -> false
+    };
+    assert_true(is_zero_digest_err);
+    targets[0u64].source_graph_digest = 777u64;
+
     // 5. Target order violation rejected
     targets[1u64].source_graph_digest = 777u64;
     targets[1u64].target_profile_id = 1u64;

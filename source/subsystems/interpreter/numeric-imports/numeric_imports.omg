@@ -84,6 +84,10 @@ public const SCALAR_UNDETERMINED_NAN_F32: u8 = 3u8;
 public const SCALAR_UNDETERMINED_NAN_F64: u8 = 4u8;
 public const SCALAR_SIGNED_INT: u8 = 5u8;
 public const SCALAR_UNSIGNED_INT: u8 = 6u8;
+public const SCALAR_WIDE_INT: u8 = 7u8;
+public const SCALAR_HOST_ADDRESS: u8 = 8u8;
+public const SCALAR_CALLABLE: u8 = 9u8;
+public const SCALAR_REJECTED: u8 = 10u8;
 
 public const EFFECT_OK_SCALAR: u8 = 0u8;
 public const EFFECT_OK_CLASSIFY: u8 = 1u8;
@@ -98,6 +102,8 @@ public data NumericScalar [copy] {
     int_signed: i64;
     int_unsigned: u64;
     int_carrier: u8;
+    wide_hi: u64;
+    wide_signed: bool;
 }
 
 public data FloatClassification [copy] {
@@ -136,7 +142,9 @@ public machine scalar_bool(
         f64_bits: 0u64,
         int_signed: 0i64,
         int_unsigned: 0u64,
-        int_carrier: 0u8
+        int_carrier: 0u8,
+        wide_hi: 0u64,
+        wide_signed: false
     }
 }
 
@@ -152,7 +160,9 @@ public machine scalar_f32(
         f64_bits: 0u64,
         int_signed: 0i64,
         int_unsigned: 0u64,
-        int_carrier: 0u8
+        int_carrier: 0u8,
+        wide_hi: 0u64,
+        wide_signed: false
     }
 }
 
@@ -168,7 +178,9 @@ public machine scalar_f64(
         f64_bits: bits,
         int_signed: 0i64,
         int_unsigned: 0u64,
-        int_carrier: 0u8
+        int_carrier: 0u8,
+        wide_hi: 0u64,
+        wide_signed: false
     }
 }
 
@@ -188,7 +200,9 @@ public machine scalar_undetermined_nan(
         f64_bits: 0u64,
         int_signed: 0i64,
         int_unsigned: 0u64,
-        int_carrier: 0u8
+        int_carrier: 0u8,
+        wide_hi: 0u64,
+        wide_signed: false
     }
 }
 
@@ -205,7 +219,9 @@ public machine scalar_signed(
         f64_bits: 0u64,
         int_signed: v,
         int_unsigned: 0u64,
-        int_carrier: carrier
+        int_carrier: carrier,
+        wide_hi: 0u64,
+        wide_signed: false
     }
 }
 
@@ -222,7 +238,167 @@ public machine scalar_unsigned(
         f64_bits: 0u64,
         int_signed: 0i64,
         int_unsigned: v,
-        int_carrier: carrier
+        int_carrier: carrier,
+        wide_hi: 0u64,
+        wide_signed: false
+    }
+}
+
+public machine scalar_wide_int(
+    carrier: u8,
+    signed: bool,
+    lo: u64,
+    hi: u64
+) -> NumericScalar
+    reaches none
+{
+    let signed_lo: i64 = match lo <= 9223372036854775807u64 {
+        true -> lo as i64,
+        false -> {
+            let neg_mag: u64 = (18446744073709551615u64 - lo) + 1u64;
+            signed_from_neg_mag(neg_mag)
+        }
+    };
+    NumericScalar {
+        kind: SCALAR_WIDE_INT,
+        bool_val: false,
+        f32_bits: 0u32,
+        f64_bits: 0u64,
+        int_signed: signed_lo,
+        int_unsigned: lo,
+        int_carrier: carrier,
+        wide_hi: hi,
+        wide_signed: signed
+    }
+}
+
+public machine scalar_host_address(
+    carrier: u8,
+    address: u64
+) -> NumericScalar
+    reaches none
+{
+    NumericScalar {
+        kind: SCALAR_HOST_ADDRESS,
+        bool_val: false,
+        f32_bits: 0u32,
+        f64_bits: 0u64,
+        int_signed: 0i64,
+        int_unsigned: address,
+        int_carrier: carrier,
+        wide_hi: 0u64,
+        wide_signed: false
+    }
+}
+
+public machine scalar_callable(
+    descriptor_id: u64,
+    contract_id: u64
+) -> NumericScalar
+    reaches none
+{
+    NumericScalar {
+        kind: SCALAR_CALLABLE,
+        bool_val: false,
+        f32_bits: 0u32,
+        f64_bits: 0u64,
+        int_signed: 0i64,
+        int_unsigned: descriptor_id,
+        int_carrier: 255u8,
+        wide_hi: contract_id,
+        wide_signed: false
+    }
+}
+
+public machine scalar_rejected(
+) -> NumericScalar
+    reaches none
+{
+    NumericScalar {
+        kind: SCALAR_REJECTED,
+        bool_val: false,
+        f32_bits: 0u32,
+        f64_bits: 0u64,
+        int_signed: 0i64,
+        int_unsigned: 0u64,
+        int_carrier: 255u8,
+        wide_hi: 0u64,
+        wide_signed: false
+    }
+}
+
+machine signed_value_fits_carrier(
+    carrier: u8,
+    value: i64
+) -> bool
+    reaches none
+{
+    match carrier {
+        0u8 -> value >= -128i64 && value <= 127i64,
+        1u8 -> value >= -32768i64 && value <= 32767i64,
+        2u8 -> value >= -2147483648i64 && value <= 2147483647i64,
+        3u8 -> true,
+        _ -> false
+    }
+}
+
+machine unsigned_value_fits_carrier(
+    carrier: u8,
+    value: u64
+) -> bool
+    reaches none
+{
+    match carrier {
+        4u8 -> value <= 255u64,
+        5u8 -> value <= 65535u64,
+        6u8 -> value <= 4294967295u64,
+        7u8 -> true,
+        _ -> false
+    }
+}
+
+// Mirrors Rust `numeric_imports::scalar_argument_admitted`:
+// validates carrier range for both narrow and wide integers and explicitly rejects
+// `SCALAR_HOST_ADDRESS`, `SCALAR_CALLABLE`, `SCALAR_REJECTED`, and unknown kinds.
+public machine scalar_argument_admitted(
+    value: NumericScalar,
+    expected_kind: u8,
+    expected_carrier: u8
+) -> bool
+    reaches none
+{
+    match value.kind {
+        0u8 -> expected_kind == SCALAR_BOOL,
+        1u8 -> expected_kind == SCALAR_F32,
+        2u8 -> expected_kind == SCALAR_F64,
+        3u8 -> expected_kind == SCALAR_UNDETERMINED_NAN_F32 || expected_kind == SCALAR_F32,
+        4u8 -> expected_kind == SCALAR_UNDETERMINED_NAN_F64 || expected_kind == SCALAR_F64,
+        5u8 -> expected_kind == SCALAR_SIGNED_INT && value.int_carrier == expected_carrier && signed_value_fits_carrier(expected_carrier, value.int_signed),
+        6u8 ->
+            expected_kind == SCALAR_UNSIGNED_INT && value.int_carrier == expected_carrier && unsigned_value_fits_carrier(expected_carrier, value.int_unsigned),
+        7u8 ->
+            match expected_kind {
+                5u8 -> {
+                    let expected_hi: u64 = match (value.int_unsigned >> 63u64) != 0u64 {
+                        true -> 18446744073709551615u64,
+                        false -> 0u64
+                    };
+                    value.int_carrier == expected_carrier && value.wide_signed && value.wide_hi == expected_hi && signed_value_fits_carrier(
+                        expected_carrier,
+                        value.int_signed
+                    )
+                },
+                6u8 ->
+                    value.int_carrier == expected_carrier && !value.wide_signed && value.wide_hi == 0u64 && unsigned_value_fits_carrier(
+                        expected_carrier,
+                        value.int_unsigned
+                    ),
+                _ -> false
+            },
+        8u8 -> false,
+        9u8 -> false,
+        10u8 -> false,
+        _ -> false
     }
 }
 

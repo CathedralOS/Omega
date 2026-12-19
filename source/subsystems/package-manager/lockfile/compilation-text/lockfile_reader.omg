@@ -241,7 +241,7 @@ machine recover_targets_loop(
                     match section.source_profile_id != section.target_profile_id {
                         true -> failed_recovery(LockReaderVerdict::TargetMismatch),
                         false ->
-                            match has_first_target && section.source_graph_digest != first_source_graph_digest {
+                            match section.source_graph_digest == 0u64 || (has_first_target && section.source_graph_digest != first_source_graph_digest) {
                                 true -> failed_recovery(LockReaderVerdict::SourceGraphMismatch),
                                 false ->
                                     match section.package_count > MAX_SAFE_ACCUMULATED || section.dependency_request_count > MAX_SAFE_ACCUMULATED
