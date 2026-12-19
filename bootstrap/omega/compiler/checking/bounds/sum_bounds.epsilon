@@ -724,7 +724,6 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
             OmegaExpressionKind::Path -> endpoints(strict, left, right,
                 self.unsigned_formal(source, state, 0, left, 1),
                 self.unsigned_formal(source, state, 0, right, 1), limit)
-            OmegaExpressionKind::Cast -> slice_addends(strict, left, right, limit)
             OmegaExpressionKind::Integer -> slice_addends(strict, left, right, limit)
             OmegaExpressionKind::Cast -> slice_addends(strict, left, right, limit)
             _ -> unsupported()
