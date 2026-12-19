@@ -5016,6 +5016,29 @@ public machine establish_reference(
     }
 }
 
+public machine establish_projected_reference(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    storage: u64,
+    source: PublishedStructArg
+) -> u64 {
+    let first: u64 = input.struct_arg_count;
+    let seg_start: u64 = source.first_seg as u64;
+    let seg_count: u64 = source.seg_count as u64;
+    transition {
+        storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
+        source.place_id == 0 || seg_count > 16 || seg_start > input.path_seg_count || seg_count > input.path_seg_count - seg_start -> 0,
+        (source.access != |decl_tags|::ACCESS_MUTABLE_BORROW && source.access != |decl_tags|::ACCESS_SHARED_BORROW && source.access != |decl_tags|::ACCESS_WRITE_ONLY_BORROW) || first >= input.struct_args.length ->
+            0,
+        input.structural_types[storage - 1].shape_tag != |stype|::TAG_REFERENCE || input.structural_types[storage - 1].target_access != source.access -> 0,
+        _ -> {
+            input.struct_args[first] = source;
+            input.struct_arg_count = first + 1;
+            push_structural_home(input, producer, storage, |decl_tags|::MULTIPLICITY_AFFINE, |storage_ops|::OP_ESTABLISH_REFERENCE, 0, first as u32, 1)
+        }
+    }
+}
+
 public machine push_structural_call(
     input: @mutable CanonicalPublishInput,
     producer: u64,

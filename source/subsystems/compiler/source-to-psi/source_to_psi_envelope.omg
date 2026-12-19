@@ -1186,8 +1186,9 @@ machine direct_field(
     // widths outside the built-in roster have interned type IDs.
     let scalar: bool = |field_storage|::scalar_field(typed, ty) || float_scalar(typed, ty);
     transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
-            && (scalar || (allow_aggregate && (|tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA || fixed_nested_scalar_array(typed, ty))))
-            && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
+            && (scalar || (allow_aggregate && (|tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA || fixed_nested_scalar_array(typed, ty)
+            || record_reference(typed, ty)))) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length
+            && id <= typed.expr_types.length {
         false -> false,
         true -> {
             let receiver: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
@@ -1536,10 +1537,11 @@ machine supported_membership(
     }
 }
 
-// Callable type aliases carry contract clauses on their signature, which
-// Stage 03 checks at each specialization rather than typing on the alias root.
-// Admit an untyped comparison/logical binary node only when it is directly a
-// fact expression on a callable alias signature clause.
+// Callable type aliases and generic traits carry contract clauses on their
+// signatures, which Stage 03 checks at each specialization rather than typing
+// on the unspecialized root. Admit an untyped binary node (or its sub-expression)
+// only when it belongs to a `requires`/`ensures` clause fact of a callable alias
+// signature or a generic trait requirement.
 machine callable_alias_clause_fact(
     roots: @|parser|::ParsedRootItems,
     index: u64,
@@ -1551,14 +1553,22 @@ machine callable_alias_clause_fact(
     let logical: bool = expression.operator in |values|::BinaryOperator::And || expression.operator in |values|::BinaryOperator::Or;
     let order: bool = expression.operator in |values|::BinaryOperator::Less || expression.operator in |values|::BinaryOperator::LessOrEqual || expression.operator in |values|::BinaryOperator::Greater
         || expression.operator in |values|::BinaryOperator::GreaterOrEqual;
-    transition (!equality && !order && !logical) || expression.negation || expression.policy != |numeric|::ARITH_EXACT {
+    let arithmetic: bool = expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply
+        || expression.operator in |values|::BinaryOperator::Divide || expression.operator in |values|::BinaryOperator::Modulo || expression.operator in |values|::BinaryOperator::ShiftLeft
+        || expression.operator in |values|::BinaryOperator::ShiftRight || expression.operator in |values|::BinaryOperator::BitwiseAnd || expression.operator in |values|::BinaryOperator::BitwiseOr
+        || expression.operator in |values|::BinaryOperator::BitwiseXor;
+    let boolean_op: bool = (equality || order || logical) && expression.policy == |numeric|::ARITH_EXACT;
+    let arith_op: bool = arithmetic && (expression.policy == |numeric|::ARITH_EXACT || expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING
+        || expression.policy == |numeric|::ARITH_TRAPPING);
+    transition (!boolean_op && !arith_op) || expression.negation {
         true -> false,
-        false -> scan_roots(roots, index + 1, 0)
+        false -> scan_roots(roots, index + 1, boolean_op, 0)
     }
 
     machine scan_roots(
         roots: @|parser|::ParsedRootItems,
         target: u64,
+        allow_alias: bool,
         root_index: u64
     ) -> bool
         requires root_index <= roots.count
@@ -1567,54 +1577,61 @@ machine callable_alias_clause_fact(
         transition {
             root_index == roots.count || root_index >= roots.items.length -> false,
             _ -> {
-                transition alias_has_fact(roots, roots.items[root_index], target) {
+                transition root_has_fact(roots, roots.items[root_index], target, allow_alias) {
                     true -> true,
-                    false -> scan_roots(roots, target, root_index + 1)
+                    false -> scan_roots(roots, target, allow_alias, root_index + 1)
                 }
             }
         }
     }
 
-    machine alias_has_fact(
+    machine root_has_fact(
         roots: @|parser|::ParsedRootItems,
         root: |parser|::Root,
-        target: u64
+        target: u64,
+        allow_alias: bool
     ) -> bool {
         match root {
             |parser|::Root::Data { item } ->
-                match item {
-                    |records|::DataItem::Alias { definition } -> {
-                        let ref_id: u64 = definition.expansion.arena_index as u64;
-                        transition ref_id > 0 && ref_id <= roots.tables.type_references.count && ref_id <= roots.tables.type_references.nodes.length {
-                            false -> false,
-                            true -> {
-                                let ref_slot: u64 = ref_id - 1;
-                                let node: |syntax_types|::TypeReferenceNode = roots.tables.type_references.nodes[ref_slot];
-                                match node {
-                                    |syntax_types|::TypeReferenceNode::Callable { signature } -> {
-                                        let sig_id: u64 = signature.arena_index as u64;
-                                        transition sig_id > 0 && sig_id <= (roots.signatures.used as u64) && sig_id <= roots.signatures.items.length {
-                                            false -> false,
-                                            true -> {
-                                                let sig_slot: u64 = sig_id - 1;
-                                                let decl: |machine_decl|::Machine = roots.signatures.items[sig_slot];
-                                                scan_clauses(@roots.clauses, decl.clauses.start.arena_index as u64, decl.clauses.count as u64, target)
-                                            }
+                match allow_alias {
+                    false -> false,
+                    true ->
+                        match item {
+                            |records|::DataItem::Alias { definition } -> {
+                                let ref_id: u64 = definition.expansion.arena_index as u64;
+                                transition ref_id > 0 && ref_id <= roots.tables.type_references.count && ref_id <= roots.tables.type_references.nodes.length {
+                                    false -> false,
+                                    true -> {
+                                        let ref_slot: u64 = ref_id - 1;
+                                        let node: |syntax_types|::TypeReferenceNode = roots.tables.type_references.nodes[ref_slot];
+                                        match node {
+                                            |syntax_types|::TypeReferenceNode::Callable { signature } -> {
+                                                let sig_id: u64 = signature.arena_index as u64;
+                                                transition sig_id > 0 && sig_id <= (roots.signatures.used as u64) && sig_id <= roots.signatures.items.length {
+                                                    false -> false,
+                                                    true -> {
+                                                        let sig_slot: u64 = sig_id - 1;
+                                                        let decl: |machine_decl|::Machine = roots.signatures.items[sig_slot];
+                                                        scan_clauses(roots, decl.clauses.start.arena_index as u64, decl.clauses.count as u64, target, false)
+                                                    }
+                                                }
+                                            },
+                                            _ -> false
                                         }
-                                    },
-                                    _ -> false
+                                    }
                                 }
-                            }
+                            },
+                            _ -> false
                         }
-                    },
-                    _ -> false
                 },
+            |parser|::Root::Trait { declaration } ->
+                scan_trait_signatures(roots, declaration.machines.start.arena_index as u64, declaration.machines.count as u64, target),
             _ -> false
         }
     }
 
-    machine scan_clauses(
-        clauses: @|machine_decl|::ClausePage,
+    machine scan_trait_signatures(
+        roots: @|parser|::ParsedRootItems,
         first: u64,
         count: u64,
         target: u64
@@ -1622,40 +1639,150 @@ machine callable_alias_clause_fact(
         terminates by count
     {
         transition {
-            count == 0 || first == 0 || first > clauses.used as u64 || first > clauses.items.length -> false,
+            count == 0 || first == 0 || first >(roots.signatures.used as u64) || first > roots.signatures.items.length -> false,
             _ -> {
-                let clause: |machine_decl|::OperationalClause = clauses.items[first - 1];
-                transition scan_facts(clauses, clause.facts.start.arena_index as u64, clause.facts.count as u64, target) {
+                let decl: |machine_decl|::Machine = roots.signatures.items[first - 1];
+                transition scan_clauses(roots, decl.clauses.start.arena_index as u64, decl.clauses.count as u64, target, true) {
                     true -> true,
-                    false -> scan_clauses(clauses, first + 1, count - 1, target)
+                    false -> scan_trait_signatures(roots, first + 1, count - 1, target)
+                }
+            }
+        }
+    }
+
+    machine scan_clauses(
+        roots: @|parser|::ParsedRootItems,
+        first: u64,
+        count: u64,
+        target: u64,
+        require_contract_clause: bool
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 || first == 0 || first > roots.clauses.used as u64 || first > roots.clauses.items.length -> false,
+            _ -> {
+                let clause: |machine_decl|::OperationalClause = roots.clauses.items[first - 1];
+                let contract_clause: bool = !require_contract_clause || clause.kind in |machine_decl|::ClauseKind::Requires || clause.kind in |machine_decl|::ClauseKind::Ensures
+                    || clause.kind in |machine_decl|::ClauseKind::Crashes;
+                transition contract_clause && scan_facts(
+                        roots,
+                        clause.facts.start.arena_index as u64,
+                        clause.facts.count as u64,
+                        target,
+                        require_contract_clause
+                    ) {
+                    true -> true,
+                    false -> scan_clauses(roots, first + 1, count - 1, target, require_contract_clause)
                 }
             }
         }
     }
 
     machine scan_facts(
-        clauses: @|machine_decl|::ClausePage,
+        roots: @|parser|::ParsedRootItems,
         first: u64,
         count: u64,
-        target: u64
+        target: u64,
+        descend: bool
     ) -> bool
         terminates by count
     {
         transition {
-            count == 0 || first == 0 || first > clauses.fact_count as u64 || first > clauses.facts.length -> false,
+            count == 0 || first == 0 || first > roots.clauses.fact_count as u64 || first > roots.clauses.facts.length -> false,
             _ -> {
-                let fact: |machine_decl|::ProofFact = clauses.facts[first - 1];
+                let fact: |machine_decl|::ProofFact = roots.clauses.facts[first - 1];
                 let matched: bool = match fact {
-                    |machine_decl|::ProofFact::Expression { value } -> value.arena_index as u64 == target,
+                    |machine_decl|::ProofFact::Expression { value } ->
+                        match descend {
+                            false -> value.arena_index as u64 == target,
+                            true -> expr_contains(roots, value.arena_index as u64, target)
+                        },
                     _ -> false
                 };
                 transition matched {
                     true -> true,
-                    false -> scan_facts(clauses, first + 1, count - 1, target)
+                    false -> scan_facts(roots, first + 1, count - 1, target, descend)
                 }
             }
         }
     }
+
+    machine expr_contains(
+        roots: @|parser|::ParsedRootItems,
+        expr_id: u64,
+        target: u64
+    ) -> bool {
+        mutable stack: [u64; 32];
+        stack[0] = expr_id;
+        walk(roots, @mutable stack[..], 1u64, target, 64u64)
+
+        machine walk(
+            roots: @|parser|::ParsedRootItems,
+            stack: @mutable [u64],
+            count: u64,
+            target: u64,
+            fuel: u64
+        ) -> bool
+            requires stack.length == 32 && count <= 32
+            terminates by fuel
+        {
+            transition {
+                count == 0 || fuel == 0 -> false,
+                _ -> {
+                    let popped: u64 = count - 1;
+                    let current: u64 = stack[popped];
+                    transition {
+                        current == 0 || current > roots.tables.expressions.count || current > roots.tables.expressions.nodes.length ->
+                            walk(roots, stack, popped, target, fuel - 1),
+                        current == target -> true,
+                        _ ->
+                            match roots.tables.expressions.nodes[current - 1] {
+                                |values|::ExpressionNode::Binary { expression } -> {
+                                    transition popped < 31 {
+                                        false -> false,
+                                        true -> {
+                                            stack[popped] = expression.left.arena_index as u64;
+                                            stack[popped + 1] = expression.right.arena_index as u64;
+                                            walk(roots, stack, popped + 2, target, fuel - 1)
+                                        }
+                                    }
+                                },
+                                |values|::ExpressionNode::Unary { expression } -> {
+                                    stack[popped] = expression.operand.arena_index as u64;
+                                    walk(roots, stack, popped + 1, target, fuel - 1)
+                                },
+                                |values|::ExpressionNode::Indexed { expression } -> {
+                                    transition popped < 31 {
+                                        false -> false,
+                                        true -> {
+                                            stack[popped] = expression.collection.arena_index as u64;
+                                            stack[popped + 1] = expression.index.arena_index as u64;
+                                            walk(roots, stack, popped + 2, target, fuel - 1)
+                                        }
+                                    }
+                                },
+                                _ -> walk(roots, stack, popped, target, fuel - 1)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine trait_clause_expression(
+    roots: @|parser|::ParsedRootItems,
+    index: u64
+) -> bool
+    requires index < roots.tables.expressions.nodes.length
+{
+    let synthetic: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
+        operator: |values|::BinaryOperator::Equal,
+        policy: |numeric|::ARITH_EXACT,
+        ..
+    };
+    callable_alias_clause_fact(roots, index, synthetic)
 }
 
 machine supported_boolean_operation(
@@ -1952,7 +2079,8 @@ machine supported_expressions(
                             );
                             ((direct_value(typed, typed.expr_types[index]) || fixed_scalar_array(typed, typed.expr_types[index])) && (is_fixed
                                 || is_slice_ref || is_array_ref)) || shared_window(roots, typed, expression, collection, typed.expr_types[index])
-                                || argument_read(roots, typed, expression, typed.expr_types[index])
+                                || argument_read(roots, typed, expression, typed.expr_types[index]) || (typed.expr_types[index] == |tside|::TYPE_NONE
+                                && trait_clause_expression(roots, index))
                         }
                     }
                 },
