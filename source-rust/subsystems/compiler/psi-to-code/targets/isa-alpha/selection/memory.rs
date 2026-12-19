@@ -755,12 +755,56 @@ impl Selector<'_> {
         ]);
     }
 
+    pub(super) fn load_wide_from_scratch(&mut self, destination: ValueId) -> Result<(), String> {
+        let slot = self.wide_value_slot(destination)?;
+        self.code.extend([
+            Instruction::Mov(TEMP1, SCRATCH),
+            Instruction::Load(TEMP2, TEMP1),
+            Instruction::Add(TEMP1, STRIDE),
+            Instruction::Load(TEMP3, TEMP1),
+            Instruction::LocalAddress(slot),
+            Instruction::Store(SCRATCH, TEMP2),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Store(SCRATCH, TEMP3),
+        ]);
+        Ok(())
+    }
+
+    pub(super) fn store_wide_to_scratch(&mut self, source: ValueId) -> Result<(), String> {
+        let slot = self.wide_value_slot(source)?;
+        self.code.extend([
+            Instruction::Mov(TEMP1, SCRATCH),
+            Instruction::LocalAddress(slot),
+            Instruction::Load(TEMP2, SCRATCH),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(TEMP3, SCRATCH),
+            Instruction::Store(TEMP1, TEMP2),
+            Instruction::Add(TEMP1, STRIDE),
+            Instruction::Store(TEMP1, TEMP3),
+        ]);
+        Ok(())
+    }
+
+    pub(super) fn store_value_le_bytes(
+        &mut self,
+        value: ValueId,
+        byte_size: u8,
+    ) -> Result<(), String> {
+        if byte_size == 16 && self.is_wide_value(value) {
+            return self.store_wide_to_scratch(value);
+        }
+        self.store_le_bytes(Value(value), byte_size)
+    }
+
     pub(super) fn load_le_bytes(
         &mut self,
         destination: ValueId,
         byte_size: u8,
         scalar_type: ClosedScalarType,
     ) -> Result<(), String> {
+        if byte_size == 16 && self.is_wide_value(destination) {
+            return self.load_wide_from_scratch(destination);
+        }
         let signed = matches!(
             scalar_type,
             ClosedScalarType::Integer(integer)

@@ -31,15 +31,18 @@ mod layout;
 mod memory;
 mod operands;
 mod operations;
+mod packed;
 mod references;
 mod structural;
+mod wide_integer;
 
+#[cfg(test)]
+use layout::resolve_local_element_view;
 use layout::{
     alpha_result_passing, argument, borrowed_argument, byte_sequence_access_width,
     collect_record_fields, collect_sum_fields, owned_argument, register_local_structural_metadata,
-    resolve_local_element_view, resolve_local_element_view_with_access, resolve_record_field,
-    resolve_structural_array_layout, resolve_sum_field, scalar_codec_for_closed,
-    scalar_storage_byte_size,
+    resolve_local_element_view_with_access, resolve_record_field, resolve_structural_array_layout,
+    resolve_sum_field, scalar_codec_for_closed, scalar_storage_byte_size,
 };
 
 use abstract_operations::StructuralCopyPath;
@@ -198,6 +201,7 @@ struct Selector<'a> {
     sum_cases: Vec<((PlaceId, StructuralCaseId), usize)>,
     byte_locals: Vec<(PlaceId, LocalByteSequence)>,
     value_types: Vec<(ValueId, ClosedScalarType)>,
+    wide_values: Vec<(ValueId, usize)>,
     indirect_targets: Vec<MachineId>,
     uses_indirect_dispatch: bool,
     code: Vec<Instruction>,
@@ -557,15 +561,28 @@ pub(crate) fn select_with_descriptors(
     let count_call_copy_words = |call: &LegalizedScalarCall| -> Result<usize, String> {
         let mut total = 0usize;
         for arg in &call.arguments {
-            if let Argument::Structural { target, .. } = arg
-                && target.access == StructuralAccess::Owned
-                && let Ok(OwnedArgPassing::IndirectCopy { byte_size, .. }) =
-                    owned_argument(&target.destination)
-            {
-                let words = (byte_size as usize).div_ceil(WORD_BYTES as usize);
-                total = total
-                    .checked_add(words)
-                    .ok_or("Alpha owned call copy scratch overflow")?;
+            match arg {
+                Argument::Structural { target, .. } if target.access == StructuralAccess::Owned => {
+                    if let Ok(OwnedArgPassing::IndirectCopy { byte_size, .. }) =
+                        owned_argument(&target.destination)
+                    {
+                        let words = (byte_size as usize).div_ceil(WORD_BYTES as usize);
+                        total = total
+                            .checked_add(words)
+                            .ok_or("Alpha owned call copy scratch overflow")?;
+                    }
+                }
+                Argument::Scalar { placement, .. } => {
+                    if let Ok(OwnedArgPassing::IndirectCopy { byte_size, .. }) =
+                        owned_argument(placement)
+                    {
+                        let words = (byte_size as usize).div_ceil(WORD_BYTES as usize);
+                        total = total
+                            .checked_add(words)
+                            .ok_or("Alpha wide scalar call copy scratch overflow")?;
+                    }
+                }
+                _ => {}
             }
         }
         Ok(total)
@@ -575,9 +592,39 @@ pub(crate) fn select_with_descriptors(
             Operation::EstablishPrimitiveLocal { result, value, .. } => {
                 let closed = ClosedScalarType::try_from(value.scalar_type)
                     .map_err(|_| "unclosed Alpha primitive local scalar type")?;
-                reserve_words(result.place, WORD_BYTES as usize)?;
+                let bytes = if integer::is_wide_integer(closed) {
+                    16
+                } else {
+                    WORD_BYTES as usize
+                };
+                reserve_words(result.place, bytes)?;
                 place_types.push((result.place, result.structural_type));
                 primitive_locals.push((result.place, closed));
+            }
+            Operation::PackedIntegerUnary { result, .. }
+            | Operation::PackedIntegerBinary { result, .. } => {
+                let (resolver, _) = structural_geometry
+                    .as_ref()
+                    .ok_or("missing structural contract for Alpha packed integer operation")?;
+                let shape = resolver
+                    .shape(result.structural_type)
+                    .map_err(|err| format!("invalid Alpha packed integer result shape: {err:?}"))?;
+                let byte_size = usize::try_from(shape.byte_size)
+                    .map_err(|_| "Alpha packed integer result exceeds frame geometry")?;
+                reserve_words(result.place, byte_size)?;
+                place_types.push((result.place, result.structural_type));
+                register_local_structural_metadata(
+                    result.place,
+                    result.structural_type,
+                    None,
+                    structural_geometry.as_ref(),
+                    &mut array_locals,
+                    &mut structural_arrays,
+                    &mut element_views,
+                    &mut record_fields,
+                    &mut sum_cases,
+                    &mut byte_locals,
+                )?;
             }
             Operation::EstablishScalarArray {
                 result, storage, ..
@@ -715,17 +762,43 @@ pub(crate) fn select_with_descriptors(
                     &mut byte_locals,
                 )?;
             }
-            Operation::ElementViewFixedArray { result, .. }
-            | Operation::ElementViewSubslice { result, .. } => {
-                reserve_words(result.place, 16)?;
-                place_types.push((result.place, result.structural_type));
+            Operation::ElementViewFixedArray { result, source, .. }
+            | Operation::ElementViewSubslice { result, source, .. } => {
                 let (resolver, _) = structural_geometry
                     .as_ref()
                     .ok_or("missing structural contract for Alpha element view")?;
-                let view = resolve_local_element_view(resolver, result.structural_type)?;
-                element_views.push((result.place, view));
+                let decl = resolver
+                    .declaration(result.structural_type)
+                    .map_err(|err| format!("unknown Alpha element view type: {err:?}"))?;
+                if let StructuralTypeShape::Reference { access, .. } = decl.shape {
+                    reserve_words(result.place, WORD_BYTES as usize)?;
+                    place_types.push((result.place, result.structural_type));
+                    if access == StructuralAccess::SharedBorrow {
+                        readonly_param_places.push(result.place);
+                    }
+                } else {
+                    reserve_words(result.place, 16)?;
+                    place_types.push((result.place, result.structural_type));
+                    let view = resolve_local_element_view_with_access(
+                        resolver,
+                        result.structural_type,
+                        Some(source.access),
+                    )?;
+                    if matches!(
+                        decl.shape,
+                        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
+                    ) {
+                        byte_locals.push((
+                            result.place,
+                            LocalByteSequence::ViewSlot {
+                                writable: view.writable,
+                            },
+                        ));
+                    }
+                    element_views.push((result.place, view));
+                }
             }
-            Operation::EstablishElementView { result, .. } => {
+            Operation::EstablishElementView { result, source, .. } => {
                 reserve_words(result.place, 16)?;
                 place_types.push((result.place, result.structural_type));
                 let (resolver, _) = structural_geometry
@@ -736,7 +809,11 @@ pub(crate) fn select_with_descriptors(
                     .map_err(|err| format!("unknown Alpha element view type: {err:?}"))?;
                 match decl.shape {
                     StructuralTypeShape::ElementView { .. } => {
-                        let view = resolve_local_element_view(resolver, result.structural_type)?;
+                        let view = resolve_local_element_view_with_access(
+                            resolver,
+                            result.structural_type,
+                            Some(source.access),
+                        )?;
                         element_views.push((result.place, view));
                     }
                     StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
@@ -840,8 +917,11 @@ pub(crate) fn select_with_descriptors(
                     place_types.push((result.place, result.structural_type));
                     match decl.shape {
                         StructuralTypeShape::ElementView { .. } => {
-                            let view =
-                                resolve_local_element_view(resolver, result.structural_type)?;
+                            let view = resolve_local_element_view_with_access(
+                                resolver,
+                                result.structural_type,
+                                Some(StructuralAccess::SharedBorrow),
+                            )?;
                             element_views.push((result.place, view));
                         }
                         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
@@ -1176,6 +1256,16 @@ pub(crate) fn select_with_descriptors(
     sort_by_key_if_needed(&mut record_fields, |&(key, _)| key);
     sort_by_key_if_needed(&mut sum_cases, |&(key, _)| key);
     sort_by_key_if_needed(&mut byte_locals, |&(place, _)| place);
+    let mut wide_values: Vec<(ValueId, usize)> = Vec::new();
+    for &(id, scalar_type) in &value_types {
+        if integer::is_wide_integer(scalar_type) {
+            let slot = next_local_word;
+            next_local_word = next_local_word
+                .checked_add(2)
+                .ok_or("Alpha 128-bit value frame slot overflow")?;
+            wide_values.push((id, slot));
+        }
+    }
     let mut selector = Selector {
         machine: function.machine,
         descriptors,
@@ -1203,6 +1293,7 @@ pub(crate) fn select_with_descriptors(
         sum_cases,
         byte_locals,
         value_types,
+        wide_values,
         indirect_targets: Vec::new(),
         uses_indirect_dispatch: false,
         code: vec![
@@ -1236,9 +1327,31 @@ pub(crate) fn select_with_descriptors(
     let mut reg_param_copies = Vec::new();
     let mut stack_param_loads = Vec::new();
     for parameter in &function.parameters {
-        match argument(&parameter.placement)? {
-            ArgHome::Register(reg) => reg_param_copies.push((Value(parameter.value), reg)),
-            ArgHome::Stack(offset) => stack_param_loads.push((parameter.value, offset)),
+        if selector.is_wide_value(parameter.value) {
+            let OwnedArgPassing::IndirectCopy {
+                home,
+                byte_size: 16,
+            } = owned_argument(&parameter.placement)?
+            else {
+                return Err("Alpha 128-bit parameter requires 16-byte indirect passing".into());
+            };
+            match home {
+                ArgHome::Register(reg) => {
+                    selector.code.push(Instruction::Mov(SCRATCH, reg));
+                }
+                ArgHome::Stack(offset) => {
+                    selector.code.extend([
+                        Instruction::IncomingStackAddress(u64::from(offset)),
+                        Instruction::Load(SCRATCH, SCRATCH),
+                    ]);
+                }
+            }
+            selector.load_wide_from_scratch(parameter.value)?;
+        } else {
+            match argument(&parameter.placement)? {
+                ArgHome::Register(reg) => reg_param_copies.push((Value(parameter.value), reg)),
+                ArgHome::Stack(offset) => stack_param_loads.push((parameter.value, offset)),
+            }
         }
     }
     selector.parallel_copy(reg_param_copies.into_iter().map(Ok))?;
@@ -1262,10 +1375,23 @@ pub(crate) fn select_with_descriptors(
     let mut blocks = Vec::with_capacity(function.blocks.len());
     for block in &function.blocks {
         let mut parameters = Vec::new();
+        let mut has_wide_parameters = false;
         if block.id == function.entry_block {
-            parameters.extend(function.parameters.iter().map(|parameter| parameter.value));
+            for parameter in &function.parameters {
+                if selector.is_wide_value(parameter.value) {
+                    has_wide_parameters = true;
+                } else {
+                    parameters.push(parameter.value);
+                }
+            }
         }
-        parameters.extend(block.parameters.iter().map(|parameter| parameter.value));
+        for parameter in &block.parameters {
+            if selector.is_wide_value(parameter.value) {
+                has_wide_parameters = true;
+            } else {
+                parameters.push(parameter.value);
+            }
+        }
         selector
             .code
             .push(Instruction::Label(Label::Block(function.machine, block.id)));
@@ -1282,7 +1408,8 @@ pub(crate) fn select_with_descriptors(
         blocks.push(Block {
             id: block.id,
             parameters,
-            has_structural_parameters: !block.structural_parameters.is_empty(),
+            has_structural_parameters: !block.structural_parameters.is_empty()
+                || has_wide_parameters,
             code: std::mem::take(&mut selector.code),
         });
     }

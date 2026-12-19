@@ -359,7 +359,7 @@ impl Selector<'_> {
         }
         let width = u8::try_from(projected.leaf_byte_size)
             .ok()
-            .filter(|w| matches!(w, 1 | 2 | 4 | 8))
+            .filter(|w| matches!(w, 1 | 2 | 4 | 8 | 16))
             .ok_or("unsupported Alpha projected scalar read width")?;
         self.load_le_bytes(destination, width, closed)
     }
@@ -386,7 +386,7 @@ impl Selector<'_> {
         let projected = self.resolve_local_path(place, path, indices)?;
         if projected.leaf_scalar.is_none()
             || projected.leaf_byte_size != u32::from(byte_size)
-            || !matches!(byte_size, 1 | 2 | 4 | 8)
+            || !matches!(byte_size, 1 | 2 | 4 | 8 | 16)
         {
             return Err("Alpha projected scalar store geometry mismatch".into());
         }
@@ -395,7 +395,7 @@ impl Selector<'_> {
         {
             return Err("Alpha projected scalar store offset mismatch".into());
         }
-        self.store_le_bytes(Value(value), byte_size)
+        self.store_value_le_bytes(value, byte_size)
     }
 
     pub(super) fn array_storage(&self, place: PlaceId) -> Result<ScalarArrayStorage, String> {
@@ -422,7 +422,7 @@ impl Selector<'_> {
                     Instruction::Add(SCRATCH, RIGHT_SCRATCH),
                 ]);
             }
-            self.store_le_bytes(Value(element), width)?;
+            self.store_value_le_bytes(element, width)?;
         }
         Ok(())
     }
@@ -509,7 +509,7 @@ impl Selector<'_> {
         if resolved_offset != byte_offset || resolved_width != byte_size {
             return Err("Alpha scalar array store geometry mismatch".into());
         }
-        self.store_le_bytes(Value(value), byte_size)
+        self.store_value_le_bytes(value, byte_size)
     }
 
     pub(super) fn field_layout(
@@ -573,7 +573,7 @@ impl Selector<'_> {
                             Instruction::Add(SCRATCH, RIGHT_SCRATCH),
                         ]);
                     }
-                    self.store_le_bytes(Value(*value), width)?;
+                    self.store_value_le_bytes(*value, width)?;
                 }
                 RecordFieldValue::Structural(arg) => {
                     self.copy_projected_into_local(
@@ -913,18 +913,14 @@ impl Selector<'_> {
                 self.call(cleanup, None, None)?;
             }
             let mut writes = Vec::with_capacity(case.payloads.len());
-            for (index, payload) in case.payloads.iter().enumerate() {
+            let mut narrow_staging_count = 0u8;
+            for payload in &case.payloads {
                 let shape = calling_conventions::terminal_layout::scalar_shape(
                     payload.scalar_type.as_checking(),
                 )
                 .map_err(|err| format!("invalid Alpha case payload scalar shape: {err:?}"))?;
                 let width = u8::try_from(shape.byte_size)
-                    .map_err(|_| "Alpha case payload exceeds 8 bytes")?;
-                let signed = matches!(
-                    payload.scalar_type,
-                    ClosedScalarType::Integer(integer)
-                        if integer.as_checking().sign() == IntegerSign::Signed
-                );
+                    .map_err(|_| "Alpha case payload exceeds 16 bytes")?;
                 self.emit_case_base_address(place, pointer_slots, indices)?;
                 if payload.field_byte_offset != 0 {
                     self.code.extend([
@@ -932,12 +928,22 @@ impl Selector<'_> {
                         Instruction::Add(SCRATCH, RIGHT_SCRATCH),
                     ]);
                 }
-                let staging = Fixed(FIRST_STAGING + index as u8);
-                self.load_le_bytes_to(staging, width, signed)?;
-                writes.push(Instruction::Mov(Value(payload.destination), staging));
+                if width == 16 && self.is_wide_value(payload.destination) {
+                    self.load_wide_from_scratch(payload.destination)?;
+                } else {
+                    let signed = matches!(
+                        payload.scalar_type,
+                        ClosedScalarType::Integer(integer)
+                            if integer.as_checking().sign() == IntegerSign::Signed
+                    );
+                    let staging = Fixed(FIRST_STAGING + narrow_staging_count);
+                    narrow_staging_count += 1;
+                    self.load_le_bytes_to(staging, width, signed)?;
+                    writes.push(Instruction::Mov(Value(payload.destination), staging));
+                }
             }
             if !case.structural_bindings.is_empty() {
-                self.emit_structural_bindings(case.structural_bindings, case.payloads.len() as u8)?;
+                self.emit_structural_bindings(case.structural_bindings, narrow_staging_count)?;
             }
             self.code.extend(writes);
             self.code
@@ -993,7 +999,7 @@ impl Selector<'_> {
                 Instruction::Add(SCRATCH, RIGHT_SCRATCH),
             ]);
         }
-        self.store_le_bytes(Value(value), width)
+        self.store_value_le_bytes(value, width)
     }
 
     pub(super) fn store_local_structural_field(
@@ -1097,7 +1103,7 @@ impl Selector<'_> {
                 Instruction::Add(SCRATCH, RIGHT_SCRATCH),
             ]);
         }
-        self.store_le_bytes(Value(value), width)
+        self.store_value_le_bytes(value, width)
     }
 
     pub(super) fn copy_projected_leaf(

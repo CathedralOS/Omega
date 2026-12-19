@@ -225,7 +225,7 @@ pub(super) fn collect_record_fields(
         .ok_or("Alpha record field offset overflow")?;
         if let Ok(placement) = resolver.field_placement(field, record_type, conventional_offset) {
             if let Some(closed) = plain_scalar_type(field)
-                && matches!(placement.shape.byte_size, 1 | 2 | 4 | 8)
+                && matches!(placement.shape.byte_size, 1 | 2 | 4 | 8 | 16)
             {
                 out.push((
                     (place, None, field.id),
@@ -283,8 +283,8 @@ pub(super) fn collect_sum_fields(
         return Err("Alpha local sum common field count mismatch".into());
     }
     for (field, packed) in relevant_common.into_iter().zip(&layout.common_fields) {
-        let scalar_type =
-            plain_scalar_type(field).filter(|_| matches!(packed.shape.byte_size, 1 | 2 | 4 | 8));
+        let scalar_type = plain_scalar_type(field)
+            .filter(|_| matches!(packed.shape.byte_size, 1 | 2 | 4 | 8 | 16));
         if scalar_type.is_some()
             || (matches!(
                 field.field_type,
@@ -315,7 +315,7 @@ pub(super) fn collect_sum_fields(
         }
         for (field, packed) in relevant_case.into_iter().zip(&case_layout.fields) {
             let scalar_type = plain_scalar_type(field)
-                .filter(|_| matches!(packed.shape.byte_size, 1 | 2 | 4 | 8));
+                .filter(|_| matches!(packed.shape.byte_size, 1 | 2 | 4 | 8 | 16));
             if scalar_type.is_some()
                 || (matches!(
                     field.field_type,
@@ -387,7 +387,7 @@ pub(super) fn resolve_record_field(
                 .field_placement(field, record_type, conventional_offset)
                 .map_err(|err| format!("invalid Alpha record field placement: {err:?}"))?;
             let scalar_type = plain_scalar_type(field)
-                .filter(|_| matches!(placement.shape.byte_size, 1 | 2 | 4 | 8));
+                .filter(|_| matches!(placement.shape.byte_size, 1 | 2 | 4 | 8 | 16));
             let structural_type = match field.field_type {
                 StructuralFieldType::Structural(ty)
                     if matches!(
@@ -472,7 +472,7 @@ pub(super) fn resolve_sum_field(
     for (field, packed) in field_decls.into_iter().zip(packed_fields) {
         if matcher(field) {
             let scalar_type = plain_scalar_type(field)
-                .filter(|_| matches!(packed.shape.byte_size, 1 | 2 | 4 | 8));
+                .filter(|_| matches!(packed.shape.byte_size, 1 | 2 | 4 | 8 | 16));
             let structural_type = match field.field_type {
                 StructuralFieldType::Structural(ty) if field.storage.is_none() => Some(ty),
                 _ => None,
@@ -584,6 +584,7 @@ pub(super) fn byte_sequence_access_width(scalar_type: ClosedScalarType) -> Resul
     }
 }
 
+#[cfg(test)]
 pub(super) fn resolve_local_element_view(
     resolver: &StructuralLayoutResolver<'_>,
     view_type: StructuralTypeId,
@@ -599,9 +600,24 @@ pub(super) fn resolve_local_element_view_with_access(
     let decl = resolver
         .declaration(view_type)
         .map_err(|err| format!("unknown Alpha element view type {view_type:?}: {err:?}"))?;
+    if let StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }) =
+        decl.shape
+    {
+        let u8_scalar = ClosedScalarType::try_from(semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
+        ))
+        .expect("u8 is a closed scalar");
+        return Ok(LocalElementView {
+            stride: 1,
+            element_width: Some(1),
+            element_scalar: Some(u8_scalar),
+            writable: access.or(fallback_access) == Some(StructuralAccess::MutableBorrow),
+        });
+    }
     let StructuralTypeShape::ElementView { element, access } = decl.shape else {
         return Err(format!(
-            "unsupported Alpha element view shape {view_type:?}"
+            "unsupported Alpha element view shape {view_type:?}: {:?}",
+            decl.shape
         ));
     };
     let access = access
@@ -628,7 +644,7 @@ pub(super) fn resolve_local_element_view_with_access(
             }
             let width = u8::try_from(elem_shape.byte_size)
                 .ok()
-                .filter(|w| matches!(w, 1 | 2 | 4 | 8))
+                .filter(|w| matches!(w, 1 | 2 | 4 | 8 | 16))
                 .ok_or("unsupported Alpha element view width")?;
             (Some(width), Some(closed))
         } else {
@@ -685,6 +701,9 @@ pub(super) fn scalar_codec_for_closed(scalar: ClosedScalarType) -> Result<u64, S
 }
 
 pub(super) fn scalar_storage_byte_size(scalar: ClosedScalarType) -> Result<u8, String> {
+    if integer::is_wide_integer(scalar) {
+        return Ok(16);
+    }
     let codec = runtime_abi::ScalarStorageCodec::from_closed_scalar(scalar)
         .ok_or_else(|| format!("unsupported Alpha primitive local scalar {scalar:?}"))?;
     let byte_size = codec.byte_size();

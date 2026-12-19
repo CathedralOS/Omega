@@ -18,12 +18,19 @@ impl Selector<'_> {
         let result = || definition().map(|result| result.value);
         match &instruction.kind {
             Operation::Constant(value) => {
-                let bits = match *value {
-                    IntegerValue::Signed(value) => i64::try_from(value).map(|signed| signed as u64),
-                    IntegerValue::Unsigned(value) => u64::try_from(value),
+                let destination = result()?;
+                if self.is_wide_value(destination) {
+                    self.wide_constant(destination, *value)?;
+                } else {
+                    let bits = match *value {
+                        IntegerValue::Signed(value) => {
+                            i64::try_from(value).map(|signed| signed as u64)
+                        }
+                        IntegerValue::Unsigned(value) => u64::try_from(value),
+                    }
+                    .map_err(|_| "integer constant exceeds an Alpha register")?;
+                    self.code.push(Instruction::Imm(Value(destination), bits));
                 }
-                .map_err(|_| "integer constant exceeds an Alpha register")?;
-                self.code.push(Instruction::Imm(Value(result()?), bits));
             }
             Operation::MachineAddress { machine } => {
                 self.indirect_targets.push(*machine);
@@ -131,8 +138,13 @@ impl Selector<'_> {
             }
             Operation::IntegerWiden { operand, .. }
             | Operation::IntegerExactCast { operand, .. } => {
-                self.code
-                    .push(Instruction::Mov(Value(result()?), Value(*operand)));
+                let destination = result()?;
+                if self.is_wide_value(destination) || self.is_wide_value(*operand) {
+                    self.wide_cast_or_widen(destination, *operand)?;
+                } else {
+                    self.code
+                        .push(Instruction::Mov(Value(destination), Value(*operand)));
+                }
             }
             Operation::ScalarRepresentationView {
                 operand,
@@ -188,8 +200,12 @@ impl Selector<'_> {
             }
             Operation::EstablishPrimitiveLocal { result, value, .. } => {
                 self.local_address(result.place)?;
-                self.code
-                    .push(Instruction::Store(SCRATCH, Value(value.value)));
+                if self.is_wide_value(value.value) {
+                    self.store_wide_to_scratch(value.value)?;
+                } else {
+                    self.code
+                        .push(Instruction::Store(SCRATCH, Value(value.value)));
+                }
             }
             Operation::EstablishScalarArray {
                 result,
@@ -1015,6 +1031,21 @@ impl Selector<'_> {
                     transfer,
                     instruction.result.map(|r| (r.value, r.scalar_type)),
                 )?;
+            }
+            Operation::PackedIntegerUnary {
+                result,
+                operation,
+                source,
+            } => {
+                self.packed_integer_unary(result.place, *operation, source)?;
+            }
+            Operation::PackedIntegerBinary {
+                result,
+                operation,
+                left,
+                right,
+            } => {
+                self.packed_integer_binary(result.place, *operation, left, right)?;
             }
             op => {
                 let (operator, wrapping, left, right) = match op {
