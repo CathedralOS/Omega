@@ -3541,3 +3541,201 @@ public machine test_mutable_sum_reads_tag_from_the_borrowed_home(
     cursor = 0;
     require_ok(|places|::case_test(@mutable locals, 1, 7, @mutable operations[..2], @mutable cursor) == 0);
 }
+
+public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    let byte_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
+    let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    locals.layout.array_elements[0] = byte_type;
+    locals.layout.frame_required[0] = true;
+    locals.layout.array_elements[1] = word_type;
+    locals.layout.frame_required[1] = true;
+    locals.next_register = 10;
+    bufs.publish_input.blocks.records.count = 0;
+    let init_args: [u64; 3] = [1, 2, 3];
+
+    // Establish materialized [u8; 3] array at place 1.
+    let establish_bytes: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 1,
+        kind: |structural|::OP_ESTABLISH_SCALAR_ARRAY,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        left: 1,
+        right: 3,
+        argument_start: 0,
+        argument_count: 3,
+        ..
+    };
+    let step_init: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @init_args[..],
+        @mutable locals,
+        establish_bytes,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step_init.ok && step_init.next_dest == 4 && locals.homes[0].address != 0 && locals.arrays[0].first_value == 0);
+    let base_bytes: u64 = locals.homes[0].address;
+
+    // Fixed-index store a[2] = v7 in a non-entry block.
+    mutable fixed_store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        left: 1,
+        right: 7,
+        constant: 2,
+        ..
+    };
+    let step_fixed: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @init_args[..],
+        @mutable locals,
+        fixed_store,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        4,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step_fixed.ok && step_fixed.next_dest == 5);
+    let emitted_fixed: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[4];
+    require_ok(emitted_fixed.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && emitted_fixed.left_value_id == base_bytes && emitted_fixed.right_value_id == 7
+        && emitted_fixed.storage_byte_offset == 2 && emitted_fixed.storage_access_bytes == 1);
+
+    // Dynamic-index store a[v8] = v9 (stride 1).
+    mutable dynamic_store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        left: 1,
+        right: 9,
+        runtime_index: |scalar_body|::RuntimeIndex {
+            value: 8,
+            obligation: 1,
+            extent: 3,
+            carrier: |scalar_body|::unsigned_type(64),
+            ..
+        },
+        ..
+    };
+    let step_dynamic: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @init_args[..],
+        @mutable locals,
+        dynamic_store,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        5,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step_dynamic.ok && step_dynamic.next_dest == 7);
+    let add_ptr: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
+    let store_dyn: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[6];
+    require_ok(add_ptr.operation_kind == |abstract_ir|::ADMIT_OP_ADD && add_ptr.left_value_id == base_bytes && add_ptr.right_value_id == 8);
+    require_ok(store_dyn.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store_dyn.left_value_id == add_ptr.result_value_id && store_dyn.right_value_id == 9
+        && store_dyn.storage_byte_offset == 0 && store_dyn.storage_access_bytes == 1);
+
+    // Establish materialized [u32; 2] array at place 2 and check scaled dynamic store (stride 4).
+    let establish_words: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 4,
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        left: 2,
+        right: 2,
+        ..
+    };
+    let step_words: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @init_args[..0],
+        @mutable locals,
+        establish_words,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        7,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step_words.ok && step_words.next_dest == 11 && locals.homes[1].address != 0);
+    let word_store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 5,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        left: 2,
+        right: 6,
+        runtime_index: |scalar_body|::RuntimeIndex {
+            value: 5,
+            obligation: 2,
+            extent: 2,
+            carrier: |scalar_body|::unsigned_type(64),
+            ..
+        },
+        ..
+    };
+    let step_word_store: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @init_args[..0],
+        @mutable locals,
+        word_store,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        11,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step_word_store.ok && step_word_store.next_dest == 15);
+    require_ok(bufs.bridge_workspace.input_program.operations[11].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.bridge_workspace.input_program.operations[11].immediate_magnitude == 4);
+    require_ok(bufs.bridge_workspace.input_program.operations[14].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.bridge_workspace.input_program.operations[14].storage_access_bytes == 4);
+
+    // Fail-closed checks: out-of-bounds fixed index, mismatched dynamic extent, missing obligation, non-unit result.
+    fixed_store.constant = 3;
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @init_args[..],
+        @mutable locals,
+        fixed_store,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        15,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+    dynamic_store.runtime_index.extent = 4;
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @init_args[..],
+        @mutable locals,
+        dynamic_store,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        15,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+    dynamic_store.runtime_index.extent = 3;
+    dynamic_store.runtime_index.obligation = 0;
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @init_args[..],
+        @mutable locals,
+        dynamic_store,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        15,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+    fixed_store.constant = 0;
+    fixed_store.result.id = 12;
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @init_args[..],
+        @mutable locals,
+        fixed_store,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        15,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+}

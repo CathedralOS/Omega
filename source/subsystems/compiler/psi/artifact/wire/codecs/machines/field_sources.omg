@@ -137,6 +137,14 @@ machine walk(
             let write: |scalar|::ScalarOperation = ops[end - 1];
             transition {
                 write.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && write.left == place && write.constant == field -> value(write.right),
+                write.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED -> {
+                    transition {
+                        write.left != place -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
+                        write.runtime_index.value != 0 -> invalid,
+                        write.constant == field -> value(write.right),
+                        _ -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1)
+                    }
+                },
                 write.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW && write.left == place && field == 1 ->
                     |conditions|::Term::Constant { bits: write.constant },
                 // Zero initialization writes each scalar in the new home.
