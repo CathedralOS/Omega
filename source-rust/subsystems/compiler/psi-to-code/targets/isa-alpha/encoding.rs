@@ -1,7 +1,7 @@
 // Encodes bound `AlphaBootstrapV5` physical instructions into a raw byte tape
 // with 64-bit little-endian absolute label fixups (see `bootstrap/alpha/SEMANTICS.md`).
 
-use super::{Instruction, Label, Register};
+use super::{AlphaRuntimeHelper, Instruction, Label, Register};
 use semantic_vocabulary::{BlockId, MachineId};
 
 // @Volatile: must match the seed loader's maximum raw tape size in
@@ -16,6 +16,8 @@ pub(crate) struct Tape {
     local_offsets: Vec<((MachineId, usize), usize)>, // Sorted by `(MachineId, local_id)`.
     indirect_dispatch_offset: Option<usize>,   // Single shared indirect-call dispatch stub offset.
     indirect_dispatch_node_offsets: Vec<(usize, usize)>, // Sorted by binary-search node index.
+    runtime_helper_offsets: Vec<(AlphaRuntimeHelper, usize)>, // Sorted by helper variant.
+    runtime_helper_local_offsets: Vec<((AlphaRuntimeHelper, usize), usize)>, // Sorted by `(helper, local)`.
     fixups: Vec<(usize, Label)>, // `(byte_offset_of_u64_slot, target_label)` patched in `finish`.
 }
 
@@ -74,6 +76,14 @@ impl Tape {
             Label::IndirectDispatchNode(node) => {
                 insert_sorted_unique(&mut self.indirect_dispatch_node_offsets, node, offset)
             }
+            Label::RuntimeHelper(helper) => {
+                insert_sorted_unique(&mut self.runtime_helper_offsets, helper, offset)
+            }
+            Label::RuntimeHelperLocal(helper, local) => insert_sorted_unique(
+                &mut self.runtime_helper_local_offsets,
+                (helper, local),
+                offset,
+            ),
         }
     }
 
@@ -85,6 +95,10 @@ impl Tape {
             Label::IndirectDispatch => self.indirect_dispatch_offset,
             Label::IndirectDispatchNode(node) => {
                 lookup_sorted(&self.indirect_dispatch_node_offsets, &node)
+            }
+            Label::RuntimeHelper(helper) => lookup_sorted(&self.runtime_helper_offsets, &helper),
+            Label::RuntimeHelperLocal(helper, local) => {
+                lookup_sorted(&self.runtime_helper_local_offsets, &(helper, local))
             }
         }
     }

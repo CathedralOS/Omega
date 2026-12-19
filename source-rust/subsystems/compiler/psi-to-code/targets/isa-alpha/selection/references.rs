@@ -169,87 +169,15 @@ impl Selector<'_> {
     // to by `SCRATCH`, honoring the runtime `ScalarStorageCodec` byte width and
     // signedness without modifying `STRIDE`.
     pub(super) fn emit_load_encoded_scalar(&mut self, destination: ValueId) {
-        let loop_label = self.label();
-        let after_load = self.label();
-        let check_width = self.label();
-        let do_sext = self.label();
-        let done = self.label();
-        self.code.extend([
-            Instruction::Load(TEMP1, SCRATCH),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Load(TEMP2, SCRATCH),
-            Instruction::Imm(AUXILIARY, 256),
-            Instruction::Mov(TEMP3, TEMP2),
-            Instruction::Mod(TEMP3, AUXILIARY),
-            Instruction::Div(TEMP2, AUXILIARY),
-            Instruction::Imm(TEMP4, 0),
-            Instruction::Imm(TEMP5, 1),
-            Instruction::Mov(TEMP6, TEMP3),
-            Instruction::Imm(TEMP7, 1),
-            Instruction::Label(loop_label),
-            Instruction::JumpZero(TEMP6, after_load),
-            Instruction::LoadByte(RIGHT_SCRATCH, TEMP1),
-            Instruction::Mul(RIGHT_SCRATCH, TEMP5),
-            Instruction::Add(TEMP4, RIGHT_SCRATCH),
-            Instruction::Add(TEMP1, TEMP7),
-            Instruction::Mul(TEMP5, AUXILIARY),
-            Instruction::Sub(TEMP6, TEMP7),
-            Instruction::Jump(loop_label),
-            Instruction::Label(after_load),
-            Instruction::Imm(RIGHT_SCRATCH, 1),
-            Instruction::JumpEqual(TEMP2, RIGHT_SCRATCH, check_width),
-            Instruction::Jump(done),
-            Instruction::Label(check_width),
-            Instruction::JumpLess(TEMP3, STRIDE, do_sext),
-            Instruction::Jump(done),
-            Instruction::Label(do_sext),
-            Instruction::Imm(RIGHT_SCRATCH, 2),
-            Instruction::Mov(AUXILIARY, TEMP5),
-            Instruction::Div(AUXILIARY, RIGHT_SCRATCH),
-            Instruction::JumpLess(TEMP4, AUXILIARY, done),
-            Instruction::Sub(TEMP4, TEMP5),
-            Instruction::Label(done),
-            Instruction::Mov(Value(destination), TEMP4),
-        ]);
+        self.call_helper(AlphaRuntimeHelper::LoadEncodedScalar);
+        self.code.push(Instruction::Mov(Value(destination), TEMP4));
     }
 
     // Stores `source` through the 16-byte `{ address, codec }` descriptor pointed
     // to by `SCRATCH`, writing `codec % 256` little-endian bytes.
     pub(super) fn emit_store_encoded_scalar(&mut self, source: Register) {
-        let loop_label = self.label();
-        let shift_nonneg = self.label();
-        let after_shift = self.label();
-        let done = self.label();
-        self.code.extend([
-            Instruction::Mov(TEMP4, source),
-            Instruction::Load(TEMP1, SCRATCH),
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Load(TEMP2, SCRATCH),
-            Instruction::Imm(AUXILIARY, 256),
-            Instruction::Mod(TEMP2, AUXILIARY),
-            Instruction::Imm(TEMP3, 1),
-            Instruction::Imm(TEMP5, 0),
-            Instruction::Imm(TEMP6, 1u64 << 63),
-            Instruction::Imm(TEMP7, 1u64 << 55),
-            Instruction::Label(loop_label),
-            Instruction::JumpZero(TEMP2, done),
-            Instruction::StoreByte(TEMP1, TEMP4),
-            // Alpha DIV is signed; clear bit 63 before dividing by 256 so negative
-            // and >= 2^63 values perform an exact unsigned logical right shift by 8.
-            Instruction::JumpLess(TEMP5, TEMP4, shift_nonneg),
-            Instruction::JumpEqual(TEMP4, TEMP5, shift_nonneg),
-            Instruction::Sub(TEMP4, TEMP6),
-            Instruction::Div(TEMP4, AUXILIARY),
-            Instruction::Add(TEMP4, TEMP7),
-            Instruction::Jump(after_shift),
-            Instruction::Label(shift_nonneg),
-            Instruction::Div(TEMP4, AUXILIARY),
-            Instruction::Label(after_shift),
-            Instruction::Add(TEMP1, TEMP3),
-            Instruction::Sub(TEMP2, TEMP3),
-            Instruction::Jump(loop_label),
-            Instruction::Label(done),
-        ]);
+        self.code.push(Instruction::Mov(TEMP4, source));
+        self.call_helper(AlphaRuntimeHelper::StoreEncodedScalar);
     }
 
     pub(super) fn establish_reference(

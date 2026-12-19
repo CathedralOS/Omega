@@ -635,7 +635,7 @@ impl Selector<'_> {
         let full_words = byte_size / WORD_BYTES as u32;
         let tail_bytes = byte_size % WORD_BYTES as u32;
         if full_words > 0 {
-            if full_words <= 4 {
+            if full_words <= 2 {
                 for word in 0..full_words {
                     if word > 0 {
                         self.code.extend([
@@ -655,21 +655,9 @@ impl Selector<'_> {
                     ]);
                 }
             } else {
-                let loop_label = self.label();
-                let done = self.label();
-                self.code.extend([
-                    Instruction::Imm(TEMP3, u64::from(full_words)),
-                    Instruction::Imm(TEMP4, 1),
-                    Instruction::Label(loop_label),
-                    Instruction::JumpZero(TEMP3, done),
-                    Instruction::Load(RIGHT_SCRATCH, TEMP2),
-                    Instruction::Store(TEMP1, RIGHT_SCRATCH),
-                    Instruction::Add(TEMP1, STRIDE),
-                    Instruction::Add(TEMP2, STRIDE),
-                    Instruction::Sub(TEMP3, TEMP4),
-                    Instruction::Jump(loop_label),
-                    Instruction::Label(done),
-                ]);
+                self.code
+                    .push(Instruction::Imm(TEMP3, u64::from(full_words)));
+                self.call_helper(AlphaRuntimeHelper::CopyWords);
             }
         }
         if tail_bytes > 0 {
@@ -833,24 +821,17 @@ impl Selector<'_> {
                 Ok(())
             }
             2 | 4 => {
-                self.code.extend([
-                    Instruction::Mov(TEMP1, SCRATCH),
-                    Instruction::Imm(TEMP2, 1),
-                    Instruction::LoadByte(SCRATCH, TEMP1),
-                ]);
-                for byte in 1..byte_size {
-                    self.code.extend([
-                        Instruction::Add(TEMP1, TEMP2),
-                        Instruction::LoadByte(RIGHT_SCRATCH, TEMP1),
-                        Instruction::Imm(AUXILIARY, 1u64 << (u32::from(byte) * 8)),
-                        Instruction::Mul(RIGHT_SCRATCH, AUXILIARY),
-                        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                    ]);
+                let helper = match (byte_size, signed) {
+                    (2, false) => AlphaRuntimeHelper::LoadLeU16,
+                    (2, true) => AlphaRuntimeHelper::LoadLeI16,
+                    (4, false) => AlphaRuntimeHelper::LoadLeU32,
+                    (4, true) => AlphaRuntimeHelper::LoadLeI32,
+                    _ => unreachable!(),
+                };
+                self.call_helper(helper);
+                if destination != SCRATCH {
+                    self.code.push(Instruction::Mov(destination, SCRATCH));
                 }
-                if signed {
-                    self.sign_extend_scratch(u16::from(byte_size) * 8);
-                }
-                self.code.push(Instruction::Mov(destination, SCRATCH));
                 Ok(())
             }
             _ => Err(format!("unsupported Alpha load byte width {byte_size}")),
@@ -868,30 +849,14 @@ impl Selector<'_> {
                 Ok(())
             }
             2 | 4 => {
-                // Lift negative values into `[0, 2^(8*byte_size))` so Alpha's
-                // signed `Div 256` extracts unsigned little-endian bytes.
-                let modulus = 1u64 << (u32::from(byte_size) * 8);
-                let nonneg = self.label();
-                self.code.extend([
-                    Instruction::Mov(TEMP1, SCRATCH),
-                    Instruction::Mov(TEMP2, value),
-                    Instruction::Imm(AUXILIARY, u64::MAX),
-                    Instruction::JumpLess(AUXILIARY, TEMP2, nonneg),
-                    Instruction::Imm(RIGHT_SCRATCH, modulus),
-                    Instruction::Add(TEMP2, RIGHT_SCRATCH),
-                    Instruction::Label(nonneg),
-                    Instruction::Imm(TEMP3, 1),
-                    Instruction::Imm(TEMP4, 256),
-                ]);
-                for byte in 0..byte_size {
-                    if byte > 0 {
-                        self.code.extend([
-                            Instruction::Div(TEMP2, TEMP4),
-                            Instruction::Add(TEMP1, TEMP3),
-                        ]);
-                    }
-                    self.code.push(Instruction::StoreByte(TEMP1, TEMP2));
+                if value != TEMP2 {
+                    self.code.push(Instruction::Mov(TEMP2, value));
                 }
+                self.call_helper(if byte_size == 2 {
+                    AlphaRuntimeHelper::StoreLe16
+                } else {
+                    AlphaRuntimeHelper::StoreLe32
+                });
                 Ok(())
             }
             _ => Err(format!("unsupported Alpha store byte width {byte_size}")),

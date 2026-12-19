@@ -312,3 +312,35 @@ fn read_binds_spills_and_encodes_opcode_11() {
         .unwrap();
     assert_eq!(tape.finish().unwrap(), [0x11, 6, 0x00, 0]);
 }
+
+#[test]
+fn tape_relocates_runtime_helper_labels_and_rejects_duplicates() {
+    use super::AlphaRuntimeHelper;
+    let helper = Label::RuntimeHelper(AlphaRuntimeHelper::CopyWords);
+    let local = Label::RuntimeHelperLocal(AlphaRuntimeHelper::CopyWords, 0);
+    let mut tape = Tape::default();
+    tape.append(&[
+        Instruction::Call(helper),
+        Instruction::Halt(Fixed(0)),
+        Instruction::Label(helper),
+        Instruction::Label(local),
+        Instruction::JumpZero(Fixed(11), local),
+        Instruction::Return,
+    ])
+    .unwrap();
+    let bytes = tape.finish().unwrap();
+    // Call(9) + Halt(2) = 11 -> helper sits at offset 11.
+    assert_eq!(bytes[0], 0x13);
+    assert_eq!(u64::from_le_bytes(bytes[1..9].try_into().unwrap()), 11);
+
+    // Duplicate RuntimeHelper definition must fail closed.
+    assert!(
+        Tape::default()
+            .append(&[Instruction::Label(helper), Instruction::Label(helper)])
+            .is_err()
+    );
+    // Unresolved RuntimeHelper call must fail closed.
+    let mut unresolved = Tape::default();
+    unresolved.append(&[Instruction::Call(helper)]).unwrap();
+    assert!(unresolved.finish().is_err());
+}

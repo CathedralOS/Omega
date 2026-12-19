@@ -92,6 +92,10 @@ fn eval_selected_with_locals_and_output(
     full.extend_from_slice(code);
     full.push(Instruction::Mov(RESULT, Value(out)));
     full.push(Instruction::Halt(RESULT));
+    let used_helpers = super::super::collect_used_helpers(&full);
+    if used_helpers != 0 {
+        full.extend(super::super::runtime_helpers_code(used_helpers));
+    }
 
     let bound = bind(&full, &homes, &frame).unwrap();
     let mut tape = Tape::default();
@@ -9678,4 +9682,71 @@ fn packed_integer_14_ops_execute_bit_exact_on_alpha_vm() {
             .packed_integer_unary(p(3), UnOp::ShiftRightLogicalI16x8 { count: 16 }, &arg(p(1)))
             .is_err()
     );
+}
+
+#[test]
+fn runtime_helpers_deduplicate_and_preserve_allocatable_registers() {
+    use super::super::{AlphaRuntimeHelper, collect_used_helpers, runtime_helpers_code};
+    use super::integer::BitwiseOp;
+    use legalized_operations::LegalizedExactIntegerOperator as Operator;
+    use semantic_vocabulary::{BlockId, IntegerType};
+
+    let v = |raw: u64| ValueId::new(raw).unwrap();
+    let mut sel = selector();
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    // Emit ten repeated bitwise XORs and unsigned 64-bit divisions; each helper
+    // should be called inline and emitted only once in the shared runtime tail.
+    sel.bitwise(BitwiseOp::Xor, u64_ty, v(3), v(1), v(2))
+        .unwrap();
+    for _ in 0..9 {
+        sel.bitwise(BitwiseOp::Xor, u64_ty, v(3), v(3), v(2))
+            .unwrap();
+    }
+    sel.arithmetic(Operator::Divide, false, u64_ty, v(4), v(3), v(2))
+        .unwrap();
+    sel.arithmetic(Operator::Divide, false, u64_ty, v(4), v(4), v(2))
+        .unwrap();
+
+    let used = collect_used_helpers(&sel.code);
+    assert_eq!(
+        used,
+        AlphaRuntimeHelper::BitwiseXor.bit() | AlphaRuntimeHelper::DivU64.bit()
+    );
+    let helpers = runtime_helpers_code(used);
+    assert_eq!(
+        helpers
+            .iter()
+            .filter(|inst| matches!(inst, Instruction::Label(Label::RuntimeHelper(_))))
+            .count(),
+        2
+    );
+    // Register allocation must not mark RuntimeHelper calls as clobbering R16..R31.
+    let call_sites: Vec<_> = sel
+        .code
+        .iter()
+        .filter(|inst| matches!(inst, Instruction::Call(Label::RuntimeHelper(_))))
+        .collect();
+    assert_eq!(call_sites.len(), 12);
+    let block_id = BlockId::new(1).unwrap();
+    for inst in &sel.code {
+        if matches!(inst, Instruction::Call(Label::RuntimeHelper(_))) {
+            let block = super::operands::block(block_id, Vec::new(), std::slice::from_ref(inst));
+            assert!(
+                block.instructions.is_empty(),
+                "RuntimeHelper call must not clobber R16..R31"
+            );
+        }
+    }
+    let fn_call = [Instruction::Call(Label::Function(
+        MachineId::new(1).unwrap(),
+    ))];
+    let fn_block = super::operands::block(block_id, Vec::new(), &fn_call);
+    assert_eq!(fn_block.instructions.len(), 1);
+    assert!(fn_block.instructions[0].call);
+
+    // 10 XORs with `b` cancel back to `a`, then divide twice by `b`.
+    let a = 0xfeed_face_cafe_babe_u64;
+    let b = 0x1000_u64;
+    let got = eval_selected(&sel.code, &[(v(1), a), (v(2), b), (v(3), 0)], v(4)).unwrap();
+    assert_eq!(got, (a / b) / b);
 }

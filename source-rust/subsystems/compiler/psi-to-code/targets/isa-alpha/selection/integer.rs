@@ -9,8 +9,8 @@ use semantic_vocabulary::{ClosedScalarType, IntegerSign, ScalarBitOperation};
 use target_vocabulary::{SaturatingCarrier, TrappingForm, TrappingOperation};
 
 use super::{
-    AUXILIARY, Instruction, IntegerType, RIGHT_SCRATCH, Register, SCRATCH, Selector, TEMP1, TEMP2,
-    TEMP3, TEMP4, TEMP5, TEMP6, TEMP7, Value, ValueId,
+    AUXILIARY, AlphaRuntimeHelper, Instruction, IntegerType, RIGHT_SCRATCH, Register, SCRATCH,
+    Selector, TEMP1, TEMP2, TEMP3, TEMP5, TEMP6, TEMP7, Value, ValueId,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,66 +207,34 @@ impl Selector<'_> {
         left: Register,
         right: Register,
     ) {
-        let loop_head = self.label();
-        let left_is_zero = self.label();
-        let right_is_zero = self.label();
-        let skip_set = self.label();
-        let done = self.label();
-        self.code.extend([
-            Instruction::Mov(SCRATCH, left),
-            Instruction::Mov(RIGHT_SCRATCH, right),
-            Instruction::Imm(TEMP1, 0),
-            Instruction::Imm(TEMP2, 64),
-            Instruction::Imm(TEMP3, 0),
-            Instruction::Imm(TEMP4, 1),
-            Instruction::Label(loop_head),
-            Instruction::JumpZero(TEMP2, done),
-            Instruction::Add(TEMP1, TEMP1),
-            // Extract bit 63 of SCRATCH into AUXILIARY (0 or 1).
-            Instruction::Imm(AUXILIARY, 0),
-            Instruction::JumpLess(TEMP3, SCRATCH, left_is_zero),
-            Instruction::JumpEqual(SCRATCH, TEMP3, left_is_zero),
-            Instruction::Imm(AUXILIARY, 1),
-            Instruction::Label(left_is_zero),
-            // Extract bit 63 of RIGHT_SCRATCH into TEMP5 (0 or 1).
-            Instruction::Imm(TEMP5, 0),
-            Instruction::JumpLess(TEMP3, RIGHT_SCRATCH, right_is_zero),
-            Instruction::JumpEqual(RIGHT_SCRATCH, TEMP3, right_is_zero),
-            Instruction::Imm(TEMP5, 1),
-            Instruction::Label(right_is_zero),
-            // Advance both inputs left by 1 bit.
-            Instruction::Add(SCRATCH, SCRATCH),
-            Instruction::Add(RIGHT_SCRATCH, RIGHT_SCRATCH),
-        ]);
-        match op {
-            BitwiseOp::And => {
-                self.code.extend([
-                    Instruction::Mul(AUXILIARY, TEMP5),
-                    Instruction::Add(TEMP1, AUXILIARY),
-                ]);
+        if left == RIGHT_SCRATCH && right == SCRATCH {
+            self.code.extend([
+                Instruction::Mov(TEMP1, SCRATCH),
+                Instruction::Mov(SCRATCH, RIGHT_SCRATCH),
+                Instruction::Mov(RIGHT_SCRATCH, TEMP1),
+            ]);
+        } else if right == SCRATCH {
+            self.code.push(Instruction::Mov(RIGHT_SCRATCH, right));
+            if left != SCRATCH {
+                self.code.push(Instruction::Mov(SCRATCH, left));
             }
-            BitwiseOp::Or => {
-                self.code.extend([
-                    Instruction::Add(AUXILIARY, TEMP5),
-                    Instruction::JumpZero(AUXILIARY, skip_set),
-                    Instruction::Add(TEMP1, TEMP4),
-                    Instruction::Label(skip_set),
-                ]);
+        } else {
+            if left != SCRATCH {
+                self.code.push(Instruction::Mov(SCRATCH, left));
             }
-            BitwiseOp::Xor => {
-                self.code.extend([
-                    Instruction::JumpEqual(AUXILIARY, TEMP5, skip_set),
-                    Instruction::Add(TEMP1, TEMP4),
-                    Instruction::Label(skip_set),
-                ]);
+            if right != RIGHT_SCRATCH {
+                self.code.push(Instruction::Mov(RIGHT_SCRATCH, right));
             }
         }
-        self.code.extend([
-            Instruction::Sub(TEMP2, TEMP4),
-            Instruction::Jump(loop_head),
-            Instruction::Label(done),
-            Instruction::Mov(destination, TEMP1),
-        ]);
+        let helper = match op {
+            BitwiseOp::And => AlphaRuntimeHelper::BitwiseAnd,
+            BitwiseOp::Or => AlphaRuntimeHelper::BitwiseOr,
+            BitwiseOp::Xor => AlphaRuntimeHelper::BitwiseXor,
+        };
+        self.call_helper(helper);
+        if destination != TEMP1 {
+            self.code.push(Instruction::Mov(destination, TEMP1));
+        }
     }
 
     pub(super) fn shift(
@@ -330,90 +298,11 @@ impl Selector<'_> {
     // Unsigned 64-bit division/remainder: SCRATCH = n, RIGHT_SCRATCH = d.
     // Preserves TEMP5 so callers (such as wrapping shift reduction) can stash a value.
     pub(super) fn div_rem_u64(&mut self, is_rem: bool) {
-        let big_divisor = self.label();
-        let big_dividend = self.label();
-        let no_carry = self.label();
-        let lt_divisor = self.label();
-        let trap = self.label();
-        let done = self.label();
-
-        self.code.extend([
-            Instruction::Imm(TEMP1, 0),
-            Instruction::JumpZero(RIGHT_SCRATCH, trap),
-            Instruction::JumpLess(RIGHT_SCRATCH, TEMP1, big_divisor),
-            Instruction::JumpLess(SCRATCH, TEMP1, big_dividend),
-            // Fast path: 0 <= n < 2^63 and 1 <= d < 2^63.
-            if is_rem {
-                Instruction::Mod(SCRATCH, RIGHT_SCRATCH)
-            } else {
-                Instruction::Div(SCRATCH, RIGHT_SCRATCH)
-            },
-            Instruction::Jump(done),
-            // n >= 2^63, 1 <= d < 2^63: split n = 2 * half_n + lsb where half_n = n >> 1.
-            Instruction::Label(big_dividend),
-            Instruction::Imm(AUXILIARY, 1u64 << 63),
-            Instruction::Mov(TEMP2, SCRATCH),
-            Instruction::Add(TEMP2, AUXILIARY),
-            Instruction::Imm(TEMP3, 2),
-            Instruction::Mov(TEMP4, TEMP2),
-            Instruction::Mod(TEMP4, TEMP3),
-            Instruction::Div(TEMP2, TEMP3),
-            Instruction::Imm(AUXILIARY, 1u64 << 62),
-            Instruction::Add(TEMP2, AUXILIARY),
-            Instruction::Mov(SCRATCH, TEMP2),
-            Instruction::Div(SCRATCH, RIGHT_SCRATCH),
-            Instruction::Add(SCRATCH, SCRATCH),
-            Instruction::Mod(TEMP2, RIGHT_SCRATCH),
-            Instruction::Mov(TEMP3, RIGHT_SCRATCH),
-            Instruction::Sub(TEMP3, TEMP2),
-            Instruction::Add(TEMP2, TEMP4),
-            Instruction::JumpLess(TEMP2, TEMP3, no_carry),
-        ]);
-        if is_rem {
-            self.code.extend([
-                Instruction::Sub(TEMP2, TEMP3),
-                Instruction::Mov(SCRATCH, TEMP2),
-            ]);
+        self.call_helper(if is_rem {
+            AlphaRuntimeHelper::RemU64
         } else {
-            self.code.extend([
-                Instruction::Imm(AUXILIARY, 1),
-                Instruction::Add(SCRATCH, AUXILIARY),
-            ]);
-        }
-        self.code
-            .extend([Instruction::Jump(done), Instruction::Label(no_carry)]);
-        if is_rem {
-            self.code.extend([
-                Instruction::Mov(AUXILIARY, RIGHT_SCRATCH),
-                Instruction::Sub(AUXILIARY, TEMP3),
-                Instruction::Add(TEMP2, AUXILIARY),
-                Instruction::Mov(SCRATCH, TEMP2),
-            ]);
-        }
-        self.code.extend([
-            Instruction::Jump(done),
-            // d >= 2^63: quotient is 0 if n < d (unsigned), else 1.
-            Instruction::Label(big_divisor),
-            Instruction::Imm(AUXILIARY, u64::MAX),
-            Instruction::JumpLess(AUXILIARY, SCRATCH, lt_divisor),
-            Instruction::JumpLess(SCRATCH, RIGHT_SCRATCH, lt_divisor),
-            if is_rem {
-                Instruction::Sub(SCRATCH, RIGHT_SCRATCH)
-            } else {
-                Instruction::Imm(SCRATCH, 1)
-            },
-            Instruction::Jump(done),
-            Instruction::Label(lt_divisor),
-        ]);
-        if !is_rem {
-            self.code.push(Instruction::Imm(SCRATCH, 0));
-        }
-        self.code.extend([
-            Instruction::Jump(done),
-            Instruction::Label(trap),
-            Instruction::Trap,
-            Instruction::Label(done),
-        ]);
+            AlphaRuntimeHelper::DivU64
+        });
     }
 
     pub(super) fn wrap(&mut self, bits: u16, signed: bool) {
@@ -1015,61 +904,12 @@ impl Selector<'_> {
                     self.code.push(Instruction::Imm(RIGHT_SCRATCH, pad));
                     self.shift_left_loop();
                 }
-                let loop_head = self.label();
-                let done = self.label();
-                self.code.extend([
-                    Instruction::Imm(TEMP1, 0),
-                    Instruction::Imm(TEMP2, u64::from(bits)),
-                    Instruction::Imm(TEMP3, 0),
-                    Instruction::Imm(TEMP4, 1),
-                    Instruction::Label(loop_head),
-                    Instruction::JumpZero(TEMP2, done),
-                    Instruction::JumpLess(SCRATCH, TEMP3, done),
-                    Instruction::Add(TEMP1, TEMP4),
-                    Instruction::Add(SCRATCH, SCRATCH),
-                    Instruction::Sub(TEMP2, TEMP4),
-                    Instruction::Jump(loop_head),
-                    Instruction::Label(done),
-                    Instruction::Mov(SCRATCH, TEMP1),
-                ]);
+                self.code.push(Instruction::Imm(TEMP2, u64::from(bits)));
+                self.call_helper(AlphaRuntimeHelper::Clz64);
             }
             ScalarBitOperation::TrailingZeros => {
-                let is_zero = self.label();
-                let loop_head = self.label();
-                let nonneg = self.label();
-                let done = self.label();
-                self.code.extend([
-                    Instruction::JumpZero(SCRATCH, is_zero),
-                    Instruction::Imm(TEMP1, 0),
-                    Instruction::Imm(TEMP2, 2),
-                    Instruction::Imm(TEMP3, 0),
-                    Instruction::Imm(TEMP4, 1),
-                    Instruction::Label(loop_head),
-                    Instruction::JumpLess(SCRATCH, TEMP3, nonneg),
-                    // Nonnegative SCRATCH: check LSB via MOD 2, shift right via DIV 2.
-                    Instruction::Mov(AUXILIARY, SCRATCH),
-                    Instruction::Mod(AUXILIARY, TEMP2),
-                    Instruction::JumpEqual(AUXILIARY, TEMP4, done),
-                    Instruction::Div(SCRATCH, TEMP2),
-                    Instruction::Add(TEMP1, TEMP4),
-                    Instruction::Jump(loop_head),
-                    // Bit 63 set: t = SCRATCH + 2^63 has same parity; SCRATCH >> 1 = t / 2 + 2^62.
-                    Instruction::Label(nonneg),
-                    Instruction::Imm(AUXILIARY, 1u64 << 63),
-                    Instruction::Add(SCRATCH, AUXILIARY),
-                    Instruction::Mov(AUXILIARY, SCRATCH),
-                    Instruction::Mod(AUXILIARY, TEMP2),
-                    Instruction::JumpEqual(AUXILIARY, TEMP4, done),
-                    Instruction::Div(SCRATCH, TEMP2),
-                    Instruction::Imm(AUXILIARY, 1u64 << 62),
-                    Instruction::Add(SCRATCH, AUXILIARY),
-                    Instruction::Add(TEMP1, TEMP4),
-                    Instruction::Jump(loop_head),
-                    Instruction::Label(is_zero),
-                    Instruction::Imm(TEMP1, u64::from(bits)),
-                    Instruction::Label(done),
-                    Instruction::Mov(SCRATCH, TEMP1),
-                ]);
+                self.code.push(Instruction::Imm(TEMP5, u64::from(bits)));
+                self.call_helper(AlphaRuntimeHelper::Ctz64);
             }
             ScalarBitOperation::SwapBytes => {
                 if !matches!(bits, 8 | 16 | 32 | 64) {
@@ -1077,42 +917,8 @@ impl Selector<'_> {
                         "Alpha SwapBytes requires 8, 16, 32, or 64 bits, got {bits}"
                     ));
                 }
-                let n_bytes = u64::from(bits / 8);
-                let loop_head = self.label();
-                let high_bit = self.label();
-                let next_byte = self.label();
-                let done = self.label();
-                self.code.extend([
-                    Instruction::Imm(TEMP1, 0),
-                    Instruction::Imm(TEMP2, n_bytes),
-                    Instruction::Imm(TEMP3, 256),
-                    Instruction::Imm(TEMP4, 1),
-                    Instruction::Imm(TEMP5, 0),
-                    Instruction::Label(loop_head),
-                    Instruction::JumpZero(TEMP2, done),
-                    Instruction::JumpLess(SCRATCH, TEMP5, high_bit),
-                    // Nonnegative SCRATCH: low byte = SCRATCH % 256, SCRATCH /= 256.
-                    Instruction::Mov(AUXILIARY, SCRATCH),
-                    Instruction::Mod(AUXILIARY, TEMP3),
-                    Instruction::Div(SCRATCH, TEMP3),
-                    Instruction::Jump(next_byte),
-                    // Bit 63 set: t = SCRATCH + 2^63 has same mod 256; SCRATCH >> 8 = t / 256 + 2^55.
-                    Instruction::Label(high_bit),
-                    Instruction::Imm(AUXILIARY, 1u64 << 63),
-                    Instruction::Add(SCRATCH, AUXILIARY),
-                    Instruction::Mov(AUXILIARY, SCRATCH),
-                    Instruction::Mod(AUXILIARY, TEMP3),
-                    Instruction::Div(SCRATCH, TEMP3),
-                    Instruction::Imm(RIGHT_SCRATCH, 1u64 << 55),
-                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                    Instruction::Label(next_byte),
-                    Instruction::Mul(TEMP1, TEMP3),
-                    Instruction::Add(TEMP1, AUXILIARY),
-                    Instruction::Sub(TEMP2, TEMP4),
-                    Instruction::Jump(loop_head),
-                    Instruction::Label(done),
-                    Instruction::Mov(SCRATCH, TEMP1),
-                ]);
+                self.code.push(Instruction::Imm(TEMP2, u64::from(bits / 8)));
+                self.call_helper(AlphaRuntimeHelper::SwapBytes);
             }
         }
         self.code.push(Instruction::Mov(Value(result), SCRATCH));
@@ -1135,76 +941,15 @@ impl Selector<'_> {
     }
 
     fn shift_left_loop(&mut self) {
-        let loop_head = self.label();
-        let done = self.label();
-        self.code.extend([
-            Instruction::Imm(TEMP1, 1),
-            Instruction::Label(loop_head),
-            Instruction::JumpZero(RIGHT_SCRATCH, done),
-            Instruction::Add(SCRATCH, SCRATCH),
-            Instruction::Sub(RIGHT_SCRATCH, TEMP1),
-            Instruction::Jump(loop_head),
-            Instruction::Label(done),
-        ]);
+        self.call_helper(AlphaRuntimeHelper::ShiftLeft64);
     }
 
     fn shift_right_loop(&mut self, signed: bool) {
-        let loop_head = self.label();
-        let done = self.label();
-        if signed {
-            let nonneg = self.label();
-            let neg_loop = self.label();
-            let neg_done = self.label();
-            self.code.extend([
-                Instruction::Imm(TEMP1, 1),
-                Instruction::Imm(TEMP2, 2),
-                Instruction::Imm(TEMP3, 0),
-                Instruction::JumpLess(SCRATCH, TEMP3, neg_loop),
-                Instruction::Label(nonneg),
-                Instruction::JumpZero(RIGHT_SCRATCH, done),
-                Instruction::Div(SCRATCH, TEMP2),
-                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
-                Instruction::Jump(nonneg),
-                // Alpha's `Div` truncates toward zero, so for negative inputs
-                // we invert via `-1 - x`, divide by 2, and invert back to get
-                // arithmetic shift-right (floor toward -infinity).
-                Instruction::Label(neg_loop),
-                Instruction::Imm(AUXILIARY, u64::MAX),
-                Instruction::Sub(AUXILIARY, SCRATCH),
-                Instruction::Mov(SCRATCH, AUXILIARY),
-                Instruction::Label(loop_head),
-                Instruction::JumpZero(RIGHT_SCRATCH, neg_done),
-                Instruction::Div(SCRATCH, TEMP2),
-                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
-                Instruction::Jump(loop_head),
-                Instruction::Label(neg_done),
-                Instruction::Imm(AUXILIARY, u64::MAX),
-                Instruction::Sub(AUXILIARY, SCRATCH),
-                Instruction::Mov(SCRATCH, AUXILIARY),
-                Instruction::Label(done),
-            ]);
+        self.call_helper(if signed {
+            AlphaRuntimeHelper::ShiftRightI64
         } else {
-            let rest = self.label();
-            self.code.extend([
-                Instruction::JumpZero(RIGHT_SCRATCH, done),
-                Instruction::Imm(TEMP1, 1),
-                Instruction::Imm(TEMP2, 2),
-                Instruction::Imm(TEMP3, u64::MAX),
-                Instruction::JumpLess(TEMP3, SCRATCH, rest),
-                Instruction::Imm(AUXILIARY, 1u64 << 63),
-                Instruction::Add(SCRATCH, AUXILIARY),
-                Instruction::Div(SCRATCH, TEMP2),
-                Instruction::Imm(AUXILIARY, 1u64 << 62),
-                Instruction::Add(SCRATCH, AUXILIARY),
-                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
-                Instruction::Label(rest),
-                Instruction::JumpZero(RIGHT_SCRATCH, done),
-                Instruction::Div(SCRATCH, TEMP2),
-                Instruction::Sub(RIGHT_SCRATCH, TEMP1),
-                Instruction::Jump(rest),
-                Instruction::Label(done),
-            ]);
-        }
+            AlphaRuntimeHelper::ShiftRightU64
+        });
     }
 }
 

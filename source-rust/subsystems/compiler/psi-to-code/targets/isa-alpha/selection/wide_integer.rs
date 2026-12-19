@@ -9,8 +9,8 @@ use semantic_vocabulary::{ClosedScalarType, IntegerSign, IntegerType, IntegerVal
 
 use super::integer::BitwiseOp;
 use super::{
-    AUXILIARY, FIRST_STAGING, Fixed, Instruction, RIGHT_SCRATCH, Register, SCRATCH, STRIDE,
-    Selector, TEMP1, TEMP2, TEMP5, TEMP6, TEMP7, Value, ValueId,
+    AUXILIARY, AlphaRuntimeHelper, FIRST_STAGING, Fixed, Instruction, RIGHT_SCRATCH, Register,
+    SCRATCH, STRIDE, Selector, TEMP1, TEMP2, TEMP5, TEMP6, TEMP7, Value, ValueId,
 };
 
 // High staging registers (outside the register allocator's R16..R127 bank)
@@ -21,9 +21,6 @@ const W2: Register = Fixed(FIRST_STAGING + 2);
 const W3: Register = Fixed(FIRST_STAGING + 3);
 const W4: Register = Fixed(FIRST_STAGING + 4);
 const W5: Register = Fixed(FIRST_STAGING + 5);
-const W6: Register = Fixed(FIRST_STAGING + 6);
-const W7: Register = Fixed(FIRST_STAGING + 7);
-const W8: Register = Fixed(FIRST_STAGING + 8);
 const W9: Register = Fixed(FIRST_STAGING + 9);
 const W10: Register = Fixed(FIRST_STAGING + 10);
 const W11: Register = Fixed(FIRST_STAGING + 11);
@@ -156,70 +153,19 @@ impl Selector<'_> {
         ]);
     }
 
-    // Splits unsigned 64-bit `input` into `lo32` (`input & 0xffff_ffff`) and
-    // `hi32` (`input >>u 32`), both in `[0, 2^32 - 1]`.
-    // Clobbers `SCRATCH`, `RIGHT_SCRATCH`, `AUXILIARY`.
-    fn emit_split_u64_32(&mut self, input: Register, lo32: Register, hi32: Register) {
-        let is_neg = self.label();
-        let done = self.label();
-        self.code.extend([
-            Instruction::Mov(SCRATCH, input),
-            Instruction::Imm(AUXILIARY, 0),
-            Instruction::JumpLess(SCRATCH, AUXILIARY, is_neg),
-            // Non-negative path: `SCRATCH` in `[0, 2^63 - 1]`.
-            Instruction::Imm(RIGHT_SCRATCH, 1u64 << 32),
-            Instruction::Mov(hi32, SCRATCH),
-            Instruction::Div(hi32, RIGHT_SCRATCH),
-            Instruction::Mov(lo32, SCRATCH),
-            Instruction::Mod(lo32, RIGHT_SCRATCH),
-            Instruction::Jump(done),
-            // Negative path (`input >= 2^63`): clear bit 63, split, add 2^31 to hi32.
-            Instruction::Label(is_neg),
-            Instruction::Imm(AUXILIARY, 1u64 << 63),
-            Instruction::Sub(SCRATCH, AUXILIARY),
-            Instruction::Imm(RIGHT_SCRATCH, 1u64 << 32),
-            Instruction::Mov(hi32, SCRATCH),
-            Instruction::Div(hi32, RIGHT_SCRATCH),
-            Instruction::Imm(AUXILIARY, 1u64 << 31),
-            Instruction::Add(hi32, AUXILIARY),
-            Instruction::Mov(lo32, SCRATCH),
-            Instruction::Mod(lo32, RIGHT_SCRATCH),
-            Instruction::Label(done),
-        ]);
-    }
-
     // Computes `(a * b) >>u 64` into `dst` (unsigned 64x64 -> high 64 bits).
     // Inputs `a`, `b` must not alias `SCRATCH`/`RIGHT_SCRATCH`/`AUXILIARY`/`TEMP1`/`W4..W11`.
     fn emit_mul_hi_u64(&mut self, dst: Register, a: Register, b: Register) {
-        // Split a -> (W4=a_lo, W5=a_hi), b -> (W6=b_lo, W7=b_hi).
-        self.emit_split_u64_32(a, W4, W5);
-        self.emit_split_u64_32(b, W6, W7);
-        // p0 = a_lo * b_lo -> W8, split -> p0_hi in W9 (discard lo).
-        self.code
-            .extend([Instruction::Mov(W8, W4), Instruction::Mul(W8, W6)]);
-        self.emit_split_u64_32(W8, TEMP1, W9);
-        // p1 = a_lo * b_hi -> W8, split -> (TEMP1=p1_lo, W10=p1_hi).
-        self.code
-            .extend([Instruction::Mov(W8, W4), Instruction::Mul(W8, W7)]);
-        self.emit_split_u64_32(W8, TEMP1, W10);
-        // mid = p0_hi + p1_lo -> W9.
-        self.code.push(Instruction::Add(W9, TEMP1));
-        // p2 = a_hi * b_lo -> W8, split -> (TEMP1=p2_lo, W11=p2_hi).
-        self.code
-            .extend([Instruction::Mov(W8, W5), Instruction::Mul(W8, W6)]);
-        self.emit_split_u64_32(W8, TEMP1, W11);
-        // mid += p2_lo; mid_carry = mid / 2^32 (mid < 3 * 2^32 < 2^63).
-        self.code.extend([
-            Instruction::Add(W9, TEMP1),
-            Instruction::Imm(RIGHT_SCRATCH, 1u64 << 32),
-            Instruction::Div(W9, RIGHT_SCRATCH),
-            // p3 = a_hi * b_hi -> dst; dst += p1_hi + p2_hi + mid_carry.
-            Instruction::Mov(dst, W5),
-            Instruction::Mul(dst, W7),
-            Instruction::Add(dst, W10),
-            Instruction::Add(dst, W11),
-            Instruction::Add(dst, W9),
-        ]);
+        if a != W10 {
+            self.code.push(Instruction::Mov(W10, a));
+        }
+        if b != W11 {
+            self.code.push(Instruction::Mov(W11, b));
+        }
+        self.call_helper(AlphaRuntimeHelper::WideMulHiU64);
+        if dst != W9 {
+            self.code.push(Instruction::Mov(dst, W9));
+        }
     }
 
     // Unsigned 128-bit restoring binary division:
@@ -227,86 +173,7 @@ impl Selector<'_> {
     // Outputs: quotient `(W0=lo, W1=hi)`, remainder `(W4=lo, W5=hi)`.
     // Traps on division by zero.
     fn emit_div_rem_u128(&mut self) {
-        let check_hi = self.label();
-        let trap_zero = self.label();
-        let nonzero = self.label();
-        let loop_head = self.label();
-        let check_r_ge_d = self.label();
-        let hi_eq = self.label();
-        let do_sub = self.label();
-        let set_borrow = self.label();
-        let no_borrow = self.label();
-        let skip_sub = self.label();
-        let done = self.label();
-
-        self.code.extend([
-            Instruction::JumpZero(W2, check_hi),
-            Instruction::Jump(nonzero),
-            Instruction::Label(check_hi),
-            Instruction::JumpZero(W3, trap_zero),
-            Instruction::Jump(nonzero),
-            Instruction::Label(trap_zero),
-            Instruction::Trap,
-            Instruction::Label(nonzero),
-            // R = 0, count = 128.
-            Instruction::Imm(W4, 0),
-            Instruction::Imm(W5, 0),
-            Instruction::Imm(W6, 128),
-            Instruction::Label(loop_head),
-            Instruction::JumpZero(W6, done),
-        ]);
-        // Save MSBs: W7 = msb(N_HI), W8 = msb(N_LO), W9 = msb(R_HI), W10 = msb(R_LO).
-        self.emit_high_bit(W7, W1);
-        self.emit_high_bit(W8, W0);
-        self.emit_high_bit(W9, W5);
-        self.emit_high_bit(W10, W4);
-        self.code.extend([
-            // Shift N left by 1.
-            Instruction::Add(W0, W0),
-            Instruction::Add(W1, W1),
-            Instruction::Add(W1, W8),
-            // Shift R left by 1 and bring in msb(N_HI).
-            Instruction::Add(W4, W4),
-            Instruction::Add(W4, W7),
-            Instruction::Add(W5, W5),
-            Instruction::Add(W5, W10),
-            // If r_carry (W9) != 0, R >= 2^128 > D, so always subtract.
-            Instruction::JumpZero(W9, check_r_ge_d),
-            Instruction::Jump(do_sub),
-            Instruction::Label(check_r_ge_d),
-        ]);
-        // Compare R vs D unsigned: if R_HI <u D_HI -> skip_sub; if R_HI != D_HI -> do_sub;
-        // if R_LO <u D_LO -> skip_sub; else do_sub.
-        self.emit_jump_u64_less(W5, W3, skip_sub);
-        self.code.extend([
-            Instruction::JumpEqual(W5, W3, hi_eq),
-            Instruction::Jump(do_sub),
-            Instruction::Label(hi_eq),
-        ]);
-        self.emit_jump_u64_less(W4, W2, skip_sub);
-        self.code.extend([
-            Instruction::Label(do_sub),
-            // Subtract D from R: borrow = (R_LO <u D_LO) ? 1 : 0.
-            Instruction::Imm(W11, 0),
-        ]);
-        self.emit_jump_u64_less(W4, W2, set_borrow);
-        self.code.extend([
-            Instruction::Jump(no_borrow),
-            Instruction::Label(set_borrow),
-            Instruction::Imm(W11, 1),
-            Instruction::Label(no_borrow),
-            Instruction::Sub(W4, W2),
-            Instruction::Sub(W5, W3),
-            Instruction::Sub(W5, W11),
-            // Set bit 0 of quotient.
-            Instruction::Imm(SCRATCH, 1),
-            Instruction::Add(W0, SCRATCH),
-            Instruction::Label(skip_sub),
-            Instruction::Imm(SCRATCH, 1),
-            Instruction::Sub(W6, SCRATCH),
-            Instruction::Jump(loop_head),
-            Instruction::Label(done),
-        ]);
+        self.call_helper(AlphaRuntimeHelper::WideDivRemU128);
     }
 
     pub(super) fn wide_constant(
