@@ -1026,13 +1026,6 @@ pub fn attach_native_services(
     if surfaces.is_empty() {
         return Ok(elaboration);
     }
-    if surfaces.iter().any(|service| service.policy.is_some()) {
-        super::populate_side_table_proof_scope(
-            &mut elaboration,
-            semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
-            Some((roots, sources)),
-        );
-    }
     let module = &mut elaboration.module;
     let mut identities = std::mem::take(&mut module.identities).into_builder();
     use semantic_vocabulary::{
@@ -1507,6 +1500,7 @@ pub fn attach_native_services(
         updated_calling = true;
     }
 
+    let mut pending_policy_requests = Vec::new();
     for (service_index, service) in surfaces.iter().enumerate() {
         let Some(symbol) = service.policy else {
             continue;
@@ -1518,28 +1512,14 @@ pub fn attach_native_services(
         let machine = roots
             .machine_for_symbol(symbol.raw())
             .ok_or("native Calling lost its lowered plan machine")?;
-        let policy = terminal_psi::TargetMachineCallable::Machine(machine);
-        let policy_declaration = module
-            .scalars
-            .scalar_applications
-            .proof_scope
-            .callable_declaration(policy)
-            .ok_or("native Calling lost its plan proof declaration")?;
         let owner = service.service.name();
         let declaring_application = identities.intern(owner);
-        module
-            .interfaces
-            .calling_policy_requests
-            .push(terminal_psi::CallingPolicyRequest {
-                declaration: Ok(declaring_application),
-                display_name: owner.to_owned(),
-                instances: Ok(vec![terminal_psi::CallingPolicyInstance {
-                    declaring_application,
-                    policy_declaration: Ok(policy_declaration),
-                    policy: Ok(policy),
-                    signatures: Ok(signatures),
-                }]),
-            });
+        pending_policy_requests.push((
+            owner,
+            declaring_application,
+            terminal_psi::TargetMachineCallable::Machine(machine),
+            signatures,
+        ));
     }
     if updated_services {
         module
@@ -1564,6 +1544,37 @@ pub fn attach_native_services(
             .sort_unstable_by_key(|row| row.boundary);
     }
     module.identities = identities.build();
+    // Populate the proof scope only after boundary specializations and
+    // canonical callable identities have been finalized in `module`.
+    if !pending_policy_requests.is_empty() {
+        super::populate_side_table_proof_scope(
+            &mut elaboration,
+            semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
+            Some((roots, sources)),
+        );
+        let module = &mut elaboration.module;
+        for (owner, declaring_application, policy, signatures) in pending_policy_requests {
+            let policy_declaration = module
+                .scalars
+                .scalar_applications
+                .proof_scope
+                .callable_declaration(policy)
+                .ok_or("native Calling lost its plan proof declaration")?;
+            module
+                .interfaces
+                .calling_policy_requests
+                .push(terminal_psi::CallingPolicyRequest {
+                    declaration: Ok(declaring_application),
+                    display_name: owner.to_owned(),
+                    instances: Ok(vec![terminal_psi::CallingPolicyInstance {
+                        declaring_application,
+                        policy_declaration: Ok(policy_declaration),
+                        policy: Ok(policy),
+                        signatures: Ok(signatures),
+                    }]),
+                });
+        }
+    }
     Ok(elaboration)
 }
 

@@ -361,13 +361,14 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
     {
         mutable state: |directory|::WindowsDirectoryCursorState = |directory|::WindowsDirectoryCursorState {
             handle: directory_stream.cursor.handle,
-            records: directory_stream.cursor.records,
             offset: directory_stream.cursor.offset,
             length: directory_stream.cursor.length,
             finished: directory_stream.cursor.finished
         };
-        let result: |filesystem|::DirEntryResult = blocks? |directory|::windows_filesystem_read_dir_next(@mutable state);
-        directory_stream.cursor.records = state.records;
+        let result: |filesystem|::DirEntryResult = blocks? |directory|::windows_filesystem_read_dir_next(
+            @mutable state,
+            @mutable directory_stream.cursor.records
+        );
         directory_stream.cursor.offset = state.offset;
         directory_stream.cursor.length = state.length;
         directory_stream.cursor.finished = state.finished;
