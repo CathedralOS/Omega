@@ -255,6 +255,7 @@ impl Facts<'_> {
                 || row.operands.iter().any(|operand| {
                     operand.fixed_view.is_some()
                         || operand.tied_to.is_some()
+                        || operand.early_clobber
                         || self
                             .multiple_definitions
                             .contains(&operand.virtual_register)
@@ -303,7 +304,8 @@ impl Facts<'_> {
                 let last_idx = stores[usize::from(width) - 1];
                 let mut merged_prov = rows[last_idx].provenance.clone();
                 for &store_idx in &stores[..usize::from(width) - 1] {
-                    if !rows[store_idx].provenance.work.is_empty()
+                    if (!rows[store_idx].provenance.work.is_empty()
+                        || rows[store_idx].provenance.has_any_obligations())
                         && (store_idx + 1..last_idx).any(|k| {
                             !stores[..usize::from(width)].contains(&k)
                                 && (!rows[k].provenance.work.is_empty()
@@ -466,4 +468,277 @@ pub(super) fn fuse(
     run_baseline_dce(function);
     reconcile_memory_accesses_with(function, |_| None, |_| false);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use register_environment::baseline_target_register_environment;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunctionContracts,
+        SelectedInstructionProvenance, SelectedMemoryAccessRole, SelectedOperand,
+        SelectedTerminator, VirtualRegister,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ObligationId, OperationId, PlaceId,
+        ValueId,
+    };
+    use target::NativeTarget;
+
+    #[test]
+    fn fuse_guards_sunk_store_obligations_and_early_clobber() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let gpr = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let store_key = keys.store.unwrap();
+        let op_id = OperationId::new(1).unwrap();
+        let work_op_id = OperationId::new(2).unwrap();
+        let place_id = PlaceId::new(1).unwrap();
+
+        let mk_op = |operand, reg, access, early_clobber| SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(reg),
+            access,
+            class: gpr,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber,
+        };
+        let mk_inst = |id, kind, constraint, operands, provenance| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint,
+            operands,
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance,
+        };
+
+        let build = |store0_obl: bool, mid_work: bool, early_clobber_store: bool| {
+            let mut store0_prov = SelectedInstructionProvenance::default();
+            store0_prov.operations.push(op_id);
+            if store0_obl {
+                store0_prov.obligations.push(ObligationId::new(1).unwrap());
+            }
+            let mut store_prov = SelectedInstructionProvenance::default();
+            store_prov.operations.push(op_id);
+
+            let mut mid_prov = SelectedInstructionProvenance::default();
+            if mid_work {
+                mid_prov.operations.push(work_op_id);
+                mid_prov.work.push(WorkSettlement {
+                    site: PsiProvenance::Operation(work_op_id),
+                    units: 1,
+                });
+            }
+
+            let entry_vreg = |id: u32| VirtualRegister {
+                id: VirtualRegisterId(id),
+                class: gpr,
+                scalar_type: ty,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                    parameter_index: id as usize,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            };
+            let scratch_vreg = |id: u32, inst: u32| VirtualRegister {
+                id: VirtualRegisterId(id),
+                class: gpr,
+                scalar_type: ty,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(inst),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            };
+
+            let access = |inst_id: u32| SelectedMemoryAccess {
+                instruction: SelectedInstructionId(inst_id),
+                origin: SelectedMemoryAccessOrigin::Operation(op_id),
+                place: place_id,
+                byte_offset: 0,
+                byte_count: 1,
+                role: SelectedMemoryAccessRole::WriteByteSequence {
+                    index: ValueId::new(1).unwrap(),
+                    value: ValueId::new(2).unwrap(),
+                    length: ValueId::new(3).unwrap(),
+                    obligation: ObligationId::new(1).unwrap(),
+                    accepted_fact:
+                        optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(
+                            b"byte_store_fusion_test",
+                        ),
+                },
+            };
+
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: vec![],
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![access(2), access(4), access(6), access(8)],
+                    boundary_settlements: vec![],
+                    structural_block_parameters: vec![],
+                    virtual_registers: vec![
+                        entry_vreg(0),
+                        entry_vreg(1),
+                        scratch_vreg(10, 1),
+                        scratch_vreg(11, 3),
+                        scratch_vreg(12, 5),
+                        scratch_vreg(13, 7),
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![
+                        mk_inst(
+                            1,
+                            Kind::ShiftRightU64Immediate { shift: 24 },
+                            keys.copy_i64,
+                            vec![
+                                mk_op(0, 1, RegisterOperandAccess::Use, false),
+                                mk_op(1, 10, RegisterOperandAccess::Def, false),
+                            ],
+                            SelectedInstructionProvenance::default(),
+                        ),
+                        mk_inst(
+                            2,
+                            Kind::Store {
+                                byte_offset: 0,
+                                byte_size: 1,
+                            },
+                            store_key,
+                            vec![
+                                mk_op(0, 0, RegisterOperandAccess::Use, false),
+                                mk_op(1, 10, RegisterOperandAccess::Use, early_clobber_store),
+                            ],
+                            store0_prov,
+                        ),
+                        mk_inst(
+                            3,
+                            Kind::ShiftRightU64Immediate { shift: 16 },
+                            keys.copy_i64,
+                            vec![
+                                mk_op(0, 1, RegisterOperandAccess::Use, false),
+                                mk_op(1, 11, RegisterOperandAccess::Def, false),
+                            ],
+                            mid_prov,
+                        ),
+                        mk_inst(
+                            4,
+                            Kind::Store {
+                                byte_offset: 1,
+                                byte_size: 1,
+                            },
+                            store_key,
+                            vec![
+                                mk_op(0, 0, RegisterOperandAccess::Use, false),
+                                mk_op(1, 11, RegisterOperandAccess::Use, false),
+                            ],
+                            store_prov.clone(),
+                        ),
+                        mk_inst(
+                            5,
+                            Kind::ShiftRightU64Immediate { shift: 8 },
+                            keys.copy_i64,
+                            vec![
+                                mk_op(0, 1, RegisterOperandAccess::Use, false),
+                                mk_op(1, 12, RegisterOperandAccess::Def, false),
+                            ],
+                            SelectedInstructionProvenance::default(),
+                        ),
+                        mk_inst(
+                            6,
+                            Kind::Store {
+                                byte_offset: 2,
+                                byte_size: 1,
+                            },
+                            store_key,
+                            vec![
+                                mk_op(0, 0, RegisterOperandAccess::Use, false),
+                                mk_op(1, 12, RegisterOperandAccess::Use, false),
+                            ],
+                            store_prov.clone(),
+                        ),
+                        mk_inst(
+                            7,
+                            Kind::ZeroExtendU8,
+                            keys.copy_i64,
+                            vec![
+                                mk_op(0, 1, RegisterOperandAccess::Use, false),
+                                mk_op(1, 13, RegisterOperandAccess::Def, false),
+                            ],
+                            SelectedInstructionProvenance::default(),
+                        ),
+                        mk_inst(
+                            8,
+                            Kind::Store {
+                                byte_offset: 3,
+                                byte_size: 1,
+                            },
+                            store_key,
+                            vec![
+                                mk_op(0, 0, RegisterOperandAccess::Use, false),
+                                mk_op(1, 13, RegisterOperandAccess::Use, false),
+                            ],
+                            store_prov,
+                        ),
+                    ],
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            99,
+                            Kind::ReturnUnit,
+                            keys.return_unit,
+                            vec![],
+                            SelectedInstructionProvenance::default(),
+                        ),
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]),
+            }
+        };
+
+        // Positive twin: clean 4-byte big-endian sequence fuses into SwapBytesU32 + Store(4).
+        let mut clean = build(false, false, false);
+        assert!(fuse(&mut clean, &env, &keys));
+        assert!(
+            clean.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| inst.kind == Kind::SwapBytesU32)
+        );
+        assert!(clean.blocks[0].instructions.iter().any(|inst| {
+            inst.kind
+                == Kind::Store {
+                    byte_offset: 0,
+                    byte_size: 4,
+                }
+        }));
+
+        // Negative twin 1: sinking an obligation-bearing byte store across intervening work is rejected.
+        let mut obl_crosses_work = build(true, true, false);
+        assert!(
+            !fuse(&mut obl_crosses_work, &env, &keys),
+            "must not sink obligation-bearing byte store past intervening provenance.work"
+        );
+
+        // Negative twin 2: early-clobber byte store operand is rejected.
+        let mut ec = build(false, false, true);
+        assert!(
+            !fuse(&mut ec, &env, &keys),
+            "must not fuse byte store carrying an early_clobber operand"
+        );
+    }
 }

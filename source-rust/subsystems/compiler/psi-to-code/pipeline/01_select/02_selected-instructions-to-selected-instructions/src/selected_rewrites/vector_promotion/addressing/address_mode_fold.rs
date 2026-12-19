@@ -247,6 +247,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
             && !inst.operands.iter().any(|op| {
                 op.fixed_view.is_some()
                     || op.tied_to.is_some()
+                    || op.early_clobber
                     || protected_abi_transport_vregs.contains(op.virtual_register.0)
             })
     };
@@ -2134,7 +2135,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     && inst
                         .operands
                         .iter()
-                        .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                        .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && !o.early_clobber)
                 {
                     let src = inst.operands[0].virtual_register;
                     if let Some(&prev) = sext_width.get(src.0) {
@@ -2182,7 +2183,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     || inst
                         .operands
                         .iter()
-                        .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+                        .any(|o| o.fixed_view.is_some() || o.tied_to.is_some() || o.early_clobber)
                 {
                     continue;
                 }
@@ -2599,23 +2600,7 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
     let flags_live_on_entry =
         super::strength_reduce::compute_flags_live_on_entry(&function.blocks, flags_units);
     let use_counts = cleanup::collect_vreg_use_counts(function);
-    let mut protected_foreign_ops: Vec<semantic_vocabulary::OperationId> = Vec::new();
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            if matches!(
-                inst.kind,
-                SelectedInstructionKind::NormalizedForeignCall { .. }
-            ) {
-                protected_foreign_ops.extend(inst.provenance.operations.iter().copied());
-            }
-        }
-    }
-    if protected_foreign_ops.len() > 1 {
-        if !protected_foreign_ops.is_sorted() {
-            protected_foreign_ops.sort_unstable();
-        }
-        protected_foreign_ops.dedup();
-    }
+    let protected_foreign_ops = super::cleanup::collect_protected_foreign_ops(function);
     let has_protected_foreign_ops = !protected_foreign_ops.is_empty();
     let origin_index =
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
@@ -2755,10 +2740,9 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                 if uses_loaded_count > 0 {
                     if uses_loaded_count == 1
                         && mid.implicit_uses.is_empty()
-                        && !mid
-                            .operands
-                            .iter()
-                            .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+                        && !mid.operands.iter().any(|o| {
+                            o.fixed_view.is_some() || o.tied_to.is_some() || o.early_clobber
+                        })
                         && (!has_protected_foreign_ops
                             || !mid
                                 .provenance
@@ -3896,6 +3880,28 @@ mod tests {
         assert!(
             !fold_x86_scalar_memory_alu_operands(&mut edge_fn, &env, &keys, |_| false, |_, _| {}),
             "Load64 with edge provenance must not sink across instructions"
+        );
+
+        // Negative 5: consumer carrying an early_clobber operand must not fold.
+        let mut ec_consumer_fn = build(
+            SelectedInstructionProvenance::default(),
+            SelectedInstructionProvenance::default(),
+        );
+        ec_consumer_fn.blocks[0]
+            .instructions
+            .last_mut()
+            .unwrap()
+            .operands[0]
+            .early_clobber = true;
+        assert!(
+            !fold_x86_scalar_memory_alu_operands(
+                &mut ec_consumer_fn,
+                &env,
+                &keys,
+                |_| false,
+                |_, _| {}
+            ),
+            "consumer carrying an early_clobber operand must not fold Load64 into CompareMemI64"
         );
     }
 }
