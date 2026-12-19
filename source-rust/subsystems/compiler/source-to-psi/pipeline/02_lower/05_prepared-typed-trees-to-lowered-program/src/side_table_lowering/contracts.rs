@@ -109,6 +109,12 @@ struct ClauseScope<'a> {
     is_boundary_ensures: bool, // True when lowering `ensures` on a boundary declaration.
     arg_substitutions: Vec<(String, ExpressionHandle, usize)>, // Current inline call's `(param_name, arg_expr, caller_frame_depth)` bindings.
     parent_substitutions: SubstitutionFrames, // Saved caller substitution frames for nested inline contract expansions.
+    pattern_place_bindings: Vec<(
+        String,
+        PlaceId,
+        Vec<CanonicalStructuralPathSegment>,
+        ValueType,
+    )>, // Destructured match-arm payload bindings `(name, root, path, value_type)`.
     inline_depth: u8,
     layout_queries: Vec<(ExpressionHandle, ScalarTerm)>, // Guarded at 128 to prevent infinite recursion on cyclic inline predicates.
     premises: Vec<Proposition>,
@@ -270,6 +276,7 @@ impl<'a> ClauseScope<'a> {
             is_boundary_ensures: false,
             arg_substitutions: Vec::new(),
             parent_substitutions: SubstitutionFrames::default(),
+            pattern_place_bindings: Vec::new(),
             inline_depth: 0,
             layout_queries: Vec::new(),
             premises: Vec::new(),
@@ -359,6 +366,7 @@ impl<'a> ClauseScope<'a> {
             is_boundary_ensures: false,
             arg_substitutions: Vec::new(),
             parent_substitutions: SubstitutionFrames::default(),
+            pattern_place_bindings: Vec::new(),
             inline_depth: 0,
             layout_queries: Vec::new(),
             premises: Vec::new(),
@@ -400,6 +408,7 @@ impl<'a> ClauseScope<'a> {
             is_boundary_ensures: false,
             arg_substitutions: Vec::new(),
             parent_substitutions: SubstitutionFrames::default(),
+            pattern_place_bindings: Vec::new(),
             inline_depth: 0,
             layout_queries: Vec::new(),
             premises: Vec::new(),

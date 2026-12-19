@@ -20,7 +20,8 @@
 mod fixed_image;
 
 use crate::provider_candidates::{
-    CheckedProviderQuery, CheckedProviderRow, selected_candidate_positions,
+    CheckedProviderQuery, CheckedProviderRow, boundary_slot_belongs_to_surface,
+    selected_candidate_positions,
 };
 use semantic_vocabulary::{BoundaryMachineId, PackageKeyIdentity};
 use terminal_psi::{TerminalModule, TerminalProviderSelection, TerminalServiceSchema};
@@ -110,39 +111,12 @@ fn schema_has_requirement(schema: &TerminalServiceSchema, requirement: &str) -> 
         .any(|method| schema.surface.identity_text(method.requirement_identity) == requirement)
 }
 
-// When a schema carries no `receiver_applications` (or the boundary has no
-// owning service), any boundary matching the requirement name is accepted;
-// otherwise we restrict matching to boundaries whose owning service appears
-// in the schema's receiver applications.
 fn boundary_belongs_to_schema(
     module: &TerminalModule,
     schema: &TerminalServiceSchema,
     boundary: BoundaryMachineId,
 ) -> bool {
-    if schema.surface.receiver_applications.is_empty() {
-        return true;
-    }
-    let Some(service_id) = module
-        .boundary_machine(boundary)
-        .and_then(|declaration| declaration.owning_service)
-    else {
-        return true;
-    };
-    let Some(service_identity) = module
-        .service(service_id)
-        .and_then(|service| module.identities.text(service.identity))
-    else {
-        return true;
-    };
-    schema
-        .surface
-        .receiver_applications
-        .iter()
-        .any(|application| {
-            let app = schema.surface.identity_text(application.application);
-            let name = schema.surface.identity_text(application.trait_name);
-            app == service_identity || name == service_identity
-        })
+    boundary_slot_belongs_to_surface(&schema.surface, module, boundary)
 }
 
 fn schema_is_demanded(

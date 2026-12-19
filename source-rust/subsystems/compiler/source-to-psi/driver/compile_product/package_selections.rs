@@ -4,7 +4,7 @@ use super::{
     retained_application,
 };
 use crate::declaration_selection::product_operands::{
-    ProductArrayLength, ProductOperandType, ProductStaticOperandGraph,
+    ProductArrayLength, ProductOperandConstraint, ProductOperandType, ProductStaticOperandGraph,
 };
 use crate::declaration_selection::{
     BuildOperation, BuildSelectionOrigin, CapturedNativeIntent, NativeBindingFormation,
@@ -637,8 +637,116 @@ fn capture_operand_type(
                 "{access_prefix}{lifetime_prefix}{referee_identity}"
             ))
         }
+        ProductOperandType::Constrained { base, constraints } => {
+            let base_identity = capture_operand_type(
+                syntax,
+                resolved,
+                files,
+                scope,
+                author_source,
+                graph,
+                base,
+                false,
+                depth + 1,
+            )?;
+            let constraint_nodes: Vec<ProductOperandConstraint> = graph
+                .constraints
+                .span(constraints)
+                .ok_or_else(|| invalid("applied provider constraints are missing"))?
+                .to_vec();
+            if constraint_nodes.is_empty() {
+                return Err(invalid(
+                    "applied provider constrained type argument has no constraints",
+                ));
+            }
+            let mut formatted_constraints = Vec::with_capacity(constraint_nodes.len());
+            for constraint in constraint_nodes {
+                match constraint {
+                    ProductOperandConstraint::Named(name_handle) => {
+                        let name_text = graph
+                            .names
+                            .try_get(name_handle)
+                            .ok_or_else(|| invalid("applied provider domain name is missing"))?
+                            .text
+                            .clone();
+                        let (decl_span, identity) = resolve_product_type_declaration(
+                            syntax,
+                            resolved,
+                            files,
+                            scope,
+                            author_source,
+                            &name_text,
+                            0,
+                            0,
+                        )?;
+                        graph.names.get_mut(name_handle).declaration = Some(decl_span);
+                        formatted_constraints.push(identity);
+                    }
+                    ProductOperandConstraint::Arithmetic(domain) => {
+                        formatted_constraints.push(format!("arithmetic({domain:?})"));
+                    }
+                    ProductOperandConstraint::Domain {
+                        name: name_handle,
+                        arguments,
+                    } => {
+                        let name_text = graph
+                            .names
+                            .try_get(name_handle)
+                            .ok_or_else(|| invalid("applied provider domain name is missing"))?
+                            .text
+                            .clone();
+                        let arg_handles: Vec<_> = graph
+                            .type_arguments
+                            .span(arguments)
+                            .ok_or_else(|| {
+                                invalid("applied provider domain arguments are missing")
+                            })?
+                            .to_vec();
+                        let (decl_span, base_domain_identity) = resolve_product_type_declaration(
+                            syntax,
+                            resolved,
+                            files,
+                            scope,
+                            author_source,
+                            &name_text,
+                            arg_handles.len(),
+                            0,
+                        )?;
+                        graph.names.get_mut(name_handle).declaration = Some(decl_span);
+                        let mut formatted_args = Vec::with_capacity(arg_handles.len());
+                        for arg_handle in arg_handles {
+                            formatted_args.push(capture_operand_type(
+                                syntax,
+                                resolved,
+                                files,
+                                scope,
+                                author_source,
+                                graph,
+                                arg_handle,
+                                true,
+                                depth + 1,
+                            )?);
+                        }
+                        formatted_constraints.push(format!(
+                            "{base_domain_identity}<{}>",
+                            formatted_args.join(", ")
+                        ));
+                    }
+                    ProductOperandConstraint::Invalid => {
+                        return Err(invalid(
+                            "applied provider constrained type argument has an invalid constraint",
+                        ));
+                    }
+                }
+            }
+            formatted_constraints.sort_unstable();
+            formatted_constraints.dedup();
+            Ok(format!(
+                "{base_identity} in {}",
+                formatted_constraints.join(" & ")
+            ))
+        }
         ProductOperandType::Invalid
-        | ProductOperandType::Constrained { .. }
         | ProductOperandType::Dynamic { .. }
         | ProductOperandType::ConstExpression(_) => Err(invalid(
             "applied provider static argument uses an unsupported or unclosed type form",
@@ -793,7 +901,9 @@ fn capture_applied_provider_operand(
     {
         return Err(vec![
             Diagnostic::error(format!(
-                "provider selection `{authored_path}` static application arity does not match declaration"
+                "`{authored_path}` takes {} static argument(s) and this provider choice gives it {}",
+                lifetime_parameters.len() + type_parameters.len(),
+                lifetime_names.len() + argument_handles.len(),
             ))
             .with_refusal_kind(DriverRefusalKind::ProviderApplicationMismatch),
         ]);
@@ -1109,6 +1219,9 @@ mod tests {
         let provider_source = "public boundary trait Reading<const Tag: u64> {
     machine total() -> u64 reaches none;
 }
+public boundary trait Qualified<T> {
+    machine value() -> u64 reaches none;
+}
 public boundary trait Plain {
     machine total() -> u64 reaches none;
 }
@@ -1116,6 +1229,9 @@ FirstReading<T, const Tag: u64> satisfies Reading<Tag> {
     machine total() -> u64 { 1100u64 }
 }
 data Holder<T> { value: T; }
+data Tag {}
+domain Tag::Left;
+domain Tag::Right;
 ";
         let build_source = "use main/provider.omg;
 machine build() {}
@@ -1422,6 +1538,116 @@ machine build() {}
                 "FirstReading",
                 build_id,
                 &const_for_type,
+                &rejoin,
+            )
+            .is_err()
+        );
+
+        // Positive 3: constrained domain arguments anchor declarations and normalize order
+        let qualified_handle = find_handle("Qualified");
+        let make_constrained = |domains: &[&str]| {
+            root_graph("Qualified", build_span, |graph| {
+                let tag_name = graph.names.insert(ProductOperandName {
+                    text: "Tag".to_owned(),
+                    source_span: build_span,
+                    ..Default::default()
+                });
+                let base = graph.types.insert(ProductOperandType::Named(tag_name));
+                let constraint_nodes: Vec<_> = domains
+                    .iter()
+                    .map(|domain| {
+                        let domain_name = graph.names.insert(ProductOperandName {
+                            text: (*domain).to_owned(),
+                            source_span: build_span,
+                            ..Default::default()
+                        });
+                        ProductOperandConstraint::Named(domain_name)
+                    })
+                    .collect();
+                let constraints = graph.constraints.insert_many(constraint_nodes);
+                let constrained = graph
+                    .types
+                    .insert(ProductOperandType::Constrained { base, constraints });
+                vec![graph.operands.insert(ProductStaticOperand {
+                    structural_type: constrained,
+                    ..Default::default()
+                })]
+            })
+        };
+        let left_right = make_constrained(&["Tag::Left", "Tag::Right"]);
+        let right_left = make_constrained(&["Tag::Right", "Tag::Left"]);
+        let (captured_lr, id_lr) = capture_applied_provider_operand(
+            syntax,
+            dense,
+            resolved,
+            &files,
+            &files,
+            DependencyScope::Product,
+            qualified_handle,
+            "Qualified",
+            "Qualified",
+            build_id,
+            &left_right,
+            &rejoin,
+        )
+        .expect("constrained domain argument captures cleanly");
+        let (_, id_rl) = capture_applied_provider_operand(
+            syntax,
+            dense,
+            resolved,
+            &files,
+            &files,
+            DependencyScope::Product,
+            qualified_handle,
+            "Qualified",
+            "Qualified",
+            build_id,
+            &right_left,
+            &rejoin,
+        )
+        .expect("reordered constrained domain argument captures cleanly");
+        assert_eq!(id_lr, id_rl, "domain constraint sets normalize order");
+        assert!(
+            captured_lr
+                .names
+                .iter()
+                .any(|(_, entry)| entry.text == "Tag::Left" && entry.declaration.is_some()),
+            "domain declaration anchor must be retained"
+        );
+
+        // Negative 5: empty constraint set and unknown domain fail closed
+        let empty_constraints = make_constrained(&[]);
+        assert!(
+            capture_applied_provider_operand(
+                syntax,
+                dense,
+                resolved,
+                &files,
+                &files,
+                DependencyScope::Product,
+                qualified_handle,
+                "Qualified",
+                "Qualified",
+                build_id,
+                &empty_constraints,
+                &rejoin,
+            )
+            .is_err()
+        );
+        let unknown_domain = make_constrained(&["Tag::Missing"]);
+        assert!(
+            capture_applied_provider_operand(
+                syntax,
+                dense,
+                resolved,
+                &files,
+                &files,
+                DependencyScope::Product,
+                qualified_handle,
+                "Qualified",
+                "Qualified",
+                build_id,
+                &unknown_domain,
                 &rejoin,
             )
             .is_err()
