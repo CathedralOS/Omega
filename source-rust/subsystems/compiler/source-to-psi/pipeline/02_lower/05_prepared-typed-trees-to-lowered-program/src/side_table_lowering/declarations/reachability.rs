@@ -415,6 +415,13 @@ pub(super) fn collect_reachable_machine_sources(
                 continue;
             }
             all_symbols.push(sym);
+            referenced_symbols.extend(
+                context
+                    .checked_numeric
+                    .iter()
+                    .filter(|row| row.requirement == sym)
+                    .map(|row| row.implementation),
+            );
             for &(member, implementation) in &default_methods {
                 if member == sym {
                     enqueue(implementation, &mut reachable, &mut worklist);

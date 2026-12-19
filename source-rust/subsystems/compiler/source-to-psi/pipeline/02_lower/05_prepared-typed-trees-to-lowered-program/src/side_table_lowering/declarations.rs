@@ -355,6 +355,52 @@ pub(crate) fn lower_declarations_and_signatures(
     }
 
     index_selected_provider_methods(context, bootstrap_machine, provider_conformance_symbols)?;
+    // A target may require an ordinary Core body for a numeric boundary.
+    // Resolve both ends against bundled files before walking the call graph.
+    for &(requirement, handle) in &boundary_items {
+        let Item::Machine(boundary) = context.syntax.items.item(handle) else {
+            continue;
+        };
+        if !context
+            .resolved
+            .core_float_operation_sources
+            .contains(&boundary.name.source_span().source_id)
+        {
+            continue;
+        }
+        let Some(operation) = language_core::float_operations::canonical_exact_entry(
+            boundary.name.as_str(context.syntax),
+        ) else {
+            continue;
+        };
+        for target in context.target.numeric_support {
+            let Some(language_core::float_operations::NumericOperationSupport::CheckedMachine(
+                expected,
+            )) = target.support_for_operation(operation.id)
+            else {
+                continue;
+            };
+            for &(implementation, source) in &machine_sources {
+                let Some(machine) = context.machine_decl(source) else {
+                    continue;
+                };
+                if machine.name.as_str(context.syntax) == expected.machine
+                    && context.sources.and_then(|files| {
+                        files.bundled_core_file(machine.name.source_span().source_id)
+                    }) == Some(expected.file)
+                {
+                    let row = super::CheckedNumericImplementation {
+                        requirement,
+                        implementation,
+                        expected,
+                    };
+                    if !context.checked_numeric.contains(&row) {
+                        context.checked_numeric.push(row);
+                    }
+                }
+            }
+        }
+    }
     let reachable_info = if declaration_roots
         || effective_entry.is_some()
         || (has_multiple_sources && primary_source_id.is_some())
@@ -951,6 +997,10 @@ pub(crate) fn lower_declarations_and_signatures(
                     .selected_provider_methods
                     .iter()
                     .any(|method| source == MachineSource::Item(method.implementation))
+                && !context
+                    .checked_numeric
+                    .iter()
+                    .any(|row| row.implementation == symbol_id)
                 && !matches!(source, MachineSource::Item(h) if nested_in_conformance.contains(&h))
             {
                 continue;

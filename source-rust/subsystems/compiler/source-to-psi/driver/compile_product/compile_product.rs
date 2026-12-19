@@ -1952,7 +1952,14 @@ fn compile_product_for_extent_target(
         .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
 
     let targets = judge_product_roster::lowering_targets(&source.product)?;
+    let numeric_support: Vec<_> = source
+        .product
+        .targets
+        .iter()
+        .map(|target| &target.numeric_support)
+        .collect();
     let target = prepared_typed_trees_to_lowered_program::SideTableTarget {
+        numeric_support: &numeric_support,
         address_type: targets.address_model.map_or_else(
             semantic_vocabulary::IntegerType::supported_address_representation,
             |model| model.carrier.as_checking(),
