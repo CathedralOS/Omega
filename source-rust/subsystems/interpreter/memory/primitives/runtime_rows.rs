@@ -9,12 +9,26 @@ fn reserve_row(
     lease: &mut Option<EvaluationStorageLease>,
     account: Option<&EvaluationInvocationAccount>,
 ) -> Result<(), TerminalInterpretError> {
+    reserve_rows(lease, account, 1)
+}
+
+fn reserve_rows(
+    lease: &mut Option<EvaluationStorageLease>,
+    account: Option<&EvaluationInvocationAccount>,
+    count: usize,
+) -> Result<(), TerminalInterpretError> {
+    if count == 0 {
+        return Ok(());
+    }
+    let count = u64::try_from(count).map_err(|_| malformed())?;
     if let Some(lease) = lease {
-        lease.grow(1, 0).map_err(TerminalInterpretError::Storage)?;
+        lease
+            .grow(count, 0)
+            .map_err(TerminalInterpretError::Storage)?;
     } else if let Some(account) = account {
         *lease = Some(
             account
-                .reserve_storage(1, 0)
+                .reserve_storage(count, 0)
                 .map_err(TerminalInterpretError::Storage)?,
         );
     }
@@ -61,6 +75,67 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
                 Ok(None)
             }
         }
+    }
+
+    pub(crate) fn insert_with<Arg, R>(
+        &mut self,
+        key: Key,
+        arg: Arg,
+        on_occupied: impl FnOnce(&mut Value, Arg) -> Result<R, TerminalInterpretError>,
+        on_vacant: impl FnOnce(Arg) -> Result<(Value, R), TerminalInterpretError>,
+    ) -> Result<R, TerminalInterpretError> {
+        match self.rows.entry(key) {
+            btree_map::Entry::Occupied(mut entry) => on_occupied(entry.get_mut(), arg),
+            btree_map::Entry::Vacant(entry) => {
+                let (value, result) = on_vacant(arg)?;
+                reserve_row(&mut self.lease, self.account.as_ref())?;
+                entry.insert(value);
+                Ok(result)
+            }
+        }
+    }
+
+    /// Bulk-insert a batch of entries, reserving storage cells once and using
+    /// `BTreeMap`'s sorted bottom-up builder when keys are strictly ascending
+    /// and disjoint from existing rows.
+    pub(crate) fn extend_batch(
+        &mut self,
+        mut batch: Vec<(Key, Value)>,
+    ) -> Result<(), TerminalInterpretError> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        if batch.len() == 1 {
+            let (key, value) = batch.pop().expect("single batch row");
+            self.insert(key, value)?;
+            return Ok(());
+        }
+        let mut strictly_ascending = batch.windows(2).all(|pair| pair[0].0 < pair[1].0);
+        if !strictly_ascending && self.rows.is_empty() {
+            batch.sort_by(|left, right| left.0.cmp(&right.0));
+            strictly_ascending = batch.windows(2).all(|pair| pair[0].0 < pair[1].0);
+        }
+        if strictly_ascending {
+            if self.rows.is_empty() {
+                reserve_rows(&mut self.lease, self.account.as_ref(), batch.len())?;
+                self.rows = batch.into_iter().collect();
+                return Ok(());
+            }
+            if self
+                .rows
+                .last_key_value()
+                .is_some_and(|(last, _)| *last < batch[0].0)
+            {
+                reserve_rows(&mut self.lease, self.account.as_ref(), batch.len())?;
+                let mut tail: BTreeMap<Key, Value> = batch.into_iter().collect();
+                self.rows.append(&mut tail);
+                return Ok(());
+            }
+        }
+        for (key, value) in batch {
+            self.insert(key, value)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn insert_vacant(
@@ -424,6 +499,26 @@ mod tests {
         assert_eq!(sponsor.live_storage_cells(), 1);
         assert_eq!(rows.get(&3), Some(&31));
 
+        drop(rows);
+        assert_eq!(sponsor.live_storage_cells(), 0);
+    }
+
+    #[test]
+    fn extend_batch_reserves_once_and_preserves_lease_on_refusal() {
+        let sponsor = sponsor(4);
+        let account = sponsor
+            .begin_invocation(sponsor.measurement(), 100)
+            .unwrap();
+        let mut rows = RuntimeRows::new(Some(&account));
+        rows.extend_batch(vec![(1u32, 10u32), (2, 20)]).unwrap();
+        assert_eq!(sponsor.live_storage_cells(), 2);
+        rows.extend_batch(vec![(3, 30), (4, 40)]).unwrap();
+        assert_eq!(sponsor.live_storage_cells(), 4);
+        assert!(rows.extend_batch(vec![(5, 50), (6, 60)]).is_err());
+        assert_eq!(sponsor.live_storage_cells(), 4);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.get(&1), Some(&10));
+        assert_eq!(rows.get(&4), Some(&40));
         drop(rows);
         assert_eq!(sponsor.live_storage_cells(), 0);
     }

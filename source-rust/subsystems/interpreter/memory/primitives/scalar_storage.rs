@@ -259,13 +259,16 @@ impl<Key: Ord> ScalarStorageRows<Key> {
         value: TerminalScalarValue,
     ) -> Result<Option<ScalarCell>, TerminalInterpretError> {
         self.version = self.version.wrapping_add(1);
-        if let Some(cell) = self.rows.get_mut(&key) {
-            let previous = cell.clone();
-            cell.write(value)?;
-            Ok(Some(previous))
-        } else {
-            self.rows.insert(key, ScalarCell::Local(value))
-        }
+        self.rows.insert_with(
+            key,
+            value,
+            |cell, value| {
+                let previous = cell.clone();
+                cell.write(value)?;
+                Ok(Some(previous))
+            },
+            |value| Ok((ScalarCell::Local(value), None)),
+        )
     }
     /// Ordinary stores cannot promote a local cell to resident storage.
     pub(crate) fn write_existing(
@@ -285,14 +288,49 @@ impl<Key: Ord> ScalarStorageRows<Key> {
         cell: ScalarCell,
     ) -> Result<Option<ScalarCell>, TerminalInterpretError> {
         self.version = self.version.wrapping_add(1);
-        if let Some(existing @ ScalarCell::Resident { .. }) = self.rows.get_mut(&key) {
-            let value = cell.read()?;
-            let previous = existing.clone();
-            existing.write(value)?;
-            return Ok(Some(previous));
+        if !self.may_have_residents() {
+            self.may_have_residents |= matches!(cell, ScalarCell::Resident { .. });
+            return self.rows.insert(key, cell);
         }
-        self.may_have_residents |= matches!(cell, ScalarCell::Resident { .. });
-        self.rows.insert(key, cell)
+        let incoming_resident = matches!(cell, ScalarCell::Resident { .. });
+        let result = self.rows.insert_with(
+            key,
+            cell,
+            |existing, cell| {
+                if matches!(existing, ScalarCell::Resident { .. }) {
+                    let value = cell.read()?;
+                    let previous = existing.clone();
+                    existing.write(value)?;
+                    Ok(Some(previous))
+                } else {
+                    Ok(Some(std::mem::replace(existing, cell)))
+                }
+            },
+            |cell| Ok((cell, None)),
+        )?;
+        self.may_have_residents |= incoming_resident;
+        Ok(result)
+    }
+    pub(crate) fn extend_cells_batch(
+        &mut self,
+        batch: Vec<(Key, ScalarCell)>,
+    ) -> Result<(), TerminalInterpretError> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        if !self.may_have_residents() {
+            let incoming_resident = batch
+                .iter()
+                .any(|(_, cell)| matches!(cell, ScalarCell::Resident { .. }));
+            self.version = self.version.wrapping_add(1);
+            self.rows.extend_batch(batch)?;
+            self.may_have_residents |= incoming_resident;
+            return Ok(());
+        }
+        for (key, cell) in batch {
+            self.insert_cell(key, cell)?;
+        }
+        Ok(())
     }
     pub(crate) fn prepare_resident_install(
         &self,
@@ -339,6 +377,9 @@ impl<Key: Ord> ScalarStorageRows<Key> {
     }
     pub(crate) fn len(&self) -> usize {
         self.rows.len()
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
     }
     #[cfg(test)]
     pub(crate) fn keys(&self) -> impl Iterator<Item = &Key> {
@@ -390,7 +431,9 @@ impl<Key: Ord> ScalarStorageRows<Key> {
     where
         Key: crate::storage::structural_storage::StorageKey,
     {
-        if root.is_none() && (self.rows.is_empty() || original.rows.is_empty()) {
+        if !original.may_have_residents()
+            || (root.is_none() && (self.rows.is_empty() || original.rows.is_empty()))
+        {
             return Ok(ResidentReplacementWrites(Vec::new()));
         }
         if let Some(root) = root {

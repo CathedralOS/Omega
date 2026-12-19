@@ -263,6 +263,238 @@ impl TerminalExecution<'_> {
         Ok(OperationFlow::Advance)
     }
 
+    fn try_move_whole_structural_value_in_place(
+        &mut self,
+        operation: &terminal_psi::Operation,
+        source: &StructuralArgument,
+        parents: &[StructuralArgument],
+        derivations: &[terminal_psi::ContentTransformationDerivation],
+        retired: &[semantic_vocabulary::ClaimId],
+        result: &terminal_psi::StructuralOperationResult,
+    ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
+        if !source.path.is_empty()
+            || !parents.is_empty()
+            || self.scalar_array_values.contains_key(&source.place)
+        {
+            return Ok(None);
+        }
+        let Some(child) = self.structural_values.get(&source.place) else {
+            return Ok(None);
+        };
+        if !child.path.is_empty() || child.structural_type != result.structural_type {
+            return Ok(None);
+        }
+        let identity = child.opaque_identity;
+        let types = self.structural_types();
+        let declaration = types.get(&child.structural_type);
+        if declaration.is_some_and(|row| {
+            (row.owns_linear_claim && row.shape.is_borrowed_byte_view())
+                || row.shape.is_borrowed_byte_carrier()
+                || matches!(row.shape, StructuralTypeShape::ElementView { .. })
+                || row.shape.is_bounded_owned_byte_sequence()
+        }) {
+            return Ok(None);
+        }
+        if crate::engine::custody::has_live_loan(self.reference_referents.as_map(), child) {
+            return Ok(None);
+        }
+        if self
+            .structural_values
+            .iter()
+            .any(|(place, value)| *place != source.place && value.opaque_identity == identity)
+            || self
+                .linear_homes
+                .values()
+                .any(|value| value.opaque_identity == identity)
+            || self.call_stack.values().any(|frame| {
+                frame
+                    .structural_values
+                    .values()
+                    .any(|value| value.opaque_identity == identity)
+                    || frame
+                        .linear_homes
+                        .values()
+                        .any(|value| value.opaque_identity == identity)
+            })
+        {
+            return Ok(None);
+        }
+        use crate::storage::structural_storage::{identity_cells, identity_has_cells};
+        if identity_has_cells(&self.original_storage_roots, identity)
+            || identity_has_cells(&self.provider_storage.completed_profiles, identity)
+            || identity_has_cells(&self.provider_storage.descriptors, identity)
+            || identity_has_cells(&self.activation_storage.claim_descriptors, identity)
+            || identity_has_cells(&self.reference_referents, identity)
+            || identity_has_cells(&self.array_initialization.rows, identity)
+            || identity_has_cells(&self.structural_host_atoms, identity)
+            || identity_has_cells(&self.component_lent_host_atoms, identity)
+        {
+            return Ok(None);
+        }
+        if !self.structural_byte_descriptors.is_empty()
+            && !identity_cells(&self.structural_byte_descriptors, identity).all(
+                |(home, binding)| {
+                    let recorded = match binding {
+                        crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                            bytes,
+                        ) => bytes.descriptor_home(),
+                        other => other.descriptor_home(),
+                    };
+                    recorded.is_some_and(|recorded| {
+                        recorded.opaque_identity == home.opaque_identity
+                            && recorded.path == home.path
+                    })
+                },
+            )
+        {
+            return Ok(None);
+        }
+        if !self.structural_element_view_fields.is_empty()
+            && !identity_cells(&self.structural_element_view_fields, identity).all(
+                |(home, view)| {
+                    view.descriptor_home().is_some_and(|recorded| {
+                        recorded.opaque_identity == home.opaque_identity
+                            && recorded.path == home.path
+                    })
+                },
+            )
+        {
+            return Ok(None);
+        }
+
+        let mut value = child.clone();
+        let owned_claims =
+            crate::engine::custody::projected_ownership_claims(&self.live_claims, source)?;
+        let frontier_start = terminal_psi::StructuralAffineDiscard {
+            place: source.place,
+            path: Vec::new(),
+            structural_type: StructuralTypeId::new(1).expect("1 is nonzero"),
+        };
+        let transfers_custody = !owned_claims.is_empty()
+            || self
+                .live_affine_frontier
+                .range(frontier_start..)
+                .take_while(|region| region.place == source.place)
+                .any(|region| {
+                    terminal_semantics::structural_paths_may_overlap(&region.path, &source.path)
+                });
+        if !transfers_custody {
+            return Err(TerminalInterpretError::AffineFrontierMismatch);
+        }
+        let expected = terminal_psi::StructuralOperationResult {
+            place: source.place,
+            structural_type: result.structural_type,
+            multiplicity: result.multiplicity,
+            qualifications: value.qualifications.clone(),
+            projected_qualifications: value.projected_qualifications.clone(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: owned_claims
+                .into_iter()
+                .map(
+                    |(identity, claim)| terminal_psi::StructuralResultClaimBinding {
+                        claim: identity,
+                        path: claim.path,
+                    },
+                )
+                .collect(),
+        };
+        let membership = |region: &terminal_psi::StructuralAffineDiscard| {
+            self.stored_case_at_value(&value, &region.path)
+        };
+        let mut check_frontier = crate::SortedIdSet::new();
+        self.stage_result_affine_frontier(&expected, &mut check_frontier, &membership)?;
+        self.validate_transferred_affine_complement(
+            source,
+            &expected,
+            &check_frontier,
+            &membership,
+        )?;
+        let sites = self.program.package_sites()?;
+        if let Some(field) = sites.projected_field(self.current_machine, operation.id) {
+            if !sites.field_memberships(
+                &self.program.catalogs,
+                self.current_machine,
+                operation,
+                field,
+                &terminal_semantics::structural_qualifications::Memberships {
+                    whole: value.qualifications.clone(),
+                    projected: value.projected_qualifications.clone(),
+                },
+                &terminal_semantics::structural_qualifications::Memberships {
+                    whole: result.qualifications.clone(),
+                    projected: result.projected_qualifications.clone(),
+                },
+            ) {
+                return Err(malformed());
+            }
+            value.qualifications.clone_from(&result.qualifications);
+            value
+                .projected_qualifications
+                .clone_from(&result.projected_qualifications);
+        }
+        if matches!(operation.kind, OperationKind::TransformContent { .. }) {
+            terminal_semantics::content_transformations::validate_memberships(
+                &self.program.catalogs.types.structural_types,
+                &self.program.catalogs.types.structural_domains,
+                &self.program.catalogs.identities,
+                result,
+                derivations,
+                &value.qualifications,
+                &value.projected_qualifications,
+            )
+            .map_err(TerminalInterpretError::ContentTransformationMismatch)?;
+            value.qualifications.clone_from(&result.qualifications);
+            value
+                .projected_qualifications
+                .clone_from(&result.projected_qualifications);
+        } else {
+            if result
+                .qualifications
+                .iter()
+                .any(|domain| !value.qualifications.contains(domain))
+            {
+                return Err(malformed());
+            }
+            let types = self.structural_types();
+            for row in &result.projected_qualifications {
+                let active = crate::boundary::structural_inputs::case_membership::case_projection_with_membership_is_active(
+                    &types,
+                    value.structural_type,
+                    &row.path,
+                    &|prefix| self.stored_case_at_value(&value, prefix),
+                )?;
+                if active && !value.projected_qualifications.contains(row) {
+                    return Err(malformed());
+                }
+            }
+        }
+        let mut frontier = self.live_affine_frontier.clone();
+        let mut consumed = Vec::new();
+        let transfers_custody =
+            self.stage_constructor_operand(source, &mut frontier, &mut consumed)?;
+        if !transfers_custody {
+            return Err(TerminalInterpretError::AffineFrontierMismatch);
+        }
+        let mut claims = self.stage_constructor_claims(
+            crate::storage::record::ResultClaimOrigin::Transfer,
+            result,
+            &[(source, Vec::new())],
+            &mut frontier,
+            &|current| self.stored_case_at_value(&value, &current.path),
+        )?;
+        for identity in retired {
+            if claims.remove(identity).is_none() {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
+        }
+        self.structural_values.remove(&source.place);
+        self.live_affine_frontier = frontier;
+        self.live_claims = claims;
+        self.structural_values.insert(result.place, value)?;
+        Ok(Some(OperationFlow::Advance))
+    }
+
     pub(crate) fn execute_move_structural_value(
         &mut self,
         operation: &terminal_psi::Operation,
@@ -419,6 +651,16 @@ impl TerminalExecution<'_> {
             || (source.path.is_empty() && whole_multiplicity != Some(result.multiplicity))
         {
             return Err(malformed());
+        }
+        if let Some(flow) = self.try_move_whole_structural_value_in_place(
+            operation,
+            source,
+            parents,
+            derivations,
+            &retired,
+            result,
+        )? {
+            return Ok(flow);
         }
         let mut identity_cursor = self.local_structural_identities.cursor();
         let crate::storage::record::owned_value::StagedOwnedValue {
