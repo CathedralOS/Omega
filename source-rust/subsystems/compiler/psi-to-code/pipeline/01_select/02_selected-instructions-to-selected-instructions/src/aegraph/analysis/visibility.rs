@@ -25,21 +25,24 @@ pub(super) fn foldable_tail(
     // scalar operations here. Exact arithmetic carries proof obligations.
     let position = previous_end - 1;
     let producer = &instructions[position];
-    if !matches!(
-        producer.kind,
-        CopyI64
-            | MaterializeI64 { .. }
-            | ShiftLeftI64Immediate { .. }
-            | ShiftRightU64Immediate { .. }
-            | ShiftRightI64Immediate { .. }
-            | BitwiseAndI64Mask { .. }
-            | ZeroExtendU8
-            | ZeroExtendU16
-            | ZeroExtendU32
-            | WrappingMultiplyI64
-            | WrappingAddI64
-            | WrappingSubtractI64
-    ) {
+    if !producer.provenance.obligations.is_empty()
+        || !producer.implicit_defs.is_empty()
+        || !matches!(
+            producer.kind,
+            CopyI64
+                | MaterializeI64 { .. }
+                | ShiftLeftI64Immediate { .. }
+                | ShiftRightU64Immediate { .. }
+                | ShiftRightI64Immediate { .. }
+                | BitwiseAndI64Mask { .. }
+                | ZeroExtendU8
+                | ZeroExtendU16
+                | ZeroExtendU32
+                | WrappingMultiplyI64
+                | WrappingAddI64
+                | WrappingSubtractI64
+        )
+    {
         return None;
     }
     let result = producer.operands.last()?.virtual_register;
@@ -74,6 +77,7 @@ pub(super) fn foldable_tail(
     }
     // No call, store, flag dependency, ABI constraint, edge transfer or
     // foreign transport. Keep each separator intact, including memory IDs.
+    let producer_has_work = !producer.provenance.work.is_empty();
     for separator in gap {
         if !matches!(
             separator.kind,
@@ -91,7 +95,11 @@ pub(super) fn foldable_tail(
                 | BitwiseAndI64Immediate { .. }
                 | BitwiseOrI64Immediate { .. }
                 | BitwiseXorI64Immediate { .. }
-        ) || !separator.implicit_uses.is_empty()
+        ) || (producer_has_work
+            && (separator.kind.is_call_or_barrier()
+                || matches!(separator.kind, SelectedInstructionKind::Crash)
+                || !separator.provenance.obligations.is_empty()))
+            || !separator.implicit_uses.is_empty()
             || !separator.implicit_defs.is_empty()
             || !separator.provenance.edges.is_empty()
             || separator.operands.iter().any(|operand| {
@@ -100,7 +108,10 @@ pub(super) fn foldable_tail(
                     || operand.fixed_view.is_some()
                     || operand.virtual_register == result
                     || (operand.access.writes()
-                        && edge_arguments[operand.virtual_register.0 as usize])
+                        && (edge_arguments[operand.virtual_register.0 as usize]
+                            || producer
+                                .vreg_uses()
+                                .any(|source| source == operand.virtual_register)))
             })
             || (!protected_foreign_ops.is_empty()
                 && crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op(
