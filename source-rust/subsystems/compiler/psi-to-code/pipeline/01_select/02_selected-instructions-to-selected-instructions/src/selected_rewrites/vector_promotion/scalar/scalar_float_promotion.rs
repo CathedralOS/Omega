@@ -1769,7 +1769,7 @@ pub(super) fn promote_scalar_floats(
             let inst_clobbers_flags =
                 touches_flags(&inst.implicit_defs) || touches_flags(&inst.clobbers);
             let flags_allow_new_clobber = !flags_live_after_here || inst_clobbers_flags;
-            let inst_has_obligations = !inst.provenance.obligations.is_empty();
+            let inst_has_obligations = inst.provenance.has_any_obligations();
             let inst_has_work = !inst.provenance.work.is_empty();
             if !has_fixed_or_tied(&inst) {
                 #[allow(clippy::wildcard_enum_match_arm)]
@@ -1905,7 +1905,7 @@ pub(super) fn promote_scalar_floats(
                             &mut shifted_vregs,
                             &mut indexed_addrs,
                         );
-                        let is_obligation_read = !inst.provenance.obligations.is_empty()
+                        let is_obligation_read = inst.provenance.has_any_obligations()
                             || obligation_read_insts.contains(&inst.id);
                         let mut forwarded_lane = false;
                         if !is_obligation_read
@@ -1933,6 +1933,9 @@ pub(super) fn promote_scalar_floats(
                         }
                         if !forwarded_lane
                             && !is_obligation_read
+                            && inst.implicit_uses.is_empty()
+                            && inst.implicit_defs.is_empty()
+                            && inst.clobbers.is_empty()
                             && inst.provenance.work_settles_only_claimed_sites()
                             && (inst.provenance.is_empty() || !non_f32_gpr_uses.contains(dst.0))
                             && !is_multi_def(dst)
@@ -1975,9 +1978,12 @@ pub(super) fn promote_scalar_floats(
                             &mut shifted_vregs,
                             &mut indexed_addrs,
                         );
-                        let is_obligation_read = !inst.provenance.obligations.is_empty()
+                        let is_obligation_read = inst.provenance.has_any_obligations()
                             || obligation_read_insts.contains(&inst.id);
                         if !is_obligation_read
+                            && inst.implicit_uses.is_empty()
+                            && inst.implicit_defs.is_empty()
+                            && inst.clobbers.is_empty()
                             && inst.provenance.work_settles_only_claimed_sites()
                             && (inst.provenance.is_empty() || !non_f64_gpr_uses.contains(dst.0))
                             && !is_multi_def(dst)
@@ -2026,7 +2032,7 @@ pub(super) fn promote_scalar_floats(
                             &mut shifted_vregs,
                             &mut indexed_addrs,
                         );
-                        let is_obligation_read = !inst.provenance.obligations.is_empty()
+                        let is_obligation_read = inst.provenance.has_any_obligations()
                             || obligation_read_insts.contains(&inst.id);
                         let non_matching_uses = if double {
                             &non_f64_gpr_uses
@@ -2036,6 +2042,9 @@ pub(super) fn promote_scalar_floats(
                         if sf.bits_use_float64
                             && sf.vec128_to_float64.is_some()
                             && !is_obligation_read
+                            && inst.implicit_uses.is_empty()
+                            && inst.implicit_defs.is_empty()
+                            && inst.clobbers.is_empty()
                             && inst.provenance.work_settles_only_claimed_sites()
                             && (inst.provenance.is_empty() || !non_matching_uses.contains(dst.0))
                             && !is_multi_def(dst)
@@ -3041,6 +3050,8 @@ pub(super) fn promote_scalar_floats(
                         evict_pending_load_if_provenance(base, &out, &mut pending_loads);
                         let mut rewrote_store = false;
                         if packed_mem_offset_supported(arch, byte_offset, 4)
+                            && inst.implicit_uses.is_empty()
+                            && inst.implicit_defs.is_empty()
                             && (flags_allow_new_clobber
                                 || (!row_clobbers_flags(sf.store_32_row)
                                     && sf
@@ -3154,6 +3165,8 @@ pub(super) fn promote_scalar_floats(
                         evict_pending_load_if_provenance(base, &out, &mut pending_loads);
                         let mut rewrote_store = false;
                         if packed_mem_offset_supported(arch, byte_offset, 8)
+                            && inst.implicit_uses.is_empty()
+                            && inst.implicit_defs.is_empty()
                             && (flags_allow_new_clobber
                                 || (!row_clobbers_flags(sf.store_64_row)
                                     && sf
@@ -4522,6 +4535,251 @@ mod frame_addr_worklist_tests {
                 .iter()
                 .any(|r| r.id == VirtualRegisterId(1)),
             "Pass C should drop unspilled dead GPR BlockParameter"
+        );
+    }
+
+    #[test]
+    fn scalar_float_promotion_respects_inlined_obligations_on_loads_and_barriers() {
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
+            SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+            SelectedInstructionKind, SelectedInstructionProvenance, SelectedTerminator,
+            VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+        };
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IeeeFloatFormat, IntegerSign, IntegerType, MachineId, ObligationId,
+            OperationId, ScalarType, ValueId,
+        };
+
+        let env =
+            register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+                .unwrap();
+        let keys = env.selected_keys();
+        let packed_keys = PackedRegKeys::from_keys(&keys, &env).unwrap();
+        let vec128_class = env.constraint(packed_keys.load_128).unwrap().operands[1].class;
+        let load64_key = keys.load64.unwrap();
+        let load64_row = env.constraint(load64_key).unwrap();
+        let add_row = env.constraint(keys.add_i64).unwrap();
+        let gpr_class = load64_row.operands[0].class;
+        let farith_key = keys.ieee_float_arithmetic.unwrap();
+        let farith_row = env.constraint(farith_key).unwrap();
+        let ret_key = keys.return_unit;
+        let ret_row = env.constraint(ret_key).unwrap();
+        let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+        let ptr_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let form = selected_instructions::IeeeFloatArithmeticForm {
+            format: IeeeFloatFormat::Binary64,
+            operation: FloatOp::Add,
+        };
+
+        let run = |load_has_inlined_obl: bool, mid_has_inlined_obl: bool| {
+            let op_id = OperationId::new(1).unwrap();
+            let mut load_prov = SelectedInstructionProvenance::default();
+            load_prov.operations.push(op_id);
+            load_prov
+                .work
+                .push(operation_evidence::provenance::WorkSettlement {
+                    site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
+                    units: 1,
+                });
+            if load_has_inlined_obl {
+                load_prov.push_inlined_obligation(
+                    MachineId::new(9).unwrap(),
+                    ObligationId::new(1).unwrap(),
+                );
+            }
+            let mut mid_prov = SelectedInstructionProvenance::default();
+            if mid_has_inlined_obl {
+                mid_prov.push_inlined_obligation(
+                    MachineId::new(9).unwrap(),
+                    ObligationId::new(1).unwrap(),
+                );
+            }
+            let base = VirtualRegisterId(0);
+            let loaded = VirtualRegisterId(1);
+            let other = VirtualRegisterId(2);
+            let scratch = VirtualRegisterId(3);
+            let sum = VirtualRegisterId(4);
+            let mut func = SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    structural_block_parameters: Vec::new(),
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: base,
+                            class: gpr_class,
+                            scalar_type: ptr_ty,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(1).unwrap(),
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: loaded,
+                            class: gpr_class,
+                            scalar_type: f64_ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(1),
+                                operand: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: other,
+                            class: gpr_class,
+                            scalar_type: f64_ty,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(2).unwrap(),
+                                parameter_index: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: scratch,
+                            class: gpr_class,
+                            scalar_type: f64_ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(2),
+                                operand: 2,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: sum,
+                            class: gpr_class,
+                            scalar_type: f64_ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(3),
+                                operand: 2,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![
+                        SelectedInstruction {
+                            id: SelectedInstructionId(1),
+                            kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+                            constraint: load64_key,
+                            operands: make_operands(load64_row, &[base, loaded]),
+                            implicit_uses: load64_row.implicit_uses.clone(),
+                            implicit_defs: load64_row.implicit_defs.clone(),
+                            clobbers: load64_row.clobbers.clone(),
+                            provenance: load_prov,
+                        },
+                        SelectedInstruction {
+                            id: SelectedInstructionId(2),
+                            kind: SelectedInstructionKind::WrappingAddI64,
+                            constraint: keys.add_i64,
+                            operands: make_operands(add_row, &[other, other, scratch]),
+                            implicit_uses: add_row.implicit_uses.clone(),
+                            implicit_defs: add_row.implicit_defs.clone(),
+                            clobbers: add_row.clobbers.clone(),
+                            provenance: mid_prov,
+                        },
+                        SelectedInstruction {
+                            id: SelectedInstructionId(3),
+                            kind: SelectedInstructionKind::NearestIeeeFloatArithmetic { form },
+                            constraint: farith_key,
+                            operands: make_operands(farith_row, &[loaded, other, sum]),
+                            implicit_uses: farith_row.implicit_uses.clone(),
+                            implicit_defs: farith_row.implicit_defs.clone(),
+                            clobbers: farith_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                    ],
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(4),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: ret_key,
+                            operands: Vec::new(),
+                            implicit_uses: ret_row.implicit_uses.clone(),
+                            implicit_defs: ret_row.implicit_defs.clone(),
+                            clobbers: ret_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]
+                .into(),
+            };
+            let mut next_inst = 20u32;
+            let mut next_vreg = 20u32;
+            let mut next_val = 20u64;
+            let mut budget = VectorParameterBudget::new(env.target().architecture, 2);
+            let mut folded_groups = Vec::new();
+            promote_scalar_floats(
+                &mut func,
+                &env,
+                &keys,
+                &packed_keys,
+                vec128_class,
+                |_| false,
+                |_| false,
+                &mut next_inst,
+                &mut next_vreg,
+                &mut next_val,
+                &mut budget,
+                &mut folded_groups,
+            );
+            (func, folded_groups)
+        };
+
+        // Positive baseline: without inlined_obligations, the work-bearing Load64 folds
+        // directly into PackedLoad64ZeroExtend and transfers its provenance.
+        let (plain_func, plain_groups) = run(false, false);
+        assert_eq!(plain_groups.len(), 1);
+        assert!(
+            plain_func.blocks[0].instructions[0]
+                .provenance
+                .work
+                .is_empty()
+        );
+
+        // Negative 1: Load64 carrying inlined_obligations must not fold into PackedLoad64ZeroExtend.
+        let (obl_load_func, obl_load_groups) = run(true, false);
+        assert!(
+            obl_load_groups.is_empty(),
+            "Load64 with inlined_obligations must not fold into PackedLoad64ZeroExtend"
+        );
+        assert_eq!(
+            obl_load_func.blocks[0].instructions[0]
+                .provenance
+                .work
+                .len(),
+            1
+        );
+
+        // Negative 2: intervening instruction with inlined_obligations must evict the
+        // provenance-bearing pending Load64 so work does not sink past the obligation.
+        let (obl_mid_func, obl_mid_groups) = run(false, true);
+        assert!(
+            obl_mid_groups.is_empty(),
+            "work-bearing Load64 must not sink past an intervening inlined_obligations barrier"
+        );
+        assert_eq!(
+            obl_mid_func.blocks[0].instructions[0].provenance.work.len(),
+            1
         );
     }
 }

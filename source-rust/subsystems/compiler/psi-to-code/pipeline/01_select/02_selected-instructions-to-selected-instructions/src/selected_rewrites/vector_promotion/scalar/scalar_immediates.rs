@@ -85,7 +85,9 @@ fn clear_dst_facts(
 
 #[inline]
 fn is_work_motion_barrier(inst: &SelectedInstruction) -> bool {
-    inst.kind.is_call_or_barrier() || matches!(inst.kind, SelectedInstructionKind::Crash)
+    inst.kind.is_call_or_barrier()
+        || inst.kind.effect().may_trap
+        || inst.provenance.has_any_obligations()
 }
 
 #[inline]
@@ -304,7 +306,7 @@ pub(super) fn fold_scalar_immediates(
                     {
                         global_masked_mod64.insert(dst, src);
                         if inst.provenance.edges.is_empty()
-                            && inst.provenance.obligations.is_empty()
+                            && !inst.provenance.has_any_obligations()
                         {
                             mask6_defs.insert(dst, (b_idx, i_idx));
                         }
@@ -371,7 +373,7 @@ pub(super) fn fold_scalar_immediates(
                         let dst = inst.operands[0].virtual_register;
                         if !multi_def_vregs.contains(&dst)
                             && inst.provenance.edges.is_empty()
-                            && inst.provenance.obligations.is_empty()
+                            && !inst.provenance.has_any_obligations()
                         {
                             const_defs.insert(dst, (b_idx, i_idx));
                         }
@@ -918,7 +920,7 @@ pub(super) fn fold_scalar_immediates(
                             if kept_mask6 && !multi_def_vregs.contains(&src) {
                                 masked_mod64.insert(dst, src);
                                 if inst.provenance.edges.is_empty()
-                                    && inst.provenance.obligations.is_empty()
+                                    && !inst.provenance.has_any_obligations()
                                 {
                                     mask6_defs.insert(dst, (b_idx, i_idx));
                                 }
@@ -1170,7 +1172,7 @@ pub(super) fn fold_scalar_immediates(
                             if width == 6 && !multi_def_vregs.contains(&src) {
                                 masked_mod64.insert(dst, src);
                                 if inst.provenance.edges.is_empty()
-                                    && inst.provenance.obligations.is_empty()
+                                    && !inst.provenance.has_any_obligations()
                                 {
                                     mask6_defs.insert(dst, (b_idx, i_idx));
                                 }
@@ -1324,7 +1326,7 @@ pub(super) fn fold_scalar_immediates(
                         if let Some(base) = new_mask6_base {
                             masked_mod64.insert(dst, base);
                             if inst.provenance.edges.is_empty()
-                                && inst.provenance.obligations.is_empty()
+                                && !inst.provenance.has_any_obligations()
                             {
                                 mask6_defs.insert(dst, (b_idx, i_idx));
                             }
@@ -2212,7 +2214,7 @@ pub(super) fn fold_scalar_immediates(
             }
             let block_insts = &blocks[cons_b].instructions;
             let src_prov = &block_insts[src_i].provenance;
-            if !src_prov.edges.is_empty() || !src_prov.obligations.is_empty() {
+            if !src_prov.edges.is_empty() || src_prov.has_any_obligations() {
                 return;
             }
             if !src_prov.work.is_empty() {
@@ -2456,5 +2458,99 @@ mod tests {
             "must not move folded constant work across an AtomicFence barrier"
         );
         assert!(fenced.blocks[0].instructions[2].provenance.work.is_empty());
+
+        // Case 3: intervening trapping op (`ExactRemainderI64`) and `inlined_obligations`
+        // must both block transferring folded constant work, and `inlined_obligations`
+        // on `MaterializeI64` itself must keep its provenance on the constant definition.
+        let mut mat_with_inlined_obl = build_work_test(false);
+        mat_with_inlined_obl.blocks[0].instructions[0]
+            .provenance
+            .push_inlined_obligation(
+                MachineId::new(9).unwrap(),
+                semantic_vocabulary::ObligationId::new(1).unwrap(),
+            );
+        fold_scalar_immediates(&mut mat_with_inlined_obl, &env, &keys, |_| false);
+        assert_eq!(
+            mat_with_inlined_obl.blocks[0].instructions[0]
+                .provenance
+                .work
+                .len(),
+            1,
+            "MaterializeI64 with inlined_obligations must retain its provenance"
+        );
+        assert!(
+            mat_with_inlined_obl.blocks[0].instructions[1]
+                .provenance
+                .work
+                .is_empty()
+        );
+
+        let mut mid_inlined_obl = build_work_test(false);
+        let mut barrier_inst = mk_inst(
+            2,
+            keys.add_i64,
+            add_row,
+            SelectedInstructionKind::WrappingAddI64,
+            &[
+                VirtualRegisterId(0),
+                VirtualRegisterId(1),
+                VirtualRegisterId(1),
+            ],
+            SelectedInstructionProvenance::default(),
+        );
+        barrier_inst.provenance.push_inlined_obligation(
+            MachineId::new(9).unwrap(),
+            semantic_vocabulary::ObligationId::new(1).unwrap(),
+        );
+        mid_inlined_obl.blocks[0]
+            .instructions
+            .insert(1, barrier_inst);
+        fold_scalar_immediates(&mut mid_inlined_obl, &env, &keys, |_| false);
+        assert_eq!(
+            mid_inlined_obl.blocks[0].instructions[0]
+                .provenance
+                .work
+                .len(),
+            1,
+            "must not move folded constant work across an intervening inlined_obligations barrier"
+        );
+        assert!(
+            mid_inlined_obl.blocks[0].instructions[2]
+                .provenance
+                .work
+                .is_empty()
+        );
+
+        let mut mid_trap = build_work_test(false);
+        let trap_inst = mk_inst(
+            2,
+            keys.add_i64,
+            add_row,
+            SelectedInstructionKind::ExactRemainderI64 {
+                obligation: semantic_vocabulary::ObligationId::new(2).unwrap(),
+                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                    [1; 32],
+                ),
+            },
+            &[
+                VirtualRegisterId(0),
+                VirtualRegisterId(1),
+                VirtualRegisterId(1),
+            ],
+            SelectedInstructionProvenance::default(),
+        );
+        mid_trap.blocks[0].instructions.insert(1, trap_inst);
+        fold_scalar_immediates(&mut mid_trap, &env, &keys, |_| false);
+        assert_eq!(
+            mid_trap.blocks[0].instructions[0].provenance.work.len(),
+            1,
+            "must not move folded constant work across a trapping instruction"
+        );
+        assert!(
+            mid_trap.blocks[0].instructions[2]
+                .provenance
+                .work
+                .is_empty()
+        );
     }
 }

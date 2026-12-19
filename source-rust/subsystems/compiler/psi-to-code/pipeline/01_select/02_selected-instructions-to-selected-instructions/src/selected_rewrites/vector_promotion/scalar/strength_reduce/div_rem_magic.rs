@@ -179,6 +179,8 @@ pub(super) fn fold(
             let remaining = stream.as_mut_slice();
             if !matches!(rem.kind, Op::ExactRemainderU64 { .. })
                 || rem.operands.len() != 3
+                || !rem.implicit_uses.is_empty()
+                || !rem.implicit_defs.is_empty()
                 || memory.contains(rem.id.0)
                 || rem
                     .operands
@@ -214,15 +216,21 @@ pub(super) fn fold(
             let term = &mut function.blocks[b].terminator;
             // Psi represents a returned inequality as equality followed by boolean
             // negation. Reverse the comparison so CSET LO returns limit < value.
-            let inverted = if let [_, boolean, retest, output, ..] = remaining {
-                boolean.kind == Op::MaterializeBooleanEqual
+            let inverted = if let [_, boolean, retest, output, ..] = &*remaining {
+                let candidate_ok = boolean.kind == Op::MaterializeBooleanEqual
                     && boolean.operands.len() == 1
                     && is_single_unpinned(boolean.operands[0].virtual_register)
                     && operands_unpinned(boolean)
+                    && boolean.implicit_defs.is_empty()
+                    && boolean.clobbers.is_empty()
+                    && !boolean.provenance.has_any_obligations()
                     && compares_with_zero(retest, boolean.operands[0].virtual_register, constant)
                     && operands_unpinned(retest)
+                    && retest.implicit_uses.is_empty()
+                    && !retest.provenance.has_any_obligations()
                     && output.kind == Op::MaterializeBooleanEqual
                     && operands_unpinned(output)
+                    && !output.provenance.has_any_obligations()
                     && !memory.contains(boolean.id.0)
                     && !memory.contains(retest.id.0)
                     && !origin_index.has_other(boolean.id, boolean.operands[0].virtual_register)
@@ -233,7 +241,15 @@ pub(super) fn fold(
                         3,
                         &cmp.implicit_defs,
                         &flags_live_on_entry,
-                    )
+                    );
+                if candidate_ok {
+                    let mut merged = output.provenance.clone();
+                    super::merge_provenance_into(&mut merged, boolean.provenance.clone());
+                    super::merge_provenance_into(&mut merged, retest.provenance.clone());
+                    merged.work_settles_only_claimed_sites()
+                } else {
+                    false
+                }
             } else {
                 false
             };
@@ -399,5 +415,215 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn inverted_divisibility_fold_guards_inlined_obligations_and_unclaimed_work() {
+        use super::*;
+        use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+        use register_environment::baseline_target_register_environment;
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks,
+            SelectedFunctionContracts, VirtualRegister, VirtualRegisterOrigin,
+        };
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ObligationId, OperationId,
+            ScalarType, ValueId,
+        };
+        use target::NativeTarget;
+        use target_vocabulary::TerminalPsiProvenance;
+
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let rem_key = keys
+            .for_semantic(selected_instructions::MachineSemanticKind::ExactRemainderU64)
+            .unwrap();
+        let rem_row = env.constraint(rem_key).unwrap();
+        let cmp_row = env.constraint(keys.compare_i64_immediate).unwrap();
+        let bool_row = env.constraint(keys.materialize_boolean).unwrap();
+        let gpr_class = mat_row.operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let run = |bool_prov: SelectedInstructionProvenance| {
+            let mut func = SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    structural_block_parameters: Vec::new(),
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    virtual_registers: (0..5)
+                        .map(|id| VirtualRegister {
+                            id: VirtualRegisterId(id),
+                            class: gpr_class,
+                            scalar_type: u64_ty,
+                            origin: if id == 0 {
+                                VirtualRegisterOrigin::EntryParameter {
+                                    source_value: ValueId::new(1).unwrap(),
+                                    parameter_index: 0,
+                                }
+                            } else {
+                                VirtualRegisterOrigin::InstructionScratch {
+                                    instruction: SelectedInstructionId(id + 50),
+                                    operand: 0,
+                                }
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        })
+                        .collect(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![
+                        instruction(
+                            SelectedInstructionId(1),
+                            Op::MaterializeI64 {
+                                value: IntegerValue::Unsigned(3),
+                            },
+                            mat_row,
+                            &[VirtualRegisterId(1)],
+                            SelectedInstructionProvenance::default(),
+                        ),
+                        instruction(
+                            SelectedInstructionId(2),
+                            Op::ExactRemainderU64 {
+                                obligation: ObligationId::new(1).unwrap(),
+                                accepted_fact:
+                                    optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                                        [1; 32],
+                                    ),
+                            },
+                            rem_row,
+                            &[
+                                VirtualRegisterId(0),
+                                VirtualRegisterId(1),
+                                VirtualRegisterId(2),
+                            ],
+                            SelectedInstructionProvenance::default(),
+                        ),
+                        instruction(
+                            SelectedInstructionId(3),
+                            Op::CompareI64Immediate {
+                                immediate: IntegerValue::Unsigned(0),
+                            },
+                            cmp_row,
+                            &[VirtualRegisterId(2)],
+                            SelectedInstructionProvenance::default(),
+                        ),
+                        instruction(
+                            SelectedInstructionId(4),
+                            Op::MaterializeBooleanEqual,
+                            bool_row,
+                            &[VirtualRegisterId(3)],
+                            bool_prov,
+                        ),
+                        instruction(
+                            SelectedInstructionId(5),
+                            Op::CompareI64Immediate {
+                                immediate: IntegerValue::Unsigned(0),
+                            },
+                            cmp_row,
+                            &[VirtualRegisterId(3)],
+                            SelectedInstructionProvenance::default(),
+                        ),
+                        instruction(
+                            SelectedInstructionId(6),
+                            Op::MaterializeBooleanEqual,
+                            bool_row,
+                            &[VirtualRegisterId(4)],
+                            SelectedInstructionProvenance::default(),
+                        ),
+                    ],
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(9),
+                            kind: Op::ReturnUnit,
+                            constraint: keys.return_unit,
+                            operands: Vec::new(),
+                            implicit_uses: Vec::new(),
+                            implicit_defs: Vec::new(),
+                            clobbers: Vec::new(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]),
+            };
+            let constants = vec![None, Some(3), None, None, None];
+            let defs = vec![1, 1, 1, 1, 1];
+            let uses = vec![1, 1, 1, 1, 0];
+            let pinned_or_tied = vec![false; 5];
+            let memory = StampSet::new();
+            let mut next_inst = 20;
+            let mut next_reg = 20;
+            let changed = fold(
+                &mut func,
+                &env,
+                &keys,
+                gpr_class,
+                &constants,
+                &defs,
+                &uses,
+                &pinned_or_tied,
+                &memory,
+                &mut next_inst,
+                &mut next_reg,
+            );
+            (changed, func)
+        };
+
+        // Positive baseline: clean inverted sequence folds to MaterializeBooleanU64LessThan.
+        let (ok_changed, ok_func) = run(SelectedInstructionProvenance::default());
+        assert!(ok_changed);
+        assert!(
+            ok_func.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| inst.kind == Op::MaterializeBooleanU64LessThan),
+            "clean inverted divisibility check should fold into MaterializeBooleanU64LessThan"
+        );
+
+        // Negative 1: boolean carrying inlined_obligations must not be dropped by inverted fold.
+        let mut obl_prov = SelectedInstructionProvenance::default();
+        obl_prov.push_inlined_obligation(MachineId::new(9).unwrap(), ObligationId::new(2).unwrap());
+        let (_obl_changed, obl_func) = run(obl_prov);
+        assert!(
+            !obl_func.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| inst.kind == Op::MaterializeBooleanU64LessThan),
+            "inverted fold must not drop a boolean instruction with inlined_obligations"
+        );
+        assert!(
+            obl_func.blocks[0].instructions.iter().any(|inst| {
+                inst.id == SelectedInstructionId(4) && inst.provenance.has_any_obligations()
+            }),
+            "boolean instruction with inlined_obligations must survive intact"
+        );
+
+        // Negative 2: boolean carrying unclaimed work site must not merge into output.
+        let mut bad_work = SelectedInstructionProvenance::default();
+        bad_work.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(OperationId::new(7).unwrap()),
+            units: 1,
+        });
+        let (_work_changed, work_func) = run(bad_work);
+        assert!(
+            !work_func.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| inst.kind == Op::MaterializeBooleanU64LessThan),
+            "inverted fold must not merge an unclaimed work site into output"
+        );
     }
 }
