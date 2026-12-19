@@ -1152,7 +1152,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 660] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 662] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -2019,6 +2019,8 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 660] = [
     (MachineAlternativeFamily::ExactShiftLeftI64, 108),
     (MachineAlternativeFamily::ExactShiftRightI64, 109),
     (MachineAlternativeFamily::ExactShiftRightU64, 110),
+    (MachineAlternativeFamily::Bmi2WrappingShiftI64, 1989),
+    (MachineAlternativeFamily::Bmi2ExactShiftI64, 1990),
     (MachineAlternativeFamily::ExactDivideI64, 112),
     (MachineAlternativeFamily::ExactRemainderI64, 113),
     row!(MachineAlternativeFamily::SaturatingMultiply(SaturatingCarrier::I8) => 114),

@@ -594,6 +594,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::WrappingShiftRightI64
         | SelectedInstructionKind::WrappingShiftRightU64
         | SelectedInstructionKind::ExactShiftLeftI64 { .. }
+        | SelectedInstructionKind::Bmi2WrappingShiftI64 { .. }
+        | SelectedInstructionKind::Bmi2ExactShiftI64 { .. }
         | SelectedInstructionKind::ExactShiftRightI64 { .. }
         | SelectedInstructionKind::ExactShiftRightU64 { .. }
         | SelectedInstructionKind::Float32ToBits

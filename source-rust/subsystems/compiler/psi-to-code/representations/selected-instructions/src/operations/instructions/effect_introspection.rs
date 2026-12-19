@@ -872,11 +872,26 @@ impl SelectedInstructionKind {
                 control_flow: false,
                 rematerialization: RematerializationClass::MaterializeI64,
             },
-            Self::AddressOffset { .. } | Self::CopyI64 => InstructionEffect {
+            Self::AddressOffset { .. } | Self::CopyI64 | Self::Bmi2WrappingShiftI64 { .. } => {
+                InstructionEffect {
+                    memory: MemoryEffect::None,
+                    may_trap: false,
+                    touches_flags: false,
+                    pure_scalar_dce: true,
+                    pure_packed_dce: false,
+                    licm_hoistable: true,
+                    if_convert_pure: true,
+                    pure_flag_setter: false,
+                    call_or_barrier: false,
+                    control_flow: false,
+                    rematerialization: RematerializationClass::None,
+                }
+            }
+            Self::Bmi2ExactShiftI64 { .. } => InstructionEffect {
                 memory: MemoryEffect::None,
                 may_trap: false,
                 touches_flags: false,
-                pure_scalar_dce: true,
+                pure_scalar_dce: false,
                 pure_packed_dce: false,
                 licm_hoistable: true,
                 if_convert_pure: true,
@@ -1749,6 +1764,8 @@ impl SelectedInstructionKind {
             | Self::SaturatingMultiply { .. }
             | Self::TrappingInteger { .. }
             | Self::WrappingAddI64
+            | Self::Bmi2WrappingShiftI64 { .. }
+            | Self::Bmi2ExactShiftI64 { .. }
             | Self::WrappingSubtractI64
             | Self::WrappingMultiplyI64
             | Self::CopyI64

@@ -1037,6 +1037,8 @@ macro_rules! effect_tag_arms {
             $enum::ExactShiftLeftI64 => 108,
             $enum::ExactShiftRightI64 => 109,
             $enum::ExactShiftRightU64 => 110,
+            $enum::Bmi2WrappingShiftI64 => 1989,
+            $enum::Bmi2ExactShiftI64 => 1990,
             $enum::ExactDivideI64 => 112,
             $enum::ExactRemainderI64 => 113,
             $enum::SaturatingMultiply(carrier) => {

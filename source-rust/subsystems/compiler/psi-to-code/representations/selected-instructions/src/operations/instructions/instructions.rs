@@ -33,6 +33,24 @@ use optimization_core::AcceptedObligationFactIdentity;
 use register_model::{RegisterConstraintKey, RegisterUnitId};
 use semantic_vocabulary::{IntegerValue, MachineId, ObligationId, OperationId, PlaceId};
 
+/// Shift direction for x86-64 BMI2 3-operand variable shifts (`shlx`/`shrx`/`sarx`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Bmi2ShiftDirection {
+    Left,
+    RightLogical,
+    RightArithmetic,
+}
+
+impl Bmi2ShiftDirection {
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Left => 0,
+            Self::RightLogical => 1,
+            Self::RightArithmetic => 2,
+        }
+    }
+}
+
 /// Two-operand SSE instructions that overwrite their left XMM input.
 /// Doubleword multiplication and min/max require SSE4.1. Float ops require SSE1; others require SSE2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1300,6 +1318,14 @@ pub enum SelectedInstructionKind {
     WrappingShiftLeftI64,
     WrappingShiftRightI64,
     WrappingShiftRightU64,
+    Bmi2WrappingShiftI64 {
+        direction: Bmi2ShiftDirection,
+    },
+    Bmi2ExactShiftI64 {
+        direction: Bmi2ShiftDirection,
+        obligation: ObligationId,
+        accepted_fact: AcceptedObligationFactIdentity,
+    },
     ExactShiftLeftI64 {
         obligation: ObligationId,
         accepted_fact: AcceptedObligationFactIdentity,

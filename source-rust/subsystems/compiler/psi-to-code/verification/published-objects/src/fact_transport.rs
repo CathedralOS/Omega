@@ -3239,6 +3239,24 @@ fn extract_selected_exact_instruction_details(
             None,
             Some(IntegerSign::Unsigned),
         )),
+        SelectedInstructionKind::Bmi2ExactShiftI64 {
+            direction,
+            obligation,
+            accepted_fact,
+        } => {
+            let (kind, sign) = match direction {
+                selected_instructions::instructions::Bmi2ShiftDirection::Left => {
+                    (ExactArithmeticKind::ShiftLeft, None)
+                }
+                selected_instructions::instructions::Bmi2ShiftDirection::RightLogical => {
+                    (ExactArithmeticKind::ShiftRight, Some(IntegerSign::Unsigned))
+                }
+                selected_instructions::instructions::Bmi2ShiftDirection::RightArithmetic => {
+                    (ExactArithmeticKind::ShiftRight, Some(IntegerSign::Signed))
+                }
+            };
+            Some((kind, obligation, accepted_fact, false, None, sign))
+        }
         _ => None,
     }
 }

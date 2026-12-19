@@ -944,6 +944,20 @@ pub(crate) fn encode_unchecked(
             rr64(&mut bytes, 0x89, source, destination);
             append_shift_by_cl(&mut bytes, digit, destination);
         }
+        Kind::Bmi2WrappingShiftI64 { direction } | Kind::Bmi2ExactShiftI64 { direction, .. } => {
+            // BMI2 3-operand variable shifts (`shlx`/`sarx`/`shrx`):
+            // VEX.LZ.{66,F3,F2}.0F38.W1 F7 /r — ModRM.reg = dst, ModRM.rm = src, VEX.vvvv = ~count.
+            let [source, count, destination] = [regs[0], regs[1], regs[2]];
+            let pp = match direction {
+                selected_instructions::instructions::Bmi2ShiftDirection::Left => 1,
+                selected_instructions::instructions::Bmi2ShiftDirection::RightArithmetic => 2,
+                selected_instructions::instructions::Bmi2ShiftDirection::RightLogical => 3,
+            };
+            let vex1 =
+                (((destination >> 3) ^ 1) << 7) | (1 << 6) | (((source >> 3) ^ 1) << 5) | 0x02;
+            let vex2 = (1 << 7) | (((!count) & 0x0f) << 3) | pp;
+            bytes.extend([0xc4, vex1, vex2, 0xf7, modrm(3, destination, source)]);
+        }
         Kind::MultiplyAddI64
         | Kind::CompareShiftedI64 { .. }
         | Kind::CompareShiftedI32 { .. }
@@ -1122,6 +1136,8 @@ pub(crate) fn footprint(
         | Kind::AddShiftedLeftI64 { .. }
         | Kind::WrappingAddI64
         | Kind::ExactAddI64 { .. }
+        | Kind::Bmi2WrappingShiftI64 { .. }
+        | Kind::Bmi2ExactShiftI64 { .. }
         | Kind::SelectI64 { .. } => (vec![0, 1], vec![2], false),
         Kind::ExactSubtractI64 { .. } | Kind::WrappingSubtractI64 if alternative.variant == 0 => {
             (vec![], vec![2], true)

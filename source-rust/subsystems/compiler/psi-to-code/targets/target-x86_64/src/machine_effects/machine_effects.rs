@@ -899,9 +899,10 @@ fn encoded_effects(
             e.implicit_unit_clobbers = cached.xmm0_3.clone();
             e
         }
-        Semantic::PackedShiftLeftUniformI16x8Reg | Semantic::PackedSseBinary128Reg => {
-            plain(vec![0, 1], vec![2])
-        }
+        Semantic::PackedShiftLeftUniformI16x8Reg
+        | Semantic::PackedSseBinary128Reg
+        | Semantic::Bmi2WrappingShiftI64
+        | Semantic::Bmi2ExactShiftI64 => plain(vec![0, 1], vec![2]),
         Semantic::PackedSseMaterializeZero => plain(vec![], vec![0]),
         Semantic::PackedShiftLanesI16x8Reg | Semantic::PackedShiftLanesU16x8Reg => {
             let mut e = plain(vec![0, 1], vec![2]);
@@ -1424,7 +1425,10 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::SwapBytesU64
         | Semantic::BitwiseXorI64 => crate::encoder_resolved(3, Some(6)),
         Semantic::SwapBytesU32 => crate::encoder_resolved(2, Some(6)),
-        Semantic::TrailingZerosU64 | Semantic::LeadingZerosU64 => Size::ExactBytes(5),
+        Semantic::TrailingZerosU64
+        | Semantic::LeadingZerosU64
+        | Semantic::Bmi2WrappingShiftI64
+        | Semantic::Bmi2ExactShiftI64 => Size::ExactBytes(5),
         Semantic::TrailingZerosU32 | Semantic::LeadingZerosU32 => {
             crate::encoder_resolved(4, Some(5))
         }
