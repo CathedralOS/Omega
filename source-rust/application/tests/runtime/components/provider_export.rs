@@ -185,7 +185,11 @@ fn independent_supplier_replacement_preserves_the_old_provider_on_refusal() {
         .semantic_module()
         .service_schema(declaration, application)
         .unwrap();
-    let second_export = &second.artifact().semantic_module().interfaces.provider_exports[0];
+    let second_export = &second
+        .artifact()
+        .semantic_module()
+        .interfaces
+        .provider_exports[0];
     let second_schema = second
         .artifact()
         .semantic_module()
@@ -196,7 +200,8 @@ fn independent_supplier_replacement_preserves_the_old_provider_on_refusal() {
         .unwrap();
     assert_eq!(
         first_schema.surface, second_schema.surface,
-        "first: {:#?}\nsecond: {:#?}", first_schema.surface, second_schema.surface
+        "first: {:#?}\nsecond: {:#?}",
+        first_schema.surface, second_schema.surface
     );
 
     let installed = OwnedPsiProvider::load(
