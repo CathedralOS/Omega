@@ -207,7 +207,8 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             let mut provider = None;
             let fact = match row {
                 Row::Other(0) => 0,
-                Row::Other(_) => 255,
+                Row::Other(_) | Row::AddressBorrow => 255,
+                Row::MutabilityUpgrade => 16,
                 Row::MayBlock => 1,
                 Row::CallerTransfer => 14,
                 Row::Atomic(_) => 9,

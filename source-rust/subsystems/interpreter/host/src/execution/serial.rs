@@ -81,6 +81,8 @@ impl Projection {
                         12
                     }
                     terminal_codec::SynchronizationRow::Other(_)
+                    | terminal_codec::SynchronizationRow::AddressBorrow
+                    | terminal_codec::SynchronizationRow::MutabilityUpgrade
                     | terminal_codec::SynchronizationRow::MayBlock
                     | terminal_codec::SynchronizationRow::CallerTransfer
                     | terminal_codec::SynchronizationRow::Atomic(_)
@@ -469,6 +471,7 @@ fn allowed(tag: u8, fact: u8, live: bool) -> bool {
         (38, 12) => true,
         (38, 13) => true,
         (127, 14) => true,
+        (78, 16) => true,
         (38, 253) => !live,
         _ => false,
     }
