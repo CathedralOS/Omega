@@ -268,26 +268,20 @@ machine native_name_seen_before(
     }
 }
 
-machine count_native_uses_of_formal(
-    native_parameters: @[CallingNativeParameterRow],
-    formal_ordinal: u64,
-    param_index: u64,
-    found_count: u64
-) -> u64
-    requires param_index <= native_parameters.length && found_count <= param_index
-    terminates by native_parameters.length - param_index
+machine zero_counts_loop(
+    counts: @mutable [u64],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= counts.length && idx <= limit
+    terminates by limit - idx
 {
-    transition param_index < native_parameters.length {
+    transition idx < limit {
+        false -> {},
         true -> {
-            let parameter: CallingNativeParameterRow = native_parameters[param_index];
-            let matches_formal: bool = parameter.origin_kind == ORIGIN_SEMANTIC_FORMAL && parameter.formal_ordinal == formal_ordinal;
-            let next_count: u64 = match matches_formal {
-                true -> found_count + 1u64,
-                _ -> found_count
-            };
-            count_native_uses_of_formal(native_parameters, formal_ordinal, param_index + 1u64, next_count)
-        },
-        _ -> found_count
+            counts[idx] = 0u64;
+            zero_counts_loop(counts, limit, idx + 1u64)
+        }
     }
 }
 
@@ -296,8 +290,10 @@ machine validate_native_parameters_step(
     semantic_parameters: @[CallingSemanticFormalRow],
     native_parameters: @[CallingNativeParameterRow],
     shapes: @[CallingShapeRow],
+    formal_use_counts: @mutable [u64],
     param_index: u64
 ) -> u32
+    requires semantic_parameters.length <= formal_use_counts.length
     requires param_index <= native_parameters.length
     terminates by native_parameters.length - param_index
 {
@@ -322,14 +318,23 @@ machine validate_native_parameters_step(
                                                     let shape: CallingShapeRow = shapes[parameter.shape_root];
                                                     match parameter.placement_byte_size == shape.byte_size && parameter.placement_alignment == shape.alignment {
                                                         false -> STATUS_PLACEMENT_MISMATCH,
-                                                        _ ->
+                                                        _ -> {
+                                                            let cur_uses: u64 = formal_use_counts[parameter.formal_ordinal];
+                                                            match cur_uses < 2u64 {
+                                                                true -> {
+                                                                    formal_use_counts[parameter.formal_ordinal] = cur_uses + 1u64;
+                                                                },
+                                                                false -> {}
+                                                            };
                                                             validate_native_parameters_step(
                                                                 header,
                                                                 semantic_parameters,
                                                                 native_parameters,
                                                                 shapes,
+                                                                formal_use_counts,
                                                                 param_index + 1u64
                                                             )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -348,7 +353,15 @@ machine validate_native_parameters_step(
                                         _ -> {
                                             match parameter.placement_byte_size == parameter.callback_byte_size && parameter.placement_alignment == parameter.callback_alignment {
                                                 false -> STATUS_PLACEMENT_MISMATCH,
-                                                _ -> validate_native_parameters_step(header, semantic_parameters, native_parameters, shapes, param_index + 1u64)
+                                                _ ->
+                                                    validate_native_parameters_step(
+                                                        header,
+                                                        semantic_parameters,
+                                                        native_parameters,
+                                                        shapes,
+                                                        formal_use_counts,
+                                                        param_index + 1u64
+                                                    )
                                             }
                                         }
                                     }
@@ -368,10 +381,12 @@ machine validate_semantic_placements_step(
     header: CallingPlanHeaderCheck,
     semantic_parameters: @[CallingSemanticFormalRow],
     shape_parameter_roots: @[u64],
-    native_parameters: @[CallingNativeParameterRow],
+    formal_use_counts: @[u64],
     formal_index: u64
 ) -> u32
-    requires semantic_parameters.length == shape_parameter_roots.length && formal_index <= semantic_parameters.length
+    requires semantic_parameters.length == shape_parameter_roots.length
+    requires semantic_parameters.length <= formal_use_counts.length
+    requires formal_index <= semantic_parameters.length
     terminates by semantic_parameters.length - formal_index
 {
     transition formal_index < semantic_parameters.length {
@@ -381,24 +396,28 @@ machine validate_semantic_placements_step(
                 true -> 0u64,
                 _ -> 1u64
             };
-            let actual_count: u64 = count_native_uses_of_formal(native_parameters, formal_index, 0u64, 0u64);
+            let actual_count: u64 = formal_use_counts[formal_index];
             match shape_parameter_roots[formal_index] == formal.shape_root && actual_count == expected_count {
                 false -> STATUS_SEMANTIC_PLACEMENT_MISSING,
-                _ -> validate_semantic_placements_step(header, semantic_parameters, shape_parameter_roots, native_parameters, formal_index + 1u64)
+                _ -> validate_semantic_placements_step(header, semantic_parameters, shape_parameter_roots, formal_use_counts, formal_index + 1u64)
             }
         },
         _ -> STATUS_OK
     }
 }
 
-public machine validate_calling_telescopes_and_native_parameters(
+/// Validates calling telescopes and native parameters over caller-owned
+/// `formal_use_counts` scratch (lifting the legacy 256-parameter cap and
+/// eliminating the O(S * N) nested formal-use scan in favor of O(N + S)).
+public machine validate_calling_telescopes_and_native_parameters_with_scratch(
     header: CallingPlanHeaderCheck,
     semantic_parameters: @[CallingSemanticFormalRow],
     shape_parameter_roots: @[u64],
     native_parameters: @[CallingNativeParameterRow],
-    shapes: @[CallingShapeRow]
+    shapes: @[CallingShapeRow],
+    formal_use_counts: @mutable [u64]
 ) -> u32 {
-    match native_parameters.length > MAX_NORMALIZED_PARAMETERS || semantic_parameters.length > MAX_NORMALIZED_PARAMETERS {
+    match formal_use_counts.length < semantic_parameters.length {
         true -> STATUS_PARAMETER_CAPACITY_EXCEEDED,
         _ -> {
             let telescopes_ok: bool = header.native_parameter_count == header.physical_parameter_count && header.native_parameter_count == native_parameters.length
@@ -407,7 +426,8 @@ public machine validate_calling_telescopes_and_native_parameters(
             match telescopes_ok {
                 false -> STATUS_TELESCOPE_MISMATCH,
                 _ -> {
-                    let native_status: u32 = validate_native_parameters_step(header, semantic_parameters, native_parameters, shapes, 0u64);
+                    zero_counts_loop(formal_use_counts, semantic_parameters.length, 0u64);
+                    let native_status: u32 = validate_native_parameters_step(header, semantic_parameters, native_parameters, shapes, formal_use_counts, 0u64);
                     match native_status != STATUS_OK {
                         true -> native_status,
                         _ -> {
@@ -418,7 +438,7 @@ public machine validate_calling_telescopes_and_native_parameters(
                                         header,
                                         semantic_parameters,
                                         shape_parameter_roots,
-                                        native_parameters,
+                                        @formal_use_counts[..],
                                         0u64
                                     );
                                     match semantic_status != STATUS_OK {
@@ -447,6 +467,29 @@ public machine validate_calling_telescopes_and_native_parameters(
                     }
                 }
             }
+        }
+    }
+}
+
+public machine validate_calling_telescopes_and_native_parameters(
+    header: CallingPlanHeaderCheck,
+    semantic_parameters: @[CallingSemanticFormalRow],
+    shape_parameter_roots: @[u64],
+    native_parameters: @[CallingNativeParameterRow],
+    shapes: @[CallingShapeRow]
+) -> u32 {
+    match native_parameters.length > MAX_NORMALIZED_PARAMETERS || semantic_parameters.length > MAX_NORMALIZED_PARAMETERS {
+        true -> STATUS_PARAMETER_CAPACITY_EXCEEDED,
+        _ -> {
+            mutable counts: [u64; 256];
+            validate_calling_telescopes_and_native_parameters_with_scratch(
+                header,
+                semantic_parameters,
+                shape_parameter_roots,
+                native_parameters,
+                shapes,
+                @mutable counts[..]
+            )
         }
     }
 }
