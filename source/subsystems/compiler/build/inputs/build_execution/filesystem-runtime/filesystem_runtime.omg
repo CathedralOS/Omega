@@ -1,4 +1,10 @@
-// Unified package entrypoints for compiler build filesystem runtime.
+// Package entry point for `compiler/build/inputs/build_execution/filesystem-runtime`.
+//
+// Directory map:
+// - `descriptors_mapped_and_staging.omg` — descriptor mapping and staging
+// - `obligations_and_custody.omg`        — filesystem obligations and custody
+// - `runtime_ledger_and_attempts.omg`    — runtime filesystem ledger and open-flag classification
+
 use descriptors_mapped_and_staging.omg;
 use obligations_and_custody.omg;
 use runtime_ledger_and_attempts.omg;

@@ -1,6 +1,6 @@
 use obligations_runtime.omg as obr;
 use output_custody.omg as oc;
-use output_custody_and_obligations_entrypoints.omg as entrypoints;
+use output_custody_and_obligations.omg as entrypoints;
 
 public trait OutputCustodyAndObligationsTests {
     machine run()

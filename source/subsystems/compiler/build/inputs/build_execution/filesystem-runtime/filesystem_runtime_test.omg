@@ -1,5 +1,5 @@
 use descriptors_mapped_and_staging.omg as dms;
-use filesystem_runtime_entrypoints.omg as entrypoints;
+use filesystem_runtime.omg as entrypoints;
 use obligations_and_custody.omg as obl;
 use runtime_ledger_and_attempts.omg as rla;
 

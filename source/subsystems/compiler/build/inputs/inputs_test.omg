@@ -5,7 +5,7 @@ use {build_input_trees}/portable_paths.omg as pp;
 use build_handoffs.omg as handoffs;
 use dependency_graph.omg as dg;
 use input_identity.omg as id;
-use inputs_entrypoints.omg as ie;
+use inputs.omg as ie;
 use package_construction.omg as construct;
 
 public trait BuildInputsTests {

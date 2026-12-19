@@ -1,6 +1,16 @@
-// Unified parent facade wiring `trees` (`build_input_trees`) and all 5 direct
-// `build_inputs` modules (`build_handoffs`, `dependency_graph`,
-// `input_identity`, `inputs_subpackages`, and `package_construction`).
+// Package entry point for `build_inputs` (`compiler/build/inputs`).
+//
+// Directory map:
+// - `build_handoffs.omg`       — build handoff carriers
+// - `dependency_graph.omg`     — build dependency graph records
+// - `input_identity.omg`       — input identity hashing
+// - `inputs_subpackages.omg`   — build inputs subpackage wiring
+// - `package_construction.omg` — package byte construction
+// - `build_execution/`         — build execution inputs, observations, values, outputs, filesystem, queries
+// - `declarations/`            — build declarations and library inputs
+// - `package/`                 — package bundled record, entries, bindings, and selection
+// - `source/`                  — source ingestion, import resolution, consumption, and canonical fs
+// - `trees/`                   — captured source, namespace/memory, portable paths, and staged output trees
 
 use {build_input_trees}/portable_paths.omg as pp;
 use build_handoffs.omg as bh;

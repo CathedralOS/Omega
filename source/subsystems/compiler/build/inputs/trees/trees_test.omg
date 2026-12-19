@@ -7,7 +7,7 @@ use captured_source.omg as cs;
 use namespace_and_memory_tree.omg as nmt;
 use source_snapshot_rows.omg as ssr;
 use required_outputs_roster.omg as ror;
-use trees_entrypoints.omg as tep;
+use trees.omg as tep;
 
 public trait BuildInputTreesTests {
     machine run()

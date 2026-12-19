@@ -1,4 +1,9 @@
-// Unified package entrypoints for compiler build output custody and obligations.
+// Package entry point for `compiler/build/inputs/build_execution/output-custody-and-obligations`.
+//
+// Directory map:
+// - `obligations_runtime.omg` — build output obligation runtime checks
+// - `output_custody.omg`      — output path custody and descendant checks
+
 use obligations_runtime.omg;
 use output_custody.omg;
 

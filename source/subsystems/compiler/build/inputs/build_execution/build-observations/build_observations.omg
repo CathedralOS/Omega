@@ -1,4 +1,10 @@
-// Unified package entrypoints for compiler build execution observations.
+// Package entry point for `compiler/build/inputs/build_execution/build-observations`.
+//
+// Directory map:
+// - `completed_outputs.omg`   — completed outputs manifest encoding
+// - `observations.omg`        — build execution observations
+// - `restricted_requests.omg` — restricted execution request tracking
+
 use {wire}/hashes/digest_encoder.omg as dde;
 use completed_outputs.omg;
 use observations.omg;

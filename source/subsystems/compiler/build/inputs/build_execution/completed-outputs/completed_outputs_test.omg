@@ -1,5 +1,5 @@
 use completed_manifest.omg as cm;
-use completed_outputs_entrypoints.omg as entrypoints;
+use completed_outputs.omg as entrypoints;
 use completed_verification.omg as cv;
 
 public trait CompletedOutputsTests {

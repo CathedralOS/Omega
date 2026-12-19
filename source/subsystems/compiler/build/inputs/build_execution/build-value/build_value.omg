@@ -1,4 +1,10 @@
-// Unified package entrypoints for compiler build value configuration.
+// Package entry point for `compiler/build/inputs/build_execution/build-value`.
+//
+// Directory map:
+// - `configuration.omg` — build value configuration decoding
+// - `cpu_features.omg`  — target CPU feature deployment claims
+// - `optimization.omg`  — optimization setting decoding
+
 use configuration.omg;
 use cpu_features.omg;
 use optimization.omg;
