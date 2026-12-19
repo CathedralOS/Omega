@@ -9642,3 +9642,747 @@ fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work
         );
     }
 }
+
+#[test]
+fn remat_and_spill_preserve_terminator_claim_completion_and_hosted_exit_anchors() {
+    use selected_instructions::{SelectedBoundarySettlement, SelectedBoundarySettlementPayload};
+    use semantic_vocabulary::{IntegerValue, ValueId};
+
+    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+    let exit_key = keys.hosted_exit_process_i32.unwrap();
+    let exit_row = env.constraint(exit_key).unwrap();
+    let exit_edge = EdgeId::new(9).unwrap();
+    let exit_value = ValueId::new(5).unwrap();
+    let claim_op = OperationId::new(11).unwrap();
+
+    let claim_settlement = |instruction_index: u32| SelectedBoundarySettlement {
+        block: SelectedBlockId(0),
+        instruction_index,
+        settlement: SelectedBoundarySettlementPayload::ClaimCompletion(
+            target_vocabulary::LegalizedBoundarySettlement {
+                operation: claim_op,
+                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                provider_execution:
+                    target_vocabulary::ProviderExecutionBinding::from_execution_record(
+                        target_vocabulary::ProviderPlanReportIdentity::new(1).unwrap(),
+                        1,
+                        2,
+                        3,
+                        4,
+                    )
+                    .unwrap(),
+                realization: target_vocabulary::ClaimCompletionOnlyRealization,
+                arguments: vec![],
+                completion_claim_sources: vec![],
+                completion_receipts: vec![],
+                work: vec![],
+                effect: operation_evidence::provenance::EffectLink {
+                    input: 1,
+                    output: 2,
+                },
+                ownership: vec![],
+            },
+        ),
+    };
+    let hosted_exit_settlement = |instruction_index: u32| SelectedBoundarySettlement {
+        block: SelectedBlockId(0),
+        instruction_index,
+        settlement: SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+            edge: exit_edge,
+            execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
+            ),
+            boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+            source: exit_value,
+        },
+    };
+
+    let build_exit_program = |body: Body<'_>, regs: Vec<VirtualRegister>, exit_vreg: u32| {
+        let old_len = body.instructions.len() as u32;
+        let mut selected = program(&env, Vec::new(), regs, body, Vec::new());
+        let plan = Arc::make_mut(&mut selected.plan);
+        let func = &mut plan.functions[0];
+        let mut term_inst = crate::allocation::rewrites::instruction(
+            SelectedInstructionId(old_len),
+            SelectedInstructionKind::HostedExitProcessI32,
+            exit_row,
+            &[VirtualRegisterId(exit_vreg)],
+        );
+        term_inst.provenance = selected_instructions::SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                edges: vec![exit_edge],
+                values: vec![exit_value],
+                ..Default::default()
+            },
+        );
+        func.blocks.replace_block_contents(
+            0,
+            func.blocks[0].instructions.clone(),
+            SelectedTerminator::HostedExitProcess {
+                instruction: term_inst,
+                completion_edge: exit_edge,
+            },
+        );
+        let contracts = Arc::make_mut(&mut func.contracts);
+        contracts.boundary_settlements =
+            vec![claim_settlement(old_len), hosted_exit_settlement(old_len)];
+        selected
+    };
+
+    // 1. Runtime rematerialization at terminator keeps ClaimCompletion before
+    //    the pre-terminator materialization and HostedExitProcessI32 on the terminator.
+    {
+        let mut body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let def_id = body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(42),
+            },
+            keys.materialize_i64,
+            &[0],
+        );
+        body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(99),
+            },
+            keys.materialize_i64,
+            &[1],
+        );
+        let regs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: def_id,
+                    source_value: exit_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(1, gpr_class, unsigned(64)),
+        ];
+        let selected = build_exit_program(body, regs, 0);
+        let rewritten = rematerialize_selected_runtime_value(
+            &selected,
+            0,
+            VirtualRegisterId(0),
+            &env,
+            budget(),
+            &dominance(&selected),
+        )
+        .expect("terminator rematerialization must succeed");
+        let func = &rewritten.selected_plan().functions[0];
+        assert_eq!(func.blocks[0].instructions.len(), 3);
+        assert_eq!(
+            func.boundary_settlements[0].instruction_index, 2,
+            "ClaimCompletion must remain at pre-remat terminator gap (index 2)"
+        );
+        assert_eq!(
+            func.boundary_settlements[1].instruction_index, 3,
+            "HostedExitProcessI32 must advance to terminator index (index 3)"
+        );
+        crate::boundary_settlements::capture_function(func)
+            .expect("captured settlements after remat must validate");
+    }
+
+    // 2. Single runtime spill and batch runtime spill at terminator keep
+    //    ClaimCompletion before the pre-terminator reload and HostedExitProcessI32
+    //    on the terminator.
+    let build_spill_case = || {
+        let mut body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let def0 = body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(7),
+            },
+            keys.materialize_i64,
+            &[0],
+        );
+        let def1 = body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(11),
+            },
+            keys.materialize_i64,
+            &[1],
+        );
+        body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[1, 2]);
+        let regs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: def0,
+                    source_value: exit_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: def1,
+                    source_value: ValueId::new(6).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(2, gpr_class, unsigned(64)),
+        ];
+        build_exit_program(body, regs, 0)
+    };
+
+    {
+        let selected = build_spill_case();
+        let spilled = spill_selected_runtime_value(
+            &selected,
+            0,
+            VirtualRegisterId(0),
+            &env,
+            budget(),
+            &dominance(&selected),
+        )
+        .expect("single terminator spill must succeed");
+        let func = &spilled.selected_plan().functions[0];
+        let new_len = func.blocks[0].instructions.len() as u32;
+        assert!(new_len > 3);
+        assert_eq!(
+            func.boundary_settlements[0].instruction_index,
+            new_len - 1,
+            "single spill ClaimCompletion must stay before pre-terminator reload"
+        );
+        assert_eq!(
+            func.boundary_settlements[1].instruction_index, new_len,
+            "single spill HostedExitProcessI32 must track terminator index"
+        );
+        crate::boundary_settlements::capture_function(func)
+            .expect("captured settlements after single spill must validate");
+    }
+
+    {
+        let selected = build_spill_case();
+        let dom = dominance(&selected);
+        let d0 = crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
+            &selected,
+            0,
+            VirtualRegisterId(0),
+            &env,
+            crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
+            budget(),
+            &dom,
+        )
+        .expect("derive spill 0");
+        let d1 = crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
+            &selected,
+            0,
+            VirtualRegisterId(1),
+            &env,
+            crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
+            budget(),
+            &dom,
+        )
+        .expect("derive spill 1");
+        let batched =
+            crate::allocation::rewrites::runtime_spill::rewrite::apply_runtime_spills_batch(
+                selected.selected_plan().clone(),
+                0,
+                vec![(VirtualRegisterId(0), d0), (VirtualRegisterId(1), d1)],
+            )
+            .expect("batch terminator spill must succeed");
+        let func = &batched.functions[0];
+        let new_len = func.blocks[0].instructions.len() as u32;
+        assert_eq!(
+            func.boundary_settlements[0].instruction_index,
+            new_len - 1,
+            "batch spill ClaimCompletion must stay before pre-terminator reload"
+        );
+        assert_eq!(
+            func.boundary_settlements[1].instruction_index, new_len,
+            "batch spill HostedExitProcessI32 must track terminator index"
+        );
+        crate::boundary_settlements::capture_function(func)
+            .expect("captured settlements after batch spill must validate");
+    }
+}
+
+#[test]
+fn runtime_spill_single_and_batch_dedup_duplicate_fixed_view_uses_on_same_instruction() {
+    use semantic_vocabulary::{IntegerValue, ValueId};
+
+    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+    let rax_view = env.physical().model().view_named("rax").unwrap().id;
+    let add_key = keys
+        .for_semantic(selected_instructions::MachineSemanticKind::WrappingAddI64)
+        .unwrap();
+
+    let build_case = || {
+        let mut body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let def0 = body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(5),
+            },
+            keys.materialize_i64,
+            &[0],
+        );
+        let def1 = body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(9),
+            },
+            keys.materialize_i64,
+            &[1],
+        );
+        body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[1, 3]);
+        // Construct a synthetic instruction with two uses of v0 both pinned to `rax`.
+        let use_id = body.push(SelectedInstructionKind::WrappingAddI64, add_key, &[0, 0, 2]);
+        let use_inst = body
+            .instructions
+            .iter_mut()
+            .find(|inst| inst.id == use_id)
+            .unwrap();
+        use_inst.operands[0].fixed_view = Some(rax_view);
+        use_inst.operands[1].fixed_view = Some(rax_view);
+        use_inst.operands[2].tied_to = None;
+
+        let regs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: def0,
+                    source_value: ValueId::new(1).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: def1,
+                    source_value: ValueId::new(2).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(2, gpr_class, unsigned(64)),
+            scratch(3, gpr_class, unsigned(64)),
+        ];
+        (program(&env, Vec::new(), regs, body, Vec::new()), use_id)
+    };
+
+    // Single spill
+    {
+        let (selected, use_id) = build_case();
+        let spilled = spill_selected_runtime_value(
+            &selected,
+            0,
+            VirtualRegisterId(0),
+            &env,
+            budget(),
+            &dominance(&selected),
+        )
+        .expect("single spill with duplicate fixed_view must succeed");
+        let rewritten = spilled.selected_plan().functions[0].blocks[0]
+            .instructions
+            .iter()
+            .find(|inst| inst.id == use_id)
+            .unwrap();
+        assert_eq!(
+            rewritten.operands[0].virtual_register, rewritten.operands[1].virtual_register,
+            "single spill must reuse one reload for duplicate fixed_view uses on one instruction"
+        );
+        assert_ne!(rewritten.operands[0].virtual_register, VirtualRegisterId(0));
+    }
+
+    // Batch spill
+    {
+        let (selected, use_id) = build_case();
+        let dom = dominance(&selected);
+        let d0 = crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
+            &selected,
+            0,
+            VirtualRegisterId(0),
+            &env,
+            crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
+            budget(),
+            &dom,
+        )
+        .expect("derive spill 0");
+        let d1 = crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
+            &selected,
+            0,
+            VirtualRegisterId(1),
+            &env,
+            crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
+            budget(),
+            &dom,
+        )
+        .expect("derive spill 1");
+        let batched =
+            crate::allocation::rewrites::runtime_spill::rewrite::apply_runtime_spills_batch(
+                selected.selected_plan().clone(),
+                0,
+                vec![(VirtualRegisterId(0), d0), (VirtualRegisterId(1), d1)],
+            )
+            .expect("batch spill with duplicate fixed_view must succeed");
+        let rewritten = batched.functions[0].blocks[0]
+            .instructions
+            .iter()
+            .find(|inst| inst.id == use_id)
+            .unwrap();
+        assert_eq!(
+            rewritten.operands[0].virtual_register, rewritten.operands[1].virtual_register,
+            "batch spill must reuse one reload for duplicate fixed_view uses on one instruction"
+        );
+        assert_ne!(rewritten.operands[0].virtual_register, VirtualRegisterId(0));
+    }
+}
+
+#[test]
+fn apply_runtime_spills_batch_rejects_clobbered_shared_spill_slot_reload() {
+    use semantic_vocabulary::{IntegerValue, ValueId};
+
+    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+    let shared_slot = LocalStorageSlotId::Spill {
+        register: VirtualRegisterId(99),
+    };
+
+    let mut body = Body {
+        environment: &env,
+        instructions: Vec::new(),
+    };
+    let def0 = body.push(
+        SelectedInstructionKind::MaterializeI64 {
+            value: IntegerValue::Unsigned(1),
+        },
+        keys.materialize_i64,
+        &[0],
+    );
+    let def1 = body.push(
+        SelectedInstructionKind::MaterializeI64 {
+            value: IntegerValue::Unsigned(2),
+        },
+        keys.materialize_i64,
+        &[1],
+    );
+    // Clobber `shared_slot` between `def0`/`def1` and their uses.
+    body.push(
+        SelectedInstructionKind::Store64 {
+            slot: FrameStorageSlotId::Local(shared_slot),
+            byte_offset: 0,
+        },
+        keys.store64.unwrap(),
+        &[2, 3],
+    );
+    body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 4]);
+    body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[1, 5]);
+    let regs = vec![
+        VirtualRegister {
+            id: VirtualRegisterId(0),
+            scalar_type: unsigned(64),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: def0,
+                source_value: ValueId::new(1).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: VirtualRegisterId(1),
+            scalar_type: unsigned(64),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: def1,
+                source_value: ValueId::new(2).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        scratch(2, gpr_class, unsigned(64)),
+        scratch(3, gpr_class, unsigned(64)),
+        scratch(4, gpr_class, unsigned(64)),
+        scratch(5, gpr_class, unsigned(64)),
+    ];
+    let selected = program(
+        &env,
+        vec![SelectedLocalStorageSlot {
+            id: shared_slot,
+            byte_size: 8,
+            alignment: 8,
+        }],
+        regs,
+        body,
+        Vec::new(),
+    );
+    let dom = dominance(&selected);
+    let mut d0 = crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
+        &selected,
+        0,
+        VirtualRegisterId(0),
+        &env,
+        crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
+        budget(),
+        &dom,
+    )
+    .expect("derive spill 0");
+    let d1 = crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
+        &selected,
+        0,
+        VirtualRegisterId(1),
+        &env,
+        crate::allocation::rewrites::runtime_spill::RuntimeSpillSpanPolicy::UnitWriteBounded,
+        budget(),
+        &dom,
+    )
+    .expect("derive spill 1");
+    // Force spill 0 to assign its store and reload to the clobbered shared slot.
+    d0.assignment.stores.fill(shared_slot);
+    for block_loads in &mut d0.assignment.loads {
+        for (_, slot) in &mut block_loads.instructions {
+            *slot = shared_slot;
+        }
+        if let Some(slot) = &mut block_loads.end_of_block {
+            *slot = shared_slot;
+        }
+    }
+    let result = crate::allocation::rewrites::runtime_spill::rewrite::apply_runtime_spills_batch(
+        selected.selected_plan().clone(),
+        0,
+        vec![(VirtualRegisterId(0), d0), (VirtualRegisterId(1), d1)],
+    );
+    assert_eq!(
+        result.err(),
+        Some(RuntimeSpillError::ClobberedSpillReload),
+        "batch runtime spill must verify shared-slot reloads against clobbering stores"
+    );
+}
+
+#[test]
+fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_settlement() {
+    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = env.selected_keys();
+    let load256_key = keys.packed_load_256.unwrap();
+    let add_key = keys
+        .for_semantic(selected_instructions::MachineSemanticKind::PackedAddI16x16Reg)
+        .unwrap();
+    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+    let vec256_class = env.constraint(load256_key).unwrap().operands[1].class;
+    let vec256_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 256).unwrap());
+    let shared_place = PlaceId::new(1).unwrap();
+    let struct_ty = semantic_vocabulary::StructuralTypeId::new(1).unwrap();
+
+    let attach_shared_borrow = |selected: &mut SelectedProgram| {
+        let plan = std::sync::Arc::make_mut(&mut selected.plan);
+        let contracts = std::sync::Arc::make_mut(&mut plan.functions[0].contracts);
+        contracts.structural = Some(target_vocabulary::LegalizedStructuralContract {
+            result: None,
+            structural_types: Default::default(),
+            parameters: vec![target_vocabulary::LegalizedCallUnitParameter {
+                semantic: terminal_psi::StructuralParameterDeclaration {
+                    place: shared_place,
+                    position: 0,
+                    structural_type: struct_ty,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    access: terminal_psi::StructuralAccess::SharedBorrow,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                },
+                target: target_vocabulary::TargetStructuralParameter {
+                    place: shared_place,
+                    structural_type: struct_ty,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    access: terminal_psi::StructuralAccess::SharedBorrow,
+                    projected_qualifications: Vec::new(),
+                    shape: calling_conventions::ValueShape::integer(8, 8),
+                    placement: calling_conventions::ValuePlacement {
+                        shape: calling_conventions::ValueShape::integer(8, 8),
+                        locations: Vec::new(),
+                    },
+                },
+            }],
+            structural_places: Vec::new(),
+            entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+        });
+    };
+
+    // 1. Negative: a `WriteBacking` access on `shared_place` must disqualify
+    //    `ReadOnlyPackedLoad` rematerialization even without a `WritePlace` row.
+    {
+        let mut body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let load_def = body.push(
+            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+            load256_key,
+            &[0, 1],
+        );
+        let write_inst = body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: semantic_vocabulary::IntegerValue::Unsigned(0),
+            },
+            keys.materialize_i64,
+            &[4],
+        );
+        body.push(
+            SelectedInstructionKind::PackedAddI16x16Reg,
+            add_key,
+            &[1, 1, 2],
+        );
+        body.push(
+            SelectedInstructionKind::PackedAddI16x16Reg,
+            add_key,
+            &[1, 2, 3],
+        );
+        let regs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    parameter_index: 0,
+                    place: shared_place,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: vec256_ty,
+                class: vec256_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: load_def,
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(2, vec256_class, vec256_ty),
+            scratch(3, vec256_class, vec256_ty),
+            scratch(4, gpr_class, unsigned(64)),
+        ];
+        let accesses = vec![SelectedMemoryAccess {
+            instruction: write_inst,
+            origin: selected_instructions::SelectedMemoryAccessOrigin::Operation(
+                OperationId::new(1).unwrap(),
+            ),
+            place: shared_place,
+            byte_offset: 0,
+            byte_count: 32,
+            role: selected_instructions::SelectedMemoryAccessRole::WriteBacking,
+        }];
+        let mut selected = program(&env, Vec::new(), regs, body, accesses);
+        attach_shared_borrow(&mut selected);
+        assert!(
+            rematerialize_selected_runtime_value(
+                &selected,
+                0,
+                VirtualRegisterId(1),
+                &env,
+                budget(),
+                &dominance(&selected),
+            )
+            .is_err(),
+            "ReadOnlyPackedLoad must refuse places written by non-WritePlace roles"
+        );
+    }
+
+    // 2. Negative: a single-use `ReadOnlyPackedLoad` carrying a `WorkSettlement`
+    //    must also be refused because the original definition remains in the block.
+    {
+        let mut body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let load_def = body.push(
+            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+            load256_key,
+            &[0, 1],
+        );
+        body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: semantic_vocabulary::IntegerValue::Unsigned(99),
+            },
+            keys.materialize_i64,
+            &[3],
+        );
+        body.push(
+            SelectedInstructionKind::PackedAddI16x16Reg,
+            add_key,
+            &[1, 1, 2],
+        );
+        let op_id = semantic_vocabulary::OperationId::new(1).unwrap();
+        body.instructions[0].provenance =
+            selected_instructions::SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![op_id],
+                    work: vec![operation_evidence::provenance::WorkSettlement {
+                        site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
+                        units: 1,
+                    }],
+                    ..Default::default()
+                },
+            );
+        let regs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    parameter_index: 0,
+                    place: shared_place,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: vec256_ty,
+                class: vec256_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: load_def,
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(2, vec256_class, vec256_ty),
+            scratch(3, gpr_class, unsigned(64)),
+        ];
+        let mut selected = program(&env, Vec::new(), regs, body, Vec::new());
+        attach_shared_borrow(&mut selected);
+        assert!(
+            rematerialize_selected_runtime_value(
+                &selected,
+                0,
+                VirtualRegisterId(1),
+                &env,
+                budget(),
+                &dominance(&selected),
+            )
+            .is_err(),
+            "single-use non-constant rematerialization with provenance.work must be refused"
+        );
+    }
+}

@@ -884,13 +884,11 @@ fn admit_inner<'source>(
     if !defined || uses == 0 {
         return Err(RuntimeRematerializationError::UnsupportedValue);
     }
-    // Non-constant rematerialization clones `defined_instruction.provenance`
-    // onto each regenerated copy when `initializer.is_none()`; refuse if that
-    // would duplicate `WorkSettlement` entries across multiple uses.
-    if !is_pure_constant
-        && initializer.is_none()
-        && uses > 1
-        && !defined_instruction.provenance.work.is_empty()
+    // Non-constant rematerialization retains `defined_instruction` and clones
+    // `defined_instruction.provenance` onto each regenerated copy when
+    // `initializer.is_none()`; refuse if that would duplicate `WorkSettlement`
+    // entries across the original definition and any regenerated copy.
+    if !is_pure_constant && initializer.is_none() && !defined_instruction.provenance.work.is_empty()
     {
         return Err(RuntimeRematerializationError::UnsupportedValue);
     }
@@ -1093,10 +1091,37 @@ pub(crate) fn materialization(
     })
 }
 
+fn is_write_memory_access_role(role: SelectedMemoryAccessRole) -> bool {
+    match role {
+        SelectedMemoryAccessRole::WritePlace
+        | SelectedMemoryAccessRole::WriteByteSpan { .. }
+        | SelectedMemoryAccessRole::WriteByteSequence { .. }
+        | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+        | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+        | SelectedMemoryAccessRole::WriteElementView { .. }
+        | SelectedMemoryAccessRole::WriteBacking
+        | SelectedMemoryAccessRole::WriteBackingSpan
+        | SelectedMemoryAccessRole::WriteLocal { .. }
+        | SelectedMemoryAccessRole::WriteOutgoing { .. } => true,
+        SelectedMemoryAccessRole::ReadReturnedView { .. }
+        | SelectedMemoryAccessRole::ReadByteSpan { .. }
+        | SelectedMemoryAccessRole::ReadByteSequence { .. }
+        | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+        | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+        | SelectedMemoryAccessRole::ReadElementView { .. }
+        | SelectedMemoryAccessRole::ReadPlace
+        | SelectedMemoryAccessRole::ReadBacking
+        | SelectedMemoryAccessRole::ReadBackingSpan
+        | SelectedMemoryAccessRole::ReadLocal { .. }
+        | SelectedMemoryAccessRole::AddressLocal { .. }
+        | SelectedMemoryAccessRole::AddressOutgoing { .. } => false,
+    }
+}
+
 /// Returns `true` iff `base_reg` is an unpinned SSA single-def pointer register
 /// that dominates `def_block` and points into provably immutable memory (either a
 /// read-only `.rodata` `ByteLiteral` image address or a `StructuralAccess::SharedBorrow`
-/// parameter with no `WritePlace` in `function.memory_accesses`), and every
+/// parameter with no write access in `function.memory_accesses`), and every
 /// `memory_accesses` row on `definition` is a `ReadPlace` of an unwritten place.
 fn is_provably_readonly_single_def_base(
     function: &SelectedFunction,
@@ -1119,7 +1144,7 @@ fn is_provably_readonly_single_def_base(
         function
             .memory_accesses
             .iter()
-            .any(|a| a.place == place && a.role == SelectedMemoryAccessRole::WritePlace)
+            .any(|a| a.place == place && is_write_memory_access_role(a.role))
     };
     if let Some(ctx) = batch_ctx {
         for &access_idx in ctx.accesses_for_instruction(definition) {

@@ -127,6 +127,10 @@ pub fn rematerialize_selected_runtime_value(
                 } else if !block.instructions.is_empty() {
                     instructions.extend_from_slice(&block.instructions);
                 }
+                // Anchor `ClaimCompletion` settlements at the pre-terminator gap
+                // before any terminator or edge rematerializations are inserted.
+                push_position(&mut boundaries, has_settlements, instructions.len())
+                    .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
                 // Share one unpinned rematerialization across terminator operands and
                 // all outgoing successor edges of this block so multi-successor branches
                 // feeding a common `SameHomeComponent` diamond never create two
@@ -232,8 +236,6 @@ pub fn rematerialize_selected_runtime_value(
                         }
                     }
                 }
-                push_position(&mut boundaries, has_settlements, instructions.len())
-                    .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
                 push_position(&mut positions, has_settlements, instructions.len())
                     .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
                 if has_settlements {
