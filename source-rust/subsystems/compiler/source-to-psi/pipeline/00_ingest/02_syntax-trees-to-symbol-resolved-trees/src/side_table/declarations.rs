@@ -1866,7 +1866,7 @@ fn index_attached_machine_item(
     }
 }
 
-fn index_machine_item(
+pub(super) fn index_machine_item(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,

@@ -249,6 +249,19 @@ pub(super) fn resolve_item_body(
     parent_scope: SymbolId,
     item_handle: ItemHandle,
 ) {
+    let previous_item = sink.current_item;
+    sink.current_item = Some(item_handle);
+    resolve_item_body_inner(ast, sink, symbols, parent_scope, item_handle);
+    sink.current_item = previous_item;
+}
+
+fn resolve_item_body_inner(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    parent_scope: SymbolId,
+    item_handle: ItemHandle,
+) {
     let item_scope = sink.item_symbol(item_handle).unwrap_or(parent_scope);
     match ast.root_item(item_handle) {
         Item::Machine(machine) => {
@@ -864,13 +877,16 @@ pub(super) fn resolve_item_body(
                         {
                             sink.side_table.selected_machines.push((member, symbol));
                         } else {
-                            SideTableSymbolIndex::record_refusal(
-                                sink.side_table,
-                                ResolveRefusalKind::UndeclaredIdentifier,
-                                requirement.source_span(),
-                                None,
-                                Some(item_scope),
-                            );
+                            sink.side_table.record_refusal(ResolveRefusal {
+                                kind: ResolveRefusalKind::UndeclaredIdentifier,
+                                span: requirement.source_span(),
+                                existing_symbol: None,
+                                related_symbol: Some(item_scope),
+                                type_lookup: Some(TypeLookup::ConformanceSelection {
+                                    conformance: item_handle,
+                                    ordinal: ordinal as u32,
+                                }),
+                            });
                         }
                     }
                 }
@@ -1037,6 +1053,26 @@ fn resolve_machine_body(
     sink.leave_depth();
 }
 
+fn type_ref_is_build_plan(ast: &SyntaxTrees, handle: TypeReferenceHandle) -> bool {
+    if !handle.is_valid() {
+        return false;
+    }
+    match ast.type_references.type_reference(handle) {
+        TypeReferenceNode::Reference { referee, .. } => type_ref_is_build_plan(ast, *referee),
+        TypeReferenceNode::Named(ident) => ident.as_str(ast) == "BuildPlan",
+        TypeReferenceNode::Generic { base_name, .. } => base_name.as_str(ast) == "BuildPlan",
+        TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Slice { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => false,
+    }
+}
+
 fn resolve_machine_body_inner(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
@@ -1045,6 +1081,33 @@ fn resolve_machine_body_inner(
     machine: &Machine,
 ) {
     let source_id = machine.name.source_span().source_id;
+    // Dual-use files (e.g. a named Build entry sharing a file with its Product entry, or a
+    // Build helper package also imported by a Product) contain Build-phase machines taking
+    // `BuildPlan`. During Product compilation `BuildPlan` is absent from scope; skip those
+    // Build-phase machines here so they do not spuriously fail Product resolution.
+    if !symbols.is_build_scope_source(source_id)
+        && symbols
+            .lexical_candidate(machine_scope, "BuildPlan", NS_TYPE)
+            .is_none()
+        && ast
+            .items
+            .state_handles(machine.states)
+            .iter()
+            .any(|&state_handle| {
+                let state = ast.items.state(state_handle);
+                ast.items
+                    .state_parameters(state.parameters)
+                    .iter()
+                    .any(|&param_handle| {
+                        type_ref_is_build_plan(
+                            ast,
+                            ast.items.state_parameter(param_handle).type_reference,
+                        )
+                    })
+            })
+    {
+        return;
+    }
     resolve_type_parameter_types(
         ast,
         sink,
@@ -1257,6 +1320,14 @@ fn resolve_state_signature(
         source_id,
         signature.type_parameters,
     );
+    let body_scope = symbols.insert_symbol(
+        SideTableSymbolKind::BlockScope,
+        Some(sig_scope),
+        0,
+        source_id,
+        false,
+        None,
+    );
     for &param_handle in ast.items.state_parameters(signature.parameters) {
         let param = ast.items.state_parameter(param_handle);
         if param.type_reference.is_valid() {
@@ -1264,7 +1335,7 @@ fn resolve_state_signature(
                 ast,
                 sink,
                 symbols,
-                sig_scope,
+                body_scope,
                 source_id,
                 param.type_reference,
             );
@@ -1272,7 +1343,7 @@ fn resolve_state_signature(
         let name_id = symbols.intern_identifier(ast, &param.name);
         symbols.insert_symbol(
             SideTableSymbolKind::Parameter,
-            Some(sig_scope),
+            Some(body_scope),
             name_id,
             source_id,
             false,
@@ -1283,20 +1354,20 @@ fn resolve_state_signature(
         .type_references
         .type_reference_handles(signature.service_reaches)
     {
-        resolve_service_reach_reference(ast, sink, symbols, sig_scope, source_id, reach);
+        resolve_service_reach_reference(ast, sink, symbols, body_scope, source_id, reach);
     }
     for &invoke in ast
         .type_references
         .type_reference_handles(signature.invokes)
     {
-        resolve_invocation_reference(ast, sink, symbols, sig_scope, source_id, invoke);
+        resolve_invocation_reference(ast, sink, symbols, body_scope, source_id, invoke);
     }
     if signature.return_type.is_valid() {
         resolve_type_reference(
             ast,
             sink,
             symbols,
-            sig_scope,
+            body_scope,
             source_id,
             signature.return_type,
         );
@@ -1305,13 +1376,29 @@ fn resolve_state_signature(
         ast,
         sink,
         symbols,
-        sig_scope,
+        body_scope,
         source_id,
         signature.contracts,
     );
     if let Some(default_body) = signature.default_body {
+        for nested_handle in default_body.nested_machines.handles() {
+            if let Item::Machine(nested_machine) = ast.root_item(nested_handle) {
+                super::declarations::index_machine_item(
+                    ast,
+                    sink,
+                    symbols,
+                    body_scope,
+                    nested_handle,
+                    nested_machine,
+                    true,
+                );
+            }
+        }
         for &stmt in ast.items.statements(default_body.statements) {
-            resolve_statement(ast, sink, symbols, sig_scope, source_id, stmt);
+            resolve_statement(ast, sink, symbols, body_scope, source_id, stmt);
+        }
+        for nested_handle in default_body.nested_machines.handles() {
+            resolve_item_body(ast, sink, symbols, body_scope, nested_handle);
         }
     }
 }
@@ -2407,13 +2494,65 @@ fn resolve_static_machine_argument(
         if segments.len() == 1 && matches!(segments[0], "true" | "false") {
             return None;
         }
-        match symbols.resolve_qualified_path(
-            sink.side_table,
-            scope,
-            source_id,
-            segments,
-            namespace_mask | NS_CONFORMANCE,
-        ) {
+        let lookup = if segments.len() == 1 {
+            let arg_span = argument.path[0].source_span();
+            let pinned_param = if !arg_span.span.is_empty() {
+                sink.side_table
+                    .parameter_symbols
+                    .iter()
+                    .find(|&&(decl_span, param_sym)| {
+                        decl_span == arg_span
+                            && symbols.record(param_sym).is_some_and(|record| {
+                                matches!(
+                                    record.kind,
+                                    SideTableSymbolKind::GenericParam
+                                        | SideTableSymbolKind::GenericConstParam
+                                ) && record.parent.is_some_and(|owner| {
+                                    let mut cursor = Some(scope);
+                                    let mut depth = 0usize;
+                                    while let Some(cur) = cursor {
+                                        if cur == owner {
+                                            return true;
+                                        }
+                                        if depth >= 64 {
+                                            break;
+                                        }
+                                        depth += 1;
+                                        cursor = symbols.record(cur).and_then(|r| r.parent);
+                                    }
+                                    false
+                                })
+                            })
+                    })
+                    .map(|&(_, param_sym)| param_sym)
+            } else {
+                None
+            };
+            if let Some(symbol) = pinned_param {
+                QualifiedNameLookup::Resolved {
+                    symbol,
+                    call_route: None,
+                    public_only: false,
+                }
+            } else {
+                symbols.resolve_qualified_path(
+                    sink.side_table,
+                    scope,
+                    source_id,
+                    segments,
+                    namespace_mask | NS_CONFORMANCE,
+                )
+            }
+        } else {
+            symbols.resolve_qualified_path(
+                sink.side_table,
+                scope,
+                source_id,
+                segments,
+                namespace_mask | NS_CONFORMANCE,
+            )
+        };
+        match lookup {
             QualifiedNameLookup::Resolved { symbol, .. } => {
                 let symbol = resolve_applied_member(
                     ast,
@@ -2598,7 +2737,26 @@ fn resolve_statement_inner(
                     false,
                 );
             }
+            let local_name_text = local.name.as_str(ast);
             let local_name_id = symbols.intern_identifier(ast, &local.name);
+            if !local_name_text.is_empty()
+                && local_name_text != "_"
+                && !local_name_text.starts_with("__")
+                && !local.name.source_span().span.is_empty()
+                && let Some(existing) = symbols.find_direct_child_by_name_and_kind(
+                    scope,
+                    local_name_id,
+                    SideTableSymbolKind::Local,
+                )
+            {
+                sink.side_table.record_refusal(ResolveRefusal {
+                    kind: ResolveRefusalKind::DuplicateDeclaration,
+                    span: local.name.source_span(),
+                    existing_symbol: Some(existing),
+                    related_symbol: Some(scope),
+                    type_lookup: Some(TypeLookup::DuplicateLocal(handle)),
+                });
+            }
             let local_symbol = symbols.insert_symbol(
                 SideTableSymbolKind::Local,
                 Some(scope),
@@ -3130,13 +3288,23 @@ fn resolve_expression_inner(
                         None
                     }
                     QualifiedNameLookup::NotFound => {
-                        SideTableSymbolIndex::record_refusal(
-                            sink.side_table,
-                            ResolveRefusalKind::UndeclaredIdentifier,
-                            member_idents[0].source_span(),
-                            None,
-                            None,
-                        );
+                        let captured = if member_idents.len() == 1 {
+                            symbols.enclosing_runtime_binding(scope, member_idents[0].as_str(ast))
+                        } else {
+                            None
+                        };
+                        let type_lookup = if captured.is_some() {
+                            Some(TypeLookup::CapturedRuntimeBinding(handle))
+                        } else {
+                            Some(TypeLookup::ValueLookup(sink.current_item))
+                        };
+                        sink.side_table.record_refusal(ResolveRefusal {
+                            kind: ResolveRefusalKind::UndeclaredIdentifier,
+                            span: member_idents[0].source_span(),
+                            existing_symbol: captured,
+                            related_symbol: None,
+                            type_lookup,
+                        });
                         None
                     }
                 }
@@ -3519,26 +3687,42 @@ fn product_description_operation(
     };
     let ExpressionNode::Name {
         members,
-        application: None,
+        application,
     } = ast.expressions.expression(operand)
     else {
         return None;
     };
     let members = ast.expressions.identifier_path_members(*members);
-    if members.len() < 2
+    if (members.len() < 2 && application.is_none())
+        || members.is_empty()
         || members
             .iter()
             .any(|name| name.source_span().source_id != source_id)
     {
         return None;
     }
-    let alias = semantic_vocabulary::SourceLocator::parse(members.first()?.as_str(ast))?.alias?;
-    if let Some(binding) = symbols.lookup_file_alias(sink.side_table, source_id, alias)
+    let first_text = members.first()?.as_str(ast);
+    if let Some(alias) =
+        semantic_vocabulary::SourceLocator::parse(first_text).and_then(|locator| locator.alias)
+    {
+        if let Some(binding) = symbols.lookup_file_alias(sink.side_table, source_id, alias)
+            && symbols.is_build_scope_source(symbols.record(binding.target_scope)?.source_id)
+        {
+            return None;
+        }
+        return Some(operation);
+    }
+    // Also allow bare package-alias product selectors such as `api::Status::Ready`
+    // when the leading segment does not refer to a Build-scope file alias.
+    if let Some(binding) = symbols.lookup_file_alias(sink.side_table, source_id, first_text)
         && symbols.is_build_scope_source(symbols.record(binding.target_scope)?.source_id)
     {
         return None;
     }
-    Some(operation)
+    if members.len() >= 2 {
+        return Some(operation);
+    }
+    None
 }
 
 /// Only a case of the resolved machine's own hardware module establishes
@@ -3625,7 +3809,7 @@ fn resolve_call_expression(
             span,
             existing_symbol: None,
             related_symbol,
-            type_lookup: Some(TypeLookup::Call),
+            type_lookup: Some(TypeLookup::Call(sink.current_item)),
         });
     };
     let receiver_symbol = if call.receiver.is_valid() {
@@ -3790,7 +3974,7 @@ fn resolve_call_expression(
                             return None;
                         }
                         let span = member_idents
-                            .last()
+                            .first()
                             .map_or(SourceSpan::default(), |ident| ident.source_span());
                         missing_call(sink, span, Some(parent));
                         None
@@ -4041,15 +4225,57 @@ fn resolve_struct_literal(
     literal: &TableStructLiteral,
 ) -> Option<SymbolId> {
     if literal.application_type.is_valid() {
-        resolve_reference(
-            ast,
-            sink,
-            symbols,
-            scope,
-            source_id,
-            literal.application_type,
-            TypePosition::Pattern,
-        );
+        let applied_to_variant = if let TypeReferenceNode::ConstructorCarrier(argument) =
+            ast.type_references.type_reference(literal.application_type)
+            && !argument.path.is_empty()
+            && argument.application.is_some()
+        {
+            with_identifier_path_segments(ast, &argument.path, |segments| {
+                if !matches!(
+                    symbols.resolve_qualified_path(
+                        sink.side_table,
+                        scope,
+                        source_id,
+                        segments,
+                        NS_TYPE,
+                    ),
+                    QualifiedNameLookup::Resolved { .. }
+                ) && let QualifiedNameLookup::Resolved { symbol, .. } = symbols
+                    .resolve_qualified_path(sink.side_table, scope, source_id, segments, NS_VALUE)
+                    && symbols
+                        .record(symbol)
+                        .is_some_and(|record| record.kind == SideTableSymbolKind::Variant)
+                {
+                    let span = argument
+                        .path
+                        .last()
+                        .map_or(SourceSpan::default(), |ident| ident.source_span());
+                    sink.side_table.record_refusal(ResolveRefusal {
+                        kind: ResolveRefusalKind::InvalidConstructorApplication,
+                        span,
+                        existing_symbol: None,
+                        related_symbol: Some(symbol),
+                        type_lookup: Some(TypeLookup::CaseConstructorArguments),
+                    });
+                    true
+                } else {
+                    false
+                }
+            })
+        } else {
+            false
+        };
+        if !applied_to_variant {
+            resolve_reference(
+                ast,
+                sink,
+                symbols,
+                scope,
+                source_id,
+                literal.application_type,
+                TypePosition::Pattern,
+            );
+        }
     }
 
     let ctor_text = literal.constructor_name.as_str(ast);
