@@ -676,6 +676,15 @@ pub struct PreparedFieldStorage {
     pub storage: semantic_vocabulary::AuthoredFieldStorage,
 }
 
+/// One placed `PrivateCallbackSlot` field inside a settled [`PreparedFixedLayoutEntry`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedPrivateFieldStorage {
+    /// Stage 02 symbol ID of the `PrivateCallbackSlot` conformance declaration.
+    pub slot_symbol_id: u32,
+    /// Byte offset inside the enclosing `LayoutStorage` object.
+    pub byte_offset: u64,
+}
+
 /// Settled compile-time `FixedLayout<Value>` evaluation for one closed
 /// `LayoutStorage<Value, Policy>` application and target.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -702,6 +711,7 @@ pub struct PreparedFixedLayoutEntry {
     pub byte_size: u64,
     pub byte_alignment: u64,
     pub field_storages: Vec<PreparedFieldStorage>,
+    pub private_fields: Vec<PreparedPrivateFieldStorage>,
     pub is_overlay: bool,
     pub overlay_members: Vec<(u32, u64)>,
     pub tagged: Option<PreparedTaggedLayout>,

@@ -1127,10 +1127,218 @@ fn validate_to_prepared_entry(
         byte_size: evaluated.byte_size,
         byte_alignment: evaluated.byte_alignment,
         field_storages,
+        private_fields: Vec::new(),
         is_overlay: evaluated.is_overlay,
         overlay_members: evaluated.overlay_members,
         tagged: evaluated.tagged,
     })
+}
+
+fn collect_private_fields_in_expression(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    expr_handle: syntax_trees::expression::ExpressionHandle,
+    out: &mut Vec<prepared_source::side_table::PreparedPrivateFieldStorage>,
+) {
+    use syntax_trees::expression::ExpressionNode;
+    if !expr_handle.is_valid() {
+        return;
+    }
+    match syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Call(call) => {
+            let callee_name_and_args = if call.callee.is_valid()
+                && let ExpressionNode::Name {
+                    members,
+                    application,
+                } = syntax.expressions.expression(call.callee)
+            {
+                let name = syntax
+                    .expressions
+                    .identifier_path_members(*members)
+                    .last()
+                    .map(|id| id.as_str(syntax))
+                    .unwrap_or("");
+                let app_args = application
+                    .as_deref()
+                    .map(|app| &app.arguments[..])
+                    .unwrap_or(&[]);
+                (name, app_args)
+            } else {
+                ("", &[][..])
+            };
+            let target_name = if !call.target.as_str(syntax).is_empty() {
+                call.target.as_str(syntax)
+            } else {
+                callee_name_and_args.0
+            };
+            let explicit_static_args = if !call.machine_arguments.is_empty() {
+                &call.machine_arguments[..]
+            } else {
+                callee_name_and_args.1
+            };
+            let args = syntax.expressions.expression_handles(call.arguments);
+            let bare_target_name = target_name.rsplit("::").next().unwrap_or(target_name);
+            if matches!(
+                bare_target_name,
+                "layout_plan_place_private" | "layout_plan_place_private_field"
+            ) && explicit_static_args.len() == 1
+                && args.len() == 2
+            {
+                let slot_arg = &explicit_static_args[0];
+                let slot_symbol_id = if slot_arg.type_reference.is_valid() {
+                    resolved
+                        .type_symbol(dense_index, slot_arg.type_reference)
+                        .map(|sym| sym.raw())
+                } else {
+                    None
+                }
+                .or_else(|| {
+                    let slot_name =
+                        slot_arg
+                            .path
+                            .last()
+                            .map(|id| id.as_str(syntax))
+                            .or_else(|| {
+                                slot_arg.type_reference.is_valid().then(|| {
+                                    syntax
+                                        .type_references
+                                        .type_reference(slot_arg.type_reference)
+                                        .as_named()
+                                        .map(|id| id.as_str(syntax))
+                                })?
+                            })?;
+                    syntax.roots.items.iter().copied().find_map(|item_handle| {
+                        let Item::Conformance(conformance) = syntax.items.item(item_handle) else {
+                            return None;
+                        };
+                        let alias = conformance.alias.as_ref()?;
+                        if alias.as_str(syntax) != slot_name {
+                            return None;
+                        }
+                        resolved
+                            .item_symbol(dense_index, item_handle)
+                            .map(|sym| sym.raw())
+                    })
+                });
+                let offset = if bare_target_name == "layout_plan_place_private" {
+                    match syntax.expressions.expression(args[1]) {
+                        ExpressionNode::Integer(lit) => lit.value_u64(),
+                        _ => None,
+                    }
+                } else {
+                    match syntax.expressions.expression(args[1]) {
+                        ExpressionNode::StructLiteral(lit) => syntax
+                            .expressions
+                            .struct_fields(lit.fields)
+                            .iter()
+                            .find(|field| field.name.as_str(syntax) == "offset")
+                            .and_then(|field| match syntax.expressions.expression(field.value) {
+                                ExpressionNode::Integer(int_lit) => int_lit.value_u64(),
+                                _ => None,
+                            }),
+                        _ => None,
+                    }
+                };
+                if let (Some(slot_symbol_id), Some(byte_offset)) = (slot_symbol_id, offset)
+                    && !out.iter().any(|existing| {
+                        existing.slot_symbol_id == slot_symbol_id
+                            && existing.byte_offset == byte_offset
+                    })
+                {
+                    out.push(prepared_source::side_table::PreparedPrivateFieldStorage {
+                        slot_symbol_id,
+                        byte_offset,
+                    });
+                }
+            }
+            collect_private_fields_in_expression(syntax, dense_index, resolved, call.callee, out);
+            collect_private_fields_in_expression(syntax, dense_index, resolved, call.receiver, out);
+            for &arg in args {
+                collect_private_fields_in_expression(syntax, dense_index, resolved, arg, out);
+            }
+        }
+        ExpressionNode::Block(block) => {
+            collect_private_fields_in_statements(
+                syntax,
+                dense_index,
+                resolved,
+                block.statements,
+                out,
+            );
+            if block.tail.is_valid() {
+                collect_private_fields_in_expression(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    block.tail,
+                    out,
+                );
+            }
+        }
+        ExpressionNode::Match(match_expr) => {
+            for arm in syntax.expressions.match_arms(match_expr.arms) {
+                collect_private_fields_in_expression(syntax, dense_index, resolved, arm.value, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_private_fields_in_statements(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    statements: arena::HandleSpan<syntax_trees::statement::StatementHandle>,
+    out: &mut Vec<prepared_source::side_table::PreparedPrivateFieldStorage>,
+) {
+    use syntax_trees::statement::StatementNode;
+    for &stmt_handle in syntax.items.statements(statements) {
+        match syntax.statements.statement(stmt_handle) {
+            StatementNode::Transition(transition) => {
+                if let syntax_trees::statement::TransitionTargetNode::Value(expr) =
+                    syntax.statements.transition_target(transition.target)
+                {
+                    collect_private_fields_in_expression(syntax, dense_index, resolved, *expr, out);
+                }
+            }
+            StatementNode::LocalData(local) => {
+                collect_private_fields_in_expression(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    local.initial_value,
+                    out,
+                );
+            }
+            StatementNode::Assignment(assign) => {
+                collect_private_fields_in_expression(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    assign.value,
+                    out,
+                );
+            }
+            StatementNode::Expression(expr) => {
+                collect_private_fields_in_expression(syntax, dense_index, resolved, *expr, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_private_fields_in_machine(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    machine: &syntax_trees::item::Machine,
+    out: &mut Vec<prepared_source::side_table::PreparedPrivateFieldStorage>,
+) {
+    for &state_handle in syntax.items.state_handles(machine.states) {
+        let state = syntax.items.state(state_handle);
+        collect_private_fields_in_statements(syntax, dense_index, resolved, state.statements, out);
+    }
 }
 
 /// Discovers and evaluates all closed `LayoutStorage<Value, Policy>` fixed-layout
@@ -1481,7 +1689,7 @@ fn settle_one_layout_storage_type(
         Item::Data(data) => data.name.as_str(syntax),
         _ => "",
     };
-    let entry = validate_to_prepared_entry(
+    let mut entry = validate_to_prepared_entry(
         layout_type_id.raw(),
         value_symbol_id,
         policy_symbol_id,
@@ -1499,6 +1707,20 @@ fn settle_one_layout_storage_type(
                 .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
         ]
     })?;
+    if let Item::Conformance(conformance) = syntax.items.item(conformance_item)
+        && let Some(syntax_trees::item::ConformanceMember::Machine(plan_machine)) = syntax
+            .items
+            .conformance_members(conformance.members)
+            .get(plan_member_index)
+    {
+        collect_private_fields_in_machine(
+            syntax,
+            dense_index,
+            resolved,
+            plan_machine,
+            &mut entry.private_fields,
+        );
+    }
     prepared.fixed_layouts.push(entry);
     visiting.pop();
     Ok(())
