@@ -28,6 +28,8 @@
 // For `Compile` with more than one worker, we also warm the integer-proof prefix
 // asynchronously on a sibling worker so it overlaps with project opening.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 #[path = "arguments/arguments.rs"]
 mod arguments;
 mod commands;
@@ -99,7 +101,17 @@ fn main() -> ExitCode {
             options,
             accept_all,
         } => commands::packages::run(PackageCommand::DiscardReview, options, accept_all, output),
-        command => return run_on_execution_budget(command, output),
+        command @ Invocation::ListProfiles(_)
+        | command @ Invocation::Compile(_)
+        | command @ Invocation::Run(_)
+        | command @ Invocation::Analyze(_)
+        | command @ Invocation::Complexity(_)
+        | command @ Invocation::RewriteSource(_)
+        | command @ Invocation::InspectTerminal(_)
+        | command @ Invocation::Package { .. }
+        | command @ Invocation::AuditPackages(_) => {
+            return run_on_execution_budget(command, output);
+        }
     }
     ExitCode::SUCCESS
 }

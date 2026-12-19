@@ -291,7 +291,9 @@ fn print_private_entry_ram(private_entry_ram: &[(u32, Vec<u8>)]) {
 fn exit_run_error(error: RunError, output: DiagnosticOutput, heading: &str) -> ! {
     match &error {
         RunError::Compilation(rows) => eprintln!("{heading}{}", output.ordered(rows)),
-        _ => eprintln!("{error}"),
+        RunError::TemporaryStorage(_)
+        | RunError::StandardInput(_)
+        | RunError::ReferenceOutput(_) => eprintln!("{error}"),
     }
     std::process::exit(compile_failure_status(&error))
 }
@@ -306,6 +308,9 @@ fn compile_failure_status(error: &RunError) -> i32 {
         {
             202
         }
-        _ => 200,
+        RunError::TemporaryStorage(_)
+        | RunError::StandardInput(_)
+        | RunError::ReferenceOutput(_)
+        | RunError::Compilation(_) => 200,
     }
 }

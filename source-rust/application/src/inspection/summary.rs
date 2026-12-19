@@ -266,7 +266,16 @@ fn write_machine_summary(
                     edge.get(),
                 );
             }
-            other => {
+            other @ Terminator::EliminateEmpty { .. }
+            | other @ Terminator::InvokeNoNormal { .. }
+            | other @ Terminator::ExternalCompletion { .. }
+            | other @ Terminator::Jump { .. }
+            | other @ Terminator::Conditional { .. }
+            | other @ Terminator::StructuralCase { .. }
+            | other @ Terminator::Return { .. }
+            | other @ Terminator::ReturnStructural { .. }
+            | other @ Terminator::Crash { .. }
+            | other @ Terminator::PrivilegeExit { .. } => {
                 let _ = writeln!(
                     output,
                     "terminator machine=machine:{} block=block:{} kind={other:?}",
@@ -365,7 +374,125 @@ fn write_operation_summary(
                 service_identity(module, *service).unwrap_or("unknown")
             );
         }
-        other => {
+        other @ OperationKind::CpuSupports { .. }
+        | other @ OperationKind::ActivateTaskRegister { .. }
+        | other @ OperationKind::PackedIntegerUnary { .. }
+        | other @ OperationKind::PackedIntegerBinary { .. }
+        | other @ OperationKind::PackedIntegerTernary { .. }
+        | other @ OperationKind::PackedFloatUnary { .. }
+        | other @ OperationKind::PackedFloatBinary { .. }
+        | other @ OperationKind::PackedFloatTernary { .. }
+        | other @ OperationKind::ReadTaskRegister { .. }
+        | other @ OperationKind::ReloadSegmentDescriptors { .. }
+        | other @ OperationKind::ReadSegmentSelector { .. }
+        | other @ OperationKind::ReadScalarApplication { .. }
+        | other @ OperationKind::EstablishNativeCodeLayout { .. }
+        | other @ OperationKind::MachineAddress { .. }
+        | other @ OperationKind::BorrowAt { .. }
+        | other @ OperationKind::UpgradeMutability { .. }
+        | other @ OperationKind::StorageAddress { .. }
+        | other @ OperationKind::StorageAlignment { .. }
+        | other @ OperationKind::FixedArrayLength { .. }
+        | other @ OperationKind::GlobalDescriptorTable { .. }
+        | other @ OperationKind::FxState { .. }
+        | other @ OperationKind::EstablishAccessReference { .. }
+        | other @ OperationKind::EstablishReference { .. }
+        | other @ OperationKind::ReleaseReference { .. }
+        | other @ OperationKind::EstablishScalarArray { .. }
+        | other @ OperationKind::EstablishActivationClaim { .. }
+        | other @ OperationKind::ReleaseActivationClaim { .. }
+        | other @ OperationKind::SplitActivationClaim { .. }
+        | other @ OperationKind::MergeActivationClaim { .. }
+        | other @ OperationKind::EstablishStructuralArray { .. }
+        | other @ OperationKind::EstablishZeroedStructural { .. }
+        | other @ OperationKind::EstablishStructuralLocal { .. }
+        | other @ OperationKind::EstablishPrimitiveLocal { .. }
+        | other @ OperationKind::PrimitiveScalarRead { .. }
+        | other @ OperationKind::StructuralByteSequenceFieldLength { .. }
+        | other @ OperationKind::StructuralByteSequenceFieldByteStore { .. }
+        | other @ OperationKind::WriteOnlyPrimitiveStore { .. }
+        | other @ OperationKind::ByteSequenceStore { .. }
+        | other @ OperationKind::StructuralByteSequenceFieldStore { .. }
+        | other @ OperationKind::StructuralByteViewFieldStore { .. }
+        | other @ OperationKind::StructuralByteSequenceFieldRead { .. }
+        | other @ OperationKind::StructuralScalarFieldStore { .. }
+        | other @ OperationKind::MoveStructuralField { .. }
+        | other @ OperationKind::StoreStructuralField { .. }
+        | other @ OperationKind::EstablishScalarCase { .. }
+        | other @ OperationKind::EstablishStructuralCase { .. }
+        | other @ OperationKind::StructuralCaseMembership { .. }
+        | other @ OperationKind::MoveStructuralValue { .. }
+        | other @ OperationKind::DecomposeStructuralValue { .. }
+        | other @ OperationKind::TransformContent { .. }
+        | other @ OperationKind::StructuralLeafCopy { .. }
+        | other @ OperationKind::StructuralCaseLeafCopy { .. }
+        | other @ OperationKind::EstablishByteSequenceConcatenation { .. }
+        | other @ OperationKind::EstablishByteSequenceLiteral { .. }
+        | other @ OperationKind::ByteSequenceLength { .. }
+        | other @ OperationKind::ByteSequenceRead { .. }
+        | other @ OperationKind::ByteSequenceWrite { .. }
+        | other @ OperationKind::ByteSequenceSubslice { .. }
+        | other @ OperationKind::ByteSequencePredicate { .. }
+        | other @ OperationKind::ByteSequenceEqual { .. }
+        | other @ OperationKind::EstablishElementView { .. }
+        | other @ OperationKind::EstablishMutableElementView { .. }
+        | other @ OperationKind::ElementViewLength { .. }
+        | other @ OperationKind::ElementViewRead { .. }
+        | other @ OperationKind::ElementViewSubslice { .. }
+        | other @ OperationKind::ElementViewFixedArray { .. }
+        | other @ OperationKind::ElementViewWrite { .. }
+        | other @ OperationKind::EstablishTrivialAffineLocal { .. }
+        | other @ OperationKind::EstablishRecord { .. }
+        | other @ OperationKind::SelectMachine { .. }
+        | other @ OperationKind::CallMachine { .. }
+        | other @ OperationKind::Call { .. }
+        | other @ OperationKind::CallStructuralScalar { .. }
+        | other @ OperationKind::CallStructural { .. }
+        | other @ OperationKind::CallStructuralWithScalarArguments { .. }
+        | other @ OperationKind::RegisterAccess { .. }
+        | other @ OperationKind::IntegerConstant { .. }
+        | other @ OperationKind::BooleanConstant { .. }
+        | other @ OperationKind::IeeeFloatConstant { .. }
+        | other @ OperationKind::FloatResultPolicy { .. }
+        | other @ OperationKind::IeeeFloatCompare { .. }
+        | other @ OperationKind::ScalarRepresentationView { .. }
+        | other @ OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | other @ OperationKind::BooleanStructuralField { .. }
+        | other @ OperationKind::ScalarStructuralField { .. }
+        | other @ OperationKind::BooleanNot { .. }
+        | other @ OperationKind::BooleanEqual { .. }
+        | other @ OperationKind::IntegerEqual { .. }
+        | other @ OperationKind::IntegerLessThan { .. }
+        | other @ OperationKind::IntegerLessOrEqual { .. }
+        | other @ OperationKind::IntegerBitwiseNot { .. }
+        | other @ OperationKind::IntegerBitOp { .. }
+        | other @ OperationKind::IntegerWiden { .. }
+        | other @ OperationKind::IntegerExactCast { .. }
+        | other @ OperationKind::IntegerBitwiseAnd { .. }
+        | other @ OperationKind::IntegerBitwiseOr { .. }
+        | other @ OperationKind::IntegerBitwiseXor { .. }
+        | other @ OperationKind::WrappingIntegerShiftLeft { .. }
+        | other @ OperationKind::WrappingIntegerShiftRight { .. }
+        | other @ OperationKind::ExactIntegerShiftLeft { .. }
+        | other @ OperationKind::ExactIntegerShiftRight { .. }
+        | other @ OperationKind::ExactIntegerAdd { .. }
+        | other @ OperationKind::ExactIntegerSubtract { .. }
+        | other @ OperationKind::ExactIntegerMultiply { .. }
+        | other @ OperationKind::ExactIntegerDivide { .. }
+        | other @ OperationKind::ExactIntegerRemainder { .. }
+        | other @ OperationKind::WrappingIntegerDivide { .. }
+        | other @ OperationKind::WrappingIntegerRemainder { .. }
+        | other @ OperationKind::SaturatingIntegerDivide { .. }
+        | other @ OperationKind::SaturatingIntegerRemainder { .. }
+        | other @ OperationKind::WrappingIntegerAdd { .. }
+        | other @ OperationKind::SaturatingIntegerAdd { .. }
+        | other @ OperationKind::WrappingIntegerSubtract { .. }
+        | other @ OperationKind::SaturatingIntegerSubtract { .. }
+        | other @ OperationKind::WrappingIntegerMultiply { .. }
+        | other @ OperationKind::SaturatingIntegerMultiply { .. }
+        | other @ OperationKind::TrappingInteger { .. }
+        | other @ OperationKind::AtomicAccess { .. }
+        | other @ OperationKind::AtomicFence { .. } => {
             let _ = writeln!(
                 output,
                 "operation machine=machine:{machine} block=block:{block} id=operation:{} kind={other:?}",

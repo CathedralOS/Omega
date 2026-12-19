@@ -79,7 +79,7 @@ pub(super) fn compile(
         )
         .map_err(|error| match error {
             SavedProgramError::Diagnostics(diagnostics) => diagnostics,
-            other => vec![
+            other @ SavedProgramError::Output(_) | other @ SavedProgramError::Internal(_) => vec![
                 Diagnostic::error(other.to_string())
                     .with_refusal_kind(diagnostics::CliRefusalKind::ExecutionCompilationFailed),
             ],
@@ -165,7 +165,7 @@ pub(super) fn compile(
         .artifact
         {
             compiler::Artifact::Runtime(product) => product,
-            _ => {
+            compiler::Artifact::Psi(_) | compiler::Artifact::Native(_) => {
                 return Err(vec![
                     Diagnostic::error("run request did not produce a runtime product")
                         .with_refusal_kind(diagnostics::CliRefusalKind::ExecutionCompilationFailed),
