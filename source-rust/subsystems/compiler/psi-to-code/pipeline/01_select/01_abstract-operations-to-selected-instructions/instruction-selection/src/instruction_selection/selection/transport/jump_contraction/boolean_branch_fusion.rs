@@ -264,6 +264,8 @@ pub(super) fn thread_boolean_joins(
         table
     };
 
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let mut joins: Vec<BooleanJoin> = Vec::new();
     for (j_pos, block) in function.blocks.iter().enumerate() {
         if removed[j_pos]
@@ -317,6 +319,7 @@ pub(super) fn thread_boolean_joins(
             || !j_term.operands.is_empty()
             || !j_term.clobbers.is_empty()
             || j_term.provenance.has_any_obligations()
+            || origin_index.has_any(j_term.id)
             || has_mem_access
                 .get(j_term.id.0 as usize)
                 .copied()
@@ -343,6 +346,7 @@ pub(super) fn thread_boolean_joins(
             || cmp.operands[0].early_clobber
             || !cmp.implicit_uses.is_empty()
             || cmp.provenance.has_any_obligations()
+            || origin_index.has_any(cmp.id)
             || has_mem_access
                 .get(cmp.id.0 as usize)
                 .copied()
@@ -374,6 +378,7 @@ pub(super) fn thread_boolean_joins(
                 && inst.implicit_defs.is_empty()
                 && inst.clobbers.is_empty()
                 && !inst.provenance.has_any_obligations()
+                && !origin_index.has_other(inst.id, cur)
                 && !has_mem_access
                     .get(inst.id.0 as usize)
                     .copied()
@@ -425,8 +430,6 @@ pub(super) fn thread_boolean_joins(
     }
 
     // Index join candidates densely by block position for O(1) predecessor lookup.
-    let origin_index =
-        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let mut join_at_pos = vec![usize::MAX; function.blocks.len()];
     for (idx, join) in joins.iter().enumerate() {
         join_at_pos[join.j_pos] = idx;
@@ -638,6 +641,17 @@ pub(super) fn thread_boolean_joins(
             extra.edges.extend(target_edge);
             merge_provenance(&mut p_jump.provenance, &extra);
             *p_succ = new_succ;
+        }
+        let new_target_pos = id_to_pos
+            .get(if is_true {
+                join.when_true.block.0
+            } else {
+                join.when_false.block.0
+            } as usize)
+            .copied()
+            .unwrap_or(usize::MAX);
+        if new_target_pos != usize::MAX {
+            pred_counts[new_target_pos] = pred_counts[new_target_pos].saturating_add(1);
         }
         let _ = join.j_id;
         pred_counts[join.j_pos] = pred_counts[join.j_pos].saturating_sub(1);
@@ -1016,6 +1030,13 @@ pub(super) fn fuse_materialized_boolean_branches(
             || mat.operands[0].early_clobber
             || !mat.implicit_defs.is_empty()
             || !mat.clobbers.is_empty()
+            || mat.implicit_uses.is_empty()
+            || mat.implicit_uses != cmp_zero.implicit_defs
+            || !mat.implicit_uses.iter().all(|u| {
+                terminator_instruction(&block.terminator)
+                    .implicit_uses
+                    .contains(u)
+            })
             || mat.operands[0].virtual_register != cur_reg
             || has_mem.get(mat.id.0 as usize).copied().unwrap_or(false)
         {
@@ -1089,6 +1110,7 @@ pub(super) fn fuse_materialized_boolean_branches(
                         if cmp.operands.len() == 2
                             && cmp.operands[0].access == RegisterOperandAccess::Use
                             && cmp.operands[1].access == RegisterOperandAccess::Use
+                            && cmp.operands[0].class == cmp.operands[1].class
                             && cmp.operands[0].fixed_view.is_none()
                             && cmp.operands[1].fixed_view.is_none()
                             && cmp.operands[0].tied_to.is_none()

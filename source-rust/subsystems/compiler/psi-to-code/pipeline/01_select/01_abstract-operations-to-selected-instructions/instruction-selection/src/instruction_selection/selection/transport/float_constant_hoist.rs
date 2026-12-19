@@ -460,7 +460,7 @@ pub(super) fn hoist_loop_float_constants(
                 && inst
                     .operands
                     .iter()
-                    .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                    .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && !o.early_clobber)
         };
 
         candidates.clear();
@@ -1519,5 +1519,12 @@ mod tests {
         );
         assert_eq!(loop_term.provenance.work.len(), 1);
         assert_eq!(loop_term.provenance.work[0].units, 3);
+
+        // Negative 4: float constant with early_clobber must NOT hoist.
+        let mut ec_fn = build_loop_float_fn(false);
+        ec_fn.blocks[1].instructions[0].operands[0].early_clobber = true;
+        let mut cfg = None;
+        assert!(!hoist_loop_float_constants(&mut ec_fn, 8, &mut cfg, &[]));
+        assert!(ec_fn.blocks[0].instructions.is_empty());
     }
 }

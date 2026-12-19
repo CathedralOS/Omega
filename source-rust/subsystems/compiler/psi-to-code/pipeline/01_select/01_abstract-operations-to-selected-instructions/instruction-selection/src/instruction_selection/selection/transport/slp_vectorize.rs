@@ -116,7 +116,10 @@ impl TreeArena {
 }
 
 use crate::instruction_selection::{SelectedInstructionError, selection::constraints::instruction};
-use register_model::{PreparedRegisterConstraintCatalog, RegisterConstraintKey};
+use register_model::{
+    PreparedRegisterConstraintCatalog, RegisterClassId, RegisterConstraintKey,
+    RegisterOperandAccess,
+};
 use selected_instructions::{
     IeeeFloatArithmeticOperation, SelectedFunction, SelectedInstruction, SelectedMemoryAccess,
     SelectedMemoryAccessRole, SelectedSelectionConstraints, SelectedValueTransport,
@@ -367,7 +370,23 @@ struct Window<'a> {
     store: &'a SelectedMemoryAccess,
     dst: VirtualRegisterId,
     width: u32,
+    vec_class: RegisterClassId,
+    load_base_class: RegisterClassId,
     used: [bool; MAX_PRODUCERS],
+}
+
+fn operands_unpinned_and_untied(operands: &[selected_instructions::SelectedOperand]) -> bool {
+    operands
+        .iter()
+        .all(|op| op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber)
+}
+
+fn constraint_operands_unpinned_and_untied(
+    operands: &[register_model::RegisterOperandConstraint],
+) -> bool {
+    operands
+        .iter()
+        .all(|op| op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber)
 }
 
 impl Window<'_> {
@@ -403,6 +422,15 @@ impl Window<'_> {
                     | Kind::Load64 { .. }
             ) || size != self.width as usize
                 || r.operands.len() != 2
+                || r.operands[0].access != RegisterOperandAccess::Use
+                || r.operands[1].access != RegisterOperandAccess::Def
+                || !operands_unpinned_and_untied(&r.operands)
+                || r.operands[0].class != self.load_base_class
+                || self
+                    .function
+                    .virtual_registers
+                    .get(base.0 as usize)
+                    .is_none_or(|reg| reg.class != self.load_base_class)
             {
                 return None;
             }
@@ -462,6 +490,9 @@ impl Window<'_> {
                 | (2, Kind::ZeroExtendU16 | Kind::SignExtendI16)
                 | (4, Kind::BitsToFloat32 | Kind::Float32ToBits)
         ) && r.operands.len() == 2
+            && r.operands[0].access == RegisterOperandAccess::Use
+            && r.operands[1].access == RegisterOperandAccess::Def
+            && operands_unpinned_and_untied(&r.operands)
         {
             let tree = self.trace(base, index, depth + 1, emit, packs, tree_arena)?;
             if emit {
@@ -473,13 +504,24 @@ impl Window<'_> {
         let (kind, key) = op.packed(self.width, self.constraints)?;
         let packed =
             crate::instruction_selection::selection::constraints::row(self.catalog, key).ok()?;
-        if r.implicit_uses != packed.implicit_uses
+        if packed.operands.len() != 3
+            || packed.operands[0].access != RegisterOperandAccess::Use
+            || packed.operands[1].access != RegisterOperandAccess::Use
+            || packed.operands[2].access != RegisterOperandAccess::Def
+            || !constraint_operands_unpinned_and_untied(&packed.operands)
+            || packed.operands.iter().any(|op| op.class != self.vec_class)
+            || r.implicit_uses != packed.implicit_uses
             || !packed.clobbers.is_empty()
             || !packed.implicit_defs.is_empty()
         {
             return None;
         }
-        if r.operands.len() != 3 {
+        if r.operands.len() != 3
+            || r.operands[0].access != RegisterOperandAccess::Use
+            || r.operands[1].access != RegisterOperandAccess::Use
+            || r.operands[2].access != RegisterOperandAccess::Def
+            || !operands_unpinned_and_untied(&r.operands)
+        {
             return None;
         }
         let rhs = r.operands[1].virtual_register;
@@ -521,6 +563,38 @@ fn candidate(
     constraints: &SelectedSelectionConstraints,
     tree_arena: &mut TreeArena,
 ) -> Option<Candidate> {
+    let packed_load_row = crate::instruction_selection::selection::constraints::row(
+        catalog,
+        constraints.keys.packed_load_128?,
+    )
+    .ok()?;
+    let packed_store_row = crate::instruction_selection::selection::constraints::row(
+        catalog,
+        constraints.keys.packed_store_128?,
+    )
+    .ok()?;
+    if packed_load_row.operands.len() != 2
+        || packed_load_row.operands[0].access != RegisterOperandAccess::Use
+        || packed_load_row.operands[1].access != RegisterOperandAccess::Def
+        || !constraint_operands_unpinned_and_untied(&packed_load_row.operands)
+        || !packed_load_row.implicit_uses.is_empty()
+        || !packed_load_row.implicit_defs.is_empty()
+        || !packed_load_row.clobbers.is_empty()
+        || packed_store_row.operands.len() != 2
+        || packed_store_row.operands[0].access != RegisterOperandAccess::Use
+        || packed_store_row.operands[1].access != RegisterOperandAccess::Use
+        || !constraint_operands_unpinned_and_untied(&packed_store_row.operands)
+        || !packed_store_row.implicit_uses.is_empty()
+        || !packed_store_row.implicit_defs.is_empty()
+        || !packed_store_row.clobbers.is_empty()
+        || packed_store_row.operands[1].class != packed_load_row.operands[1].class
+    {
+        return None;
+    }
+    let load_base_class = packed_load_row.operands[0].class;
+    let store_base_class = packed_store_row.operands[0].class;
+    let vec_class = packed_load_row.operands[1].class;
+
     let rows = &function.blocks[block].instructions;
     let first = &rows[store];
     let (true, offset, size) = first.kind.pointer_access()? else {
@@ -529,6 +603,10 @@ fn candidate(
     if !matches!(first.kind, Kind::Store { .. })
         || !matches!(size, 1 | 2 | 4 | 8)
         || first.operands.len() != 2
+        || first.operands[0].access != RegisterOperandAccess::Use
+        || first.operands[1].access != RegisterOperandAccess::Use
+        || !operands_unpinned_and_untied(&first.operands)
+        || first.operands[0].class != store_base_class
         || !encodable_offset(offset)
     {
         return None;
@@ -536,6 +614,13 @@ fn candidate(
     let lanes = PACK_BYTES / size;
     let stores = rows.get(store..store.checked_add(lanes)?)?;
     let base = first.operands[0].virtual_register;
+    if function
+        .virtual_registers
+        .get(base.0 as usize)
+        .is_none_or(|reg| reg.class != store_base_class)
+    {
+        return None;
+    }
     let width = size as u32;
     let a = facts.memory(first, &function.blocks[block])?;
     if a.role != SelectedMemoryAccessRole::WritePlace
@@ -550,6 +635,10 @@ fn candidate(
         if !matches!(row.kind, Kind::Store { .. })
             || row.kind.pointer_access() != Some((true, expected_offset, size))
             || row.operands.len() != 2
+            || row.operands[0].access != RegisterOperandAccess::Use
+            || row.operands[1].access != RegisterOperandAccess::Use
+            || !operands_unpinned_and_untied(&row.operands)
+            || row.operands[0].class != store_base_class
             || row.operands[0].virtual_register != base
         {
             return None;
@@ -577,6 +666,8 @@ fn candidate(
         store: &a,
         dst: base,
         width,
+        vec_class,
+        load_base_class,
         used: [false; MAX_PRODUCERS],
     };
     let mut packs = Vec::new();
@@ -671,8 +762,11 @@ fn candidate(
     if has_load {
         let checked_bases = &live_bases[..live_base_count];
         for r in &rows[start..store] {
-            if let Some(last) = r.operands.last() {
-                let reg = last.virtual_register;
+            for op in &r.operands {
+                if !op.access.writes() {
+                    continue;
+                }
+                let reg = op.virtual_register;
                 if checked_bases.contains(&reg)
                     || (live_bases_overflow
                         && packs
@@ -1789,5 +1883,45 @@ mod tests {
             &mut SelectedInvariantScratch::new(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn rejects_early_clobber_and_clobbering_packed_rows() {
+        // 1. Scalar operand with early_clobber must not vectorize.
+        let (mut ec_fn, constraints, catalog) = fixture(4, false, false);
+        ec_fn.blocks[0].instructions[2].operands[2].early_clobber = true;
+        let before_ec = ec_fn.clone();
+        vectorize(&mut ec_fn, &constraints, &catalog).unwrap();
+        assert_eq!(ec_fn, before_ec);
+
+        // 2. Scalar store with fixed_view must not vectorize.
+        let (mut fixed_fn, constraints, catalog) = fixture(4, false, false);
+        fixed_fn.blocks[0].instructions[12].operands[0].fixed_view =
+            Some(register_model::RegisterViewId(0));
+        let before_fixed = fixed_fn.clone();
+        vectorize(&mut fixed_fn, &constraints, &catalog).unwrap();
+        assert_eq!(fixed_fn, before_fixed);
+
+        // 3. Packed load row carrying clobbers must be rejected before rewriting.
+        let (mut clobber_fn, constraints, catalog) = fixture(4, false, false);
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_arm64(),
+        )
+        .unwrap();
+        let mut modified_catalog = catalog.catalog().clone();
+        let load_key = constraints.keys.packed_load_128.unwrap();
+        modified_catalog
+            .constraints
+            .iter_mut()
+            .find(|row| row.key == load_key)
+            .unwrap()
+            .clobbers
+            .push(register_model::RegisterUnitId(0));
+        let prepared =
+            register_model::validate_register_constraint_catalog(modified_catalog, env.physical())
+                .unwrap();
+        let before_clobber = clobber_fn.clone();
+        vectorize(&mut clobber_fn, &constraints, &prepared).unwrap();
+        assert_eq!(clobber_fn, before_clobber);
     }
 }
