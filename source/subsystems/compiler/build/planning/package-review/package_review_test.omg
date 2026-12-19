@@ -8,7 +8,7 @@ use {compiler_build_providers}/validation/acceptance.omg as acc;
 use {build_planning_package_review_provider_review}/bindings/native_bindings_and_projection.omg as nbp;
 use {build_planning_package_review_provider_review}/calling/inventory_and_calling.omg as prv_ic;
 use authority-review/authority_review.omg as ar;
-use package_review_entrypoints.omg as pre;
+use package_review.omg as pre;
 use declaration-review/contracts_review.omg as cr;
 use declaration-review/declaration_and_contract_closure.omg as dcc;
 use declaration-review/declaration_review.omg as dr;

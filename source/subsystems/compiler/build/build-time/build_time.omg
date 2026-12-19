@@ -1,6 +1,12 @@
-// Canonical entrypoint facade for `build_time_evaluation`, wiring all 6 direct
-// modules (`demand`, `invocations`, `projection`, `receipts`, `scalars`, and
-// `scopes`).
+// Package entry point for `build_time_evaluation` (`compiler/build/build-time`).
+//
+// Directory map:
+// - `demand.omg`      — build-time evaluation demand graph
+// - `invocations.omg` — build-time invocation tracking
+// - `projection.omg`  — build-time value projection
+// - `receipts.omg`    — evaluation receipt validation
+// - `scalars.omg`     — build-time scalar values
+// - `scopes.omg`      — evaluation scopes
 
 use demand.omg as bt_dm;
 use invocations.omg as bt_inv;

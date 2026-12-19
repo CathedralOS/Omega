@@ -7,7 +7,7 @@ use {compiler_foundation}/optimization-selections/selections.omg as osel;
 use {backend_target}/target_profile.omg as tp;
 use {backend_target}/image/elf_loader.omg as el;
 use {backend_target}/features/x86_features.omg as xf;
-use build_settings_entrypoints.omg as entrypoints;
+use settings.omg as entrypoints;
 use normalized_settings.omg as ns;
 use optimization_requests.omg as req;
 use settings_extract.omg as se;

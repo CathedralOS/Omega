@@ -3,7 +3,7 @@ use components_wasm.omg as cw;
 use output.omg as out_mod;
 use output_directory.omg as od;
 use publication.omg as pub_mod;
-use publication_entrypoints.omg as entrypoints;
+use publication.omg as entrypoints;
 
 public trait PublicationTests {
     machine run()

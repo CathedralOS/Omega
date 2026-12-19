@@ -1,6 +1,12 @@
-// Unified entrypoints for all 6 `build_registered_tests_observations` modules:
-// `bindings_inventory`, `execution_scheduling`, `file_observations`,
-// `orchestration_contracts`, `plan_and_wasm`, and `result_assessment`.
+// Package entry point for `build_registered_tests_observations` (`compiler/build/planning/registered-tests`).
+//
+// Directory map:
+// - `bindings_inventory.omg`      — test binding inventory
+// - `execution_scheduling.omg`    — test execution scheduling
+// - `file_observations.omg`       — observed test file records
+// - `orchestration_contracts.omg` — test orchestration contracts
+// - `plan_and_wasm.omg`           — test plan and Wasm execution rules
+// - `result_assessment.omg`       — test result assessment
 
 use bindings_inventory.omg as bi;
 use execution_scheduling.omg as es;

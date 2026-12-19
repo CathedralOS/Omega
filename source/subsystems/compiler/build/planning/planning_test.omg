@@ -4,7 +4,7 @@ use {build_planning_product}/checked_product.omg as cp;
 use {build_planning_source}/build_recheck.omg as br;
 use observations.omg as obs;
 use package_job_queue.omg as pjq;
-use planning_entrypoints.omg as entrypoints;
+use planning.omg as entrypoints;
 use registered_tests.omg as rt;
 
 public trait BuildPlanningTests {

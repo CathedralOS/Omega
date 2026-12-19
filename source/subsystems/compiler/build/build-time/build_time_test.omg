@@ -8,7 +8,7 @@ use invocations.omg as inv;
 use projection.omg as prj;
 use scalars.omg as sc;
 use scopes.omg as scp;
-use build_time_entrypoints.omg as bt_ep;
+use build_time.omg as bt_ep;
 
 public trait BuildTimeEvaluationTests {
     machine run()

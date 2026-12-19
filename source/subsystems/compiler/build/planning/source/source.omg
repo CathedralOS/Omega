@@ -1,4 +1,10 @@
-// Unified package entrypoints for compiler build source planning.
+// Package entry point for `build_planning_source` (`compiler/build/planning/source`).
+//
+// Directory map:
+// - `build_recheck.omg`         — build recheck slot scheduling
+// - `product_queries.omg`       — source planning product queries
+// - `source_and_successors.omg` — source and successor planning
+
 use build_recheck.omg;
 use product_queries.omg;
 use source_and_successors.omg;

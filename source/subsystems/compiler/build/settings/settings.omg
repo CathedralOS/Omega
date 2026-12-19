@@ -1,4 +1,10 @@
-// Unified package entrypoints for compiler build settings.
+// Package entry point for `compiler_build_settings` (`compiler/build/settings`).
+//
+// Directory map:
+// - `normalized_settings.omg`   — normalized build settings and ELF selections
+// - `optimization_requests.omg` — optimization request validation
+// - `settings_extract.omg`      — settings extraction helpers
+
 use normalized_settings.omg;
 use optimization_requests.omg;
 use settings_extract.omg;

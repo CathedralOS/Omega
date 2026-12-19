@@ -1,7 +1,10 @@
-// Package facade wiring all 11 `build_package_review` modules
-// (`policy_and_preparations`, 2 `authority-review/*`, 8 `declaration-review/*`)
-// and all 7 `provider-review` modules (`provider_review.omg`)
-// behind a single package entrypoint.
+// Package entry point for `build_package_review` (`compiler/build/planning/package-review`).
+//
+// Directory map:
+// - `policy_and_preparations.omg` — package review policy and preparation helpers
+// - `authority-review/`           — authority review sub-modules
+// - `declaration-review/`         — declaration and contract closure review sub-modules
+// - `provider-review/`            — provider review subpackage
 
 use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
 use {build_planning_package_review_provider_review}/bindings/provider_closure_and_lifetimes.omg as pcl;
