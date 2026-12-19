@@ -87,7 +87,7 @@ public data PostorderGraph [copy] {
 const PO_WORK_VISIT: u8 = 0u8;
 const PO_WORK_FINISH: u8 = 1u8;
 
-data PostorderWork [copy] {
+public data PostorderWork [copy] {
     kind: u8;
     node: u32;
     child_count: u64;
@@ -113,8 +113,7 @@ machine pa_clear_buckets(
             idx.buckets[i] = PA_EMPTY_SLOT;
             pa_clear_buckets(idx, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -445,8 +444,7 @@ machine pa_copy_elems(
             blk.elements[dst_start + i] = elems[i];
             pa_copy_elems(blk, dst_start, elems, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -677,8 +675,7 @@ machine po_zero_visited(
     terminates by 64u64 - idx
 {
     match idx >= 64u64 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             visited[idx] = 0u8;
             po_zero_visited(visited, idx + 1u64)

@@ -198,18 +198,18 @@ public machine parse_statements_with_stack(
     parsed
 }
 
-data Operand [copy] {
+public data Operand [copy] {
     site: |input|::ParserCursor;
     target: |spans|::PageHandle;
     form: Assignment;
 }
 
-data Continuation [copy] {
+public data Continuation [copy] {
     case Match(operand: Operand, root: u64);
     case Target(frame: |blocks|::Dispatch);
 }
 
-data Block [copy] {
+public data Block [copy] {
     bound: u64;
     site: |input|::ParserCursor;
     resume: Continuation;
@@ -997,7 +997,7 @@ machine expression_statement(
     }
 }
 
-data Assignment [copy] {
+public data Assignment [copy] {
     case Header(frame: |blocks|::Dispatch, header: |blocks|::Header);
     case Statement;
     case Target(frame: |blocks|::Dispatch);

@@ -223,13 +223,13 @@ machine close_body(
 
 // The open machine and its completed children share one stack. Closing
 // a body commits just those children and leaves one slot for their parent.
-data Frame [copy] {
+public data Frame [copy] {
     item: |declarations|::Machine;
     parent: u64;
     site: |input|::ParserCursor;
 }
 
-data Stack {
+public data Stack {
     frames: [Frame; 513];
 }
 

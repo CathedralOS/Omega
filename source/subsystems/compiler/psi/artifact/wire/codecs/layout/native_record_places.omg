@@ -286,7 +286,7 @@ public data Place [copy] {
 
 // A zero root means the incoming path owes no discard. Block IDs
 // belong to the artifact and need not be dense.
-data BlockRoot [copy] {
+public data BlockRoot [copy] {
     excluded: u64;
     block: u64;
     root: |sets|::PlaceSet;

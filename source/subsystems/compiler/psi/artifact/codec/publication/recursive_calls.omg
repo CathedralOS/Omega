@@ -6,18 +6,18 @@ use {wire}/codec_bytes.omg as bytes;
 public const MACHINE_LIMIT: u64 = 128;
 public const CALL_LIMIT: u64 = 10240;
 
-data Component [copy] {
+public data Component [copy] {
     members: u16;
     calls: u16;
 }
 
-data Member [copy] {
+public data Member [copy] {
     component: u16;
     first: u16;
     count: u16;
 }
 
-data Site [copy] {
+public data Site [copy] {
     ordinal: u16;
     callee: u16;
 }
