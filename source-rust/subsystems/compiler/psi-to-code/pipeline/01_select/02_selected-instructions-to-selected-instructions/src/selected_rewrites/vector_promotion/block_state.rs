@@ -524,6 +524,13 @@ pub(super) struct ParamPlaceInfo {
     pub(super) is_exclusive: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct FlagClobberPolicy<'a> {
+    pub(super) flag_units: &'a [register_model::RegisterUnitId],
+    pub(super) frame_address_clobbers_flags: bool,
+    pub(super) alu_clobbers_flags: bool,
+}
+
 pub(super) struct BlockCtx<'a> {
     pub(super) environment: &'a ValidatedTargetRegisterEnvironment,
     pub(super) keys: &'a SelectedConstraintKeys,
@@ -538,6 +545,11 @@ pub(super) struct BlockCtx<'a> {
     pub(super) low8_only_vregs: &'a VregSet,
     pub(super) param_place_info: &'a VregMap<ParamPlaceInfo>,
     pub(super) vreg_use_blocks: &'a VregMap<usize>,
+    pub(super) obligation_read_insts: &'a InstSet,
+    pub(super) flag_units: &'a [register_model::RegisterUnitId],
+    pub(super) frame_address_clobbers_flags: bool,
+    pub(super) alu_clobbers_flags: bool,
+    pub(super) current_flags_live: bool,
     pub(super) next_inst_id: &'a mut u32,
     pub(super) next_vreg_id: &'a mut u32,
     pub(super) added_vregs: &'a mut Vec<VirtualRegister>,
@@ -708,6 +720,8 @@ impl<'a> BlockCtx<'a> {
         low8_only_vregs: &'a VregSet,
         param_place_info: &'a VregMap<ParamPlaceInfo>,
         vreg_use_blocks: &'a VregMap<usize>,
+        obligation_read_insts: &'a InstSet,
+        flag_policy: FlagClobberPolicy<'a>,
         next_inst_id: &'a mut u32,
         next_vreg_id: &'a mut u32,
         added_vregs: &'a mut Vec<VirtualRegister>,
@@ -739,6 +753,11 @@ impl<'a> BlockCtx<'a> {
             low8_only_vregs,
             param_place_info,
             vreg_use_blocks,
+            obligation_read_insts,
+            flag_units: flag_policy.flag_units,
+            frame_address_clobbers_flags: flag_policy.frame_address_clobbers_flags,
+            alu_clobbers_flags: flag_policy.alu_clobbers_flags,
+            current_flags_live: false,
             next_inst_id,
             next_vreg_id,
             added_vregs,
@@ -1122,6 +1141,19 @@ impl<'a> BlockCtx<'a> {
             .keys
             .frame_address
             .ok_or_else(StructuralRewriteError::custody)?;
+        let insert_idx = if self.frame_address_clobbers_flags && self.current_flags_live {
+            let touches_flags = |units: &[register_model::RegisterUnitId]| {
+                units.iter().any(|u| self.flag_units.contains(u))
+            };
+            out.iter()
+                .rposition(|inst| {
+                    (touches_flags(&inst.implicit_defs) || touches_flags(&inst.clobbers))
+                        && !touches_flags(&inst.implicit_uses)
+                })
+                .unwrap_or(0)
+        } else {
+            out.len()
+        };
         let (_, addr) = self.emit_def_inst(
             out,
             SelectedInstructionKind::FrameAddress {
@@ -1133,6 +1165,10 @@ impl<'a> BlockCtx<'a> {
             false,
             SelectedInstructionProvenance::default(),
         )?;
+        if insert_idx < out.len() - 1 {
+            let frame_addr_inst = out.pop().expect("just pushed FrameAddress");
+            out.insert(insert_idx, frame_addr_inst);
+        }
         self.materialized_local_addr.insert(slot, addr);
         self.ptr_origin
             .insert(addr, PtrOrigin::Local { slot, offset: 0 });
@@ -1978,18 +2014,21 @@ impl<'a> BlockCtx<'a> {
             //     ins v.d[1], hi on AArch64; movq + pinsrq on x86-64). Avoids 4x str w +
             //     ldr q partial store-forwarding stalls; skips ZeroExtendU32 when the low
             //     lane is already known upper-32-bit zero.
-            let lo = self.pack_gpr32_pair(out, l0, l1)?;
-            let hi = self.pack_gpr32_pair(out, l2, l3)?;
-            let (id, v) = self.emit_def_inst(
-                out,
-                SelectedInstructionKind::PackedFromGpr64Pair,
-                self.packed_keys.from_gpr64_pair,
-                &[lo, hi],
-                true,
-                prov_for_only_op.unwrap_or_default(),
-            )?;
-            self.vec_high8_zero.insert(v, false);
-            return Ok((Some(id), v));
+            //     Skip when condition flags are live and shift/or ALU ops clobber flags.
+            if !(self.current_flags_live && self.alu_clobbers_flags) {
+                let lo = self.pack_gpr32_pair(out, l0, l1)?;
+                let hi = self.pack_gpr32_pair(out, l2, l3)?;
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedFromGpr64Pair,
+                    self.packed_keys.from_gpr64_pair,
+                    &[lo, hi],
+                    true,
+                    prov_for_only_op.unwrap_or_default(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                return Ok((Some(id), v));
+            }
         }
 
         // 3c. Four contiguous external 16-bit loads in the low 8 bytes + 8 zero bytes
