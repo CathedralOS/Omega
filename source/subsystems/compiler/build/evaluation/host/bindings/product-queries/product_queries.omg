@@ -1,5 +1,15 @@
+// Package entry point for `build_evaluation_host_product_queries` (`compiler/build/evaluation/host/bindings/product-queries`).
+//
+// Directory map:
+// - `product_queries.omg`      — role matching, record-description field validation, and package facade
+// - `description_contents.omg` — product description content projection
+// - `group_providers.omg`      — original test-group loan validation
+//
 // Build host product-query role matching, record-description field validation, and inspection rules.
 // Mirrors `source-rust/subsystems/compiler/build/evaluation/host/bindings/product_queries.rs` 1:1.
+
+use description_contents.omg as contents;
+use group_providers.omg as gp;
 
 public const QUERY_OPERATION_ENTRY: u8 = 0u8;
 public const QUERY_OPERATION_SCHEMA: u8 = 1u8;
@@ -215,4 +225,51 @@ public machine validate_record_description_fields(
                 false -> validate_record_fields_step(description_role, expected_count, fields, 0u64, 0u16)
             }
     }
+}
+
+public machine product_queries_project_description_contents(
+    operation: u8,
+    result_type: u64,
+    names: @[u8],
+    fields: @[|contents|::Field],
+    answer: |contents|::Description,
+    payload: @[u8],
+    output: @mutable |contents|::Aggregate
+) -> bool {
+    |contents|::project(operation, result_type, names, fields, answer, payload, output)
+}
+
+public machine product_queries_validate_original_test_group_loan(
+    has_group_shape: bool,
+    artifact_matches: bool,
+    argument_index: u64,
+    is_mutable_borrow: bool,
+    argument_path_is_empty: bool,
+    referent_path_is_empty: bool,
+    boundary_and_view_authorized: bool,
+    field_path_keys: @[u64],
+    field_count: u64,
+    disabled_path_key: u64
+) -> |gp|::OriginalGroupLoanValidation
+    requires field_count <= field_path_keys.length
+{
+    |gp|::validate_original_test_group_loan(
+        has_group_shape,
+        artifact_matches,
+        argument_index,
+        is_mutable_borrow,
+        argument_path_is_empty,
+        referent_path_is_empty,
+        boundary_and_view_authorized,
+        field_path_keys,
+        field_count,
+        disabled_path_key
+    )
+}
+
+public machine product_queries_answer_role_matches(
+    operation: u8,
+    description_role: u8
+) -> bool {
+    answer_role_matches(operation, description_role)
 }

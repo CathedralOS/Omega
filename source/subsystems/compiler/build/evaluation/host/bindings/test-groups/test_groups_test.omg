@@ -1,6 +1,6 @@
 use test_fixtures.omg;
 use test_groups.omg;
-use test_groups_entrypoints.omg as entrypoints;
+use test_groups.omg as entrypoints;
 
 public machine test_group_tag_accepts_only_nonempty_utf8_without_nul()
     satisfies BuildEvaluationHostTestGroupsTests::run

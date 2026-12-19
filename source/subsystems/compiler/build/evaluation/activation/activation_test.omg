@@ -9,7 +9,7 @@ use source_join.omg;
 use preparation.omg;
 use project_and_providers.omg;
 use lifecycle_and_coordinator.omg;
-use activation_entrypoints.omg as act_ep;
+use activation.omg as act_ep;
 
 public trait BuildEvaluationActivationTests {
     machine run()

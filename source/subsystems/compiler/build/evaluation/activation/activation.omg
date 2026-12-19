@@ -1,6 +1,12 @@
-// Canonical entrypoint facade for `compiler_build_evaluation_activation`,
-// wiring all 6 direct modules (`arguments`, `lifecycle_and_coordinator`,
-// `preparation`, `project_and_providers`, `proof_policy`, and `source_join`).
+// Package entry point for `compiler_build_evaluation_activation` (`compiler/build/evaluation/activation`).
+//
+// Directory map:
+// - `arguments.omg`                 — activation argument binding and validation
+// - `lifecycle_and_coordinator.omg` — activation lifecycle and coordinator state
+// - `preparation.omg`               — activation preparation helpers
+// - `project_and_providers.omg`     — project and provider activation wiring
+// - `proof_policy.omg`              — proof policy admission checks
+// - `source_join.omg`               — source join planning
 
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;

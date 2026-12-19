@@ -1,4 +1,10 @@
-// Unified package entrypoints for compiler build evaluation admission.
+// Package entry point for `compiler/build/evaluation/admission`.
+//
+// Directory map:
+// - `checking_and_admission.omg` — rejoined build checking and admission
+// - `program_admission.omg`      — program admission validation
+// - `provider_execution.omg`     — provider execution admission
+
 use checking_and_admission.omg;
 use program_admission.omg;
 use provider_execution.omg;

@@ -51,7 +51,7 @@ use {build_provider_closure_recovery}/closure_recovery.omg as cb_49;
 use {build_providers_settled_roster}/settled_roster.omg as cb_50;
 use {product_publication}/output.omg as cb_51;
 use {compiler_build_settings}/normalized_settings.omg as cb_52;
-use {build_evaluation_activation}/activation_entrypoints.omg as cb_w_00;
+use {build_evaluation_activation}/activation.omg as cb_w_00;
 use {build_evaluation_admission}/program_admission.omg as cb_w_01;
 use {build_evaluation_host_product_queries}/group_providers.omg as cb_w_02;
 use {build_evaluation_host_results}/filesystem/filesystem_and_bindings_dispatch.omg as cb_w_03;
@@ -474,7 +474,7 @@ public machine verify_all_compiler_build_submodules_wired(
     allow_launch: bool,
     tape_len: u64
 ) -> u64 {
-    // 1. build_evaluation_activation/activation_entrypoints.omg
+    // 1. build_evaluation_activation/activation.omg
     let ok00: bool = |cb_w_00|::act_product_variant_has_named_identity(0u8) || !|cb_w_00|::act_product_variant_has_named_identity(255u8);
 
     // 2. build_evaluation_admission/program_admission.omg

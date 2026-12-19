@@ -7,7 +7,7 @@ use filesystem_authority.omg as fa;
 use grants.omg as gr;
 use metadata.omg as md;
 use staging.omg as st;
-use filesystem_authority_entrypoints.omg as fae;
+use filesystem_authority.omg as fae;
 
 public trait FilesystemAuthorityTests {
     machine run()
