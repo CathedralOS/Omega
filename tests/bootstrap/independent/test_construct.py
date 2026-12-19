@@ -37,6 +37,13 @@ class ConstructionInputTests(unittest.TestCase):
                 owner, _, _, lo, hi = struct.unpack_from('<5I', wire, row)
                 self.assertEqual((owner, arena[lo:hi]), (0, path))
 
+                # Replay accepts just the installed core default. A test package
+                # at the core root would shadow it with its own authored Build.
+                core, = [i for i, package in enumerate(capture['packages']) if package['role'] == 1]
+                builds = [row for row in capture['build_units'] if row['supplier'] == core]
+                self.assertEqual([row['path'] for row in builds], ['defaults/build.omg'])
+                self.assertEqual(dict(capture['build_entries'])[core], builds[0]['id'])
+
     def test_deployment_purposes_keep_the_same_guest_and_roots(self):
         import whole_request
         from independent.services.process_domain import epsilon_literal
