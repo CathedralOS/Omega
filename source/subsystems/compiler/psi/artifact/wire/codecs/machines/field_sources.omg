@@ -138,6 +138,19 @@ machine walk(
                 write.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && write.left == place && write.constant == field -> value(write.right),
                 write.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW && write.left == place && field == 1 ->
                     |conditions|::Term::Constant { bits: write.constant },
+                // Zero initialization writes each scalar in the new home.
+                // A record carries its field count, an array its extent.
+                write.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
+                    let count: u64 = match write.constant != 0 {
+                        true -> write.constant,
+                        false -> write.right
+                    };
+                    transition {
+                        write.left != place -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
+                        field < count -> |conditions|::Term::Constant { bits: 0 },
+                        _ -> invalid
+                    }
+                },
                 |scalar|::local_constructor(write.kind) && write.left == place -> {
                     let term: |conditions|::Term = constructor(@table.records, args, write, field);
                     transition term {
