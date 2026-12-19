@@ -49,7 +49,10 @@ public data SourceRoots [copy] {
     // independently selected modules with no required import alias.
     shared_count: u64;
     private_count: u64;
-    provider_private_count: u64;
+    // Indexed by additional page, including pages discovered after an
+    // ordinary import. A selected implementation needs its body even
+    // when no use alias names that module.
+    implementations: [bool; SRC_MAX_FILES];
     namespace_count: u64;
     namespaces: [SourceNamespace; SRC_MAX_FILES];
 }

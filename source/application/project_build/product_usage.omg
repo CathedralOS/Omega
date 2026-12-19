@@ -1,6 +1,7 @@
 // Advisory reachability is separate from the executable roots. A private
 // machine called only by another unused machine is itself unused.
 use project_build/bound_product.omg as bound;
+use {source_admission}/custody.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -222,21 +223,22 @@ public machine warn(
 )
     reaches |process|::StandardError
 {
-    let path: u64 = product.files.files[0].path.start;
-    let length: u64 = product.files.files[0].path.len;
-    let first: u64 = product.files.files[0].source.start;
+    let captured: |custody|::SourceFile = |bound|::captured_file(product, product.primary);
+    let path: u64 = captured.path.start;
+    let length: u64 = captured.path.len;
+    let first: u64 = captured.source.start;
     let used: u64 = product.files.used;
     let limit: u64 = product.checked.parsed.roots.count;
     let id: u64 = product.machine_id;
     mutable graph: Usage;
     transition {
-        used > product.pool.length || first >= used || product.files.files[0].source.len != used - first -> {},
+        used > product.pool.length || first >= used || captured.source.len == 0 || captured.source.len > used - first -> {},
         path > first || length == 0 || length > first - path -> {},
         !product.checked.verdict.admitted || !|ir|::is_ok(@product.checked.lowered) || product.checked.parsed.roots.import_count != 0 -> {},
         product.checked.verdict.checked_machine_count != product.checked.lowered.machine_count || limit != product.checked.lowered.machine_count as u64 -> {},
         id == 0 || id > limit || id > product.checked.lowered.machines.length || limit > graph.rows.length -> {},
         _ -> {
-            let source: @[u8] = @product.pool[first..used];
+            let source: @[u8] = @product.pool[first..first + captured.source.len];
             let selected: u32 = product.checked.lowered.machines[id - 1].sym_id;
             transition {
                 !collect(@product.checked, source, selected, @mutable graph, 0, 0, limit) -> {},

@@ -30,13 +30,20 @@ public data MissingMember {
     index: u64;
 }
 
-// This route accepts one selected local import in the same package.
+// One resolved import per executed binding. The alias refers to the Build
+// text, the file and scope to the checked Product batch.
+public data Page [copy] {
+    alias: |custody|::TextSpan;
+    file: |custody|::SourceFile;
+    scope: u32;
+}
+
 // A Build occurrence cannot grant access to another file's alias.
 public machine collect_local(
     roots: @|executed|::Executed,
     build_file: @|custody|::SourceFile,
-    alias: @[u8],
-    member_file: @|custody|::SourceFile,
+    source: @[u8],
+    pages: @[Page],
     product: @|symbols|::ResolvedSyntaxSideTable,
     missing: @mutable MissingMember,
     output: @mutable |bindings|::AdmittedRootBindingTable
@@ -49,15 +56,10 @@ public machine collect_local(
     let status: u8 = match {
         build_file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || build_file.origin != |custody|::SOURCE_ORIGIN_USER ->
             |bindings|::ROOT_BIND_SOURCE_UNSELECTED,
-        member_file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || member_file.origin != |custody|::SOURCE_ORIGIN_USER ->
-            |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE,
-        build_file.has_package_identity != member_file.has_package_identity -> |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE,
-        build_file.has_package_identity && !|provenance|::package_key_eq(build_file.package_identity, member_file.package_identity) ->
-            |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE,
         !|symbols|::is_ok(product) || (product.symbol_count as u64) > |symbols|::MAX_SYMBOLS -> |bindings|::ROOT_BIND_INVALID_RANGE,
         count > requests.length || count > roots.rows.length -> |bindings|::ROOT_BIND_CAPACITY_EXCEEDED,
         _ -> {
-            let prepared: u8 = prepare(roots, build_file, alias, member_file, product, missing, @mutable requests[..], @mutable rows[..], 0);
+            let prepared: u8 = prepare(roots, build_file, source, pages, product, missing, @mutable requests[..], @mutable rows[..], 0);
             match prepared == |bindings|::ROOT_BIND_OK {
                 true -> |bindings|::collect_root_bindings(@requests[..count], @rows[..], output),
                 false -> prepared
@@ -77,8 +79,8 @@ public machine collect_local(
 machine prepare(
     roots: @|executed|::Executed,
     build_file: @|custody|::SourceFile,
-    alias: @[u8],
-    member_file: @|custody|::SourceFile,
+    source: @[u8],
+    pages: @[Page],
     product: @|symbols|::ResolvedSyntaxSideTable,
     missing: @mutable MissingMember,
     requests: @mutable [|bindings|::RootBindingRequest],
@@ -91,52 +93,75 @@ machine prepare(
     let start: u64 = i *| 2;
     transition {
         i == roots.count -> |bindings|::ROOT_BIND_OK,
-        i >= roots.rows.length || i >= requests.length || start >= rows.length || start + 1 >= rows.length -> |bindings|::ROOT_BIND_CAPACITY_EXCEEDED,
+        i >= pages.length || i >= roots.rows.length || i >= requests.length || start >= rows.length || start + 1 >= rows.length ->
+            |bindings|::ROOT_BIND_CAPACITY_EXCEEDED,
         _ -> {
-            let row: |tickets|::Request = roots.rows[i];
-            let slot: |targets|::ResolvedEntrySlot = |targets|::resolve_program_entry_slot(|executed|::path(@roots.names, row.slot));
-            let member: @[u8] = |deferred|::member(|executed|::path(@roots.names, row.implementation), alias);
-            let name: u32 = |symbols|::lookup_name_id(@product.names, member);
+            let member_file: |custody|::SourceFile = pages[i].file;
+            let span: |custody|::TextSpan = pages[i].alias;
             transition {
-                !|source_text|::source_id_eq(|source_text|::source_id_new(row.source_id), build_file.source_id) || row.start >= row.end || row.end > build_file.source.len ->
-                    |bindings|::ROOT_BIND_SOURCE_UNSELECTED,
-                slot.error != |targets|::SLOT_RESOLVE_OK || !slot.slot.exists -> |bindings|::ROOT_BIND_SLOT_MISMATCH,
-                member.length == 0 -> |bindings|::ROOT_BIND_TARGET_NOT_FOUND,
+                member_file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || member_file.origin != |custody|::SOURCE_ORIGIN_USER ->
+                    |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE,
+                build_file.has_package_identity != member_file.has_package_identity -> |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE,
+                build_file.has_package_identity && !|provenance|::package_key_eq(build_file.package_identity, member_file.package_identity) ->
+                    |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE,
+                span.start > source.length || span.len > source.length - span.start -> |bindings|::ROOT_BIND_INVALID_RANGE,
                 _ -> {
-                    mutable pair: [|bindings|::MachineBindingCandidate; 2];
-                    // An unknown spelling has no candidates. Let the policy
-                    // visit that empty range in execution order, after any
-                    // earlier missing, hidden, ambiguous or repeated entry.
-                    match name != 0 {
-                        true -> |members|::candidates(product, member_file.source_id.index, member_file.source.len, name, @mutable pair[..], 0),
-                        false -> {}
-                    };
-                    // The spelling can already be interned for a data
-                    // declaration. Keep hidden candidates for the normal
-                    // visibility check and record only a genuinely empty pair.
-                    match pair[0].symbol_id == 0 && missing.index == roots.count {
-                        true -> {
-                            missing.index = i;
-                        },
-                        false -> {}
-                    };
-                    rows[start] = pair[0];
-                    rows[start + 1] = pair[1];
-                    requests[i] = |bindings|::RootBindingRequest {
-                        slot_id: slot_id(slot.slot),
-                        mode: |bindings|::BINDING_MODE_AUTHORED_PATH,
-                        candidate_start: start,
-                        candidate_count: match pair[0].symbol_id == 0 {
-                            true -> 0,
-                            false -> pair.length
-                        },
-                        has_non_empty_span: row.start < row.end,
-                        occurrence_source_selected: row.source_id == build_file.source_id.index,
-                        scope_path_id: name as u64,
-                        probe_id: name as u64,
-                        ..
-                    };
-                    prepare(roots, build_file, alias, member_file, product, missing, requests, rows, i + 1)
+                    let alias: @[u8] = @source[span.start..span.start + span.len];
+                    let row: |tickets|::Request = roots.rows[i];
+                    let slot: |targets|::ResolvedEntrySlot = |targets|::resolve_program_entry_slot(|executed|::path(@roots.names, row.slot));
+                    let member: @[u8] = |deferred|::member(|executed|::path(@roots.names, row.implementation), alias);
+                    let name: u32 = |symbols|::lookup_name_id(@product.names, member);
+                    transition {
+                        !|source_text|::source_id_eq(|source_text|::source_id_new(row.source_id), build_file.source_id) || row.start >= row.end || row.end > build_file.source.len ->
+                            |bindings|::ROOT_BIND_SOURCE_UNSELECTED,
+                        slot.error != |targets|::SLOT_RESOLVE_OK || !slot.slot.exists -> |bindings|::ROOT_BIND_SLOT_MISMATCH,
+                        member.length == 0 -> |bindings|::ROOT_BIND_TARGET_NOT_FOUND,
+                        _ -> {
+                            mutable pair: [|bindings|::MachineBindingCandidate; 2];
+                            // An unknown spelling has no candidates. Let the policy
+                            // visit that empty range in execution order, after any
+                            // earlier missing, hidden, ambiguous or repeated entry.
+                            match name != 0 {
+                                true ->
+                                    |members|::candidates(
+                                        product,
+                                        pages[i].scope,
+                                        member_file.source_id.index,
+                                        member_file.source.len,
+                                        name,
+                                        @mutable pair[..],
+                                        0
+                                    ),
+                                false -> {}
+                            };
+                            // The spelling can already be interned for a data
+                            // declaration. Keep hidden candidates for the normal
+                            // visibility check and record only a genuinely empty pair.
+                            match pair[0].symbol_id == 0 && missing.index == roots.count {
+                                true -> {
+                                    missing.index = i;
+                                },
+                                false -> {}
+                            };
+                            rows[start] = pair[0];
+                            rows[start + 1] = pair[1];
+                            requests[i] = |bindings|::RootBindingRequest {
+                                slot_id: slot_id(slot.slot),
+                                mode: |bindings|::BINDING_MODE_AUTHORED_PATH,
+                                candidate_start: start,
+                                candidate_count: match pair[0].symbol_id == 0 {
+                                    true -> 0,
+                                    false -> pair.length
+                                },
+                                has_non_empty_span: row.start < row.end,
+                                occurrence_source_selected: row.source_id == build_file.source_id.index,
+                                scope_path_id: name as u64,
+                                probe_id: name as u64,
+                                ..
+                            };
+                            prepare(roots, build_file, source, pages, product, missing, requests, rows, i + 1)
+                        }
+                    }
                 }
             }
         }

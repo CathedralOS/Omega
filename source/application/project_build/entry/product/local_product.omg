@@ -1,3 +1,4 @@
+use {syntax_trees_text}/types/types.omg as syntax_types;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 // Resolve all executed paths before narrowing the Product to one target.
@@ -29,6 +30,7 @@ use {source_admission}/custody.omg;
 use {backend_target}/target_profile.omg as targets;
 
 public data ArityMismatch [copy] {
+    index: u64;
     name: |rel|::SyntaxSpan;
     expected: u8;
     actual: u32;
@@ -38,26 +40,67 @@ public data Selection [copy] {
     case Unknown(index: u64);
     case WrongArguments(name: |rel|::SyntaxSpan, index: u64, actual: u32, mode: bool);
     case WrongArity(problem: ArityMismatch);
-    case UnexpectedResult(name: |rel|::SyntaxSpan);
+    case UnexpectedResult(name: |rel|::SyntaxSpan, index: u64);
     case Refused;
     case Missing;
     case Selected(slot: |targets|::EntrySlotInfo, symbol: u64);
 }
 
+// Parameter ordinals are local to a syntax page. Retain just the mode
+// needed for checking an entry, without keeping parser pages alive.
+public const ENTRY_CAPACITY: u64 = |bindings|::MAX_ROOT_BINDINGS;
+
+public data Parameters {
+    count: u64;
+    restricted: [bool; |syntax_types|::TYPE_NODE_CAPACITY];
+}
+
+public machine capture_modes(
+    items: @[|machines|::StateParameterNode],
+    output: @mutable Parameters
+) -> bool {
+    output.count = 0;
+    transition {
+        items.length > output.restricted.length -> false,
+        _ -> {
+            modes(items, @mutable output.restricted[..items.length], 0);
+            output.count = items.length;
+            true
+        }
+    }
+}
+
+machine modes(
+    items: @[|machines|::StateParameterNode],
+    output: @mutable [bool],
+    i: u64
+)
+    requires i <= items.length && items.length == output.length
+    terminates by items.length - i
+{
+    transition i == items.length {
+        true -> {},
+        false -> {
+            output[i] = items[i].is_mutable || items[i].is_const || items[i].is_erased;
+            modes(items, output, i + 1)
+        }
+    }
+}
+
 public machine select(
     roots: @|executed|::Executed,
     build_file: @|custody|::SourceFile,
-    alias: @[u8],
-    member: @|custody|::SourceFile,
+    source: @[u8],
+    pages: @[|imported|::Page],
     product: @|symbols|::ResolvedSyntaxSideTable,
-    parameters: @[|machines|::StateParameterNode],
+    parameters: @[Parameters],
     typed: @|types|::TypedSyntaxSideTable,
     target: u8,
     planned_index: u64
 ) -> Selection {
     mutable missing: |imported|::MissingMember;
     mutable admitted: |bindings|::AdmittedRootBindingTable;
-    let status: u8 = |imported|::collect_local(roots, build_file, alias, member, product, @mutable missing, @mutable admitted);
+    let status: u8 = |imported|::collect_local(roots, build_file, source, pages, product, @mutable missing, @mutable admitted);
     let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(target);
     transition {
         status == |bindings|::ROOT_BIND_TARGET_NOT_FOUND && missing.index < roots.count && missing.index < roots.rows.length ->
@@ -137,16 +180,15 @@ data ParameterMode [copy] {
 
 machine parameter_mode(
     pool: @|types|::TypePool,
-    parameters: @[|machines|::StateParameterNode],
+    parameters: @Parameters,
     position: u64,
     argument: u32
 ) -> ParameterMode {
     transition {
-        position == 0 || position > parameters.length || argument == |types|::TYPE_NONE -> ParameterMode::Invalid,
+        position == 0 || position > parameters.count || position > parameters.restricted.length || argument == |types|::TYPE_NONE -> ParameterMode::Invalid,
         _ -> {
-            let formal: |machines|::StateParameterNode = parameters[position - 1];
             transition {
-                formal.is_mutable || formal.is_const || formal.is_erased -> ParameterMode::Incompatible,
+                parameters.restricted[position - 1] -> ParameterMode::Incompatible,
                 |types|::type_kind(pool, argument) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(pool, argument) == |types|::REF_ACCESS_MUTABLE ->
                     ParameterMode::Incompatible,
                 _ -> ParameterMode::Ordinary
@@ -238,7 +280,7 @@ public machine argument_type(
 machine check_bindings(
     roots: @|executed|::Executed,
     product: @|symbols|::ResolvedSyntaxSideTable,
-    parameters: @[|machines|::StateParameterNode],
+    parameters: @[Parameters],
     typed: @|types|::TypedSyntaxSideTable,
     rows: @[|bindings|::AdmittedRootBindingRow],
     primary: |targets|::EntrySlotInfo,
@@ -273,9 +315,11 @@ machine check_bindings(
                     let signature: u32 = typed.sym_types[symbol - 1];
                     let parameter: u64 = product.machine_overloads[symbol - 1].parameters as u64;
                     let argument: u32 = sole_parameter(@typed.pool, signature);
-                    let mode: ParameterMode = match actual == 1 {
-                        true -> parameter_mode(@typed.pool, parameters, parameter, argument),
-                        false -> ParameterMode::Ordinary
+                    let page: u64 = product.machine_name_spans[symbol - 1].source_id;
+                    let mode: ParameterMode = match {
+                        actual != 1 -> ParameterMode::Ordinary,
+                        page >= parameters.length -> ParameterMode::Invalid,
+                        _ -> parameter_mode(@typed.pool, @parameters[page], parameter, argument)
                     };
                     transition {
                         product.type_parameters[symbol - 1].count != 0 -> Selection::Refused,
@@ -284,6 +328,7 @@ machine check_bindings(
                         actual != (slot.slot.visible_param_count as u32) ->
                             Selection::WrongArity {
                                 problem: ArityMismatch {
+                                    index: index,
                                     name: product.machine_name_spans[symbol - 1].span,
                                     expected: slot.slot.visible_param_count,
                                     actual: actual
@@ -307,7 +352,10 @@ machine check_bindings(
                                 mode: false
                             },
                         |types|::type_data_c(@typed.pool, signature) != |types|::TYPE_UNIT ->
-                            Selection::UnexpectedResult { name: product.machine_name_spans[symbol - 1].span },
+                            Selection::UnexpectedResult {
+                                index: index,
+                                name: product.machine_name_spans[symbol - 1].span
+                            },
                         _ -> check_bindings(roots, product, parameters, typed, rows, primary, planned_index, index + 1)
                     }
                 }
