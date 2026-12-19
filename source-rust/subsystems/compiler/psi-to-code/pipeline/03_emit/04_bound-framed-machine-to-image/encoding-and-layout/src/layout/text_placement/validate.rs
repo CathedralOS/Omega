@@ -428,7 +428,7 @@ fn check_internal_call(
     row: &PlacedInternalMachineCallResolution,
 ) -> Result<(u64, u64), RelocationFreeTextSectionPlacementError> {
     let fixup = call.fixup;
-    let callee_offset = if trampolines.is_empty() {
+    let callee_offset = if trampolines.is_empty() || call.bytes.is_empty() {
         offsets.get(call.callee).ok_or(
             RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(call.callee),
         )?

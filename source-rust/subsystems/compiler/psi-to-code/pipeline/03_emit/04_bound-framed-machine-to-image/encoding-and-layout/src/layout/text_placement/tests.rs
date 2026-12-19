@@ -384,6 +384,35 @@ fn placement_rejects_fallthrough_if_the_function_order_changes() {
 }
 
 #[test]
+fn fallthrough_composes_with_tail_call_trampoline_bypass() {
+    let caller = MachineId::new(1).unwrap();
+    let trampoline = MachineId::new(2).unwrap();
+    let target = MachineId::new(3).unwrap();
+    let operation = OperationId::new(1).unwrap();
+    let mut caller_fragment = forwarding_fragment(caller, trampoline, true);
+    elide_adjacent_tail(
+        &mut caller_fragment,
+        Architecture::Aarch64,
+        Some(trampoline),
+    );
+    // Pure one-instruction AArch64 trampoline `b target` immediately after `caller`.
+    let trampoline_fragment = forwarding_fragment(trampoline, target, false);
+    let target_fragment = make_fragment(
+        target,
+        vec![make_ret_inst(Architecture::Aarch64, 0, 0, operation)],
+    );
+    let plan = make_plan(
+        target::NativeTarget::macos_arm64(),
+        caller,
+        vec![caller_fragment, trampoline_fragment, target_fragment],
+    );
+    let placed = place_fixed_frame(&plan, true).unwrap();
+    check_placed_section(&plan, &placed, true).unwrap();
+    assert_eq!(placed.resolved_internal_machine_calls[0].callee, trampoline);
+    assert_eq!(placed.resolved_internal_machine_calls[0].displacement, 0);
+}
+
+#[test]
 fn byte_literal_address_keeps_its_operation_in_merged_provenance() {
     let machine = MachineId::new(1).unwrap();
     let literal_operation = OperationId::new(1).unwrap();
