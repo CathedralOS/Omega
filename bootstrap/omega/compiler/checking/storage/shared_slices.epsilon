@@ -767,9 +767,39 @@ machine OmegaScalarCompiler::parameter_order(
         }
     }
     machine local_call_bound_check(lslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, b: OmegaResultFieldBound) {
-        transition (b.outer_field < 0) && (b.field == -1) &&
+        transition (b.field == -1) &&
             (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
+            true -> local_call_bound_dispatch(lslot, callee, crow, idx, b)
+            _ -> local_call_bound_scan(lslot, callee, crow, idx + 1)
+        }
+    }
+    machine local_call_bound_dispatch(lslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, b: OmegaResultFieldBound) {
+        transition (b.is_slice_len == 21) || (b.is_slice_len == 22) {
+            true -> local_call_sentinel_check(lslot, callee, crow, idx, b)
+            _ -> local_call_bound_plain(lslot, callee, crow, idx, b)
+        }
+    }
+    machine local_call_bound_plain(lslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, b: OmegaResultFieldBound) {
+        transition b.outer_field < 0 {
             true -> local_call_bound_kind(lslot, callee, crow, idx, b)
+            _ -> local_call_bound_scan(lslot, callee, crow, idx + 1)
+        }
+    }
+    machine local_call_sentinel_check(lslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, b: OmegaResultFieldBound) {
+        transition ((guard >= 0) &&
+                (self.guard_implies(OmegaGuardGoal::PlaceNotEqualWord(left, 0, b.guard_value, b.outer_field), guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state_index, before,
+                OmegaGuardGoal::PlaceNotEqualWord(left, 0, b.guard_value, b.outer_field)) == 1) {
+            true -> local_call_sentinel_kind(lslot, callee, crow, idx, b)
+            _ -> local_call_bound_scan(lslot, callee, crow, idx + 1)
+        }
+    }
+    machine local_call_sentinel_kind(lslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, b: OmegaResultFieldBound) {
+        transition b.is_slice_len {
+            22 -> local_call_slice_check(lslot, callee, crow, idx, b)
+            21 -> local_call_extra_param(lslot, callee, crow, idx, b,
+                self.ordered_scalar_cell(source, state_index, self.local_befores[lslot],
+                    self.parser.call_arguments[crow.first_argument + b.param_offset], 1, 0))
             _ -> local_call_bound_scan(lslot, callee, crow, idx + 1)
         }
     }

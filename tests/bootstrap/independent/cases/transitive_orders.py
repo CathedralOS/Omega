@@ -32187,6 +32187,224 @@ public machine main() -> u8 { 42u8 }
 
 
 
+
+
+def contracts_bool_arith_and_ensures_propagation_cases():
+    """PR #157: constant / and % in contracts, scalar/field EqualOrder,
+    conjunctive ConditionalOrder + ConditionalSliceExtent + two-slice order,
+    u64 positive-constant * in SliceExtent, wide i64 ensures + MatchExpr/JoinedMatch
+    split + u64->i64 RepresentationCast, and scalar sentinel-or-param/slice ensures."""
+
+    def neg_case(name, src, expected_status, needle):
+        off = src.index(needle)
+        return (name, src, expected_status, off)
+
+    pos_const_div = b"""machine scaled_budget(rows: @[u64]) -> u64
+    requires rows.length <= 18446744073709551615u64 / 64u64
+{
+    rows.length * 64u64
+}
+
+public machine main() -> u8 {
+    let data: [u64; 2] = [10u64, 20u64];
+    match scaled_budget(@data[0..2]) == 128u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_const_div_zero = b"""machine bad_div(rows: @[u64]) -> u64
+    requires rows.length <= 18446744073709551615u64 / 0u64
+{
+    rows.length
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_scalar_eq = b"""machine pair_matches(xs: @[u64], ys: @[u64], n: u64, m: u64, idx: u64) -> bool
+    requires n <= xs.length && m <= ys.length && n == m && idx < n
+{
+    xs[idx] == 19u64 && ys[idx] == 23u64
+}
+
+public machine main() -> u8 {
+    let a: [u64; 2] = [19u64, 1u64];
+    let b: [u64; 2] = [23u64, 2u64];
+    match pair_matches(@a[0..2], @b[0..2], 2u64, 2u64, 0u64) { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_scalar_eq = b"""machine pair_matches(xs: @[u64], ys: @[u64], n: u64, m: u64, idx: u64) -> bool
+    requires n <= xs.length && m <= ys.length && n == m && idx < n
+{
+    xs[idx] == 19u64 && ys[idx] == 23u64
+}
+
+public machine main() -> u8 {
+    let a: [u64; 2] = [19u64, 1u64];
+    let b: [u64; 2] = [23u64, 2u64];
+    match pair_matches(@a[0..2], @b[0..2], 2u64, 1u64, 0u64) { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    pos_cond_conj_extent = b"""machine read_common(
+    placed: @[u64],
+    use_common: bool,
+    start: u64,
+    count: u64,
+    pos: u64
+) -> u64
+    requires !use_common || (start <= placed.length && count <= placed.length - start)
+{
+    match use_common {
+        true -> match pos < count {
+            true -> placed[start + pos],
+            false -> 0u64
+        },
+        false -> 10u64
+    }
+}
+
+public machine main() -> u8 {
+    let xs: [u64; 3] = [1u64, 32u64, 9u64];
+    let a: u64 = read_common(@xs[0..3], false, 99u64, 99u64, 0u64);
+    let b: u64 = read_common(@xs[0..3], true, 1u64, 2u64, 0u64);
+    match a == 10u64 && b == 32u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_cond_conj_unguarded = b"""machine read_bad(
+    placed: @[u64],
+    use_common: bool,
+    start: u64,
+    count: u64,
+    pos: u64
+) -> u64
+    requires !use_common || (start <= placed.length && count <= placed.length - start)
+{
+    match pos < count {
+        true -> placed[start + pos],
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_mul_extent = b"""machine check_double(out_slots: @[u64], items: @[u64]) -> bool
+    requires out_slots.length >= items.length * 2u64
+{
+    out_slots.length == 4u64 && items.length == 2u64
+}
+
+public machine main() -> u8 {
+    let out_buf: [u64; 4] = [30u64, 0u64, 0u64, 0u64];
+    let items: [u64; 2] = [12u64, 1u64];
+    match check_double(@out_buf[0..4], @items[0..2]) { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_mul_zero_extent = b"""machine bad_zero_mul(out_slots: @[u64], items: @[u64]) -> u64
+    requires out_slots.length >= items.length * 0u64
+{
+    out_slots.length
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_wide_i64_ensures = b"""machine pow2_bounded(k: u64) -> i64
+    requires k <= 62u64
+    ensures result >= 1i64 && result <= 4611686018427387904i64
+{
+    let u: u64 = 1u64 << k;
+    match u >= 1u64 && u <= 4611686018427387904u64 {
+        true -> u as i64,
+        false -> 1i64
+    }
+}
+
+public machine main() -> u8 {
+    match pow2_bounded(5u64) == 32i64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_wide_i64_ensures = b"""machine cast_bad(u: u64) -> i64
+    ensures result >= 1i64 && result <= 4611686018427387904i64
+{
+    match u >= 1u64 && u <= 4611686018427387905u64 {
+        true -> u as i64,
+        false -> 1i64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_sentinel_slice_ensures = b"""const NONE_SLOT: u64 = 18446744073709551615u64;
+
+machine find_unique(xs: @[u64], target: u64, idx: u64, hits: u64, first_slot: u64) -> u64
+    requires idx <= xs.length && (hits == 0u64 || first_slot < xs.length)
+    ensures result == NONE_SLOT || result < xs.length
+    terminates by xs.length - idx
+{
+    transition idx < xs.length {
+        true -> {
+            transition xs[idx] == target {
+                true -> {
+                    transition hits == 0u64 {
+                        true -> { find_unique(xs, target, idx + 1u64, 1u64, idx) },
+                        false -> { NONE_SLOT }
+                    }
+                },
+                false -> { find_unique(xs, target, idx + 1u64, hits, first_slot) }
+            }
+        },
+        false -> {
+            transition hits == 1u64 {
+                true -> { first_slot },
+                false -> { NONE_SLOT }
+            }
+        }
+    }
+}
+
+machine lookup_value(xs: @[u64], target: u64) -> u64 {
+    let slot: u64 = find_unique(xs, target, 0u64, 0u64, 0u64);
+    transition slot == NONE_SLOT {
+        true -> 0u64,
+        false -> xs[slot]
+    }
+}
+
+public machine main() -> u8 {
+    let xs: [u64; 3] = [7u64, 42u64, 9u64];
+    match lookup_value(@xs[0..3], 42u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_sentinel_slice_ensures = b"""const NONE_SLOT: u64 = 18446744073709551615u64;
+
+machine find_bad(xs: @[u64]) -> u64
+    ensures result == NONE_SLOT || result < xs.length
+{
+    xs.length
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    positives = [
+        ("pr157_const_div_requires", pos_const_div),
+        ("pr157_scalar_eq_order", pos_scalar_eq),
+        ("pr157_cond_conj_slice_extent", pos_cond_conj_extent),
+        ("pr157_u64_pos_const_mul_extent", pos_mul_extent),
+        ("pr157_wide_i64_ensures_match_cast", pos_wide_i64_ensures),
+        ("pr157_sentinel_slice_ensures_nested", pos_sentinel_slice_ensures),
+    ]
+    negatives = [
+        neg_case("pr157_neg_const_div_zero", neg_const_div_zero, 2, b"<= 18446744073709551615u64 / 0u64"),
+        neg_case("pr157_neg_scalar_eq_mismatch", neg_scalar_eq, 2, b"pair_matches(@a[0..2], @b[0..2], 2u64, 1u64, 0u64)"),
+        neg_case("pr157_neg_cond_conj_unguarded", neg_cond_conj_unguarded, 2, b"+ pos]"),
+        neg_case("pr157_neg_mul_zero_extent", neg_mul_zero_extent, 2, b">= items.length * 0u64"),
+        neg_case("pr157_neg_wide_i64_over_cap", neg_wide_i64_ensures, 2, b"ensures result >= 1i64"),
+        neg_case("pr157_neg_sentinel_off_by_one", neg_sentinel_slice_ensures, 2, b"ensures result == NONE_SLOT"),
+    ]
+    return positives, negatives
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -32667,6 +32885,9 @@ if __name__ == "__main__":
     lt_pr158_pos, lt_pr158_neg = longtail_signed_bitwise_deref_bsearch_nested_slice_local_ref_and_casts_cases()
     programs.extend(lt_pr158_pos)
     refusals.extend(lt_pr158_neg)
+    cb_pr157_pos, cb_pr157_neg = contracts_bool_arith_and_ensures_propagation_cases()
+    programs.extend(cb_pr157_pos)
+    refusals.extend(cb_pr157_neg)
     run_cases(__doc__, programs, refusals)
 
 
