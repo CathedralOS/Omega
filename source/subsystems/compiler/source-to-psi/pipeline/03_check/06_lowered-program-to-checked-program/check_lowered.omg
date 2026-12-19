@@ -3599,7 +3599,7 @@ machine finish_call_borrows(
         count == 0 || count > MAX_ACTIVE_LOANS || call.imm_u64 == 0 -> {},
         call.type_id != |tside|::TYPE_UNIT && !scalar_storage(program, typed, call.type_id) -> {},
         _ -> {
-            let released: u64 = temporaries(program, typed, workspace, call, call_id, block_idx, first_formal, call.imm_u64, count, true);
+            let released: u64 = temporaries(program, typed, workspace, call, call_id, block_idx, first_formal, call.imm_u64, count, true, false);
             match released > 0 && released <= count {
                 true -> retire_temporary_loans(workspace, states, true, released),
                 false -> {}
@@ -3717,6 +3717,17 @@ machine finish_call_borrows(
         }
     }
 
+    machine referent_is_value_storage(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        referent: u32
+    ) -> bool {
+        match |tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE {
+            true -> scalar_storage(program, typed, |tside|::type_data_a(@typed.pool, referent)),
+            false -> scalar_storage(program, typed, referent)
+        }
+    }
+
     machine temporaries(
         program: @|lpir|::LoweredProgram,
         typed: @|tside|::TypedSyntaxSideTable,
@@ -3727,7 +3738,8 @@ machine finish_call_borrows(
         first: u64,
         remaining: u64,
         active: u64,
-        isolated: bool
+        isolated: bool,
+        has_other_ref: bool
     ) -> u64
         terminates by remaining
     {
@@ -3736,7 +3748,7 @@ machine finish_call_borrows(
         let released: u64 = workspace.loan_count -| active;
         transition {
             remaining == 0 ->
-                match released <= 1 || isolated {
+                match (released <= 1 && !has_other_ref) || isolated {
                     true -> released,
                     false -> 0
                 },
@@ -3765,18 +3777,75 @@ machine finish_call_borrows(
                                     access != |tside|::type_data_b(@typed.pool, formal) || access > |tside|::REF_ACCESS_MUTABLE || workspace.loan_access[active - 1] != reference_access(access) ->
                                         0,
                                     _ -> {
-                                        let safe: bool = access == |tside|::REF_ACCESS_SHARED || scalar_storage(
+                                        let safe: bool = access == |tside|::REF_ACCESS_SHARED || referent_is_value_storage(
                                             program,
                                             typed,
                                             |tside|::type_data_a(@typed.pool, formal)
                                         );
-                                        temporaries(program, typed, workspace, call, call_id, block_idx, first, remaining - 1, active - 1, isolated && safe)
+                                        temporaries(
+                                            program,
+                                            typed,
+                                            workspace,
+                                            call,
+                                            call_id,
+                                            block_idx,
+                                            first,
+                                            remaining - 1,
+                                            active - 1,
+                                            isolated && safe,
+                                            has_other_ref
+                                        )
                                     }
                                 }
                             },
+                            argument.op == |lpir|::OP_COLLECTION_WINDOW -> {
+                                let access: u32 = |tside|::type_data_b(@typed.pool, argument.type_id);
+                                transition {
+                                    !|tside|::types_compatible(@typed.pool, formal, argument.type_id) || |tside|::type_kind(@typed.pool, formal) != |tside|::TY_KIND_REFERENCE ->
+                                        0,
+                                    access != |tside|::type_data_b(@typed.pool, formal) || access > |tside|::REF_ACCESS_MUTABLE -> 0,
+                                    active > 0 && active <= MAX_ACTIVE_LOANS && workspace.loan_instruction[active - 1] == id -> {
+                                        transition workspace.first_use[slot] != call_id || workspace.loan_access[active - 1] != reference_access(access) {
+                                            true -> 0,
+                                            false -> {
+                                                let safe: bool = access == |tside|::REF_ACCESS_SHARED || referent_is_value_storage(
+                                                    program,
+                                                    typed,
+                                                    |tside|::type_data_a(@typed.pool, formal)
+                                                );
+                                                temporaries(
+                                                    program,
+                                                    typed,
+                                                    workspace,
+                                                    call,
+                                                    call_id,
+                                                    block_idx,
+                                                    first,
+                                                    remaining - 1,
+                                                    active - 1,
+                                                    isolated && safe,
+                                                    has_other_ref
+                                                )
+                                            }
+                                        }
+                                    },
+                                    access == |tside|::REF_ACCESS_SHARED && workspace.val_origin_local[slot] == |lpir|::LOCAL_NONE ->
+                                        temporaries(program, typed, workspace, call, call_id, block_idx, first, remaining - 1, active, isolated, has_other_ref),
+                                    _ -> 0
+                                }
+                            },
                             !|tside|::types_compatible(@typed.pool, formal, argument.type_id) -> 0,
-                            formal == |tside|::TYPE_BOOL || |tside|::is_numeric_type(@typed.pool, formal) || literal_argument(program, typed, block_idx, id, argument, formal) || (argument.op == |lpir|::OP_CASE_INIT && argument.arg_b == 0) ->
-                                temporaries(program, typed, workspace, call, call_id, block_idx, first, remaining - 1, active, isolated),
+                            scalar_storage(program, typed, formal) || literal_argument(program, typed, block_idx, id, argument, formal) || (argument.op == |lpir|::OP_CASE_INIT && argument.arg_b == 0) ->
+                                temporaries(program, typed, workspace, call, call_id, block_idx, first, remaining - 1, active, isolated, has_other_ref),
+                            |tside|::type_kind(@typed.pool, formal) == |tside|::TY_KIND_REFERENCE -> {
+                                let formal_access: u32 = |tside|::type_data_b(@typed.pool, formal);
+                                let ref_safe: bool = formal_access == |tside|::REF_ACCESS_SHARED || (formal_access == |tside|::REF_ACCESS_MUTABLE
+                                    && referent_is_value_storage(program, typed, |tside|::type_data_a(@typed.pool, formal)));
+                                transition ref_safe {
+                                    true -> temporaries(program, typed, workspace, call, call_id, block_idx, first, remaining - 1, active, isolated, true),
+                                    false -> 0
+                                }
+                            },
                             _ -> 0
                         }
                     }
