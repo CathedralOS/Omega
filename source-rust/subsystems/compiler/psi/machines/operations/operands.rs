@@ -110,10 +110,13 @@ impl ReferenceStorageView {
     ) -> Option<ScalarType> {
         match self.stored_scalar {
             Some(scalar) => Some(scalar),
-            None => match referent {
-                crate::StructuralTypeShape::PrimitiveScalar(scalar) => Some(*scalar),
-                _ => None,
-            },
+            None => {
+                if let crate::StructuralTypeShape::PrimitiveScalar(scalar) = referent {
+                    Some(*scalar)
+                } else {
+                    None
+                }
+            }
         }
     }
 }

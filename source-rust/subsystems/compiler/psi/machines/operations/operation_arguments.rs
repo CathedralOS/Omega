@@ -6,13 +6,15 @@ use semantic_vocabulary::{MachineId, ValueId};
 
 impl OperationKind {
     pub const fn direct_callee(&self) -> Option<MachineId> {
-        match self {
-            Self::Call { callee, .. }
-            | Self::CallUnit { callee, .. }
-            | Self::CallStructuralScalar { callee, .. }
-            | Self::CallStructural { callee, .. }
-            | Self::CallStructuralWithScalarArguments { callee, .. } => Some(*callee),
-            _ => None,
+        if let Self::Call { callee, .. }
+        | Self::CallUnit { callee, .. }
+        | Self::CallStructuralScalar { callee, .. }
+        | Self::CallStructural { callee, .. }
+        | Self::CallStructuralWithScalarArguments { callee, .. } = self
+        {
+            Some(*callee)
+        } else {
+            None
         }
     }
 
@@ -22,24 +24,29 @@ impl OperationKind {
         Option<semantic_vocabulary::StructuralCaseId>,
         &[crate::RecordFieldInitializer],
     )> {
-        match self {
-            Self::EstablishRecord { fields } => Some((None, fields)),
-            Self::EstablishStructuralCase {
-                result_case,
-                fields,
-            } => Some((Some(*result_case), fields)),
-            _ => None,
+        if let Self::EstablishRecord { fields } = self {
+            Some((None, fields))
+        } else if let Self::EstablishStructuralCase {
+            result_case,
+            fields,
+        } = self
+        {
+            Some((Some(*result_case), fields))
+        } else {
+            None
         }
     }
 
     pub fn constructor_arguments(&self) -> impl Iterator<Item = &StructuralArgument> {
         let (elements, fields): (&[StructuralArgument], &[crate::RecordFieldInitializer]) =
-            match self {
-                Self::EstablishStructuralArray { elements } => (elements, &[]),
-                Self::EstablishRecord { fields } | Self::EstablishStructuralCase { fields, .. } => {
-                    (&[], fields)
-                }
-                _ => (&[], &[]),
+            if let Self::EstablishStructuralArray { elements } = self {
+                (elements, &[])
+            } else if let Self::EstablishRecord { fields }
+            | Self::EstablishStructuralCase { fields, .. } = self
+            {
+                (&[], fields)
+            } else {
+                (&[], &[])
             };
         elements
             .iter()
@@ -309,39 +316,41 @@ impl OperationKind {
     }
 
     pub fn structural_arguments(&self) -> &[StructuralArgument] {
-        match self {
-            crate::call_structural_argument_variants!(structural_arguments) => structural_arguments,
-            _ => &[],
+        if let crate::call_structural_argument_variants!(structural_arguments) = self {
+            structural_arguments
+        } else {
+            &[]
         }
     }
 
     pub fn claim_transfers(&self) -> &[ClaimTransfer] {
-        match self {
-            Self::CallUnit {
-                claim_transfers, ..
-            }
-            | Self::CallStructuralScalar {
-                claim_transfers, ..
-            }
-            | Self::CallStructural {
-                claim_transfers, ..
-            }
-            | Self::CallStructuralWithScalarArguments {
-                claim_transfers, ..
-            }
-            | Self::CallMachine {
-                claim_transfers, ..
-            } => claim_transfers,
-            _ => &[],
+        if let Self::CallUnit {
+            claim_transfers, ..
+        }
+        | Self::CallStructuralScalar {
+            claim_transfers, ..
+        }
+        | Self::CallStructural {
+            claim_transfers, ..
+        }
+        | Self::CallStructuralWithScalarArguments {
+            claim_transfers, ..
+        }
+        | Self::CallMachine {
+            claim_transfers, ..
+        } = self
+        {
+            claim_transfers
+        } else {
+            &[]
         }
     }
 
     pub fn structural_arguments_mut(&mut self) -> Option<&mut Vec<StructuralArgument>> {
-        match self {
-            crate::call_structural_argument_variants!(structural_arguments) => {
-                Some(structural_arguments)
-            }
-            _ => None,
+        if let crate::call_structural_argument_variants!(structural_arguments) = self {
+            Some(structural_arguments)
+        } else {
+            None
         }
     }
 }

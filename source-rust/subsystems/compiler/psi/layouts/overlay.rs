@@ -98,7 +98,10 @@ impl OverlayFields {
                                 destination % 8,
                             )
                         }
-                        _ => return Err("overlay member has no scalar bit placement"),
+                        AuthoredFieldStorage::Scalar { .. }
+                        | AuthoredFieldStorage::Repeated { .. } => {
+                            return Err("overlay member has no scalar bit placement");
+                        }
                     };
                     let address = u128::from(byte.ok_or("overlay byte offset overflows")?) * 8
                         + u128::from(shift);

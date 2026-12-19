@@ -123,30 +123,40 @@ impl BoundaryMachineDeclaration {
                     }
                     pending.push(*element);
                 }
-                StructuralTypeShape::ByteSequence(carrier) if write_only_bytes(*carrier) => {
-                    return true;
+                StructuralTypeShape::ByteSequence(carrier) => {
+                    if write_only_bytes(*carrier) {
+                        return true;
+                    }
                 }
-                StructuralTypeShape::Record { fields, .. } if fields_require(fields) => {
-                    return true;
+                StructuralTypeShape::Record { fields, .. } => {
+                    if fields_require(fields) {
+                        return true;
+                    }
                 }
-                StructuralTypeShape::Sum { cases }
-                    if cases.iter().any(|case| fields_require(&case.fields)) =>
-                {
-                    return true;
+                StructuralTypeShape::Sum { cases } => {
+                    if cases.iter().any(|case| fields_require(&case.fields)) {
+                        return true;
+                    }
                 }
                 StructuralTypeShape::Mixed { fields, cases }
+                | StructuralTypeShape::TargetSum { fields, cases, .. } => {
                     if fields_require(fields)
-                        || cases.iter().any(|case| fields_require(&case.fields)) =>
-                {
-                    return true;
+                        || cases.iter().any(|case| fields_require(&case.fields))
+                    {
+                        return true;
+                    }
                 }
                 // A zero-length fixed array holds no elements and cannot expose a write-only borrow.
-                StructuralTypeShape::FixedArray { element, length }
-                    if *length != crate::ArrayExtent::Literal(0) =>
-                {
-                    pending.push(*element);
+                StructuralTypeShape::FixedArray { element, length } => {
+                    if *length != crate::ArrayExtent::Literal(0) {
+                        pending.push(*element);
+                    }
                 }
-                _ => {}
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => {}
             }
         }
         false
@@ -163,4 +173,177 @@ const fn write_only_bytes(carrier: ByteSequenceCarrier) -> bool {
             ..
         }
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        BindingRelevance, BoundaryDeclarationRole, BoundaryMachineDeclaration,
+        BoundaryMachineResult, BoundaryParameterKind, ByteSequenceCarrier, LayoutApplicationId,
+        NominalDeclarationIdentity, StructuralAccess, StructuralCaseDeclaration,
+        StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralParameterDeclaration, StructuralSumStorage, StructuralTypeDeclaration,
+        StructuralTypeShape, TerminalIdentityIndex,
+    };
+    use semantic_vocabulary::{
+        BoundaryCompletion, BoundaryMachineId, BoundaryRequirementKind, PlaceId, ScalarType,
+        StructuralCaseId, StructuralFieldId, StructuralTypeId,
+    };
+
+    fn structural_type(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            shape,
+            nominal_cleanup: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Affine,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            quotient_carrier: None,
+            requires: Vec::new(),
+            scalar_restriction: None,
+        }
+    }
+
+    fn structural_field(id: u64, field_type: StructuralFieldType) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            inline_carrier: None,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            relevance: BindingRelevance::Relevant,
+            field_type,
+            storage: None,
+        }
+    }
+
+    fn boundary_with_parameter(structural_type: StructuralTypeId) -> BoundaryMachineDeclaration {
+        BoundaryMachineDeclaration {
+            id: BoundaryMachineId::new(1).unwrap(),
+            declaration: None,
+            numeric_intrinsic: None,
+            role: BoundaryDeclarationRole::Callable,
+            kind: BoundaryRequirementKind::Machine,
+            completion: BoundaryCompletion::NormalReturn,
+            unconditional_termination: false,
+            identity: TerminalIdentityIndex::ABSENT,
+            owner: NominalDeclarationIdentity::new(TerminalIdentityIndex::ABSENT),
+            attachment: None,
+            parameter_order: vec![BoundaryParameterKind::Structural],
+            scalar_parameters: Vec::new(),
+            crash_routes: Vec::new(),
+            structural_parameters: vec![StructuralParameterDeclaration {
+                place: PlaceId::new(1).unwrap(),
+                position: 0,
+                structural_type,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::Owned,
+                qualifications: Default::default(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            }],
+            result: BoundaryMachineResult::Unit,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            service_reach_is_installation_bound: false,
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn target_sum_write_only_borrow_in_shared_field_or_case_requires_checked_non_observation() {
+        let scalar = structural_type(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean));
+        let write_only_reference = structural_type(
+            2,
+            StructuralTypeShape::Reference {
+                referent: scalar.id,
+                access: StructuralAccess::WriteOnlyBorrow,
+            },
+        );
+        let shared_field_target_sum = structural_type(
+            3,
+            StructuralTypeShape::TargetSum {
+                storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                fields: vec![structural_field(
+                    1,
+                    StructuralFieldType::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                        access: Some(StructuralAccess::WriteOnlyBorrow),
+                    }),
+                )],
+                cases: Vec::new(),
+            },
+        );
+        let case_field_target_sum = structural_type(
+            4,
+            StructuralTypeShape::TargetSum {
+                storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                fields: Vec::new(),
+                cases: vec![StructuralCaseDeclaration {
+                    declaration_identity: TerminalIdentityIndex::ABSENT,
+                    id: StructuralCaseId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex::ABSENT,
+                    fields: vec![structural_field(
+                        2,
+                        StructuralFieldType::Structural(write_only_reference.id),
+                    )],
+                }],
+            },
+        );
+        let clean_target_sum = structural_type(
+            5,
+            StructuralTypeShape::TargetSum {
+                storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                fields: vec![structural_field(
+                    3,
+                    StructuralFieldType::Scalar(ScalarType::Boolean),
+                )],
+                cases: vec![StructuralCaseDeclaration {
+                    declaration_identity: TerminalIdentityIndex::ABSENT,
+                    id: StructuralCaseId::new(2).unwrap(),
+                    identity: TerminalIdentityIndex::ABSENT,
+                    fields: vec![structural_field(
+                        4,
+                        StructuralFieldType::Structural(scalar.id),
+                    )],
+                }],
+            },
+        );
+        let declarations = [
+            scalar,
+            write_only_reference,
+            shared_field_target_sum,
+            case_field_target_sum,
+            clean_target_sum,
+        ];
+        let lookup = |id| declarations.iter().find(|declaration| declaration.id == id);
+
+        assert!(
+            boundary_with_parameter(StructuralTypeId::new(3).unwrap())
+                .requires_checked_non_observation(lookup)
+        );
+        assert!(
+            boundary_with_parameter(StructuralTypeId::new(4).unwrap())
+                .requires_checked_non_observation(lookup)
+        );
+        assert!(
+            !boundary_with_parameter(StructuralTypeId::new(5).unwrap())
+                .requires_checked_non_observation(lookup)
+        );
+    }
 }

@@ -14,9 +14,12 @@ impl TerminalModule {
         if !declaration.published_synchronous_entries.is_empty() {
             return None;
         }
-        match declaration.declaration.as_ref()?.execution {
-            CheckedBoundaryExecution::OwnedActivation(action) => Some(action),
-            _ => None,
+        if let CheckedBoundaryExecution::OwnedActivation(action) =
+            declaration.declaration.as_ref()?.execution
+        {
+            Some(action)
+        } else {
+            None
         }
     }
 

@@ -146,7 +146,10 @@ fn integer_from_bits(integer: IntegerType, bits: u64) -> Option<IntegerValue> {
 
 pub const fn reference_storage_byte_width(stored: ScalarType) -> Option<u8> {
     match stored {
-        ScalarType::Integer(integer) if !integer.is_address() => {
+        ScalarType::Integer(integer) => {
+            if integer.is_address() {
+                return None;
+            }
             let Some(bits) = integer.bits() else {
                 return None;
             };
@@ -160,7 +163,6 @@ pub const fn reference_storage_byte_width(stored: ScalarType) -> Option<u8> {
         ScalarType::Boolean => Some(1),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => Some(4),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64) => Some(8),
-        _ => None,
     }
 }
 

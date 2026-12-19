@@ -101,7 +101,9 @@ impl ProofApplicationScope {
                     declaration,
                     callable: emitted,
                 } if *emitted == callable => Some(*declaration),
-                _ => None,
+                ProofCallableAssociation::Missing | ProofCallableAssociation::Callable { .. } => {
+                    None
+                }
             })
     }
 

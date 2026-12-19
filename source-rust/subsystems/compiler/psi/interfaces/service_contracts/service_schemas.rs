@@ -235,14 +235,15 @@ impl crate::TerminalModule {
         use language_core::bundled_files::{BundledFile, core_revision};
         use language_core::core_vocabulary::CoreVocabulary;
         let service = self.service(service).ok_or("missing filesystem service")?;
-        match self.bundled_marker_service(
+        if let CoreVocabulary::FilesystemService(kind) = self.bundled_marker_service(
             service,
             BundledFile::CoreFilesystemAuthority,
             &core_revision::FILESYSTEM_AUTHORITY,
             None,
         )? {
-            CoreVocabulary::FilesystemService(kind) => Ok(kind),
-            _ => Err("filesystem service is absent from the core catalog".into()),
+            Ok(kind)
+        } else {
+            Err("filesystem service is absent from the core catalog".into())
         }
     }
 

@@ -173,10 +173,14 @@ impl ScalarPredicateCondition {
             &mut |observation| match observation {
                 ScalarRangeObservation::Missing => None,
                 ScalarRangeObservation::Literal(value) => Some(ScalarValue::Integer(value)),
-                observed => match observe(observed)? {
-                    ScalarValue::Integer(value) => Some(ScalarValue::Integer(value)),
-                    _ => None,
-                },
+                ScalarRangeObservation::Application(_)
+                | ScalarRangeObservation::EntryResult { .. } => {
+                    if let ScalarValue::Integer(value) = observe(observation)? {
+                        Some(ScalarValue::Integer(value))
+                    } else {
+                        None
+                    }
+                }
             },
             &|_, _| true,
         )
@@ -242,23 +246,25 @@ impl ScalarConditions {
         self.steps
             .storage_slice()
             .iter()
-            .filter_map(|step| match step {
-                IntegerBoundStep::Observation(observation) => Some(observation),
-                _ => None,
+            .filter_map(|step| {
+                if let IntegerBoundStep::Observation(observation) = step {
+                    Some(observation)
+                } else {
+                    None
+                }
             })
             .chain(
                 self.predicates
                     .storage_slice()
                     .iter()
                     .flat_map(|condition| {
-                        condition
-                            .nodes
-                            .storage_slice()
-                            .iter()
-                            .filter_map(|node| match &node.0 {
-                                PredicateNode::Leaf(observation) => Some(observation),
-                                _ => None,
-                            })
+                        condition.nodes.storage_slice().iter().filter_map(|node| {
+                            if let PredicateNode::Leaf(observation) = &node.0 {
+                                Some(observation)
+                            } else {
+                                None
+                            }
+                        })
                     }),
             )
     }
@@ -404,31 +410,31 @@ impl LayoutPredicate<'_> {
         term: &semantic_vocabulary::ScalarTerm,
     ) -> Option<Handle<ScalarPredicateNode>> {
         use semantic_vocabulary::{IntegerValue, ScalarTerm};
-        let node = match term {
-            ScalarTerm::Application {
-                application,
-                scalar_type,
-            } => {
-                let declared = match self.applications.declaration(*application)? {
-                    ScalarApplication::LayoutObservation { scalar_type, .. }
-                    | ScalarApplication::Evaluate { scalar_type, .. } => *scalar_type,
-                    ScalarApplication::Missing => return None,
-                };
-                if declared != *scalar_type || !matches!(declared, ScalarType::Integer(_)) {
-                    return None;
-                }
-                self.observes_target = true;
-                PredicateNode::Leaf(ScalarRangeObservation::Application(*application))
+        let node = if let ScalarTerm::Application {
+            application,
+            scalar_type,
+        } = term
+        {
+            let declared = match self.applications.declaration(*application)? {
+                ScalarApplication::LayoutObservation { scalar_type, .. }
+                | ScalarApplication::Evaluate { scalar_type, .. } => *scalar_type,
+                ScalarApplication::Missing => return None,
+            };
+            if declared != *scalar_type || !matches!(declared, ScalarType::Integer(_)) {
+                return None;
             }
-            ScalarTerm::Integer { value, .. } => {
-                let value = match value {
-                    IntegerValue::Unsigned(value) => BigInt::from_u128(*value),
-                    IntegerValue::Signed(value) => BigInt::from_i128(*value),
-                };
-                PredicateNode::Value(ScalarValue::Integer(value))
-            }
-            ScalarTerm::Boolean(value) => PredicateNode::Value(ScalarValue::Boolean(*value)),
-            _ => return None,
+            self.observes_target = true;
+            PredicateNode::Leaf(ScalarRangeObservation::Application(*application))
+        } else if let ScalarTerm::Integer { value, .. } = term {
+            let value = match value {
+                IntegerValue::Unsigned(value) => BigInt::from_u128(*value),
+                IntegerValue::Signed(value) => BigInt::from_i128(*value),
+            };
+            PredicateNode::Value(ScalarValue::Integer(value))
+        } else if let ScalarTerm::Boolean(value) = term {
+            PredicateNode::Value(ScalarValue::Boolean(*value))
+        } else {
+            return None;
         };
         self.push(node)
     }
@@ -443,48 +449,49 @@ impl LayoutPredicate<'_> {
         if depth >= 64 {
             return None;
         }
-        let (operator, left, right) = match goal {
-            Proposition::Truth | Proposition::Falsehood => {
-                return self.push(PredicateNode::Value(ScalarValue::Boolean(matches!(
-                    goal,
-                    Proposition::Truth
-                ))));
-            }
-            Proposition::Equal(left, right) => (PredicateOperator::Equal, left, right),
-            Proposition::LessThan(left, right) => (PredicateOperator::Less, left, right),
-            Proposition::LessOrEqual(left, right) => (PredicateOperator::LessOrEqual, left, right),
-            Proposition::Implication {
-                premise,
-                conclusion,
-            } => {
-                let premise = self.proposition(premise, depth + 1)?;
-                let left = self.push(PredicateNode::Not(premise))?;
-                let right = self.proposition(conclusion, depth + 1)?;
-                return self.push(PredicateNode::Binary {
-                    operator: PredicateOperator::Or,
+        let (operator, left, right) = if let Proposition::Truth | Proposition::Falsehood = goal {
+            return self.push(PredicateNode::Value(ScalarValue::Boolean(matches!(
+                goal,
+                Proposition::Truth
+            ))));
+        } else if let Proposition::Equal(left, right) = goal {
+            (PredicateOperator::Equal, left, right)
+        } else if let Proposition::LessThan(left, right) = goal {
+            (PredicateOperator::Less, left, right)
+        } else if let Proposition::LessOrEqual(left, right) = goal {
+            (PredicateOperator::LessOrEqual, left, right)
+        } else if let Proposition::Implication {
+            premise,
+            conclusion,
+        } = goal
+        {
+            let premise = self.proposition(premise, depth + 1)?;
+            let left = self.push(PredicateNode::Not(premise))?;
+            let right = self.proposition(conclusion, depth + 1)?;
+            return self.push(PredicateNode::Binary {
+                operator: PredicateOperator::Or,
+                left,
+                right,
+            });
+        } else if let Proposition::Conjunction(terms) | Proposition::Disjunction(terms) = goal {
+            let operator = if matches!(goal, Proposition::Conjunction(_)) {
+                PredicateOperator::And
+            } else {
+                PredicateOperator::Or
+            };
+            let mut terms = terms.iter();
+            let mut left = self.proposition(terms.next()?, depth + 1)?;
+            for term in terms {
+                let right = self.proposition(term, depth + 1)?;
+                left = self.push(PredicateNode::Binary {
+                    operator,
                     left,
                     right,
-                });
+                })?;
             }
-            Proposition::Conjunction(terms) | Proposition::Disjunction(terms) => {
-                let operator = if matches!(goal, Proposition::Conjunction(_)) {
-                    PredicateOperator::And
-                } else {
-                    PredicateOperator::Or
-                };
-                let mut terms = terms.iter();
-                let mut left = self.proposition(terms.next()?, depth + 1)?;
-                for term in terms {
-                    let right = self.proposition(term, depth + 1)?;
-                    left = self.push(PredicateNode::Binary {
-                        operator,
-                        left,
-                        right,
-                    })?;
-                }
-                return Some(left);
-            }
-            _ => return None,
+            return Some(left);
+        } else {
+            return None;
         };
         let left = self.term(left)?;
         let right = self.term(right)?;

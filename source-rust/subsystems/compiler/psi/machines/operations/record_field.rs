@@ -31,7 +31,7 @@ impl RecordFieldValue {
             Self::Scalar {
                 range_obligation, ..
             } => *range_obligation,
-            _ => None,
+            Self::Uninitialized | Self::PendingScalar { .. } | Self::Structural(_) => None,
         }
     }
 

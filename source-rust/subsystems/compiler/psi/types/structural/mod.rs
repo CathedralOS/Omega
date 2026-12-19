@@ -159,12 +159,16 @@ pub enum StructuralTypeShape {
 
 impl StructuralTypeShape {
     pub fn fixed_range_element(&self, start: u64, end: u64) -> Option<StructuralTypeId> {
-        match self {
-            Self::FixedArray {
-                element,
-                length: crate::ArrayExtent::Literal(length),
-            } if start <= end && end <= *length => Some(*element),
-            _ => None,
+        if let Self::FixedArray {
+            element,
+            length: crate::ArrayExtent::Literal(length),
+        } = self
+            && start <= end
+            && end <= *length
+        {
+            Some(*element)
+        } else {
+            None
         }
     }
 
@@ -173,7 +177,16 @@ impl StructuralTypeShape {
             Self::Sum { cases } | Self::Mixed { cases, .. } | Self::TargetSum { cases, .. } => {
                 cases
             }
-            _ => &[],
+            Self::Opaque
+            | Self::BorrowingOpaque { .. }
+            | Self::Reference { .. }
+            | Self::PrimitiveScalar(_)
+            | Self::ByteSequence(_)
+            | Self::ElementView { .. }
+            | Self::Record { .. }
+            | Self::FixedArray { .. }
+            | Self::AtomicCell(_)
+            | Self::TypeParameter => &[],
         }
     }
 
@@ -194,7 +207,20 @@ impl StructuralTypeShape {
                     bytes.checked_mul(8)?,
                 )
             }
-            _ => return None,
+            Self::TargetSum {
+                storage: crate::StructuralSumStorage::Target(_),
+                ..
+            }
+            | Self::Opaque
+            | Self::BorrowingOpaque { .. }
+            | Self::Reference { .. }
+            | Self::PrimitiveScalar(_)
+            | Self::ByteSequence(_)
+            | Self::ElementView { .. }
+            | Self::Record { .. }
+            | Self::FixedArray { .. }
+            | Self::AtomicCell(_)
+            | Self::TypeParameter => return None,
         };
         Some((
             self.cases().get(ordinal)?,
@@ -207,7 +233,16 @@ impl StructuralTypeShape {
             Self::Sum { cases } | Self::Mixed { cases, .. } | Self::TargetSum { cases, .. } => {
                 cases
             }
-            _ => &mut [],
+            Self::Opaque
+            | Self::BorrowingOpaque { .. }
+            | Self::Reference { .. }
+            | Self::PrimitiveScalar(_)
+            | Self::ByteSequence(_)
+            | Self::ElementView { .. }
+            | Self::Record { .. }
+            | Self::FixedArray { .. }
+            | Self::AtomicCell(_)
+            | Self::TypeParameter => &mut [],
         }
     }
 
@@ -223,7 +258,16 @@ impl StructuralTypeShape {
             Self::Record { fields, .. }
             | Self::Mixed { fields, .. }
             | Self::TargetSum { fields, .. } => fields.as_slice(),
-            _ => &[],
+            Self::Opaque
+            | Self::BorrowingOpaque { .. }
+            | Self::Reference { .. }
+            | Self::PrimitiveScalar(_)
+            | Self::ByteSequence(_)
+            | Self::ElementView { .. }
+            | Self::FixedArray { .. }
+            | Self::Sum { .. }
+            | Self::AtomicCell(_)
+            | Self::TypeParameter => &[],
         };
         fields.iter().map(|field| (None, field)).chain(
             self.cases()
@@ -246,7 +290,15 @@ impl StructuralTypeShape {
             Self::Mixed { fields, cases } | Self::TargetSum { fields, cases, .. } => {
                 (fields, cases)
             }
-            _ => (&mut [], &mut []),
+            Self::Opaque
+            | Self::BorrowingOpaque { .. }
+            | Self::Reference { .. }
+            | Self::PrimitiveScalar(_)
+            | Self::ByteSequence(_)
+            | Self::ElementView { .. }
+            | Self::FixedArray { .. }
+            | Self::AtomicCell(_)
+            | Self::TypeParameter => (&mut [], &mut []),
         };
         fields
             .iter_mut()
@@ -299,15 +351,18 @@ impl StructuralTypeShape {
     /// Access of an unsized slice descriptor formed from a base and element count.
     pub fn native_slice_access(&self) -> Option<crate::StructuralAccess> {
         use crate::StructuralAccess::{MutableBorrow, SharedBorrow};
-        match self {
-            Self::ElementView {
-                access: Some(access),
-                ..
-            }
-            | Self::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                access: Some(access),
-            }) if matches!(access, SharedBorrow | MutableBorrow) => Some(*access),
-            _ => None,
+        if let Self::ElementView {
+            access: Some(access),
+            ..
+        }
+        | Self::ByteSequence(ByteSequenceCarrier::BorrowedView {
+            access: Some(access),
+        }) = self
+            && matches!(access, SharedBorrow | MutableBorrow)
+        {
+            Some(*access)
+        } else {
+            None
         }
     }
 
@@ -354,14 +409,24 @@ impl StructuralTypeShape {
             Self::Record { fields, .. }
             | Self::Mixed { fields, .. }
             | Self::TargetSum { fields, .. } => Some(fields),
-            _ => None,
+            Self::Opaque
+            | Self::BorrowingOpaque { .. }
+            | Self::Reference { .. }
+            | Self::PrimitiveScalar(_)
+            | Self::ByteSequence(_)
+            | Self::ElementView { .. }
+            | Self::FixedArray { .. }
+            | Self::Sum { .. }
+            | Self::AtomicCell(_)
+            | Self::TypeParameter => None,
         }
     }
 
     pub fn record_fields(&self) -> Option<&[StructuralFieldDeclaration]> {
-        match self {
-            Self::Record { fields, .. } => Some(fields),
-            _ => None,
+        if let Self::Record { fields, .. } = self {
+            Some(fields)
+        } else {
+            None
         }
     }
 
@@ -376,7 +441,16 @@ impl StructuralTypeShape {
             Self::Sum { cases } | Self::Mixed { cases, .. } | Self::TargetSum { cases, .. } => {
                 Some(cases)
             }
-            _ => None,
+            Self::Opaque
+            | Self::BorrowingOpaque { .. }
+            | Self::Reference { .. }
+            | Self::PrimitiveScalar(_)
+            | Self::ByteSequence(_)
+            | Self::ElementView { .. }
+            | Self::Record { .. }
+            | Self::FixedArray { .. }
+            | Self::AtomicCell(_)
+            | Self::TypeParameter => None,
         }
     }
 

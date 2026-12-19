@@ -1144,7 +1144,25 @@ pub(crate) mod places {
                         .iter_mut()
                         .map(|argument| &mut argument.path),
                 ),
-                _ => {}
+                Self::EstablishNativeCodeLayout { .. }
+                | Self::MachineAddress { .. }
+                | Self::EstablishScalarArray { .. }
+                | Self::EstablishActivationClaim { .. }
+                | Self::EstablishZeroedStructural { .. }
+                | Self::EstablishStructuralLocal { .. }
+                | Self::EstablishPrimitiveLocal { .. }
+                | Self::EstablishScalarCase { .. }
+                | Self::EstablishByteSequenceLiteral { .. }
+                | Self::EstablishTrivialAffineLocal { .. }
+                | Self::ByteSequenceStore { .. }
+                | Self::StructuralCaseLeafCopy { .. }
+                | Self::BooleanStructuralField { .. }
+                | Self::ScalarStructuralField { .. }
+                | Self::AtomicFence { .. }
+                | call_and_scalar_constant_operations!()
+                | Self::ReadScalarApplication { .. }
+                | Self::BorrowAt { .. }
+                | scalar_predicate_operations!() => {}
             }
             paths
         }
