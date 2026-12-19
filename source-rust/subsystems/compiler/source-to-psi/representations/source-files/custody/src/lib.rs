@@ -1,6 +1,7 @@
 //! Captured source records and inert declaration anchors supplied to settlement.
 //! These values grant neither lookup nor semantic acceptance.
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We represent admitted source files (`SourceFile`), their resolution stratum
 // (`SourceResolutionStratum`), and inert declaration anchors

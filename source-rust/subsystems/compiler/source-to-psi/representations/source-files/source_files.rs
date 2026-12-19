@@ -1,6 +1,7 @@
 //! The source files supplied to the lexer. The caller has captured the bytes,
 //! assigned identifiers and selected the origin and scope of each occurrence.
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We define the lexer's input records (`LoadedSource`, `LoadedSources`,
 // `SourceOrigin`) and re-export the dense `FileSet` bitset (`file_set.rs`) and

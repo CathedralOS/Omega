@@ -1,6 +1,7 @@
 //! Unresolved syntax trees retain authored structure, source text and arena identities.
 //! `SyntaxTrees` owns roots and tables; follow their row types into the grammar domains.
 
+#![deny(clippy::wildcard_enum_match_arm)]
 // `SyntaxTrees` is a paged arena forest holding one or more parsed Omega source
 // files. Each of the four grammar domains (`items`, `expressions`, `statements`,
 // `type_references`) stores its rows in `PagedArenaSet` tables keyed by
@@ -30,7 +31,6 @@
 // `tests/{identifier_paths,page_roots}.rs`; table-local unit tests live beside
 // their modules (`expressions/values/tests.rs`, `statements/control_flow/tests.rs`,
 // `storage/side_table/tests.rs`, `text/owner/storage_tests.rs`).
-
 #![forbid(unsafe_code)]
 
 mod copying;
@@ -182,7 +182,27 @@ impl SyntaxTrees {
                     || self.const_expression_contains_name(binary.right)
             }
             ExpressionNode::Unary(unary) => self.const_expression_contains_name(unary.operand),
-            _ => false,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => false,
         }
     }
 

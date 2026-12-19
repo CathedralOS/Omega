@@ -315,7 +315,9 @@ impl Refusal {
     pub const fn unproved_obligation(&self) -> Option<ObligationId> {
         match self.site {
             RefusalSite::Machine(_, Construct::Obligation(obligation)) => Some(obligation),
-            _ => self.obligation,
+            RefusalSite::Machine(..) | RefusalSite::Declaration(_) | RefusalSite::Program => {
+                self.obligation
+            }
         }
     }
 

@@ -29,7 +29,12 @@ impl TokenKind {
     pub const fn keyword(self) -> Option<KeywordKind> {
         match self {
             Self::Keyword(keyword) => Some(keyword),
-            _ => None,
+            Self::Identifier
+            | Self::NumericLiteral(_)
+            | Self::StringLiteral
+            | Self::Punctuation(_)
+            | Self::Whitespace
+            | Self::Comment(_) => None,
         }
     }
 
@@ -37,7 +42,12 @@ impl TokenKind {
     pub const fn punctuation(self) -> Option<PunctuationKind> {
         match self {
             Self::Punctuation(punctuation) => Some(punctuation),
-            _ => None,
+            Self::Identifier
+            | Self::NumericLiteral(_)
+            | Self::StringLiteral
+            | Self::Keyword(_)
+            | Self::Whitespace
+            | Self::Comment(_) => None,
         }
     }
 
@@ -45,7 +55,13 @@ impl TokenKind {
     pub const fn integer_literal_kind(self) -> Option<IntegerLiteralKind> {
         match self {
             Self::NumericLiteral(NumericLiteralKind::Integer(integer_kind)) => Some(integer_kind),
-            _ => None,
+            Self::Identifier
+            | Self::NumericLiteral(NumericLiteralKind::Float(_))
+            | Self::StringLiteral
+            | Self::Keyword(_)
+            | Self::Punctuation(_)
+            | Self::Whitespace
+            | Self::Comment(_) => None,
         }
     }
 
@@ -53,7 +69,13 @@ impl TokenKind {
     pub const fn float_literal_kind(self) -> Option<FloatLiteralKind> {
         match self {
             Self::NumericLiteral(NumericLiteralKind::Float(float_kind)) => Some(float_kind),
-            _ => None,
+            Self::Identifier
+            | Self::NumericLiteral(NumericLiteralKind::Integer(_))
+            | Self::StringLiteral
+            | Self::Keyword(_)
+            | Self::Punctuation(_)
+            | Self::Whitespace
+            | Self::Comment(_) => None,
         }
     }
 }

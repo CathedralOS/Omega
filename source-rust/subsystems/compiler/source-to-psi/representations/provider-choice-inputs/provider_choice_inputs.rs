@@ -1,6 +1,7 @@
 //! Source-owned provider selection inputs retain the exact authored origin.
 //! Native planning receives the closed canonical selections instead.
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We keep source-side provider choices and completed Build native bindings in
 // this crate so stages before native planning can validate requirements and

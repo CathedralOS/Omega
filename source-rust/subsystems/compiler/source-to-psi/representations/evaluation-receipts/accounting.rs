@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Tracks compile-time evaluation receipts and per-constant symbol reaches for
 // source preparation, joining each execution charge to its published invocation
 // and checked caller site.
@@ -16,7 +17,6 @@
 // evaluation receipt. `constant_reaches` is kept only while source preparation
 // is running and dropped via `release_constant_inputs` once preparation returns,
 // so only validated work charges travel downstream.
-
 #![forbid(unsafe_code)]
 
 use std::sync::Arc;

@@ -50,7 +50,9 @@ impl FloatSpelling {
     ) -> Option<numeric_literals::FloatLiteral> {
         match &self.text {
             FloatSpellingText::Materialized(value) => Some(value.clone()),
-            _ => numeric_literals::FloatLiteral::parse(self.as_str(context)),
+            FloatSpellingText::Owned(_) | FloatSpellingText::SourceBacked(_) => {
+                numeric_literals::FloatLiteral::parse(self.as_str(context))
+            }
         }
     }
 
@@ -59,7 +61,7 @@ impl FloatSpelling {
             FloatSpellingText::Materialized(literal) => {
                 Self::materialized(literal.negated(), source_span)
             }
-            _ => Self::new(
+            FloatSpellingText::Owned(_) | FloatSpellingText::SourceBacked(_) => Self::new(
                 numeric_literals::negated_float_spelling(self.as_str(context)),
                 source_span,
             ),

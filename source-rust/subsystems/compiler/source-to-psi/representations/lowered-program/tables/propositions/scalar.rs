@@ -244,7 +244,17 @@ impl Terms {
                     self.children.intern(&inline[..inline_len])
                 }
             }
-            _ => Span::EMPTY,
+            semantic_vocabulary::ScalarTerm::Application { .. }
+            | semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(_)
+            | semantic_vocabulary::ScalarTerm::Value { .. }
+            | semantic_vocabulary::ScalarTerm::BooleanField { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerField { .. }
+            | semantic_vocabulary::ScalarTerm::IeeeFloatField { .. }
+            | semantic_vocabulary::ScalarTerm::ViewExtent { .. }
+            | semantic_vocabulary::ScalarTerm::Boolean(_)
+            | semantic_vocabulary::ScalarTerm::Integer { .. }
+            | semantic_vocabulary::ScalarTerm::ByteSequencePredicate { .. }
+            | semantic_vocabulary::ScalarTerm::WideInteger { .. } => Span::EMPTY,
         };
         let kind = self.kind(term, steps);
         TermId(self.rows.intern(Node { kind, children }))

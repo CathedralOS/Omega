@@ -192,7 +192,10 @@ impl BuildCall {
             Self::RequireWireCompatibility => Some(BuildOperation::WireCompatibilityRequest),
             Self::AwaitProvider => Some(BuildOperation::ProviderReadiness),
             Self::ExportProvider => Some(BuildOperation::ProviderExport),
-            _ => None,
+            Self::Bind
+            | Self::ExcludeCrash
+            | Self::ExcludePhysicalAuthority
+            | Self::Unsupported => None,
         }
     }
 }
@@ -1087,14 +1090,18 @@ impl ResolvedSideTable {
     pub fn static_data_argument(&self, span: SourceSpan) -> Option<SymbolId> {
         match self.static_descriptor(span)? {
             StaticDescriptor::Data(symbol) => Some(symbol),
-            _ => None,
+            StaticDescriptor::Declaration(_)
+            | StaticDescriptor::Machine(_)
+            | StaticDescriptor::Conformance { .. } => None,
         }
     }
 
     pub fn static_machine_argument(&self, span: SourceSpan) -> Option<SymbolId> {
         match self.static_descriptor(span)? {
             StaticDescriptor::Machine(symbol) => Some(symbol),
-            _ => None,
+            StaticDescriptor::Declaration(_)
+            | StaticDescriptor::Data(_)
+            | StaticDescriptor::Conformance { .. } => None,
         }
     }
 
@@ -1103,7 +1110,9 @@ impl ResolvedSideTable {
             .iter()
             .filter_map(|(_, descriptor)| match *descriptor {
                 StaticDescriptor::Machine(symbol) => Some(symbol),
-                _ => None,
+                StaticDescriptor::Declaration(_)
+                | StaticDescriptor::Data(_)
+                | StaticDescriptor::Conformance { .. } => None,
             })
     }
 
@@ -1113,7 +1122,9 @@ impl ResolvedSideTable {
                 symbol,
                 implemented_trait,
             } => Some((symbol, implemented_trait?)),
-            _ => None,
+            StaticDescriptor::Declaration(_)
+            | StaticDescriptor::Data(_)
+            | StaticDescriptor::Machine(_) => None,
         }
     }
 
@@ -1313,7 +1324,18 @@ impl ResolvedSideTable {
     ) -> Option<BuildOperation> {
         match self.call_route_for_expression(dense, expression)?.kind {
             CallRouteKind::InstalledBuild(operation) => Some(operation),
-            _ => None,
+            CallRouteKind::Ordinary
+            | CallRouteKind::PublicOnly
+            | CallRouteKind::RootPath
+            | CallRouteKind::RootDescription
+            | CallRouteKind::Product
+            | CallRouteKind::DesignatedBuild(_)
+            | CallRouteKind::CpuSupports(_)
+            | CallRouteKind::DataLayout(_)
+            | CallRouteKind::Requires
+            | CallRouteKind::Ensures
+            | CallRouteKind::Holds
+            | CallRouteKind::ParameterMember(_) => None,
         }
     }
 
@@ -1517,7 +1539,15 @@ impl ResolvedSyntaxProgram {
                     Item::Data(data) => &data.name,
                     Item::TypeAlias(alias) => &alias.name,
                     Item::Trait(definition) => &definition.name,
-                    _ => return None,
+                    Item::Capability(_)
+                    | Item::Conformance(_)
+                    | Item::Const(_)
+                    | Item::Domain(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Proposition(_)
+                    | Item::Use(_)
+                    | Item::Machine(_) => return None,
                 };
                 return Some(format!(
                     "public machine exposes private declaration `{}` in its interface",
@@ -1537,14 +1567,30 @@ impl ResolvedSyntaxProgram {
             | TypeReferenceNode::Generic {
                 base_name: name, ..
             } => name.as_str(&self.ast),
-            _ => return None,
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => return None,
         };
         let (context, label) = match self.ast.root_item(declaration) {
             Item::Machine(machine) => ("signature", &machine.name),
             Item::Trait(definition) => ("trait", &definition.name),
             Item::Data(data) => ("data declaration", &data.name),
             Item::TypeAlias(alias) => ("", &alias.name),
-            _ => return None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_) => return None,
         };
         let label = label.as_str(&self.ast);
         if missing.is_empty() || label.is_empty() {

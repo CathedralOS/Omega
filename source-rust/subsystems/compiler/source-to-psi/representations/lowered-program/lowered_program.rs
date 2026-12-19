@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Defines Stage 05's complete handoff to Stage 06 (`TerminalCompilation` and
 // `PreparedCompilation`).
 //
@@ -15,7 +16,6 @@
 // Scope boundary: this crate carries lowered forms, proof obligations, and
 // source-to-machine correspondence only; it carries no Stage 06 checking
 // verdict or publication authority.
-
 #![forbid(unsafe_code)]
 
 pub mod compilation;

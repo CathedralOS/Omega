@@ -371,7 +371,9 @@ impl SourceScopedTopLevelBinding {
     fn prelude_namespace(&self) -> Option<&str> {
         match &self.target {
             BindingTarget::PreludeModule(import) => Some(import),
-            _ => None,
+            BindingTarget::Declaration(_)
+            | BindingTarget::FileAlias(_)
+            | BindingTarget::ProductFileAlias(_) => None,
         }
     }
 
@@ -398,7 +400,9 @@ impl SourceScopedTopLevelBinding {
     pub fn file_import_alias(&self) -> Option<(&str, SourceId)> {
         match &self.target {
             BindingTarget::FileAlias(alias) => Some((alias.as_ref(), self.declaration_source)),
-            _ => None,
+            BindingTarget::Declaration(_)
+            | BindingTarget::PreludeModule(_)
+            | BindingTarget::ProductFileAlias(_) => None,
         }
     }
 
@@ -408,7 +412,9 @@ impl SourceScopedTopLevelBinding {
             BindingTarget::ProductFileAlias(alias) => {
                 Some((alias.as_ref(), self.declaration_source))
             }
-            _ => None,
+            BindingTarget::Declaration(_)
+            | BindingTarget::PreludeModule(_)
+            | BindingTarget::FileAlias(_) => None,
         }
     }
 
@@ -418,7 +424,9 @@ impl SourceScopedTopLevelBinding {
             BindingTarget::PreludeModule(namespace) => {
                 Some((namespace.as_ref(), self.declaration_source))
             }
-            _ => None,
+            BindingTarget::Declaration(_)
+            | BindingTarget::FileAlias(_)
+            | BindingTarget::ProductFileAlias(_) => None,
         }
     }
 
@@ -838,7 +846,7 @@ fn name_from_source(name: SymbolNameRef<'_>, sources: Option<&SourceMap>) -> Sym
         SymbolNameRef::OwnedSource { source_span, .. } => sources
             .and_then(|sources| sources.file_at(source_span))
             .map(|file| &file.source),
-        _ => None,
+        SymbolNameRef::Borrowed(_) | SymbolNameRef::Source(_) | SymbolNameRef::Static(_) => None,
     };
     SymbolName::from_ref_with_text(name, text)
 }

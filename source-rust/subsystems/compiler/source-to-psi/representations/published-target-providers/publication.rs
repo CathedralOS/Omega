@@ -1,5 +1,6 @@
 //! Source-issued provider choices and completed Build bindings for one Psi publication and target.
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We seal a target's `SourceProviderDemand` inside `PublishedTargetProviders`
 // alongside the manifest identity of the `CanonicalTerminalArtifact` and the

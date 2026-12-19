@@ -151,7 +151,31 @@ pub fn operand_law(arena: &TermArena, statement: TermHandle) -> Option<(u32, Ope
         };
         match arena.get(head) {
             Term::Constant { declaration, .. } => Some((declaration, first, second)),
-            _ => None,
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Sort(_)
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Apply { .. }
+            | Term::Sigma { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::CaseTwo { .. }
+            | Term::Id { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. } => None,
         }
     };
     let is = |term, index| arena.get(term) == Term::Variable(index);

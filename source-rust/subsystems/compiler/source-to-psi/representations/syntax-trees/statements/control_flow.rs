@@ -579,7 +579,8 @@ impl DispatchPattern {
     pub fn proof_selectors(&self) -> HandleSpan<TableOutcomeProofSelector> {
         match &self.pattern {
             crate::expression::MatchPattern::Destructure(pattern) => pattern.proof_selectors,
-            _ => HandleSpan::empty(),
+            crate::expression::MatchPattern::Value(_)
+            | crate::expression::MatchPattern::Wildcard => HandleSpan::empty(),
         }
     }
 }

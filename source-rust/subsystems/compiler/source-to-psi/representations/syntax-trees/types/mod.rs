@@ -65,7 +65,17 @@ impl TypeReferenceTable {
             .filter(|(handle, _)| watermark.contains(*handle))
             .filter_map(|(handle, node)| match node {
                 TypeReferenceNode::Named(name) => Some((handle, name.as_str(context).to_string())),
-                _ => None,
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => None,
             })
             .collect()
     }
@@ -79,7 +89,18 @@ impl TypeReferenceTable {
                 {
                     Some((handle, *expression))
                 }
-                _ => None,
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Named(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => None,
             })
             .collect()
     }
@@ -317,7 +338,14 @@ impl TypeReferenceNode {
                         .collect(),
                 })),
             ),
-            _ => return None,
+            Self::Reference { .. }
+            | Self::Constrained { .. }
+            | Self::FixedArray { .. }
+            | Self::Slice { .. }
+            | Self::Callable { .. }
+            | Self::ConstExpression(_)
+            | Self::SomeOpening(_)
+            | Self::Unit => return None,
         };
         Some(StaticMachineArgument {
             path: vec![name.clone()].into_boxed_slice(),

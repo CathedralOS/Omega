@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Additive Stage 03 (`symbol-resolved-trees-to-typed-trees`) typed representation over
 // frozen `SyntaxTrees`: exposes the dense `TypedSideTable` and canonical `TypePool`
 // (`side_table.rs`), fixed-layout schema descriptors (`plan_laid_schema.rs`), existential
@@ -10,7 +11,6 @@
 
 // Provenance: `side_table.rs` mirrors the Omega-written `typed_syntax_side_table.omg`
 // layout (`TypeId` builtins `1..=18`, `TypeKind`, `TypeRefusalKind`, and `TypedMetrics`).
-
 #![forbid(unsafe_code)]
 
 pub use crate as source_state;

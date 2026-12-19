@@ -87,7 +87,7 @@ impl Mathematics {
                 | T::Quotient(a, b)
                 | T::Remainder(a, b)
                 | T::ShiftLeft { value: a, count: b } => children.extend([a.as_ref(), b.as_ref()]),
-                _ => {}
+                T::IntegerLiteral(_) | T::MathValue { .. } | T::Embed(_) => {}
             },
             |term, output, count| {
                 let start = output.len() - count;
@@ -162,7 +162,7 @@ impl Mathematics {
                 | Math::ShiftLeft(a, b)
                 | Math::Quotient(a, b)
                 | Math::Remainder(a, b) => children.extend([a, b]),
-                _ => {}
+                Math::Literal(_) | Math::Value(..) | Math::Embed(_) => {}
             },
             |id, output, count| {
                 let start = output.len() - count;

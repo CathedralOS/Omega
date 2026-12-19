@@ -360,7 +360,9 @@ impl TerminalBuildQueryOperation {
             Self::Parameter => Some(BuildOperation::ParameterDescription),
             Self::Field => Some(BuildOperation::FieldDescription),
             Self::Case => Some(BuildOperation::CaseDescription),
-            _ => None,
+            Self::Entry | Self::Schema | Self::Provider | Self::SchemaPath | Self::ProviderPath => {
+                None
+            }
         }
     }
 }

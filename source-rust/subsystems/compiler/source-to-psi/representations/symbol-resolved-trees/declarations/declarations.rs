@@ -1,5 +1,6 @@
 //! Authored declaration selections carried from resolved source through typing and lowering.
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We anchor the `source_declarations` crate here, grouping authored
 // declaration selection targets (`declaration_selection`), mutable
