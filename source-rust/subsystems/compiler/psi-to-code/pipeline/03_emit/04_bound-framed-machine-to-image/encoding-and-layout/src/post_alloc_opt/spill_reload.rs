@@ -1103,7 +1103,45 @@ fn x86_64_barrier_escapes_rsp(bytes: &[u8]) -> bool {
         return true;
     }
     // Strip optional 0x66 operand-size prefix for legacy forms.
+    let has_66 = bytes.first() == Some(&0x66);
     let body = bytes.strip_prefix(&[0x66]).unwrap_or(bytes);
+    if has_66 {
+        // 16-bit `mov`/`lea` (`0x66 [REX]? 0x89/0x8b/0x8d`) reading or storing `%sp`
+        // and legacy SSE `movd`/`movq xmm, rsp` (`0x66 [REX]? 0x0f 0x6e`, mod 3, rm 4).
+        let (rex, rest) = match body {
+            [rex, rest @ ..] if (*rex & 0xf0) == 0x40 => (*rex, rest),
+            _ => (0u8, body),
+        };
+        let rex_r = ((rex >> 2) & 1) << 3;
+        let rex_b = (rex & 1) << 3;
+        match rest {
+            [0x89, modrm, ..] => {
+                let reg = ((*modrm >> 3) & 7) | rex_r;
+                if reg == X86_RSP {
+                    return true;
+                }
+            }
+            [0x8b, modrm] if (*modrm >> 6) == 3 => {
+                let rm = (*modrm & 7) | rex_b;
+                if rm == X86_RSP {
+                    return true;
+                }
+            }
+            [0x8d, modrm, tail @ ..] if (*modrm >> 6) != 3 => {
+                let rm_low = *modrm & 7;
+                if rm_low == 4
+                    && let Some(&sib) = tail.first()
+                    && ((sib & 7) | rex_b) == X86_RSP
+                {
+                    return true;
+                }
+            }
+            [0x0f, 0x6e, modrm] if (*modrm >> 6) == 3 && ((*modrm & 7) | rex_b) == X86_RSP => {
+                return true;
+            }
+            _ => {}
+        }
+    }
     match body {
         // `push %rsp` (with or without REX)
         [0x54] => return true,
@@ -1135,12 +1173,23 @@ fn x86_64_barrier_escapes_rsp(bytes: &[u8]) -> bool {
                 return true;
             }
         }
-        // VEX `vmovd`/`vmovq xmm, rsp` (`map 1, pp 1, op 0x6e, mod 3, rm 4`)
-        [0xc5, b1, 0x6e, modrm] if (*b1 & 3) == 1 && (*modrm >> 6) == 3 && (*modrm & 7) == 4 => {
+        // VEX `vmovd`/`vmovq xmm, rsp` (`map 1, pp 1, op 0x6e`) or `vpinsrw xmm, xmm, rsp, imm8` (`map 1, pp 1, op 0xc4`)
+        [0xc5, b1, 0x6e, modrm] | [0xc5, b1, 0xc4, modrm, _]
+            if (*b1 & 3) == 1 && (*modrm >> 6) == 3 && (*modrm & 7) == 4 =>
+        {
             return true;
         }
-        [0xc4, b1, b2, 0x6e, modrm]
+        [0xc4, b1, b2, 0x6e, modrm] | [0xc4, b1, b2, 0xc4, modrm, _]
             if (*b1 & 0x1f) == 1
+                && (*b2 & 3) == 1
+                && (*modrm >> 6) == 3
+                && (((*modrm & 7) | ((((*b1 >> 5) & 1) ^ 1) << 3)) == 4) =>
+        {
+            return true;
+        }
+        // VEX `vpinsrb`/`vpinsrd`/`vpinsrq xmm, xmm, rsp, imm8` (`map 3, pp 1, op 0x20|0x22, mod 3, rm 4`)
+        [0xc4, b1, b2, 0x20 | 0x22, modrm, _]
+            if (*b1 & 0x1f) == 3
                 && (*b2 & 3) == 1
                 && (*modrm >> 6) == 3
                 && (((*modrm & 7) | ((((*b1 >> 5) & 1) ^ 1) << 3)) == 4) =>

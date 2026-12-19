@@ -3315,9 +3315,20 @@ fn spill_reload_detects_x86_64_rsp_store_and_barrier_escapes() {
     let store_non_sp: &[u8] = &[0x48, 0x89, 0x07]; // mov %rax, (%rdi)
     let escape_insns: &[(&str, &[u8])] = &[
         ("mov %rsp, (%rdi)", &[0x48, 0x89, 0x27]),
+        ("16-bit mov %sp, %ax", &[0x66, 0x89, 0xe0]),
+        ("16-bit mov %sp, (%rdi)", &[0x66, 0x89, 0x27]),
+        ("16-bit lea (%rsp), %ax", &[0x66, 0x8d, 0x04, 0x24]),
+        (
+            "legacy SSE movq %rsp, %xmm0",
+            &[0x66, 0x48, 0x0f, 0x6e, 0xc4],
+        ),
         ("REX push %rsp", &[0x48, 0x54]),
         ("xchg %rax, %rsp", &[0x48, 0x94]),
         ("vmovq %rsp, %xmm0", &[0xc4, 0xe1, 0xf9, 0x6e, 0xc4]),
+        (
+            "vpinsrq $1, %rsp, %xmm0, %xmm0",
+            &[0xc4, 0xe3, 0xf9, 0x22, 0xc4, 0x01],
+        ),
     ];
     for &(label, escape_insn) in escape_insns {
         let mut fragment =
@@ -3372,4 +3383,36 @@ fn x86_peephole_does_not_elide_mov_r32_self_after_multi_insn_span_or_zero_count_
         frag_one.blocks[0].instructions[1].bytes.is_empty(),
         "shl eax, 1 zero-extends eax, so trailing mov eax, eax should still be elided"
     );
+}
+
+#[test]
+fn aarch64_decode_and_ramp_registers_harden_bitmasks_and_partial_vector_ins() {
+    use super::aarch64_decode::{REG_FLAGS, REG_SP, decode_aarch64, gpr_or_zr, simd_reg};
+
+    // Flag-setting MTE `subps x0, x0, x1` (`S = 1`) must decode as a barrier,
+    // while `udiv x0, x1, x2` decodes cleanly.
+    assert!(decode_aarch64(0xbac1_0000).is_barrier);
+    let udiv = decode_aarch64(0x9ac2_0820);
+    assert!(!udiv.is_barrier);
+    assert_eq!(udiv.reads, gpr_or_zr(1) | gpr_or_zr(2));
+    assert_eq!(udiv.writes, gpr_or_zr(0));
+
+    // Bit 31 set (`0x9e20_2000`) must not falsely match `fcmp`, while `fcmp d0, d1` decodes cleanly.
+    assert!(decode_aarch64(0x9e20_2000).is_barrier);
+    let fcmp = decode_aarch64(0x1e61_2000);
+    assert!(!fcmp.is_barrier);
+    assert_eq!(fcmp.reads, simd_reg(0) | simd_reg(1));
+    assert_eq!(fcmp.writes, REG_FLAGS);
+
+    // `ins v0.d[1], x1` preserves lane 0 of `v0`, so `registers` must include `v0` in `reads`.
+    let (ins_reads, ins_writes) = super::aarch64_ramp::registers(0x4e18_1c20).unwrap();
+    assert_eq!(ins_reads, gpr_or_zr(1) | simd_reg(0));
+    assert_eq!(ins_writes, simd_reg(0));
+
+    // `ins v0.d[1], xzr` and `fmov xzr, d0` must not treat XZR (31) as `REG_SP`.
+    let (ins_zr_reads, _) = super::aarch64_ramp::registers(0x4e18_1fe0).unwrap();
+    assert_eq!(ins_zr_reads & REG_SP, 0);
+    assert_eq!(ins_zr_reads, simd_reg(0));
+    let (_, fmov_zr_writes) = super::aarch64_ramp::registers(0x9e66_001f).unwrap();
+    assert_eq!(fmov_zr_writes, 0);
 }

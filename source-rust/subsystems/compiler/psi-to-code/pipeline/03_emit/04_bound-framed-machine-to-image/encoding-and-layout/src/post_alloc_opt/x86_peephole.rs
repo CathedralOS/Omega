@@ -333,13 +333,13 @@ pub(super) fn optimize_x86_64_region(
             known_imm = [None; 16];
             continue;
         }
-        let gpr_writes = (d.writes as u16) & !(1u16 << 4);
         if d.mem == MemAccess::None
-            && (d.writes & REG_FLAGS) == 0
-            && gpr_writes.count_ones() == 1
+            && (d.writes & !0xffff_u128) == 0
+            && (d.writes & (1u128 << 4)) == 0
+            && d.writes.count_ones() == 1
             && !is_partial_gpr_write(&region[i].bytes)
         {
-            let dst = gpr_writes.trailing_zeros() as u8;
+            let dst = d.writes.trailing_zeros() as u8;
             if is_gpr_dead_from(region, i + 1, dst, live_gpr_at_end) {
                 region[i].bytes.clear();
                 changed = true;
