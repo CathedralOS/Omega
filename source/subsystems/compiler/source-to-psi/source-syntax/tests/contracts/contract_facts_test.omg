@@ -1,5 +1,6 @@
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {source_parser_token_input}/token_input.omg as input;
+use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_machines_and_math_bindings}/clauses/clauses.omg;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -399,6 +400,7 @@ public machine test_contract_pages_keep_the_last_fact_and_its_location()
     let fact: u64 = file.roots.clauses.facts.length - 1;
     file.roots.clauses.used = last as u32;
     file.roots.clauses.fact_count = fact as u32;
+    mutable reference_stack: |refs|::Stack;
     check(|clauses|::parse_machine_clauses(
         source,
         @file.tokens,
@@ -406,7 +408,8 @@ public machine test_contract_pages_keep_the_last_fact_and_its_location()
         item,
         |clauses|::Owner::Machine,
         @mutable file.roots.clauses,
-        @mutable file.roots.tables
+        @mutable file.roots.tables,
+        @mutable reference_stack
     ) in |clauses|::Result::Parsed);
     check((file.roots.clauses.used as u64) == capacity);
     check((file.roots.clauses.fact_count as u64) == file.roots.clauses.facts.length);
@@ -423,7 +426,8 @@ public machine test_contract_pages_keep_the_last_fact_and_its_location()
         item,
         |clauses|::Owner::Machine,
         @mutable file.roots.clauses,
-        @mutable file.roots.tables
+        @mutable file.roots.tables,
+        @mutable reference_stack
     ) in |clauses|::Result::Incomplete);
     file.roots.clauses.used = last as u32;
     check(|clauses|::parse_machine_clauses(
@@ -433,7 +437,8 @@ public machine test_contract_pages_keep_the_last_fact_and_its_location()
         item,
         |clauses|::Owner::Machine,
         @mutable file.roots.clauses,
-        @mutable file.roots.tables
+        @mutable file.roots.tables,
+        @mutable reference_stack
     ) in |clauses|::Result::Incomplete);
     check(|syntax|::parse_text("machine f() requires true {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.clauses.used == 1 && file.roots.clauses.fact_count == 1);
