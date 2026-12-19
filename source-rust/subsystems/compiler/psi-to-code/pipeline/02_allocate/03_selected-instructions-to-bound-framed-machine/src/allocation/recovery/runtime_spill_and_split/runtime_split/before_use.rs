@@ -126,17 +126,16 @@ impl ValidatedRuntimeSplit {
             .insert(instruction_index, copy);
         body.virtual_registers.push(result);
         // Inserting `copy` at `instruction_index` shifts the consumer and every
-        // later instruction in this block forward by one slot.
+        // later instruction forward by one slot; keep `ClaimCompletion` at the
+        // pre-copy gap and advance instruction-anchored hosted settlements.
         let insertion =
             u32::try_from(instruction_index).map_err(|_| RuntimeSplitError::IdentityOverflow)?;
-        for settlement in &mut body.boundary_settlements {
-            if settlement.block == block_id && settlement.instruction_index >= insertion {
-                settlement.instruction_index = settlement
-                    .instruction_index
-                    .checked_add(1)
-                    .ok_or(RuntimeSplitError::IdentityOverflow)?;
-            }
-        }
+        crate::allocation::rewrites::settlement_gaps::shift_before_insertion(
+            &mut body.boundary_settlements,
+            block_id,
+            insertion,
+        )
+        .ok_or(RuntimeSplitError::IdentityOverflow)?;
         Ok(sealed!(
             ValidatedRuntimeSplit,
             RuntimeSplitReceipt,
