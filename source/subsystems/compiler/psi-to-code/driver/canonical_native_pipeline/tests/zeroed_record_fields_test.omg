@@ -3324,6 +3324,8 @@ public machine test_subslice_maps_all_bounds_after_descriptor_registers(
         0,
         1,
         locals.layout.parameters.span,
+        0,
+        0,
         @mutable params[..],
         @mutable ops[..],
         @mutable args[..]
