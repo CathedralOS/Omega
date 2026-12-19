@@ -33632,6 +33632,339 @@ public machine main() -> u8 { 42u8 }
         ],
     )
 
+
+def call_precond_transitive_record_offset_and_slice_eq_cases():
+    """PR #163: transitive word ceilings, record-literal/nested/local-copy field bounds, u64 offset order, stable/subslice slice-diff equations, and param+1 call ensures."""
+    def pos_case(name, src):
+        wire, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, 42)
+
+    def neg_case(name, src, status, needle):
+        wire, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, (status, rows[0][1] + src.index(needle)))
+
+    pos_transitive_word_ceiling = b"""const MAX_ITEMS: u64 = 64u64;
+
+machine place_slot(entry_index: u64) -> u64
+    requires entry_index < MAX_ITEMS
+{
+    entry_index
+}
+
+machine promote_loop(seen: @[u64], seen_len: u64, entry_index: u64) -> u64
+    requires entry_index <= seen_len && seen_len <= seen.length && seen.length <= MAX_ITEMS
+    terminates by seen_len - entry_index
+{
+    transition entry_index == seen_len {
+        true -> 42u64,
+        false -> {
+            let _slot: u64 = place_slot(entry_index);
+            promote_loop(seen, seen_len, entry_index + 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let seen: [u64; 3] = [10u64, 20u64, 30u64];
+    match promote_loop(@seen[..], 3u64, 0u64) == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_transitive_word_ceiling = b"""const MAX_ITEMS: u64 = 64u64;
+
+machine place_slot(entry_index: u64) -> u64
+    requires entry_index < MAX_ITEMS
+{
+    entry_index
+}
+
+machine promote_loop(seen: @[u64], seen_len: u64, entry_index: u64) -> u64
+    requires entry_index <= seen_len && seen_len <= seen.length && seen.length <= 65u64
+    terminates by seen_len - entry_index
+{
+    transition entry_index == seen_len {
+        true -> 42u64,
+        false -> {
+            let _slot: u64 = place_slot(entry_index);
+            promote_loop(seen, seen_len, entry_index + 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let seen: [u64; 3] = [10u64, 20u64, 30u64];
+    match promote_loop(@seen[..], 3u64, 0u64) == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_record_literal_nested_copy = b"""public data Inner [copy] { len: u64; }
+public data Outer [copy] { inner: Inner; flag: bool; }
+public data Scan [copy] { count: u64; tag: u32; }
+
+machine check_scan(acc: Scan) -> u64
+    requires acc.count <= 2u64
+{
+    acc.count + 20u64
+}
+
+machine check_inner(loc: Inner) -> u64
+    requires loc.len <= 4u64
+{
+    loc.len + 10u64
+}
+
+machine check_outer(cand: Outer) -> u64
+    requires cand.inner.len <= 4u64
+{
+    cand.inner.len + 6u64
+}
+
+machine use_nested(pair: Outer) -> u64 {
+    transition pair.inner.len <= 4u64 {
+        false -> 0u64,
+        true -> {
+            let a: u64 = check_inner(pair.inner);
+            let copy_loc: Inner = pair.inner;
+            let b: u64 = check_inner(copy_loc);
+            let cand: Outer = Outer { inner: copy_loc, flag: true };
+            let c: u64 = check_outer(cand);
+            let d: u64 = check_scan(Scan { count: 0u64, tag: 1u32 });
+            match a == 12u64 && b == 12u64 && c == 8u64 && d == 20u64 {
+                true -> 42u64,
+                false -> 1u64
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let p: Outer = Outer { inner: Inner { len: 2u64 }, flag: false };
+    match use_nested(p) == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_record_literal_exceeds = b"""public data Scan [copy] { count: u64; tag: u32; }
+
+machine check_scan(acc: Scan) -> u64
+    requires acc.count <= 2u64
+{
+    acc.count
+}
+
+public machine main() -> u8 {
+    let v: u64 = check_scan(Scan { count: 3u64, tag: 1u32 });
+    match v == 3u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_nested_record_literal_exceeds = b"""public data Inner [copy] { len: u64; }
+public data Outer [copy] { inner: Inner; flag: bool; }
+
+machine check_outer(cand: Outer) -> u64
+    requires cand.inner.len <= 4u64
+{
+    cand.inner.len
+}
+
+public machine main() -> u8 {
+    let cand: Outer = Outer { inner: Inner { len: 5u64 }, flag: true };
+    let v: u64 = check_outer(cand);
+    match v == 5u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_u64_offset_order = b"""machine walk(shapes: @[u64], root: u64, cur: u64) -> u64
+    requires root < shapes.length
+    requires cur <= root + 1u64
+    terminates by root + 1u64 - cur
+{
+    transition cur > root {
+        true -> shapes[root],
+        false -> walk(shapes, root, cur + 1u64)
+    }
+}
+
+public machine main() -> u8 {
+    let shapes: [u64; 3] = [10u64, 20u64, 42u64];
+    match walk(@shapes[..], 2u64, 0u64) == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_u64_offset_order_unbounded = b"""machine accept_offset(root: u64, cur: u64) -> u64
+    requires cur <= root + 1u64
+{
+    cur
+}
+
+machine call_unbounded(root: u64, cur: u64) -> u64
+    requires cur < root
+{
+    accept_offset(root, cur + 1u64)
+}
+
+public machine main() -> u8 {
+    match call_unbounded(2u64, 0u64) == 1u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_mut_slice_diff_eq = b"""machine rehash_mut(slots: @mutable [u64], mask: u64) -> u64
+    requires slots.length >= 2u64 && mask == slots.length - 1u64
+{
+    slots[0u64] = mask;
+    mask
+}
+
+machine probe_subslice(slots: @[u64], mask: u64) -> u64
+    requires slots.length > 0u64 && mask == slots.length - 1u64
+{
+    slots[mask]
+}
+
+machine stream_zero(out: @mutable [u64], buf: @[u8], pos: u64, rem: u64) -> u64
+    requires pos <= buf.length && rem == buf.length - pos
+{
+    transition out.length > 0u64 {
+        true -> { out[0u64] = rem; rem },
+        false -> rem
+    }
+}
+
+machine run_checks(slots: @mutable [u64], buf: @[u8]) -> u64 {
+    transition slots.length >= 2u64 {
+        false -> 0u64,
+        true -> {
+            let mask: u64 = slots.length - 1u64;
+            let a: u64 = rehash_mut(slots, mask);
+            let b: u64 = probe_subslice(@slots[..], mask);
+            let c: u64 = stream_zero(slots, buf, 0u64, buf.length);
+            match a == 3u64 && b == 35u64 && c == 4u64 {
+                true -> 42u64,
+                false -> 1u64
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable slots: [u64; 4] = [0u64, 1u64, 2u64, 35u64];
+    let buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    match run_checks(@mutable slots[..], @buf[..]) == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_mut_slice_diff_eq_wrong = b"""machine rehash_mut(slots: @mutable [u64], mask: u64) -> u64
+    requires slots.length >= 2u64 && mask == slots.length - 1u64
+{
+    slots[0u64] = mask;
+    mask
+}
+
+machine run_bad(slots: @mutable [u64]) -> u64 {
+    transition slots.length >= 2u64 {
+        false -> 0u64,
+        true -> {
+            let mask: u64 = slots.length - 2u64;
+            rehash_mut(slots, mask)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable slots: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
+    match run_bad(@mutable slots[..]) == 2u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_call_param_plus_one = b"""machine insert_one(out: @mutable [u64], count: u64) -> u64
+    requires count < 18446744073709551615u64
+    ensures result <= count + 1u64
+{
+    transition count < out.length {
+        true -> {
+            out[count] = count;
+            count + 1u64
+        },
+        false -> count
+    }
+}
+
+machine collect(rows: @[u64], out: @mutable [u64], i: u64, count: u64) -> u64
+    requires i <= rows.length && rows.length <= out.length && count <= i
+    terminates by rows.length - i
+{
+    transition i == rows.length || count == 18446744073709551615u64 {
+        true -> count,
+        false -> {
+            let next: u64 = match rows[i] > 0u64 {
+                true -> insert_one(out, count),
+                false -> count
+            };
+            collect(rows, out, i + 1u64, next)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let rows: [u64; 3] = [1u64, 0u64, 2u64];
+    mutable out: [u64; 3] = [0u64, 0u64, 0u64];
+    match collect(@rows[..], @mutable out[..], 0u64, 0u64) == 2u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_call_param_plus_two = b"""machine insert_two(out: @mutable [u64], count: u64) -> u64
+    requires count < 18446744073709551614u64
+    ensures result <= count + 2u64
+{
+    transition count < out.length {
+        true -> {
+            out[count] = count;
+            count + 2u64
+        },
+        false -> count
+    }
+}
+
+machine collect(rows: @[u64], out: @mutable [u64], i: u64, count: u64) -> u64
+    requires i <= rows.length && rows.length <= out.length && count <= i
+    terminates by rows.length - i
+{
+    transition i == rows.length || count >= 18446744073709551614u64 {
+        true -> count,
+        false -> {
+            let next: u64 = match rows[i] > 0u64 {
+                true -> insert_two(out, count),
+                false -> count
+            };
+            collect(rows, out, i + 1u64, next)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let rows: [u64; 3] = [1u64, 0u64, 2u64];
+    mutable out: [u64; 3] = [0u64, 0u64, 0u64];
+    match collect(@rows[..], @mutable out[..], 0u64, 0u64) == 2u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos = [
+        pos_case("pr163_transitive_word_ceiling_pos", pos_transitive_word_ceiling),
+        pos_case("pr163_record_literal_nested_copy_pos", pos_record_literal_nested_copy),
+        pos_case("pr163_u64_offset_order_pos", pos_u64_offset_order),
+        pos_case("pr163_mut_slice_diff_eq_pos", pos_mut_slice_diff_eq),
+        pos_case("pr163_call_param_plus_one_pos", pos_call_param_plus_one),
+    ]
+    neg = [
+        neg_case("pr163_transitive_word_ceiling_neg", neg_transitive_word_ceiling, 2, b"place_slot(entry_index)"),
+        neg_case("pr163_record_literal_exceeds_neg", neg_record_literal_exceeds, 2, b"check_scan(Scan"),
+        neg_case("pr163_nested_record_literal_exceeds_neg", neg_nested_record_literal_exceeds, 2, b"check_outer(cand)"),
+        neg_case("pr163_u64_offset_order_unbounded_neg", neg_u64_offset_order_unbounded, 2, b"accept_offset(root, cur + 1u64)"),
+        neg_case("pr163_mut_slice_diff_eq_wrong_neg", neg_mut_slice_diff_eq_wrong, 2, b"rehash_mut(slots, mask)"),
+        neg_case("pr163_call_param_plus_two_neg", neg_call_param_plus_two, 2, b"collect(rows, out, i + 1u64, next)"),
+    ]
+    return pos, neg
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -34127,6 +34460,9 @@ if __name__ == "__main__":
     as_pr162_pos, as_pr162_neg = arith_slice_const_pattern_and_affine_match_cases()
     programs.extend(as_pr162_pos)
     refusals.extend(as_pr162_neg)
+    cp_pr163_pos, cp_pr163_neg = call_precond_transitive_record_offset_and_slice_eq_cases()
+    programs.extend(cp_pr163_pos)
+    refusals.extend(cp_pr163_neg)
     run_cases(__doc__, programs, refusals)
 
 
