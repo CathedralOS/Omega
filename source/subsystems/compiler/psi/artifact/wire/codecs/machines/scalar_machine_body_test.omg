@@ -3171,6 +3171,14 @@ public machine test_write_only_loans_allow_replacement_without_read_access()
     locals.slots[1].access = write;
     require_true(|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true));
     require_true(op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.left == 2 && op.right == 9 && pos.offset == wire.length);
+    // A write-only record reference can be reborrowed at a call,
+    // but a scalar store must not reinterpret its first field.
+    locals.slots[1].record_loan = true;
+    locals.slots[1].origin = 1;
+    pos.offset = 0;
+    op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    require_true(!|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    require_true(!|homes|::finish_reference(@mutable locals, 2, true));
     require_true(|homes|::finish_reference(@mutable locals, 2, false));
     pos.offset = 0;
     op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;

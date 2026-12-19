@@ -1620,7 +1620,7 @@ public machine read_scalar_projection(
                     false,
                 // A projected write needs the owner's frame and restoration
                 // proof. Calls supply both through their actual input.
-                store && home.projection.position != 0 -> false,
+                home.record_loan || (store && home.projection.position != 0) -> false,
                 store -> {
                     let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     pos.offset = reader.offset;
@@ -1925,14 +1925,19 @@ machine pass_argument(
             let field: u64 = home.first;
             transition {
                 !home.live || home.referent == 0 || source.path.len != 1 || source.path.segments[0].tag != |places|::SEG_REFERENT -> false,
-                home.projection.position == 0 ->
+                !home.record_loan && home.projection.position == 0 ->
                     source.access == home.access || (home.access == |tags|::ACCESS_MUTABLE_BORROW && |inputs|::borrowed(source.access)),
                 source.access != home.access || home.origin == 0 || home.origin > locals.slots.length || field >= locals.scalars.length -> false,
                 _ -> {
                     input.via = place;
                     input.place = home.origin;
                     input.projection = home.projection;
-                    input.primitive = locals.scalars[field];
+                    match !home.record_loan {
+                        true -> {
+                            input.primitive = locals.scalars[field];
+                        },
+                        false -> {}
+                    };
                     true
                 }
             }
@@ -2045,28 +2050,38 @@ machine establish_reference(
     pos.offset = reader.offset;
     let place: u64 = source.place;
     let result: u64 = produced.prefix.slot_id;
+    let record: bool = result != 0 && result <= locals.slots.length && locals.slots[result - 1].record_loan;
+    let scalar: bool = !record && source.path.len == 0;
     mutable input: |inputs|::Input = |inputs|::Input { place: place, access: source.access, .. };
     transition {
         status != |err|::CODEC_OK || place == 0 || place > locals.slots.length || result == 0 || result > locals.slots.length -> false,
-        source.path.len == 0 && !|local_records|::permits_loan(locals, place, source.access) -> false,
-        source.path.len == 0 && locals.slots[place - 1].requirements.end != 0 && |inputs|::writable(source.access) -> false,
+        scalar && !|local_records|::permits_loan(locals, place, source.access) -> false,
+        scalar && locals.slots[place - 1].requirements.end != 0 && |inputs|::writable(source.access) -> false,
         !pass_argument(locals, @source, @mutable input) -> false,
         _ -> {
             let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
             let position: u64 = input.projection.position;
+            match home.record_loan {
+                true -> {
+                    input.storage = home.referent;
+                    input.count = home.count;
+                },
+                false -> {}
+            };
             transition {
                 !home.live || home.referent == 0 || source.access != home.access -> false,
                 position == 0 && home.referent != locals.slots[place - 1].storage -> false,
                 position != 0 && (home.count != 1 || !same_qualified_type(local_field_type(layout, place, position - 1), local_field_type(layout, result, 0))) ->
                     false,
-                position != 0 && !|inputs|::append(records, @mutable op.record_arguments, input) -> false,
+                home.record_loan && (position != 0 || home.count != locals.slots[place - 1].count) -> false,
+                !scalar && !|inputs|::append(records, @mutable op.record_arguments, input) -> false,
                 _ -> {
                     op.left = result;
                     op.right = place;
                     locals.open_reference = result;
                     locals.slots[result - 1].origin = place;
                     locals.slots[result - 1].projection = input.projection;
-                    mark_address(locals, layout, records, place, entry && position != 0)
+                    mark_address(locals, layout, records, place, entry && !scalar)
                 }
             }
         }

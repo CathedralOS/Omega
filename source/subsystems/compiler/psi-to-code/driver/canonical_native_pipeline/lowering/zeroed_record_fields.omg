@@ -897,7 +897,11 @@ machine reference(
         row.count == 0 -> false,
         row.via != 0 -> {
             let slot: u64 = row.via - 1;
-            transition slot < locals.homes.length && row.projection.position != 0 && row.count == 1 {
+            let width: u64 = match row.projection.position == 0 {
+                true -> locals.homes[row.place - 1].count,
+                false -> 1
+            };
+            transition slot < locals.homes.length && row.count == width {
                 false -> false,
                 true -> {
                     values[0] = locals.homes[slot].address;
