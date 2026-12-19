@@ -67,7 +67,7 @@ public machine scalar_type_for_type_id(
 ) -> |scalar_body|::ScalarType {
     match {
         type_id == |typed_table|::TYPE_BOOL -> |scalar_body|::boolean_type(),
-        type_id == |typed_table|::TYPE_UNIT || type_id == |typed_table|::TYPE_NONE -> |scalar_body|::unit_result_type(),
+        type_id == |typed_table|::TYPE_UNIT || type_id == |typed_table|::TYPE_NEVER || type_id == |typed_table|::TYPE_NONE -> |scalar_body|::unit_result_type(),
         type_id == |typed_table|::TYPE_U8 -> |scalar_body|::unsigned_type(8u16),
         type_id == |typed_table|::TYPE_U16 -> |scalar_body|::unsigned_type(16u16),
         type_id == |typed_table|::TYPE_U32 -> |scalar_body|::unsigned_type(32u16),
@@ -82,7 +82,7 @@ public machine scalar_type_for_type_id(
         _ -> {
             let kind: u8 = |typed_table|::type_kind(@typed.pool, type_id);
             match {
-                kind == |typed_table|::TY_KIND_UNIT -> |scalar_body|::unit_result_type(),
+                kind == |typed_table|::TY_KIND_UNIT || kind == |typed_table|::TY_KIND_NEVER -> |scalar_body|::unit_result_type(),
                 kind == |typed_table|::TY_KIND_BOOL -> |scalar_body|::boolean_type(),
                 kind == |typed_table|::TY_KIND_UNTYPED_INT -> |scalar_body|::unsigned_type(64u16),
                 kind == |typed_table|::TY_KIND_FLOAT -> {
