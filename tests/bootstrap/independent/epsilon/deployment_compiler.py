@@ -8,6 +8,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from compiled import ROOT, delta_request, execute, gamma_program, pack, produce
 from independent.construct import digest
+from independent.native.linux_image_compiler import DEPLOYMENT_INPUT_LIMIT
 from independent.delta.delta_literal_compiler import build_packed_delta
 from independent.epsilon.composition import compiler_source, linked_program
 from independent.epsilon.deployment_evaluator import deployment_input_gamma, deployment_input_limit
@@ -25,22 +26,23 @@ def compile_controls(stock, deployed, limit):
     if expected[0] != 0 or not linked_program(expected[1]):
         raise ValueError("stock Epsilon compiler did not emit a linkable module")
     # Trailing whitespace keeps all declaration coordinates stable.
-    padded = source.ljust((8 << 20) + 1, b" ")
     invalid = b"\xff"
     rejected = execute(stock, invalid)
     if rejected[0] != 0 or not rejected[1].startswith(b"rejected "):
         raise ValueError("expected an Epsilon source diagnostic")
-    for name, data, normal, wide in [
-        ("short compiler source", source, expected, expected),
-        ("exact stock limit", padded[:-1], expected, expected),
-        ("over stock limit", padded, (253, b""), expected),
-        ("exact deployment limit", invalid.ljust(limit, b" "), (253, b""), rejected),
-        ("over deployment limit", invalid.ljust(limit + 1, b" "), (253, b""), (253, b"")),
+    for name, prefix, size, normal, selected in [
+        ("short compiler source", source, len(source), expected, expected),
+        ("padded compiler source", source, (8 << 20) + 1, expected, expected),
+        ("exact deployment limit", invalid, limit, rejected, rejected),
+        ("over deployment limit", invalid, limit + 1, rejected, (253, b"")),
+        ("exact stock limit", invalid, APPLICATION_INPUT_LIMIT, rejected, (253, b"")),
+        ("over stock limit", invalid, APPLICATION_INPUT_LIMIT + 1, (253, b""), (253, b"")),
     ]:
-        if execute(stock, data) != normal or execute(deployed, data) != wide:
+        data = prefix.ljust(size, b" ")
+        if execute(stock, data) != normal or execute(deployed, data) != selected:
             raise ValueError(f"{name}: compiler or adapter result differs")
-        yield {"case": name, "input_bytes": len(data), "deployed_exit": wide[0],
-               "deployed_output_sha256": digest(wide[1])}
+        yield {"case": name, "input_bytes": len(data), "deployed_exit": selected[0],
+               "deployed_output_sha256": digest(selected[1])}
 
 
 def check_application(compiler, delta, gamma, support, work):
@@ -73,8 +75,7 @@ machine Main::finish(@mutable self, input: @[u8]) {
                        (deployment_input_limit() + 1, 41), (APPLICATION_INPUT_LIMIT, 23)]:
         data = bytes(size - 1) + bytes([byte])
         expected = (0, bytes([0, byte, 0, 0, 0]) + b"\x00fg\xff")
-        stock_expected = expected if size <= (8 << 20) else (253, b"")
-        if execute(deployed, data) != expected or execute(stock, data) != stock_expected:
+        if execute(deployed, data) != expected or execute(stock, data) != expected:
             raise ValueError(f"generated Epsilon application did not observe guest byte {size - 1}")
         yield {"input_bytes": size, "guest_exit": byte}
     if execute(deployed, bytes(APPLICATION_INPUT_LIMIT + 1)) != (253, b""):
@@ -89,15 +90,23 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--source", type=Path, help="also compile and link this complete Epsilon source")
     mode.add_argument("--application", type=Path, help="publish this generated profile-2 Gamma application instead")
+    parser.add_argument("--full-input", action="store_true",
+                        help="use the Linux deployment compiler for a 192 MiB application input")
     parser.add_argument("--compact-ropes", action="store_true",
                         help="build the deployed compiler with packed profile-2 byte trees")
     args = parser.parse_args()
+    if args.full_input and not args.application:
+        parser.error("--full-input requires --application")
     if args.application and args.compact_ropes:
         parser.error("--compact-ropes selects a compiler build and cannot change an existing --application")
     work = args.output.resolve()
     work.mkdir(parents=True)
-    gamma = (args.stages / "gamma-compiler").resolve(strict=True)
-    limit = APPLICATION_INPUT_LIMIT if args.application else deployment_input_limit()
+    if args.full_input:
+        gamma = (args.stages / "gamma-deployment-compiler").resolve(strict=True)
+        limit = DEPLOYMENT_INPUT_LIMIT
+    else:
+        gamma = (args.stages / "gamma-compiler").resolve(strict=True)
+        limit = APPLICATION_INPUT_LIMIT if args.application else deployment_input_limit()
     report = {"gamma_compiler_sha256": digest(gamma.read_bytes()), "deployed_input_limit": limit}
     if args.application:
         original = args.application.read_bytes()

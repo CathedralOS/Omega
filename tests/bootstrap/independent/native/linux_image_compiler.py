@@ -13,6 +13,11 @@ sys.path.insert(0, str(ROOT / 'tests/bootstrap'))
 from compiled import gamma_backend_source
 
 
+# The sealed input starts at 256 MiB. Leave the overflow byte below the
+# output at 512 MiB. Only images emitted by the deployment compiler use this limit.
+DEPLOYMENT_INPUT_LIMIT = 192 << 20
+
+
 def selected_source(source, original, member):
     if source.count(original) != 1:
         raise ValueError(f'expected one default definition for {member}')
@@ -33,6 +38,32 @@ def build(directory, compiler, source, name):
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def deployment_compiler(directory, maker, image_source):
+    default = b'(def i_input_capacity () Int 137363456)'
+    if image_source.count(default) != 1 or DEPLOYMENT_INPUT_LIMIT + 1 > (256 << 20):
+        raise ValueError('review the deployment input against the Gamma memory layout')
+    selected = f'(def i_input_capacity () Int {DEPLOYMENT_INPUT_LIMIT})'.encode()
+    return build(directory, maker, image_source.replace(default, selected), 'gamma-deployment-compiler')
+
+
+def input_boundaries(directory, ordinary, deployment):
+    source = b'(def main () Int (read (- (input) 1)))'
+    cases = []
+    for role, compiler, limit in [('ordinary', ordinary, 137363456),
+                                  ('deployment', deployment, DEPLOYMENT_INPUT_LIMIT)]:
+        runner = build(directory, compiler, source, role + '-input-control')
+        for extra, status, output in [(0, 0, b'*'), (1, 3, b'')]:
+            with TemporaryFile() as packet:
+                packet.seek(limit + extra - 1)
+                packet.write(b'*')
+                packet.seek(0)
+                result = subprocess.run([runner], stdin=packet, capture_output=True, timeout=30)
+            if (result.returncode, result.stdout, result.stderr) != (status, output, b''):
+                raise ValueError(f'{role} input boundary failed at {limit + extra} bytes')
+            cases.append({'role': role, 'input_bytes': limit + extra, 'status': status})
+    return cases
 
 
 def output_boundaries(directory, stock, maker, compiler):
@@ -95,6 +126,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stages', type=Path, help='Linux bootstrap directory containing the seed-built Gamma compiler')
     parser.add_argument('output', type=Path, help='new directory for the source variants and executables')
+    parser.add_argument('--check-input-bounds', action='store_true',
+                        help='exercise the exact and first overflowing ordinary and deployment inputs')
     parser.add_argument('--check-output-bounds', action='store_true',
                         help='also exercise the exact and first overflowing 128 MiB and 256 MiB outputs')
     args = parser.parse_args()
@@ -131,8 +164,12 @@ def main():
     observation = subprocess.run([candidate], capture_output=True, check=True)
     if observation.stdout != b'*' or observation.stderr:
         raise ValueError('the generated native scalar failed its observable control')
-    report = {'stock': digest(stock), 'stock_source': hashlib.sha256(source).hexdigest(),
+    deployment = deployment_compiler(directory, maker, image_source)
+    report = {'deployment_compiler': digest(deployment), 'deployment_input_bytes': DEPLOYMENT_INPUT_LIMIT,
+              'stock': digest(stock), 'stock_source': hashlib.sha256(source).hexdigest(),
               'publisher_builder': digest(maker), 'image_compiler': digest(compiler), 'scalar': digest(candidate)}
+    if args.check_input_bounds:
+        report['input_controls'] = input_boundaries(directory, compiler, deployment)
     if args.check_output_bounds:
         report['output_controls'] = output_boundaries(directory, stock, maker, compiler)
         length = original.stat().st_size

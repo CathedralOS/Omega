@@ -267,19 +267,22 @@
 (def i_call ((s Int) (label Int)) Int (i_address (i_field s 1 232) label)) ; e8 rel32
 (def i_ret ((s Int)) Int (i_field s 1 195)) ; c3
 
+(def i_input_capacity () Int 137363456)
+
 ; Seal stdin directly into [r15+268435456] with bulk read(0, buf, remaining).
-; Reads up to 137363457 bytes so exceeding 137363456 jumps to label 4 (overflow).
+; Read one extra byte to detect overflow before calling the program.
 ; Retries EINTR (-4); any other negative read return exits 3.
 (def i_read_input ((s Int)) Int
   (let (
     (r0 Int (i_field s 8 34860325002033)) ; 31 db 49 8d b4 1f 00 00
-    (r1 Int (i_field r0 8 5190451347131600896)) ; 00 10 ba 01 00 30 08 48
+    (load_count Int (i_field r0 3 12193792)) ; 00 10 ba
+    (r1 Int (i_field (i_field load_count 4 (+ (i_input_capacity) 1)) 1 72)) ; imm32 48
     (r2 Int (i_field r1 8 364790683983272489)) ; 29 da 31 c0 31 ff 0f 05
     (r3 Int (i_field r2 8 17907235787544495432)) ; 48 85 c0 79 12 48 83 f8
     (r4 Int (i_field r3 8 16103994620)) ; fc 74 df bf 03 00 00 00
     (r5 Int (i_field r4 8 8360104775957626040)) ; b8 3c 00 00 00 0f 05 74
-    (r6 Int (i_field r5 8 70792368663644178)) ; 12 48 01 c3 48 81 fb 00
-    (r7 Int (i_field r6 5 580072779776)) ; 00 30 08 0f 87
+    (r6 Int (i_field r5 7 70792368663644178)) ; 12 48 01 c3 48 81 fb
+    (r7 Int (i_field (i_field r6 4 (i_input_capacity)) 2 34575)) ; imm32 0f 87
     (r8 Int (i_address r7 4)) ; rel32 -> label 4 (input overflow)
     (t0 Int (i_field r8 8 2190908070674411)) ; eb bf 49 89 9e c8 07 00
     (t1 Int (i_field t0 1 0)) ; 00
