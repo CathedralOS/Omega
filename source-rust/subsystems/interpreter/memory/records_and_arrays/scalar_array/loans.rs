@@ -111,7 +111,18 @@ impl TerminalExecution<'_> {
         };
         let Some(length) = (match self.structural_declaration(collection_type)?.shape {
             StructuralTypeShape::FixedArray { length, .. } => length.literal(),
-            _ => return Err(malformed()),
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => return Err(malformed()),
         }) else {
             return Ok(None);
         };
@@ -248,7 +259,17 @@ impl TerminalExecution<'_> {
                 )
                 .then_some(collection_type)
             }
-            _ => None,
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => None,
         }
     }
 }

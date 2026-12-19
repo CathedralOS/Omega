@@ -319,7 +319,13 @@ impl TerminalExecution<'_> {
                 };
                 (width, u64::try_from(raw).map_err(|_| malformed())?)
             }
-            _ => return Err(malformed()),
+            crate::TerminalScalarValue::Boolean(_)
+            | crate::TerminalScalarValue::Integer { .. }
+            | crate::TerminalScalarValue::WideInteger { .. }
+            | crate::TerminalScalarValue::IeeeFloat(_)
+            | crate::TerminalScalarValue::Callable { .. }
+            | crate::TerminalScalarValue::HostAddress { .. }
+            | crate::TerminalScalarValue::UndeterminedNaN(_) => return Err(malformed()),
         };
         // Projected destinations resolve through live projection and write byte-by-byte through
         // `write_retained_byte`, bypassing whole-place storage lookup.
@@ -467,7 +473,9 @@ impl TerminalExecution<'_> {
                 };
                 self.write_representation_element(view, index, &[], scalar)
             }
-            _ => Err(malformed()),
+            ByteSequenceBinding::Immutable(_) | ByteSequenceBinding::Representation(_) => {
+                Err(malformed())
+            }
         }
     }
 

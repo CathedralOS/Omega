@@ -282,7 +282,12 @@ fn read_storage_word(
                 value: IntegerValue::Signed(v),
                 ..
             } => Ok(*v as u64),
-            _ => Err(TerminalEffectRejection::new(
+            TerminalScalarValue::Boolean(_)
+            | TerminalScalarValue::WideInteger { .. }
+            | TerminalScalarValue::IeeeFloat(_)
+            | TerminalScalarValue::Callable { .. }
+            | TerminalScalarValue::HostAddress { .. }
+            | TerminalScalarValue::UndeterminedNaN(_) => Err(TerminalEffectRejection::new(
                 "WasmThreads word is not an integer scalar",
             )),
         }

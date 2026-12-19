@@ -619,12 +619,16 @@ impl RetainedStorage {
             PrimitiveStorageEndpoint::ScalarField(field) => self.place_ref(&field.parent),
             PrimitiveStorageEndpoint::OwnedArrayElement { home, .. } => self.primitive_home(*home),
             PrimitiveStorageEndpoint::ArrayElement { array, .. } => self.array_storage(array),
-            _ => {}
+            PrimitiveStorageEndpoint::ViewByte { bytes, .. } => {
+                if let Some(original) = bytes.original_array() {
+                    self.array_storage(&original.array);
+                }
+            }
         }
     }
 
     pub(crate) fn byte_binding(&mut self, binding: &ByteSequenceBinding) {
-        use crate::storage::byte_sequences::binding::ByteSequenceBinding;
+        use crate::storage::byte_sequences::binding::{ByteOwnerHome, ByteSequenceBinding};
         match binding {
             ByteSequenceBinding::MutableArray { array, .. } => self.array_storage(array),
             ByteSequenceBinding::Representation(view) => view.retain_storage(self),
@@ -633,7 +637,13 @@ impl RetainedStorage {
                     self.array_storage(&original.array);
                 }
             }
-            _ => {}
+            ByteSequenceBinding::MutableField { field, .. } => {
+                self.place_ref(&field.parent);
+            }
+            ByteSequenceBinding::MutableOwner { home, .. } => match home {
+                ByteOwnerHome::Storage(place) => self.place_ref(place),
+                ByteOwnerHome::Frame { .. } => {}
+            },
         }
     }
 
@@ -954,7 +964,10 @@ impl TerminalExecution<'_> {
                 SuspendedCallResult::OwnedCleanups { continuation, .. } => {
                     retained.continuation(continuation);
                 }
-                _ => {}
+                SuspendedCallResult::Scalar(_)
+                | SuspendedCallResult::Unit
+                | SuspendedCallResult::NoNormal { .. }
+                | SuspendedCallResult::ExternalCompletion { .. } => {}
             }
         }
         if let Some(continuation) = continuation {
@@ -1352,5 +1365,72 @@ mod tests {
             assert!(retained.frame_arrays.contains((i as usize % 3, p)));
             assert!(!retained.frame_arrays.contains((99, p)));
         }
+    }
+
+    #[test]
+    fn view_byte_and_mutable_byte_bindings_retain_backing_storage() {
+        use crate::boundary::values::{
+            StructuralByteSequenceRuntimeField, StructuralFieldNamespace, TerminalStructuralValue,
+        };
+        use crate::storage::byte_sequences::{
+            ByteSequenceView, OriginalByteArrayWindow,
+            binding::{ByteOwnerHome, ByteSequenceBinding},
+            storage::ByteSequenceStorage,
+        };
+        use semantic_vocabulary::{PlaceId, StructuralFieldId, StructuralTypeId};
+
+        let mut retained = RetainedStorage::default();
+        let array_place = PlaceId::new(3).unwrap();
+        let array_type = StructuralTypeId::new(1).unwrap();
+        let array_referent = place(101, &[2]);
+        let array = ArrayStorage {
+            referent: array_referent.clone(),
+            home: ArrayStorageHome::Frame {
+                depth: 1,
+                place: array_place,
+                structural_type: array_type,
+            },
+        };
+        let storage = ByteSequenceStorage::copy(&[1, 2, 3, 4], None).unwrap();
+        let bytes = ByteSequenceView::new(storage).with_original_array(OriginalByteArrayWindow {
+            array,
+            array_type,
+            offset: 0,
+            length: 4,
+        });
+        retained.primitive_endpoint(&PrimitiveStorageEndpoint::ViewByte { bytes, index: 1 });
+        assert!(retained.frame_arrays.contains((1, array_place)));
+        assert!(retained.reference_is_retained(&array_referent));
+
+        let field_parent = place(202, &[0]);
+        let dummy_referent = TerminalStructuralValue {
+            structural_type: StructuralTypeId::new(2).unwrap(),
+            opaque_identity: 999,
+            path: Vec::new(),
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+        };
+        retained.byte_binding(&ByteSequenceBinding::MutableField {
+            field: StructuralByteSequenceRuntimeField {
+                parent: field_parent.clone(),
+                namespace: StructuralFieldNamespace::Member,
+                field: StructuralFieldId::new(1).unwrap(),
+            },
+            capacity: 16,
+            parent_type: StructuralTypeId::new(2).unwrap(),
+            referent: dummy_referent.clone(),
+            descriptor_home: None,
+        });
+        assert!(retained.reference_is_retained(&field_parent));
+
+        let storage_owner = place(303, &[]);
+        retained.byte_binding(&ByteSequenceBinding::MutableOwner {
+            home: ByteOwnerHome::Storage(storage_owner.clone()),
+            capacity: 16,
+            referent: dummy_referent,
+            descriptor_home: None,
+        });
+        assert!(retained.retains_identity(303));
+        assert!(retained.reference_is_retained(&storage_owner));
     }
 }

@@ -935,7 +935,7 @@ impl TerminalExecution<'_> {
                 StructuralAccess::MutableBorrow => {
                     view_access == Some(StructuralAccess::MutableBorrow)
                 }
-                _ => false,
+                StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => false,
             };
             if !expected_access {
                 return Err(malformed());
@@ -1063,7 +1063,7 @@ impl TerminalExecution<'_> {
                 StructuralAccess::MutableBorrow => {
                     view_access == Some(StructuralAccess::MutableBorrow)
                 }
-                _ => false,
+                StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => false,
             };
             if !expected_access {
                 return Err(malformed());

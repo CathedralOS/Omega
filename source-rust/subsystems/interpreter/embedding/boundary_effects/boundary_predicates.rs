@@ -63,7 +63,7 @@ fn bound_meaning(
         BoundScalar::UndeterminedNaN(format) if scalar_type.as_ieee_float() == Some(*format) => {
             Some(numerics::float_semantics::FloatMeaning::NaN)
         }
-        _ => None,
+        BoundScalar::Literal(_) | BoundScalar::UndeterminedNaN(_) => None,
     }
 }
 
@@ -354,7 +354,30 @@ impl ArgumentObservations<'_, '_, '_> {
                 self.close_mathematical_integer(left)?;
                 self.close_mathematical_integer(right)?;
             }
-            _ => {}
+            Proposition::FloatIntegerConversion(clause) => {
+                self.close_scalar(&mut clause.source)?;
+                self.close_scalar(&mut clause.result)?;
+            }
+            Proposition::IeeeFloatIntegerExact { source, .. }
+            | Proposition::IntegerIeeeFloatExact { source, .. } => {
+                self.close_scalar(source)?;
+            }
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => {}
         }
         Ok(())
     }
@@ -475,7 +498,44 @@ impl ArgumentObservations<'_, '_, '_> {
             ScalarTerm::IeeeFloatField {
                 root, path, format, ..
             } => self.read(*root, path, ScalarType::IeeeFloat(*format))?,
-            _ => None,
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => None,
         };
         if let Some(value) = observed {
             *term = scalar_literal(&value)?;

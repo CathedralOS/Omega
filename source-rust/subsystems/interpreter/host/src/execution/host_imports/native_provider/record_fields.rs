@@ -226,7 +226,15 @@ impl Schema {
                         StructuralTypeShape::FixedArray { element, .. } => {
                             pending.push(SchemaVisit::Type(*element));
                         }
-                        _ => {
+                        StructuralTypeShape::Opaque
+                        | StructuralTypeShape::BorrowingOpaque { .. }
+                        | StructuralTypeShape::ByteSequence(_)
+                        | StructuralTypeShape::ElementView { .. }
+                        | StructuralTypeShape::Sum { .. }
+                        | StructuralTypeShape::Mixed { .. }
+                        | StructuralTypeShape::TargetSum { .. }
+                        | StructuralTypeShape::AtomicCell(_)
+                        | StructuralTypeShape::TypeParameter => {
                             return Err(rejection(
                                 "native embedded field needs a supported materialized record codec",
                             ));
@@ -263,7 +271,15 @@ impl Schema {
                                         let child = child(identity)?;
                                         (Element::Structural(child), nodes[child].leaves)
                                     }
-                                    _ => {
+                                    StructuralFieldType::Scalar(_)
+                                    | StructuralFieldType::Atomic(_)
+                                    | StructuralFieldType::AtomicBoundedInteger(_)
+                                    | StructuralFieldType::BoundedInteger(_)
+                                    | StructuralFieldType::RefinedScalar(_)
+                                    | StructuralFieldType::IeeeFloat(_)
+                                    | StructuralFieldType::ByteSequence(_)
+                                    | StructuralFieldType::PredicateByteSequence { .. }
+                                    | StructuralFieldType::Erased { .. } => {
                                         (Element::Scalar(scalar_type(&field.field_type)?), Some(1))
                                     }
                                 };
@@ -294,7 +310,16 @@ impl Schema {
                                 leaves,
                             )
                         }
-                        _ => {
+                        StructuralTypeShape::Opaque
+                        | StructuralTypeShape::BorrowingOpaque { .. }
+                        | StructuralTypeShape::ByteSequence(_)
+                        | StructuralTypeShape::ElementView { .. }
+                        | StructuralTypeShape::FixedArray { .. }
+                        | StructuralTypeShape::Sum { .. }
+                        | StructuralTypeShape::Mixed { .. }
+                        | StructuralTypeShape::TargetSum { .. }
+                        | StructuralTypeShape::AtomicCell(_)
+                        | StructuralTypeShape::TypeParameter => {
                             return Err(rejection(
                                 "native scalar schema contains an unsupported declaration",
                             ));
@@ -326,7 +351,12 @@ fn scalar_type(field: &StructuralFieldType) -> Result<ScalarType, TerminalEffect
         }
         StructuralFieldType::RefinedScalar(refinement) => Ok(refinement.carrier()),
         StructuralFieldType::IeeeFloat(format) => Ok(ScalarType::IeeeFloat(*format)),
-        _ => Err(rejection(
+        StructuralFieldType::Atomic(_)
+        | StructuralFieldType::AtomicBoundedInteger(_)
+        | StructuralFieldType::ByteSequence(_)
+        | StructuralFieldType::PredicateByteSequence { .. }
+        | StructuralFieldType::Structural(_)
+        | StructuralFieldType::Erased { .. } => Err(rejection(
             "native record field needs its exact non-scalar storage codec",
         )),
     }

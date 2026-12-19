@@ -302,6 +302,17 @@ fn matches_locator(binding: &NormalizedForeignCallBinding) -> bool {
                     && version.as_slice() == expected_version
             )
         }
-        _ => false,
+        TargetProfile::WindowsX64
+        | TargetProfile::WindowsArm64
+        | TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => false,
     }
 }

@@ -98,7 +98,20 @@ fn glibc_errno_location(
     let expected_version: &[u8] = match locator.target() {
         TargetProfile::LinuxX64 => b"GLIBC_2.2.5",
         TargetProfile::LinuxArm64 => b"GLIBC_2.17",
-        _ => return Ok(false),
+        TargetProfile::MacosArm64
+        | TargetProfile::MacosX64
+        | TargetProfile::WindowsX64
+        | TargetProfile::WindowsArm64
+        | TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => return Ok(false),
     };
     Ok(matches!(
         locator.locator(),
@@ -151,7 +164,13 @@ fn scalar_i64(
         } if ScalarType::Integer(*scalar_type) == expected => {
             i64::try_from(*v).map_err(|_| invalid())
         }
-        _ => Err(invalid()),
+        TerminalScalarValue::Boolean(_)
+        | TerminalScalarValue::Integer { .. }
+        | TerminalScalarValue::WideInteger { .. }
+        | TerminalScalarValue::IeeeFloat(_)
+        | TerminalScalarValue::Callable { .. }
+        | TerminalScalarValue::HostAddress { .. }
+        | TerminalScalarValue::UndeterminedNaN(_) => Err(invalid()),
     }
 }
 
@@ -476,7 +495,7 @@ impl ConfinedPosixLibcImport {
                         }
                         _ => None,
                     },
-                    _ => None,
+                    BoundaryMachineResult::Unit | BoundaryMachineResult::Scalar(_) => None,
                 };
                 if !declaration.scalar_parameters.is_empty()
                     || !declaration.structural_parameters.is_empty()
@@ -494,7 +513,7 @@ impl ConfinedPosixLibcImport {
                         BoundaryMachineResult::Scalar(res) => {
                             super::scalar_matches(res.scalar_type, result)
                         }
-                        _ => false,
+                        BoundaryMachineResult::Unit | BoundaryMachineResult::Structural(_) => false,
                     };
                 if !shape_matches {
                     return Err(TerminalRuntimeError::InvalidProvision(
@@ -527,7 +546,14 @@ impl ConfinedPosixLibcImport {
                         ByteView(_) => {
                             structural_index += 1;
                         }
-                        _ => {}
+                        crate::execution::host_imports::filesystem::Formal::Signed(_)
+                        | crate::execution::host_imports::filesystem::Formal::Unsigned(_)
+                        | crate::execution::host_imports::filesystem::Formal::UnsignedWindow {
+                            ..
+                        }
+                        | crate::execution::host_imports::filesystem::Formal::IntegerRecord {
+                            ..
+                        } => {}
                     }
                 }
             }
@@ -690,7 +716,33 @@ impl TerminalEffectHandler for ConfinedPosixLibcImport {
                     }
                 };
             }
-            _ => {}
+            PrivatePosixOp::DarwinOpen { .. }
+            | PrivatePosixOp::DarwinOpenAt
+            | PrivatePosixOp::DarwinClose
+            | PrivatePosixOp::DarwinDup
+            | PrivatePosixOp::DarwinLseek
+            | PrivatePosixOp::DarwinPread
+            | PrivatePosixOp::DarwinPwrite
+            | PrivatePosixOp::DarwinUnlink
+            | PrivatePosixOp::DarwinRmdir
+            | PrivatePosixOp::DarwinUnlinkAt
+            | PrivatePosixOp::DarwinMkdir
+            | PrivatePosixOp::DarwinRename
+            | PrivatePosixOp::DarwinLink
+            | PrivatePosixOp::DarwinSymlink
+            | PrivatePosixOp::DarwinReadlink
+            | PrivatePosixOp::DarwinFstat
+            | PrivatePosixOp::DarwinFstatAt
+            | PrivatePosixOp::DarwinChmod
+            | PrivatePosixOp::DarwinFchmod
+            | PrivatePosixOp::DarwinChown { .. }
+            | PrivatePosixOp::DarwinFchown
+            | PrivatePosixOp::DarwinFtruncate
+            | PrivatePosixOp::DarwinFutimens
+            | PrivatePosixOp::DarwinFsync
+            | PrivatePosixOp::DarwinFdatasync
+            | PrivatePosixOp::DarwinFlock
+            | PrivatePosixOp::DarwinGetdirentries64 => {}
         }
 
         // Only the private adapter handles Darwin operations here. Mapped

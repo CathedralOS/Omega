@@ -544,7 +544,11 @@ fn collect(
             )?;
             path.pop();
         }
-        _ => leaves.leaves.push(StorageLeaf {
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::TypeParameter => leaves.leaves.push(StorageLeaf {
             path: path.clone(),
             kind: StorageLeafKind::Opaque {
                 destination: destination.clone(),
@@ -694,7 +698,7 @@ pub(crate) fn scalar_storage(
             .iter()
             .map(|step| match step {
                 Path::FixedIndex(index) => Ok(StructuralPathSegment::FixedIndex(*index)),
-                _ => Err(malformed()),
+                Path::Field(_) | Path::Case(_) | Path::Referent => Err(malformed()),
             })
             .collect::<Result<Vec<_>, _>>()?;
         loan.scalar_storage(execution, &path, access == StructuralAccess::MutableBorrow)

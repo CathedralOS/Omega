@@ -159,7 +159,11 @@ pub(crate) fn meter_status(
         WorkMeterError::Exhausted(exhaustion) => {
             Ok(TerminalExecutionStatus::SponsorExhausted(exhaustion))
         }
-        other => Err(TerminalInterpretError::Work(other)),
+        other @ WorkMeterError::PaymentRefused { .. }
+        | other @ WorkMeterError::ConditionalEdgeNotSelected
+        | other @ WorkMeterError::EdgeNotOwnedByTerminator(_)
+        | other @ WorkMeterError::AccountingOverflow(_)
+        | other @ WorkMeterError::BudgetOverflow => Err(TerminalInterpretError::Work(other)),
     }
 }
 

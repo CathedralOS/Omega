@@ -35,7 +35,10 @@ pub(super) fn admit(
             parameter.access,
             terminal_psi::reading_borrow_pair_pattern!()
         ),
-        _ => false,
+        ClockImplementation::Read
+        | ClockImplementation::Poll
+        | ClockImplementation::WindowsWord(_)
+        | ClockImplementation::WindowsSleep => false,
     };
     if !access_valid
         || parameter.multiplicity != StructuralMultiplicity::Unrestricted

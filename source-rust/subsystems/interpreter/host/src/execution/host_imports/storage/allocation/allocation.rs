@@ -514,9 +514,13 @@ impl TerminalEffectHandler for AllocationImport {
                 semantic_vocabulary::ScalarType::Integer(int) if int.is_address() => {
                     int.bits().unwrap_or(64)
                 }
-                _ => 64,
+                semantic_vocabulary::ScalarType::Boolean
+                | semantic_vocabulary::ScalarType::Integer(_)
+                | semantic_vocabulary::ScalarType::IeeeFloat(_)
+                | semantic_vocabulary::ScalarType::Callable(_) => 64,
             },
-            _ => 64,
+            terminal_psi::BoundaryMachineResult::Unit
+            | terminal_psi::BoundaryMachineResult::Structural(_) => 64,
         };
         let address_type = IntegerType::address(address_bits).map_err(|_| invalid())?;
         match self.operation {
@@ -563,7 +567,10 @@ impl TerminalEffectHandler for AllocationImport {
                             ),
                         )
                     }
-                    _ => TerminalEffectResult::Scalar(minted),
+                    admission::AddressLocation::BareScalar
+                    | admission::AddressLocation::OwnedArgument(_) => {
+                        TerminalEffectResult::Scalar(minted)
+                    }
                 })
             }
             AllocationOperation::Release => {

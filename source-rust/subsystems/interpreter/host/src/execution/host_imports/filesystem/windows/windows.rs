@@ -187,7 +187,15 @@ fn signed(value: &TerminalScalarValue) -> Result<i64, TerminalEffectRejection> {
         } => {
             i64::try_from(value).map_err(|_| rejection("Windows handle exceeds its signed carrier"))
         }
-        _ => Err(rejection("Windows handle lost its signed scalar carrier")),
+        TerminalScalarValue::Boolean(_)
+        | TerminalScalarValue::Integer { .. }
+        | TerminalScalarValue::WideInteger { .. }
+        | TerminalScalarValue::IeeeFloat(_)
+        | TerminalScalarValue::Callable { .. }
+        | TerminalScalarValue::HostAddress { .. }
+        | TerminalScalarValue::UndeterminedNaN(_) => {
+            Err(rejection("Windows handle lost its signed scalar carrier"))
+        }
     }
 }
 
@@ -199,7 +207,13 @@ fn handle_bits(value: &TerminalScalarValue) -> Result<i64, TerminalEffectRejecti
         } => u64::try_from(value)
             .map(|value| value as i64)
             .map_err(|_| rejection("Windows output HANDLE exceeds its 64-bit carrier")),
-        _ => signed(value),
+        TerminalScalarValue::Boolean(_)
+        | TerminalScalarValue::Integer { .. }
+        | TerminalScalarValue::WideInteger { .. }
+        | TerminalScalarValue::IeeeFloat(_)
+        | TerminalScalarValue::Callable { .. }
+        | TerminalScalarValue::HostAddress { .. }
+        | TerminalScalarValue::UndeterminedNaN(_) => signed(value),
     }
 }
 
@@ -213,7 +227,12 @@ fn scalar(value: &TerminalScalarValue, expected: i128) -> bool {
             value: IntegerValue::Unsigned(value),
             ..
         } => u128::try_from(expected).ok() == Some(value),
-        _ => false,
+        TerminalScalarValue::Boolean(_)
+        | TerminalScalarValue::WideInteger { .. }
+        | TerminalScalarValue::IeeeFloat(_)
+        | TerminalScalarValue::Callable { .. }
+        | TerminalScalarValue::HostAddress { .. }
+        | TerminalScalarValue::UndeterminedNaN(_) => false,
     }
 }
 
@@ -367,7 +386,25 @@ fn validate_scalar_arguments(
                     && scalar(&arguments[1], i128::from(class))
                     && scalar(&arguments[2], i128::from(bytes))
             }
-            _ => false,
+            Effect::Acquire
+            | Effect::Reopen
+            | Effect::Use
+            | Effect::Close
+            | Effect::Duplicate
+            | Effect::Path { .. }
+            | Effect::Pipe
+            | Effect::Query { .. }
+            | Effect::FinalPath { .. }
+            | Effect::Directory { .. }
+            | Effect::OpenRelative
+            | Effect::LastError
+            | Effect::SetLastError
+            | Effect::CurrentProcess
+            | Effect::NtStatusToDosError
+            | Effect::HardLink
+            | Effect::Utf8Convert
+            | Effect::Lock
+            | Effect::Unlock => false,
         },
         b"SetFilePointerEx" => {
             arguments.len() == 3 && (0..=2).any(|method| scalar(&arguments[2], method))
@@ -493,7 +530,25 @@ impl Call {
         match self.effect {
             Effect::Acquire => index == 0,
             Effect::Path { count } => index < count,
-            _ => false,
+            Effect::Reopen
+            | Effect::Use
+            | Effect::Close
+            | Effect::Duplicate
+            | Effect::Pipe
+            | Effect::Query { .. }
+            | Effect::FinalPath { .. }
+            | Effect::Directory { .. }
+            | Effect::OpenRelative
+            | Effect::Disposition
+            | Effect::SetInformation { .. }
+            | Effect::LastError
+            | Effect::SetLastError
+            | Effect::CurrentProcess
+            | Effect::NtStatusToDosError
+            | Effect::HardLink
+            | Effect::Utf8Convert
+            | Effect::Lock
+            | Effect::Unlock => false,
         }
     }
 
@@ -522,7 +577,22 @@ impl Call {
                 return Ok(arguments.to_vec());
             }
             Effect::Duplicate => 1,
-            _ => 0,
+            Effect::Reopen
+            | Effect::Use
+            | Effect::Close
+            | Effect::Query { .. }
+            | Effect::FinalPath { .. }
+            | Effect::Directory { .. }
+            | Effect::Disposition
+            | Effect::SetInformation { .. }
+            | Effect::LastError
+            | Effect::SetLastError
+            | Effect::CurrentProcess
+            | Effect::NtStatusToDosError
+            | Effect::HardLink
+            | Effect::Utf8Convert
+            | Effect::Lock
+            | Effect::Unlock => 0,
         };
         let mut result = arguments.to_vec();
         let native = self
@@ -558,7 +628,24 @@ impl Call {
                 }
                 Ok(value)
             }
-            _ => Ok(value),
+            Effect::Use
+            | Effect::Duplicate
+            | Effect::Path { .. }
+            | Effect::Pipe
+            | Effect::Query { .. }
+            | Effect::FinalPath { .. }
+            | Effect::Directory { .. }
+            | Effect::OpenRelative
+            | Effect::Disposition
+            | Effect::SetInformation { .. }
+            | Effect::LastError
+            | Effect::SetLastError
+            | Effect::CurrentProcess
+            | Effect::NtStatusToDosError
+            | Effect::HardLink
+            | Effect::Utf8Convert
+            | Effect::Lock
+            | Effect::Unlock => Ok(value),
         }
     }
 

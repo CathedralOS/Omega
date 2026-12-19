@@ -70,7 +70,89 @@ impl TerminalInstanceError {
                 TerminalInterpretError::EffectRejected { rejection, .. } => {
                     return rejection.exhaustion_reason();
                 }
-                _ => return None,
+                TerminalInterpretError::UnsuppliedErasedEntryInputs { .. }
+                | TerminalInterpretError::ZeroInitializedArgumentInvalid { .. }
+                | TerminalInterpretError::StructuralContentsArgumentInvalid { .. }
+                | TerminalInterpretError::StructuralContentsResultInvalid { .. }
+                | TerminalInterpretError::UnboundExternalCompletions { .. }
+                | TerminalInterpretError::ExternalCompletion(_)
+                | TerminalInterpretError::ExternalCompletionProviderReturned { .. }
+                | TerminalInterpretError::NoNormalInvocationReturned { .. }
+                | TerminalInterpretError::ScalarEntryQualificationUnsupported
+                | TerminalInterpretError::HostAddressMixed
+                | TerminalInterpretError::UnsupportedCapability(_)
+                | TerminalInterpretError::UnsupportedSemanticVariant(_)
+                | TerminalInterpretError::ScalarDescriptorNotRetained { .. }
+                | TerminalInterpretError::ResidentStorage(_)
+                | TerminalInterpretError::AffineFrontierMismatch
+                | TerminalInterpretError::StructuralReturnAffineFrontierMismatch { .. }
+                | TerminalInterpretError::UnsettledReturnFrontier { .. }
+                | TerminalInterpretError::StructuralReturnClaimsMismatch { .. }
+                | TerminalInterpretError::AffineProjectionNotRepresentable { .. }
+                | TerminalInterpretError::AccessViewInputsRequireCustody
+                | TerminalInterpretError::AccessReference(_)
+                | TerminalInterpretError::AccessViewInputEstablishmentDuplicate { .. }
+                | TerminalInterpretError::AccessViewInputEstablishmentUnexpected { .. }
+                | TerminalInterpretError::AccessViewInputEstablishmentAliasing(_)
+                | TerminalInterpretError::AccessViewReferent(_)
+                | TerminalInterpretError::AccessViewInput(_)
+                | TerminalInterpretError::ArgumentCount { .. }
+                | TerminalInterpretError::ArgumentType { .. }
+                | TerminalInterpretError::ArgumentIntegerOutsideType { .. }
+                | TerminalInterpretError::StructuralArgumentCount { .. }
+                | TerminalInterpretError::StructuralArgumentType { .. }
+                | TerminalInterpretError::StructuralQualificationsNonCanonical
+                | TerminalInterpretError::StructuralCallResultContract { .. }
+                | TerminalInterpretError::StructuralArgumentPreparation { .. }
+                | TerminalInterpretError::StructuralStorePreparation { .. }
+                | TerminalInterpretError::ReferenceFormation { .. }
+                | TerminalInterpretError::StructuralQualificationMissing(_)
+                | TerminalInterpretError::StructuralArgumentAliasing(_)
+                | TerminalInterpretError::StructuralPrimitiveValueCount { .. }
+                | TerminalInterpretError::StructuralPrimitiveValueInvalid { .. }
+                | TerminalInterpretError::StructuralPrimitiveValueType { .. }
+                | TerminalInterpretError::StructuralPrimitiveStorageMissing(_)
+                | TerminalInterpretError::StructuralIdentityExhausted
+                | TerminalInterpretError::StructuralScalarFieldMissing { .. }
+                | TerminalInterpretError::StructuralScalarFieldArgumentInvalid { .. }
+                | TerminalInterpretError::StructuralBooleanFieldArgumentInvalid { .. }
+                | TerminalInterpretError::StructuralBooleanFieldMissing { .. }
+                | TerminalInterpretError::BoundaryQualificationMissing { .. }
+                | TerminalInterpretError::ClaimTransferMismatch
+                | TerminalInterpretError::OwnedValueCustodyMismatch { .. }
+                | TerminalInterpretError::ContentTransformationMismatch(_)
+                | TerminalInterpretError::ResourceProfile { .. }
+                | TerminalInterpretError::ValueImage(_)
+                | TerminalInterpretError::ValueImageGeometry(_)
+                | TerminalInterpretError::CompletionReceiptMismatch
+                | TerminalInterpretError::ProviderInstallationIdentityMismatch
+                | TerminalInterpretError::FoldedConstantClosure(_)
+                | TerminalInterpretError::InstallationServiceReach(_)
+                | TerminalInterpretError::EntryResultObservation(_)
+                | TerminalInterpretError::UnclosedScalarApplication(_)
+                | TerminalInterpretError::ScalarApplicationEvaluation(_)
+                | TerminalInterpretError::UnclosedArrayExtent(_)
+                | TerminalInterpretError::TargetContextIdentityMismatch
+                | TerminalInterpretError::TargetLayoutSelectionIdentityMismatch
+                | TerminalInterpretError::TargetLayoutSelectionMissing(_)
+                | TerminalInterpretError::TargetLayoutSelection(_)
+                | TerminalInterpretError::TerminalEntry(_)
+                | TerminalInterpretError::RuntimeSupplySelectionRejected { .. }
+                | TerminalInterpretError::ProviderInstallationMissing(_)
+                | TerminalInterpretError::VerifiedEntryMachineMissing
+                | TerminalInterpretError::VerifiedCallTargetMissing(_)
+                | TerminalInterpretError::VerifiedBoundaryMachineMissing(_)
+                | TerminalInterpretError::VerifiedBlockMissing
+                | TerminalInterpretError::VerifiedOperationMalformed { .. }
+                | TerminalInterpretError::ScalarObligationViolated { .. }
+                | TerminalInterpretError::VerifiedOperationContractInvalid { .. }
+                | TerminalInterpretError::VerifiedStructuralPlaceMissing(_)
+                | TerminalInterpretError::VerifiedValueMissing(_)
+                | TerminalInterpretError::BoundaryCrashNotPermitted { .. }
+                | TerminalInterpretError::Crash(_)
+                | TerminalInterpretError::Work(_)
+                | TerminalInterpretError::Storage(_)
+                | TerminalInterpretError::StorageAllocationFailed { .. } => return None,
             }
         }
     }
@@ -81,7 +163,10 @@ impl std::fmt::Display for TerminalInstanceError {
         match self {
             Self::Execution(reason) => reason.fmt(formatter),
             Self::Synchronization(reason) => reason.fmt(formatter),
-            other => write!(formatter, "{other:?}"),
+            other @ Self::Closed
+            | other @ Self::Discarded
+            | other @ Self::UnboundImports { .. }
+            | other @ Self::UnboundExternalCompletions { .. } => write!(formatter, "{other:?}"),
         }
     }
 }

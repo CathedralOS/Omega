@@ -148,7 +148,13 @@ fn scalar_i64(
         } if ScalarType::Integer(*scalar_type) == expected => {
             i64::try_from(*v).map_err(|_| invalid())
         }
-        _ => Err(invalid()),
+        TerminalScalarValue::Boolean(_)
+        | TerminalScalarValue::Integer { .. }
+        | TerminalScalarValue::WideInteger { .. }
+        | TerminalScalarValue::IeeeFloat(_)
+        | TerminalScalarValue::Callable { .. }
+        | TerminalScalarValue::HostAddress { .. }
+        | TerminalScalarValue::UndeterminedNaN(_) => Err(invalid()),
     }
 }
 
@@ -443,7 +449,7 @@ impl DarwinFilesystemImport {
                         }
                         _ => None,
                     },
-                    _ => None,
+                    BoundaryMachineResult::Unit | BoundaryMachineResult::Scalar(_) => None,
                 };
                 if !declaration.scalar_parameters.is_empty()
                     || !declaration.structural_parameters.is_empty()
@@ -461,7 +467,7 @@ impl DarwinFilesystemImport {
                         BoundaryMachineResult::Scalar(res) => {
                             super::scalar_matches(res.scalar_type, result)
                         }
-                        _ => false,
+                        BoundaryMachineResult::Unit | BoundaryMachineResult::Structural(_) => false,
                     };
                 if !shape_matches {
                     return Err(TerminalRuntimeError::InvalidProvision(
@@ -493,7 +499,14 @@ impl DarwinFilesystemImport {
                         ByteView(_) => {
                             structural_index += 1;
                         }
-                        _ => {}
+                        crate::execution::host_imports::filesystem::Formal::Signed(_)
+                        | crate::execution::host_imports::filesystem::Formal::Unsigned(_)
+                        | crate::execution::host_imports::filesystem::Formal::UnsignedWindow {
+                            ..
+                        }
+                        | crate::execution::host_imports::filesystem::Formal::IntegerRecord {
+                            ..
+                        } => {}
                     }
                 }
             }
@@ -870,7 +883,13 @@ impl TerminalEffectHandler for DarwinFilesystemImport {
                             value: IntegerValue::Signed(v),
                             ..
                         } => i64::try_from(v).map_err(|_| invalid())?,
-                        _ => return Err(invalid()),
+                        TerminalScalarValue::Boolean(_)
+                        | TerminalScalarValue::Integer { .. }
+                        | TerminalScalarValue::WideInteger { .. }
+                        | TerminalScalarValue::IeeeFloat(_)
+                        | TerminalScalarValue::Callable { .. }
+                        | TerminalScalarValue::HostAddress { .. }
+                        | TerminalScalarValue::UndeterminedNaN(_) => return Err(invalid()),
                     };
                     let outcome =
                         darwin

@@ -358,7 +358,10 @@ impl TerminalExecution<'_> {
                     .operations
                     .get(position)
                     .is_some_and(|op| op.id == answer.0.site.operation) => {}
-            _ => return Err(malformed()),
+            StepControl::Running
+            | StepControl::Waiting(_)
+            | StepControl::Leased(_)
+            | StepControl::Answered(_) => return Err(malformed()),
         }
         let caller_control = self.owned_step.replace(parked.control);
         self.owned_activations.running.push(Running {

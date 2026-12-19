@@ -67,7 +67,9 @@ pub(crate) fn stage(
             {
                 Some(buffer)
             }
-            _ => None,
+            TerminalBoundaryStorageBuffer::Scalar(_)
+            | TerminalBoundaryStorageBuffer::Structural(_)
+            | TerminalBoundaryStorageBuffer::ByteView(_) => None,
         });
         let buffer = matching.next().ok_or(malformed())?;
         if matching.next().is_some() {
@@ -92,7 +94,11 @@ pub(crate) fn stage(
             .iter()
             .filter_map(|leaf| match &leaf.kind {
                 StorageLeafKind::Case { case, .. } => Some((leaf, *case)),
-                _ => None,
+                StorageLeafKind::Scalar { .. }
+                | StorageLeafKind::Opaque { .. }
+                | StorageLeafKind::ByteField { .. }
+                | StorageLeafKind::ByteArray { .. }
+                | StorageLeafKind::EmptyScalarArray { .. } => None,
             })
             .map(|(leaf, case)| {
                 terminal_semantics::canonical_structural_storage_path(
@@ -163,7 +169,11 @@ pub(crate) fn stage(
                             )?;
                             Some((path, *case))
                         }
-                        _ => None,
+                        StorageLeafKind::Scalar { .. }
+                        | StorageLeafKind::Opaque { .. }
+                        | StorageLeafKind::ByteField { .. }
+                        | StorageLeafKind::ByteArray { .. }
+                        | StorageLeafKind::EmptyScalarArray { .. } => None,
                     })
                     .collect::<Vec<_>>();
                 if source_cases.len() > 1
@@ -379,7 +389,12 @@ pub(crate) fn stage(
                     )?;
                     (path == output.path).then_some(destination)
                 }
-                _ => None,
+                StorageLeafKind::Scalar { .. }
+                | StorageLeafKind::Case { .. }
+                | StorageLeafKind::Opaque { .. }
+                | StorageLeafKind::ByteField { .. }
+                | StorageLeafKind::ByteArray { .. }
+                | StorageLeafKind::EmptyScalarArray { .. } => None,
             });
             let destination = leaves.next().ok_or(malformed())?.clone();
             if leaves.next().is_some() {

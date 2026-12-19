@@ -742,7 +742,11 @@ fn validate_entry(
             ValueShape::integer(u32::from(bits / 8), bits / 8)
         }
         Formal::ByteView(_) => ValueShape::integer(16, 8),
-        _ => ValueShape::integer(8, 8),
+        Formal::UnsignedArray(..)
+        | Formal::UnsignedWindow { .. }
+        | Formal::IntegerReference(..)
+        | Formal::IntegerRecord { .. }
+        | Formal::SignedRecordArray { .. } => ValueShape::integer(8, 8),
     };
     let target = binding
         .foreign_import_locator()
@@ -774,7 +778,10 @@ fn validate_entry(
                         calling_conventions::ValueLocation::Register {
                             value_byte_offset, ..
                         } => *value_byte_offset += 8,
-                        _ => unreachable!("Windows second and third words are registers"),
+                        calling_conventions::ValueLocation::Stack { .. }
+                        | calling_conventions::ValueLocation::Indirect { .. } => {
+                            unreachable!("Windows second and third words are registers")
+                        }
                     }
                     location
                 }));

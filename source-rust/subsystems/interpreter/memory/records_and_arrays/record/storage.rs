@@ -136,7 +136,17 @@ impl<'execution> ConstructorValue<'execution> {
                 };
                 shape
             }
-            _ => return Ok(None),
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => return Ok(None),
         };
         if let Self::PackedScalars { elements, .. } = self
             && u64::try_from(elements.len()).ok() != Some(count)
@@ -945,7 +955,12 @@ impl ConstructorStorage {
                 }
                 self.scalars.insert_cell(field.clone(), resident)?;
             }
-            _ => return Err(malformed()),
+            PrimitiveStorageEndpoint::CaseTagByte { .. }
+            | PrimitiveStorageEndpoint::RepresentationByte(_)
+            | PrimitiveStorageEndpoint::Projection { .. }
+            | PrimitiveStorageEndpoint::ArrayElement { .. }
+            | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+            | PrimitiveStorageEndpoint::ViewByte { .. } => return Err(malformed()),
         }
         Ok(())
     }
@@ -962,7 +977,18 @@ impl ConstructorStorage {
             crate::storage::primitive_storage::PrimitiveStorageEndpoint::ScalarField(field) => {
                 self.scalars.insert(field.clone(), value)?;
             }
-            _ => return Err(malformed()),
+            crate::storage::primitive_storage::PrimitiveStorageEndpoint::CaseTagByte { .. }
+            | crate::storage::primitive_storage::PrimitiveStorageEndpoint::RepresentationByte(_)
+            | crate::storage::primitive_storage::PrimitiveStorageEndpoint::Projection { .. }
+            | crate::storage::primitive_storage::PrimitiveStorageEndpoint::ArrayElement {
+                ..
+            }
+            | crate::storage::primitive_storage::PrimitiveStorageEndpoint::OwnedArrayElement {
+                ..
+            }
+            | crate::storage::primitive_storage::PrimitiveStorageEndpoint::ViewByte { .. } => {
+                return Err(malformed());
+            }
         }
         Ok(())
     }
@@ -1155,7 +1181,18 @@ impl ConstructorStorage {
                     }
                 }
             }
-            _ => return Err(malformed()),
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => return Err(malformed()),
         }
         Ok(())
     }

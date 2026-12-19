@@ -214,7 +214,11 @@ fn encode(
         }
         TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(bits)) => (u128::from(bits), 4),
         TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary64(bits)) => (u128::from(bits), 8),
-        _ => return Ok(None),
+        TerminalScalarValue::Integer { .. }
+        | TerminalScalarValue::WideInteger { .. }
+        | TerminalScalarValue::Callable { .. }
+        | TerminalScalarValue::HostAddress { .. }
+        | TerminalScalarValue::UndeterminedNaN(_) => return Ok(None),
     };
     Ok(Some((bits.to_le_bytes(), width)))
 }
@@ -247,7 +251,9 @@ fn decode(ty: ScalarType, encoded: &[u8]) -> Result<TerminalScalarValue, Termina
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => TerminalScalarValue::IeeeFloat(
             IeeeFloatValue::Binary64(u64::try_from(bits).map_err(|_| malformed())?),
         ),
-        _ => return Err(malformed()),
+        ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::Callable(_) => {
+            return Err(malformed());
+        }
     })
 }
 

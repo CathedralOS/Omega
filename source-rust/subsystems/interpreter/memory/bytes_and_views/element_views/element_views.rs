@@ -107,7 +107,10 @@ impl ElementView {
         match &self.backing {
             ElementViewBacking::ImmutableSequence(sequence)
             | ElementViewBacking::ProviderElements(sequence) => &sequence.elements,
-            _ => &[],
+            ElementViewBacking::Structural { .. }
+            | ElementViewBacking::SharedAggregate(_)
+            | ElementViewBacking::Typed(_)
+            | ElementViewBacking::Representation(_) => &[],
         }
     }
 }
@@ -456,7 +459,11 @@ impl ElementView {
             ElementViewBacking::Representation(rep) => {
                 rep.provider_byte_window(self.window.clone())
             }
-            _ => Ok(None),
+            ElementViewBacking::Structural { .. }
+            | ElementViewBacking::SharedAggregate(_)
+            | ElementViewBacking::ImmutableSequence(_)
+            | ElementViewBacking::ProviderElements(_)
+            | ElementViewBacking::Typed(_) => Ok(None),
         }
     }
 
@@ -647,7 +654,7 @@ impl ElementView {
             }
             StructuralAccess::SharedBorrow => Some(StructuralMultiplicity::Unrestricted),
             StructuralAccess::MutableBorrow => Some(StructuralMultiplicity::Affine),
-            _ => None,
+            StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => None,
         }
     }
 

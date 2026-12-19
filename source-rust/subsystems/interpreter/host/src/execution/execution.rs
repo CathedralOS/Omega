@@ -179,7 +179,15 @@ impl TerminalRuntimeError {
             Self::Requirements(error)
             | Self::Artifact(TerminalArtifactInterpretError::Execution(error))
             | Self::Execution(TerminalInstanceError::Execution(error)) => error,
-            _ => return false,
+            Self::InvalidProvision(_)
+            | Self::UnsupportedSynchronization { .. }
+            | Self::NativeArtifactInspection(_)
+            | Self::PrivateFilesystemSetup(_)
+            | Self::FileObservation(_)
+            | Self::Artifact(_)
+            | Self::Binding(_)
+            | Self::ComponentBinding(_)
+            | Self::Execution(_) => return false,
         };
         matches!(
             interpretation,
@@ -193,7 +201,16 @@ impl TerminalRuntimeError {
     pub fn sponsor_exhaustion(&self) -> Option<&str> {
         match self {
             Self::Execution(error) => error.sponsor_exhaustion(),
-            _ => None,
+            Self::MissingProvision { .. }
+            | Self::InvalidProvision(_)
+            | Self::UnsupportedSynchronization { .. }
+            | Self::NativeArtifactInspection(_)
+            | Self::PrivateFilesystemSetup(_)
+            | Self::FileObservation(_)
+            | Self::Artifact(_)
+            | Self::Requirements(_)
+            | Self::Binding(_)
+            | Self::ComponentBinding(_) => None,
         }
     }
 
@@ -205,7 +222,16 @@ impl TerminalRuntimeError {
             {
                 false
             }
-            _ => self.comparison_unavailable(),
+            Self::MissingProvision { .. }
+            | Self::InvalidProvision(_)
+            | Self::UnsupportedSynchronization { .. }
+            | Self::NativeArtifactInspection(_)
+            | Self::PrivateFilesystemSetup(_)
+            | Self::FileObservation(_)
+            | Self::Artifact(_)
+            | Self::Requirements(_)
+            | Self::Binding(_)
+            | Self::ComponentBinding(_) => self.comparison_unavailable(),
         }
     }
 

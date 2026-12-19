@@ -23,6 +23,7 @@
 // the core engine.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[path = "src/execution/execution.rs"]
 mod execution;

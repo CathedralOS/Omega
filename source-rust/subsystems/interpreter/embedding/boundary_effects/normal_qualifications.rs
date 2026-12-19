@@ -263,7 +263,18 @@ impl TerminalExecution<'_> {
                 u64::try_from(self.element_view_at_resolved_home(&collection)?.len())
                     .map_err(|_| malformed())?
             }
-            _ => return Err(malformed()),
+            terminal_psi::StructuralTypeShape::Opaque
+            | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+            | terminal_psi::StructuralTypeShape::Reference { .. }
+            | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+            | terminal_psi::StructuralTypeShape::ByteSequence(_)
+            | terminal_psi::StructuralTypeShape::Record { .. }
+            | terminal_psi::StructuralTypeShape::FixedArray { .. }
+            | terminal_psi::StructuralTypeShape::Sum { .. }
+            | terminal_psi::StructuralTypeShape::Mixed { .. }
+            | terminal_psi::StructuralTypeShape::TargetSum { .. }
+            | terminal_psi::StructuralTypeShape::AtomicCell(_)
+            | terminal_psi::StructuralTypeShape::TypeParameter => return Err(malformed()),
         };
         let mut exact = path.to_vec();
         for index in 0..length {
@@ -376,7 +387,12 @@ impl TerminalExecution<'_> {
                         ));
                     }
                 }
-                _ => {}
+                StructuralPathSegment::Field(_)
+                | StructuralPathSegment::FixedIndex(_)
+                | StructuralPathSegment::FixedRange { .. }
+                | StructuralPathSegment::RuntimeIndex { .. }
+                | StructuralPathSegment::RepresentationView { .. }
+                | StructuralPathSegment::Referent => {}
             }
         }
         if path.is_empty() {

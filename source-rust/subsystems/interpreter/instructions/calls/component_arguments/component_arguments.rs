@@ -281,7 +281,19 @@ impl<'artifact> TerminalExecution<'artifact> {
                     terminal_psi::StructuralTypeShape::ByteSequence(
                         terminal_psi::ByteSequenceCarrier::BorrowedView { access },
                     ) => access.is_none_or(|access| access == required.access),
-                    _ => false,
+                    terminal_psi::StructuralTypeShape::Opaque
+                    | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                    | terminal_psi::StructuralTypeShape::Reference { .. }
+                    | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                    | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                    | terminal_psi::StructuralTypeShape::ElementView { .. }
+                    | terminal_psi::StructuralTypeShape::Record { .. }
+                    | terminal_psi::StructuralTypeShape::FixedArray { .. }
+                    | terminal_psi::StructuralTypeShape::Sum { .. }
+                    | terminal_psi::StructuralTypeShape::Mixed { .. }
+                    | terminal_psi::StructuralTypeShape::TargetSum { .. }
+                    | terminal_psi::StructuralTypeShape::AtomicCell(_)
+                    | terminal_psi::StructuralTypeShape::TypeParameter => false,
                 };
                 if binding.access() != required.access
                     || !admits(&receiver_type.shape)
@@ -536,7 +548,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                             scalar_scope.as_ref().ok_or(malformed())?,
                         )?)
                     }
-                    _ => return Err(malformed()),
+                    ByteSequenceBinding::Representation(_)
+                    | ByteSequenceBinding::MutableField { .. }
+                    | ByteSequenceBinding::MutableOwner { .. } => return Err(malformed()),
                 };
                 Ok((index, input))
             })

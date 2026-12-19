@@ -359,7 +359,8 @@ impl<'instance, 'artifact> TerminalStorageCursor<'instance, 'artifact> {
                                 elements,
                                 ..
                             } => elements.as_slice(),
-                            _ => &[],
+                            crate::storage_providers::ResidentStorageSlot::Empty
+                            | crate::storage_providers::ResidentStorageSlot::Live { .. } => &[],
                         },
                     ))
             {
@@ -597,7 +598,12 @@ impl TerminalInstance<'_, '_> {
                         return Err(malformed());
                     }
                 }
-                _ => return Err(malformed()),
+                terminal_psi::StructuralPathSegment::AllElements
+                | terminal_psi::StructuralPathSegment::FixedIndex(_)
+                | terminal_psi::StructuralPathSegment::FixedRange { .. }
+                | terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
+                | terminal_psi::StructuralPathSegment::RepresentationView { .. }
+                | terminal_psi::StructuralPathSegment::Referent => return Err(malformed()),
             }
             home.path.push(step.clone());
         }
@@ -867,7 +873,12 @@ impl StorageLeaf {
                 {
                     let home = match binding {
                         ByteSequenceBinding::Immutable(bytes) => bytes.descriptor_home(),
-                        binding => binding.descriptor_home(),
+                        binding @ ByteSequenceBinding::Representation(_)
+                        | binding @ ByteSequenceBinding::MutableArray { .. }
+                        | binding @ ByteSequenceBinding::MutableField { .. }
+                        | binding @ ByteSequenceBinding::MutableOwner { .. } => {
+                            binding.descriptor_home()
+                        }
                     }
                     .ok_or_else(|| {
                         unsupported("observed byte field has no retained descriptor home")
@@ -905,7 +916,10 @@ impl StorageLeaf {
                 };
                 binding.read_view(execution)
             }
-            _ => Err(malformed()),
+            StorageLeafKind::Scalar { .. }
+            | StorageLeafKind::Case { .. }
+            | StorageLeafKind::ByteArray { .. }
+            | StorageLeafKind::EmptyScalarArray { .. } => Err(malformed()),
         }
     }
 }

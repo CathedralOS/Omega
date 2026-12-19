@@ -368,7 +368,12 @@ impl BoundaryStorageInputs {
                         .prepare_resident_install(field, resident, &mut field_cells)?;
                     continue;
                 }
-                _ => {}
+                PrimitiveStorageEndpoint::CaseTagByte { .. }
+                | PrimitiveStorageEndpoint::RepresentationByte(_)
+                | PrimitiveStorageEndpoint::Projection { .. }
+                | PrimitiveStorageEndpoint::ArrayElement { .. }
+                | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+                | PrimitiveStorageEndpoint::ViewByte { .. } => {}
             }
             let storage = PrimitiveStorage {
                 endpoint: endpoint.clone(),
@@ -443,7 +448,12 @@ impl BoundaryStorageInputs {
                 PrimitiveStorageEndpoint::ScalarField(field) => {
                     execution.structural_scalar_fields.get_mut(&field)
                 }
-                _ => {
+                PrimitiveStorageEndpoint::CaseTagByte { .. }
+                | PrimitiveStorageEndpoint::RepresentationByte(_)
+                | PrimitiveStorageEndpoint::Projection { .. }
+                | PrimitiveStorageEndpoint::ArrayElement { .. }
+                | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+                | PrimitiveStorageEndpoint::ViewByte { .. } => {
                     let storage = PrimitiveStorage {
                         endpoint,
                         encoding: None,
@@ -540,9 +550,16 @@ fn endpoint_parent(
     match endpoint {
         PrimitiveStorageEndpoint::Scalar(home) => Ok(home),
         PrimitiveStorageEndpoint::ScalarField(field) => Ok(&field.parent),
-        _ => Err(TerminalInterpretError::UnsupportedSemanticVariant(
-            "original foreign storage requires its captured array or descriptor home",
-        )),
+        PrimitiveStorageEndpoint::CaseTagByte { .. }
+        | PrimitiveStorageEndpoint::RepresentationByte(_)
+        | PrimitiveStorageEndpoint::Projection { .. }
+        | PrimitiveStorageEndpoint::ArrayElement { .. }
+        | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+        | PrimitiveStorageEndpoint::ViewByte { .. } => {
+            Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "original foreign storage requires its captured array or descriptor home",
+            ))
+        }
     }
 }
 
@@ -879,7 +896,13 @@ impl TerminalExecution<'_> {
                 .into_iter()
                 .map(|step| match step {
                     StructuralPathSegment::FixedIndex(index) => Ok(Path::FixedIndex(index)),
-                    _ => Err(malformed()),
+                    StructuralPathSegment::AllElements
+                    | StructuralPathSegment::Case(_)
+                    | StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::FixedRange { .. }
+                    | StructuralPathSegment::RuntimeIndex { .. }
+                    | StructuralPathSegment::RepresentationView { .. }
+                    | StructuralPathSegment::Referent => Err(malformed()),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok(TerminalOriginalScalarValue {
@@ -906,7 +929,12 @@ impl TerminalExecution<'_> {
                 path.push(Path::Field(field.field));
                 self.scalar_field_cell(field)?
             }
-            _ => return Err(malformed()),
+            PrimitiveStorageEndpoint::CaseTagByte { .. }
+            | PrimitiveStorageEndpoint::RepresentationByte(_)
+            | PrimitiveStorageEndpoint::Projection { .. }
+            | PrimitiveStorageEndpoint::ArrayElement { .. }
+            | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+            | PrimitiveStorageEndpoint::ViewByte { .. } => return Err(malformed()),
         }
         .ok_or(malformed())?;
         Ok(TerminalOriginalScalarValue {

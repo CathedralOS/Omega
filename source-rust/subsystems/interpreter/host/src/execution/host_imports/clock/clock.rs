@@ -346,7 +346,10 @@ impl TerminalEffectHandler for ClockImport {
             original: false,
             arguments: match self.operation {
                 ClockOperation::ReadTimespec(_) | ClockOperation::Nanosleep(_) => &[0],
-                _ => &[],
+                ClockOperation::Read
+                | ClockOperation::Poll
+                | ClockOperation::WindowsWord(_)
+                | ClockOperation::WindowsSleep => &[],
             },
         }
     }
@@ -383,9 +386,9 @@ impl TerminalEffectHandler for ClockImport {
                 windows::write_word(effect, storage_buffers, &self.signature, &self.clock, *word)
             }
             _ if storage_buffers.is_empty() => self.handle_effect_result(effect),
-            _ => Err(TerminalEffectRejection::new(
-                "scalar clock imports do not accept borrowed storage",
-            )),
+            ClockOperation::Read | ClockOperation::Poll | ClockOperation::WindowsSleep => Err(
+                TerminalEffectRejection::new("scalar clock imports do not accept borrowed storage"),
+            ),
         }
     }
 

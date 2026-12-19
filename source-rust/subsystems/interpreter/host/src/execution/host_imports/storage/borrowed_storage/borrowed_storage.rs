@@ -407,7 +407,9 @@ impl<'layout> CapturedStorage<'layout> {
             {
                 (buffer.argument_index(), buffer.access(), buffer.values())
             }
-            _ => return Err(invalid_operands()),
+            TerminalBoundaryStorageBuffer::Scalar(_)
+            | TerminalBoundaryStorageBuffer::Structural(_)
+            | TerminalBoundaryStorageBuffer::ByteView(_) => return Err(invalid_operands()),
         };
         if argument_index != expected_argument_index
             || actual_access != access

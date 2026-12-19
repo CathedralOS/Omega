@@ -329,7 +329,13 @@ impl PrimitiveStorage {
             .map(|encoding| encoding.view)
             .or(match &self.endpoint {
                 PrimitiveStorageEndpoint::Projection { stored, .. } => Some(*stored),
-                _ => None,
+                PrimitiveStorageEndpoint::CaseTagByte { .. }
+                | PrimitiveStorageEndpoint::RepresentationByte(_)
+                | PrimitiveStorageEndpoint::Scalar(_)
+                | PrimitiveStorageEndpoint::ScalarField(_)
+                | PrimitiveStorageEndpoint::ArrayElement { .. }
+                | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+                | PrimitiveStorageEndpoint::ViewByte { .. } => None,
             })
     }
 }
@@ -365,7 +371,12 @@ impl PrimitiveStorageWrites {
             PrimitiveStorageEndpoint::ScalarField(field) => {
                 execution.require_guest_storage_mutation(&field.parent)?;
             }
-            _ => {}
+            PrimitiveStorageEndpoint::CaseTagByte { .. }
+            | PrimitiveStorageEndpoint::RepresentationByte(_)
+            | PrimitiveStorageEndpoint::Projection { .. }
+            | PrimitiveStorageEndpoint::ArrayElement { .. }
+            | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+            | PrimitiveStorageEndpoint::ViewByte { .. } => {}
         }
         if let PrimitiveStorageEndpoint::Projection {
             fragments,

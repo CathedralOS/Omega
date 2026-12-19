@@ -275,7 +275,18 @@ impl<'storage> ProgramDeclarations<'storage, StructuralTypeDeclaration> {
                 terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar) => {
                     return Some((scalar, if empty { 0 } else { leaf_count? }));
                 }
-                _ => return None,
+                terminal_psi::StructuralTypeShape::Opaque
+                | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                | terminal_psi::StructuralTypeShape::Reference { .. }
+                | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                | terminal_psi::StructuralTypeShape::ElementView { .. }
+                | terminal_psi::StructuralTypeShape::Record { .. }
+                | terminal_psi::StructuralTypeShape::FixedArray { .. }
+                | terminal_psi::StructuralTypeShape::Sum { .. }
+                | terminal_psi::StructuralTypeShape::Mixed { .. }
+                | terminal_psi::StructuralTypeShape::TargetSum { .. }
+                | terminal_psi::StructuralTypeShape::AtomicCell(_)
+                | terminal_psi::StructuralTypeShape::TypeParameter => return None,
             }
         }
         None

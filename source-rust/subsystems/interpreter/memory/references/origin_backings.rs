@@ -273,7 +273,11 @@ impl TerminalExecution<'_> {
                 };
                 index
             }
-            _ => return Ok(None),
+            PrimitiveStorageEndpoint::CaseTagByte { .. }
+            | PrimitiveStorageEndpoint::Projection { .. }
+            | PrimitiveStorageEndpoint::Scalar(_)
+            | PrimitiveStorageEndpoint::ScalarField(_)
+            | PrimitiveStorageEndpoint::OwnedArrayElement { .. } => return Ok(None),
         };
         if expected_index.is_some_and(|expected| expected != index) {
             return Ok(None);

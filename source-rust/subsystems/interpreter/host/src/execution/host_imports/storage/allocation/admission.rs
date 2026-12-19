@@ -112,7 +112,7 @@ pub(super) fn validate(
                     location = AddressLocation::RecordResult(result.structural_type, path);
                     allocation_word(application, result_root)?
                 }
-                _ => {
+                BoundaryMachineResult::Unit | BoundaryMachineResult::Scalar(_) => {
                     return Err(invalid(
                         "calloc requires two u64 sizes and an address result",
                     ));

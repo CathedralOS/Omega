@@ -119,7 +119,7 @@ impl BoundaryStorageInputs {
                     execution.account.as_ref(),
                 )?
             }
-            _ => {
+            ByteSequenceBinding::MutableField { .. } | ByteSequenceBinding::MutableOwner { .. } => {
                 return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                     "original byte-view capture does not support a replaceable bounded byte owner",
                 ));
@@ -157,7 +157,8 @@ impl BoundaryStorageInputs {
     ) -> Result<(), TerminalInterpretError> {
         let mut byte_view_buffers = self.buffers.iter().filter_map(|buffer| match buffer {
             TerminalBoundaryStorageBuffer::ByteView(buffer) => Some(buffer),
-            _ => None,
+            TerminalBoundaryStorageBuffer::Scalar(_)
+            | TerminalBoundaryStorageBuffer::Structural(_) => None,
         });
         let mut matched_count = 0usize;
         for binding in &self.byte_views {
@@ -241,7 +242,8 @@ impl BoundaryStorageInputs {
     ) -> Result<(), TerminalInterpretError> {
         let mut byte_view_buffers = self.buffers.iter().filter_map(|buffer| match buffer {
             TerminalBoundaryStorageBuffer::ByteView(buffer) => Some(buffer),
-            _ => None,
+            TerminalBoundaryStorageBuffer::Scalar(_)
+            | TerminalBoundaryStorageBuffer::Structural(_) => None,
         });
         for binding in &self.byte_views {
             let buffer = byte_view_buffers
@@ -296,7 +298,10 @@ impl BoundaryByteViewBinding {
             ByteSequenceBinding::Representation(view) => {
                 view.provider_byte_window()?.is_some() || view.len() == 0
             }
-            _ => false,
+            ByteSequenceBinding::Immutable(_)
+            | ByteSequenceBinding::MutableArray { .. }
+            | ByteSequenceBinding::MutableField { .. }
+            | ByteSequenceBinding::MutableOwner { .. } => false,
         })
     }
 
@@ -318,14 +323,20 @@ impl BoundaryByteViewBinding {
                 length: usize::try_from(*length).map_err(|_| malformed())?,
             }),
             ByteSequenceBinding::Representation(_) => None,
-            _ => return Err(malformed()),
+            ByteSequenceBinding::MutableField { .. } | ByteSequenceBinding::MutableOwner { .. } => {
+                return Err(malformed());
+            }
         })
     }
 
     pub(crate) fn raw_bytes(&self) -> Result<&ByteSequenceView, TerminalInterpretError> {
         match &self.source {
             ByteSequenceBinding::Immutable(bytes) if bytes.original_array().is_none() => Ok(bytes),
-            _ => Err(malformed()),
+            ByteSequenceBinding::Immutable(_)
+            | ByteSequenceBinding::Representation(_)
+            | ByteSequenceBinding::MutableArray { .. }
+            | ByteSequenceBinding::MutableField { .. }
+            | ByteSequenceBinding::MutableOwner { .. } => Err(malformed()),
         }
     }
 }

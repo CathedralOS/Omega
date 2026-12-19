@@ -54,7 +54,12 @@ impl TerminalExecution<'_> {
                 self.materialize_zeroed_overlay(field)?;
                 self.scalar_field_cell(field)?
             }
-            _ => return Err(malformed()),
+            PrimitiveStorageEndpoint::CaseTagByte { .. }
+            | PrimitiveStorageEndpoint::RepresentationByte(_)
+            | PrimitiveStorageEndpoint::Projection { .. }
+            | PrimitiveStorageEndpoint::ArrayElement { .. }
+            | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+            | PrimitiveStorageEndpoint::ViewByte { .. } => return Err(malformed()),
         };
         let guest_atomic = match backing {
             Some(ScalarCell::Local(_)) => true,
@@ -130,7 +135,11 @@ impl TerminalExecution<'_> {
                 let _ = operand_ref(replacement)?;
                 Some(replacement)
             }
-            _ => None,
+            AtomicAccessEvent::Load { .. }
+            | AtomicAccessEvent::Store { .. }
+            | AtomicAccessEvent::ReadModifyWrite { .. }
+            | AtomicAccessEvent::Swap { .. }
+            | AtomicAccessEvent::CompareExchange { .. } => None,
         };
         let replaced = replacement.is_some();
         let mut writes = if let Some(value) = replacement {

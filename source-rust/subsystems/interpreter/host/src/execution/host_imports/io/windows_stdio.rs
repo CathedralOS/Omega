@@ -276,7 +276,9 @@ impl<'input> WindowsStdIoImport<'input> {
                 let expected_buf_access = match operation {
                     WindowsStdIoOperation::ReadFile => StructuralAccess::MutableBorrow,
                     WindowsStdIoOperation::WriteFile => StructuralAccess::SharedBorrow,
-                    _ => unreachable!(),
+                    WindowsStdIoOperation::GetStdHandle | WindowsStdIoOperation::GetLastError => {
+                        unreachable!()
+                    }
                 };
                 let [buf_formal, count_formal] = declaration.structural_parameters.as_slice()
                 else {
@@ -524,9 +526,10 @@ impl TerminalEffectHandler for WindowsStdIoImport<'_> {
                         "input reader exceeded the requested byte extent",
                     )),
                     Err(error) => {
-                        let code = match error.kind() {
-                            std::io::ErrorKind::BrokenPipe => ERROR_BROKEN_PIPE,
-                            _ => ERROR_ACCESS_DENIED,
+                        let code = if error.kind() == std::io::ErrorKind::BrokenPipe {
+                            ERROR_BROKEN_PIPE
+                        } else {
+                            ERROR_ACCESS_DENIED
                         };
                         drop(reader);
                         stage_u32(storage_buffers, 1, 0)?;

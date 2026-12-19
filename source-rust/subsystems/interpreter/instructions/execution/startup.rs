@@ -526,7 +526,10 @@ impl<'artifact> TerminalExecution<'artifact> {
             )
             .chain(self.result.iter().filter_map(|result| match result {
                 crate::TerminalExecutionResult::Structural(result) => Some(&result.value),
-                _ => None,
+                crate::TerminalExecutionResult::Unit
+                | crate::TerminalExecutionResult::Scalar(_)
+                | crate::TerminalExecutionResult::ScalarCase(_)
+                | crate::TerminalExecutionResult::ScalarArray(_) => None,
             }))
     }
 

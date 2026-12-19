@@ -289,7 +289,13 @@ impl TerminalExecution<'_> {
                             .is_some_and(|result| {
                                 result.multiplicity == StructuralMultiplicity::Unrestricted
                             }),
-                        _ => false,
+                        semantic_vocabulary::StructuralPlaceKind::Parameter { .. }
+                        | semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
+                        | semantic_vocabulary::StructuralPlaceKind::Result
+                        | semantic_vocabulary::StructuralPlaceKind::ProviderAttachment { .. }
+                        | semantic_vocabulary::StructuralPlaceKind::TrivialAffineLocal { .. } => {
+                            false
+                        }
                     });
             if unrestricted {
                 return Ok(());
@@ -830,7 +836,12 @@ impl TerminalExecution<'_> {
                             PrimitiveStorageEndpoint::ScalarField(_) => self
                                 .primitive_view_access(&projected, &[], loan.scalar_type, false)
                                 .is_ok_and(|(storage, ..)| storage == loan.storage),
-                            _ => false,
+                            PrimitiveStorageEndpoint::CaseTagByte { .. }
+                            | PrimitiveStorageEndpoint::RepresentationByte(_)
+                            | PrimitiveStorageEndpoint::Projection { .. }
+                            | PrimitiveStorageEndpoint::ArrayElement { .. }
+                            | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+                            | PrimitiveStorageEndpoint::ViewByte { .. } => false,
                         }
                     });
                 if let Some((backing, loan, region)) = resident_array {

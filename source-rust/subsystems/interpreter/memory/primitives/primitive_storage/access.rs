@@ -185,7 +185,20 @@ impl TerminalExecution<'_> {
                 let types = self.structural_types();
                 let leaf_count = match types.declaration(&element)?.shape {
                     terminal_psi::StructuralTypeShape::PrimitiveScalar(_) => 1,
-                    _ => types.scalar_array_leaf_shape(element).ok_or(malformed())?.1,
+                    terminal_psi::StructuralTypeShape::Opaque
+                    | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                    | terminal_psi::StructuralTypeShape::Reference { .. }
+                    | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                    | terminal_psi::StructuralTypeShape::ElementView { .. }
+                    | terminal_psi::StructuralTypeShape::Record { .. }
+                    | terminal_psi::StructuralTypeShape::FixedArray { .. }
+                    | terminal_psi::StructuralTypeShape::Sum { .. }
+                    | terminal_psi::StructuralTypeShape::Mixed { .. }
+                    | terminal_psi::StructuralTypeShape::TargetSum { .. }
+                    | terminal_psi::StructuralTypeShape::AtomicCell(_)
+                    | terminal_psi::StructuralTypeShape::TypeParameter => {
+                        types.scalar_array_leaf_shape(element).ok_or(malformed())?.1
+                    }
                 };
                 leaf_offset = leaf_offset
                     .checked_add(index.checked_mul(leaf_count).ok_or(malformed())?)
@@ -555,7 +568,16 @@ impl TerminalExecution<'_> {
             terminal_psi::record_or_mixed_shape_pattern!(fields) => {
                 terminal_psi::live_field_by_identity(fields, identity)
             }
-            _ => None,
+            terminal_psi::StructuralTypeShape::Opaque
+            | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+            | terminal_psi::StructuralTypeShape::Reference { .. }
+            | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+            | terminal_psi::StructuralTypeShape::ByteSequence(_)
+            | terminal_psi::StructuralTypeShape::ElementView { .. }
+            | terminal_psi::StructuralTypeShape::FixedArray { .. }
+            | terminal_psi::StructuralTypeShape::Sum { .. }
+            | terminal_psi::StructuralTypeShape::AtomicCell(_)
+            | terminal_psi::StructuralTypeShape::TypeParameter => None,
         };
         let payload = match &declaration.shape {
             terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
@@ -567,7 +589,16 @@ impl TerminalExecution<'_> {
                     terminal_psi::find_structural_case(cases, stored.case).ok_or(malformed())?;
                 terminal_psi::live_field_by_identity(&selected.fields, identity)
             }
-            _ => None,
+            terminal_psi::StructuralTypeShape::Opaque
+            | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+            | terminal_psi::StructuralTypeShape::Reference { .. }
+            | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+            | terminal_psi::StructuralTypeShape::ByteSequence(_)
+            | terminal_psi::StructuralTypeShape::ElementView { .. }
+            | terminal_psi::StructuralTypeShape::Record { .. }
+            | terminal_psi::StructuralTypeShape::FixedArray { .. }
+            | terminal_psi::StructuralTypeShape::AtomicCell(_)
+            | terminal_psi::StructuralTypeShape::TypeParameter => None,
         };
         let (field, namespace) = match (member, payload) {
             (Some(field), None) => (field, StructuralFieldNamespace::Member),

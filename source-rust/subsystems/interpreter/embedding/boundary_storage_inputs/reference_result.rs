@@ -111,7 +111,11 @@ impl BoundaryStorageInputs {
                         )?;
                         Some((path, case))
                     }
-                    _ => None,
+                    StorageLeafKind::Scalar { .. }
+                    | StorageLeafKind::Opaque { .. }
+                    | StorageLeafKind::ByteField { .. }
+                    | StorageLeafKind::ByteArray { .. }
+                    | StorageLeafKind::EmptyScalarArray { .. } => None,
                 })
                 .collect::<Vec<_>>();
             let active = crate::boundary::structural_inputs::case_membership::case_projection_with_membership_is_active(
