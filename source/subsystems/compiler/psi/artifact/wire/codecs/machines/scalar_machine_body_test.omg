@@ -7494,7 +7494,26 @@ public machine test_mutable_sum_invalidates_only_the_borrowed_case()
     require_true(|homes|::field_position(@locals, 1, @path, 14, true) == locals.scalars.length);
     require_true(|homes|::field_position(@locals, 1, @path, 14, false) == 1);
     require_true(|homes|::field_position(@locals, 1, @path, 23, false) == locals.scalars.length);
+    // Project place 1 through case 8 to field identity 23 in a successor.
+    mutable bytes: [u8; 26];
+    bytes[0] = 1;
+    bytes[8] = 2;
+    bytes[12] = 7;
+    bytes[13] = 8;
+    bytes[21] = 1;
+    bytes[22] = 23;
+    mutable layout: |body|::FieldLayout;
+    layout.fields[1] = |body|::unsigned_type(64);
+    mutable pos: |cursor|::Cursor;
+    mutable read: |body|::ScalarOperation;
+    read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    read.result.scalar_type = layout.fields[1];
+    require_true(|body|::read_scalar_projection(@bytes[..], @mutable pos, @mutable read, @locals, @layout, false));
+    require_true(pos.offset == bytes.length && read.left == 1 && read.constant == 1);
     require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
+    read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    pos.offset = 0;
+    require_true(!|body|::read_scalar_projection(@bytes[..], @mutable pos, @mutable read, @locals, @layout, false));
     require_true(|homes|::field_position(@locals, 1, @path, 23, true) == locals.scalars.length);
     require_true(|homes|::field_position(@locals, 1, @path, 14, false) == locals.scalars.length);
     require_true(|homes|::field_position(@locals, 2, @path, 23, true) == 1);

@@ -1627,6 +1627,20 @@ machine read_membership(
     }
 }
 
+// A field read in a successor needs the arriving owner. For a sum,
+// field_position also checks the case against the incoming exclusions.
+machine readable_field(
+    locals: @|local_records|::Locals,
+    place: u64,
+    path: @|local_records|::FieldPath,
+    entry: bool
+) -> bool {
+    entry || (path.len != 0 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX) || |local_records|::readable_record(locals, place) || |local_records|::live_sum(
+        locals,
+        place
+    )
+}
+
 // Decode the place and projection once. A returned loan can only name
 // its referent. Native lowering uses the same field operations for the
 // resulting scalar reads and replacements as for direct access.
@@ -1797,7 +1811,7 @@ public machine read_scalar_projection(
             }
         },
         store -> false,
-        !entry && path.segments[0].tag != |paths|::SEG_FIXED_INDEX && !|local_records|::readable_record(locals, place) -> false,
+        !readable_field(locals, place, @path, entry) -> false,
         _ -> {
             let invalid: u64 = locals.scalars.length;
             let index: u64 = match {
@@ -2714,8 +2728,7 @@ machine read_operands(
                 store && ((!entry && locals.closed && !|sets|::contains (locals.addressed, place_id)) || (path.len != 0 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX) || |local_records|::is_shared(locals, place_id)) ->
                     false,
                 |local_records|::is_write_only(locals, place_id) -> store && store_field_value(bytes, pos, op, locals, place_id, index),
-                !entry && (path.len == 0 || path.segments[0].tag != |paths|::SEG_FIXED_INDEX) && !|local_records|::readable_record(locals, place_id) && !|local_records|::live_sum(locals, place_id) ->
-                    false,
+                !readable_field(locals, place_id, @path, entry) -> false,
                 !store -> {
                     let boolean_read: bool = op.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD;
                     op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
