@@ -665,10 +665,12 @@ python3 "$tools/epsilon/deployment_compiler.py" "$work/image" "$work/full" \
 "$work/full/deployed" < "$work/product.bin" > "$work/constructed.out"
 ```
 
-The deployment compiler emits a 192 MiB stdin limit and the application
-adapter enforces the same bound. The extra byte used to detect overflow
-fits below the output buffer. The ordinary compiler keeps its original
-limit. This profile changes neither the size allowed for the Epsilon
+The packed constructor for that packet produced 177,278,106 bytes of Gamma.
+The Linux builder gives the deployment compiler 192 MiB to read that source.
+The compiler then gives the application the same allowance to read the
+packet. The application adapter enforces the same bound. The extra byte
+used to detect overflow fits below the output buffer. The ordinary compiler
+keeps its original limit. This profile changes neither the size allowed for the Epsilon
 source literal nor the approval check on the packet. Reading the complete
 input is a transport check. Building the product also requires publishing
 its constructor and executing the package Builds.

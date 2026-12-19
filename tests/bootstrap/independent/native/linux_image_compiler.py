@@ -14,7 +14,7 @@ from compiled import gamma_backend_source
 
 
 # The sealed input starts at 256 MiB. Leave the overflow byte below the
-# output at 512 MiB. Only images emitted by the deployment compiler use this limit.
+# output at 512 MiB. The deployment compiler and its applications both need this space.
 DEPLOYMENT_INPUT_LIMIT = 192 << 20
 
 
@@ -49,12 +49,12 @@ def publisher_source(source):
     return selected_source(source, b'(def e_output_capacity () Int 134217728)', 'publisher-buffer.gamma')
 
 
-def deployment_compiler(directory, maker, image_source):
+def deployment_source(source):
     default = b'(def i_input_capacity () Int 137363456)'
-    if image_source.count(default) != 1 or DEPLOYMENT_INPUT_LIMIT + 1 > (256 << 20):
+    if source.count(default) != 1 or DEPLOYMENT_INPUT_LIMIT + 1 > (256 << 20):
         raise ValueError('review the deployment input against the Gamma memory layout')
     selected = f'(def i_input_capacity () Int {DEPLOYMENT_INPUT_LIMIT})'.encode()
-    return build(directory, maker, image_source.replace(default, selected), 'gamma-deployment-compiler')
+    return source.replace(default, selected)
 
 
 def input_boundaries(directory, ordinary, deployment):
@@ -72,6 +72,15 @@ def input_boundaries(directory, ordinary, deployment):
             if (result.returncode, result.stdout, result.stderr) != (status, output, b''):
                 raise ValueError(f'{role} input boundary failed at {limit + extra} bytes')
             cases.append({'role': role, 'input_bytes': limit + extra, 'status': status})
+    # The publisher reads Gamma before an application can read its own packet.
+    # Put the closing parenthesis in the last byte to catch silent truncation.
+    expected = (directory / 'deployment-input-control').read_bytes()
+    padded = source[:-1].ljust(DEPLOYMENT_INPUT_LIMIT - 1) + b')'
+    for extra, status, output in [(0, 0, expected), (1, 253, b'')]:
+        result = subprocess.run([deployment], input=padded + b' ' * extra, capture_output=True, timeout=90)
+        if (result.returncode, result.stdout, result.stderr) != (status, output, b''):
+            raise ValueError(f'deployment source boundary failed at {len(padded) + extra} bytes')
+        cases.append({'role': 'deployment-source', 'input_bytes': len(padded) + extra, 'status': status})
     return cases
 
 
@@ -136,7 +145,7 @@ def main():
     parser.add_argument('stages', type=Path, help='Linux bootstrap directory containing the seed-built Gamma compiler')
     parser.add_argument('output', type=Path, help='new directory for the source variants and executables')
     parser.add_argument('--check-input-bounds', action='store_true',
-                        help='exercise the exact and first overflowing ordinary and deployment inputs')
+                        help='exercise ordinary input, deployment source and application packet bounds')
     parser.add_argument('--check-output-bounds', action='store_true',
                         help='also exercise the exact and first overflowing 128 MiB and 256 MiB outputs')
     args = parser.parse_args()
@@ -168,9 +177,11 @@ def main():
     observation = subprocess.run([candidate], capture_output=True, check=True)
     if observation.stdout != b'*' or observation.stderr:
         raise ValueError('the generated native scalar failed its observable control')
-    deployment = deployment_compiler(directory, maker, image_source)
+    # Each compiler emits the input guard for the next generation.
+    builder = build(directory, stock, deployment_source(maker_source), 'deployment-builder')
+    deployment = build(directory, builder, deployment_source(image_source), 'gamma-deployment-compiler')
     report = {'deployment_compiler': digest(deployment), 'deployment_input_bytes': DEPLOYMENT_INPUT_LIMIT,
-              'stock': digest(stock), 'stock_source': hashlib.sha256(source).hexdigest(),
+              'deployment_builder': digest(builder), 'stock': digest(stock), 'stock_source': hashlib.sha256(source).hexdigest(),
               'publisher_builder': digest(maker), 'image_compiler': digest(compiler), 'scalar': digest(candidate)}
     if args.check_input_bounds:
         report['input_controls'] = input_boundaries(directory, compiler, deployment)
