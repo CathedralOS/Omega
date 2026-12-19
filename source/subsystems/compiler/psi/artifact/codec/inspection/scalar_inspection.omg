@@ -919,15 +919,17 @@ machine call_rows(
         terminates by ops.length - index
     {
         transition {
-            index == ops.length || value == 0 -> 0,
+            index >= ops.length -> 0,
+            value == 0 -> 0,
             ops[index].result.id != value -> selected_target(ops, descriptors, value, contract, index + 1),
             ops[index].kind != |scalar|::SELECT_MACHINE -> 0,
             _ -> {
                 let id: u64 = ops[index].callee;
+                let slot: u64 = id -| 1;
                 transition {
-                    id == 0 || id > descriptors.length -> 0,
-                    descriptors[id - 1].descriptor_id != id || descriptors[id - 1].contract_id != contract -> 0,
-                    _ -> descriptors[id - 1].machine_id
+                    id == 0 || slot >= descriptors.length -> 0,
+                    descriptors[slot].descriptor_id != id || descriptors[slot].contract_id != contract -> 0,
+                    _ -> descriptors[slot].machine_id
                 }
             }
         }
@@ -992,7 +994,7 @@ machine call_rows(
         terminates by ops.length - index
     {
         transition {
-            index == ops.length -> ordinal == row.call_count,
+            index >= ops.length -> ordinal == row.call_count,
             !|scalar|::direct_call(ops[index].kind) && ops[index].kind != |scalar|::CALL_MACHINE ->
                 calls(graph, targets, row, ops, descriptors, index + 1, ordinal),
             _ -> {
