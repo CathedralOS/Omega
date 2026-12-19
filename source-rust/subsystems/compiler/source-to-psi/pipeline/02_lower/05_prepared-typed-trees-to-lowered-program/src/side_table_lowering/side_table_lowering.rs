@@ -3209,8 +3209,15 @@ fn lower_from_side_tables_internal(
     let mut derived_invokes_machines: Vec<MachineId> = Vec::new();
     let mut inferred_callable_parameters = Vec::new();
     for (machine_id, signature) in signatures.iter() {
-        let suspends = signature.operational.suspension.unwrap_or(false);
-        let blocks = signature.operational.blocking.unwrap_or(false);
+        let machine_row = elaboration.module.machine(machine_id);
+        let suspends = machine_row.map_or_else(
+            || signature.operational.suspension.unwrap_or(false),
+            |machine| machine.published_may_suspend,
+        );
+        let blocks = machine_row.map_or_else(
+            || signature.operational.blocking.unwrap_or(false),
+            |machine| machine.published_may_block,
+        );
         let termination = if derived_terminates.contains(&machine_id) {
             let contract = &elaboration
                 .module
@@ -4816,8 +4823,8 @@ pub(crate) fn publish_machine_declarations(
             );
             continue;
         }
-        let suspends = signature.operational.suspension.unwrap_or(false);
-        let blocks = signature.operational.blocking.unwrap_or(false);
+        let suspends = terminal_machine.published_may_suspend;
+        let blocks = terminal_machine.published_may_block;
         let (machine_identity, state_identity) = match &declaration.nominal {
             Some(source) => (
                 identities.intern(&source.identity(None)),
