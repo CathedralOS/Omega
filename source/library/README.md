@@ -56,9 +56,9 @@ common definitions, then follow the operation or target you need.
 | Request | Start here | Next decision |
 | --- | --- | --- |
 | Arithmetic | [Arithmetic guide](core/math/README.md) | [Naturals](core/math/nat.omg), [integers](core/math/int.omg), [rationals](core/math/rat.omg) or [reals](core/math/real.omg) |
-| Host service | [System services](system/README.md) | [Bindings by platform](system/bindings/README.md), [OS families](system/families) or [target providers](system/targets) |
+| Host service | [System services](system/README.md) | [Package plan](system/build.omg) and each service’s `platforms/` directory |
 | Vector operation | [Lane and row types](hardware/simd/simd.omg) | Select a [lane type and width](hardware/simd/README.md), then follow [masks](hardware/simd/mask.omg) or [transposition](hardware/simd/transpose.omg) |
-| Windows filesystem | [Filesystem API](system/filesystem/filesystem.omg) and [host interface](system/filesystem/filesystem_host.omg) | [Windows adapter](system/families/windows/filesystem/adapter) and [raw calls](system/families/windows/filesystem/raw/README.md) |
+| Windows filesystem | [Filesystem API](system/filesystem/filesystem.omg) and [host interface](system/filesystem/filesystem_host.omg) | [Windows adapter](system/filesystem/platforms/windows/adapter) and [raw calls](system/filesystem/platforms/windows/raw/README.md) |
 
 ## Core organization
 

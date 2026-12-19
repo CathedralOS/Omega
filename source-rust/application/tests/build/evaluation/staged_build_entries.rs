@@ -1038,7 +1038,10 @@ public boundary trait UefiPhysicalEntry {
     plan.product = BuildProduct::Package { name: "system" };
 }"#,
             ),
-            ("fake_system/targets/uefi_x86_64/entry.omg", fake_entry),
+            (
+                "fake_system/entry/platforms/uefi/x86_64/entry.omg",
+                fake_entry,
+            ),
             (
                 "fake_system/helper.omg",
                 "public machine marker() -> u64 { 0x8000000000000006u64 }",
@@ -1047,7 +1050,7 @@ public boundary trait UefiPhysicalEntry {
                 "firmware/build.omg",
                 r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {bundled_system}/targets/uefi_x86_64/entry.omg as firmware;
+use {bundled_system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "firmware" };
     builder.subsystem = Subsystem::EfiApplication;
@@ -1063,9 +1066,9 @@ machine build(builder: @mutable BuildPlan) {
             (
                 "firmware/main.omg",
                 r#"use {omega}/language/core/memory/extent.omg as memory;
-use {bundled_system}/targets/uefi_x86_64/entry.omg as firmware;
-use {bundled_system}/targets/uefi_x86_64/handoff.omg as boot;
-use {bundled_system}/targets/uefi_x86_64/integrity.omg as integrity;
+use {bundled_system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
+use {bundled_system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
+use {bundled_system}/firmware/platforms/uefi/x86_64/integrity.omg as integrity;
 use {system}/helper.omg as other;
 RejectArrival satisfies |firmware|::UefiPhysicalEntry {
     machine enter(image_handle: |firmware|::EfiImageHandle, system_table: @|firmware|::EfiSystemTable) -> |firmware|::EfiStatus

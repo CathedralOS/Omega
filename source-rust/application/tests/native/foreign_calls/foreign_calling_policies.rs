@@ -1,4 +1,4 @@
-// We verify that the Omega calling policies under `source/library/system/targets/`
+// We verify that the Omega calling policies under `source/library/system/calling/platforms/`
 // agree with the Rust `calling-conventions` oracle and clang ABI checks across
 // all six hosted targets on generated signatures, nested arrays, zero-sized
 // types, and rejection cases.

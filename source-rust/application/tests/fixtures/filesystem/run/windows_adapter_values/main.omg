@@ -1,4 +1,4 @@
-use filesystem.omg as filesystem;
+use filesystem/filesystem.omg as filesystem;
 use filesystem/platforms/windows/filesystem_host.omg as win_fs;
 use filesystem/platforms/windows/adapter/handles.omg as handles;
 use filesystem/platforms/windows/adapter/metadata.omg as metadata;

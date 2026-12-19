@@ -1,4 +1,4 @@
-use filesystem_host.omg as paths;
+use filesystem/filesystem_host.omg as paths;
 use posix_filesystem_adapter.omg as adapter;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 // Fixture descriptors select a stream by the length of its path. The cursor

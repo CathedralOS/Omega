@@ -89,7 +89,7 @@ fn declaration(source: &str, heading: &str) -> String {
 fn stage_adapter_operations(project: &Project, library: &Path) {
     let files = [
         (
-            "filesystem.omg",
+            "filesystem/filesystem.omg",
             &[
                 "public data ErrorKind ",
                 "public data DirEntry ",
@@ -171,7 +171,7 @@ fn raw_windows_filesystem_methods_publish_the_shared_path_domain() {
     let project = Project::new("windows-path-signatures");
     let library = support::repository_root().join("source/library/system");
     for file in [
-        "filesystem_host.omg",
+        "filesystem/filesystem_host.omg",
         "filesystem/platforms/windows/filesystem_host.omg",
     ] {
         project.write(file, &std::fs::read_to_string(library.join(file)).unwrap());
@@ -216,7 +216,7 @@ fn windows_adapter_values_preserve_counts_timestamps_and_whole_names() {
 fn windows_directory_names_retain_unsigned_counts_and_the_first_error() {
     let project = Project::new("windows-directory-names");
     let system_library = support::repository_root().join("source/library/system");
-    let library = system_library.join("families/windows/filesystem/raw");
+    let library = system_library.join("filesystem/platforms/windows/raw");
     let host = std::fs::read_to_string(
         system_library.join("filesystem/platforms/windows/filesystem_host.omg"),
     )
@@ -226,8 +226,8 @@ fn windows_directory_names_retain_unsigned_counts_and_the_first_error() {
         &declaration(&host, "public data WindowsDirectoryCountResult "),
     );
     project.write(
-        "filesystem_host.omg",
-        &std::fs::read_to_string(system_library.join("filesystem_host.omg")).unwrap(),
+        "filesystem/filesystem_host.omg",
+        &std::fs::read_to_string(system_library.join("filesystem/filesystem_host.omg")).unwrap(),
     );
     project.write(
         "private_handle.omg",
@@ -270,7 +270,7 @@ fn windows_canonicalize_preserves_a_long_resolved_path_and_short_buffers() {
         include_str!("../../../fixtures/filesystem/run/windows_long_canonical/native.omg"),
     );
     let library =
-        support::repository_root().join("source/library/system/families/windows/filesystem/raw");
+        support::repository_root().join("source/library/system/filesystem/platforms/windows/raw");
     let query = std::fs::read_to_string(library.join("path_query.omg")).unwrap();
     let mut program =
         include_str!("../../../fixtures/filesystem/run/windows_long_canonical/main.omg").to_owned();
@@ -290,7 +290,7 @@ fn windows_canonicalize_preserves_a_long_resolved_path_and_short_buffers() {
 fn windows_input_paths_preserve_a_surrogate_pair_at_the_native_limit() {
     let project = Project::new("windows-input-path");
     let library =
-        support::repository_root().join("source/library/system/families/windows/filesystem/raw");
+        support::repository_root().join("source/library/system/filesystem/platforms/windows/raw");
     project.write(
         "windows_filesystem_paths.omg",
         &std::fs::read_to_string(library.join("paths.omg")).unwrap(),
@@ -353,12 +353,12 @@ fn posix_enumeration_filters_real_names_within_each_returned_batch() {
     let project = Project::new("posix-directory-names");
     let library = support::repository_root().join("source/library/system");
     for file in [
-        "filesystem_host.omg",
+        "filesystem/filesystem_host.omg",
         "filesystem/platforms/posix/directory_records.omg",
     ] {
         project.write(file, &std::fs::read_to_string(library.join(file)).unwrap());
     }
-    let filesystem = std::fs::read_to_string(library.join("filesystem.omg")).unwrap();
+    let filesystem = std::fs::read_to_string(library.join("filesystem/filesystem.omg")).unwrap();
     let mut results = String::new();
     for name in [
         "ErrorKind ",
@@ -371,7 +371,7 @@ fn posix_enumeration_filters_real_names_within_each_returned_batch() {
         results.push_str(&declaration(&filesystem, &format!("public data {name}")));
         results.push('\n');
     }
-    project.write("filesystem.omg", &results);
+    project.write("filesystem/filesystem.omg", &results);
     project.write(
         "filesystem/platforms/posix/filesystem_host.omg",
         include_str!("../../../fixtures/filesystem/run/posix_directory_names/raw.omg"),

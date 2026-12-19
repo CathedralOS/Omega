@@ -3,105 +3,9 @@ Support submodule of `portable_services` that collects the `.omg` adapter files
 for one hosted target, indexes column-0 machines and provider blocks, and walks
 the transitive call closure of each selected service member.
 */
-use super::{
-    facts, file_aliases, ident, is_lower_ident, is_word, opens_call, read, strip_comments, words,
-};
+use super::{facts, file_aliases, ident, is_lower_ident, is_word, opens_call, words};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs;
 use std::path::{Path, PathBuf};
-
-/// Both Linux targets share the Linux adapters kept in this directory
-/// (`cpu_topology.omg`, `thread.omg`, etc.); `linux_arm64` adds its own ABI
-/// adapters in `targets/linux_arm64/`.
-const SHARED_LINUX_ADAPTERS: &str = "linux_x86_64";
-/// Both Windows targets compile the Windows adapters kept in this directory;
-/// a target's own directory adds only what its ABI changes.
-const SHARED_WINDOWS_ADAPTERS: &str = "windows_x86_64";
-/// Both macOS targets share the Darwin adapters kept in this directory;
-/// `macos_x86_64` adds its own entry, calling, and byte-view adapters.
-const SHARED_MACOS_ADAPTERS: &str = "macos_arm64";
-/// The `.omg` files one target compiles from `system`: the shared root files,
-/// minus root files another family owns by prefix, plus the target's `families/`
-/// subdirectories, the target directory, and, for Windows or macOS, its shared
-/// OS adapter directory.
-fn family_files(system_root: &Path, target: &str) -> Result<Vec<PathBuf>, String> {
-    let windows = target.starts_with("windows_");
-    let macos = target.starts_with("macos_");
-    let linux = target.starts_with("linux_");
-    let posix = !windows;
-    let mut files = Vec::new();
-    let entries = fs::read_dir(system_root)
-        .map_err(|error| format!("cannot list {}: {error}", system_root.display()))?;
-    for entry in entries {
-        let path = entry.map_err(|error| error.to_string())?.path();
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        if !name.ends_with(".omg") || name == "build.omg" {
-            continue;
-        }
-        let owned_elsewhere = (name.starts_with("posix_") && !posix)
-            || (name.starts_with("windows_") && !windows)
-            || ((name.starts_with("darwin_") || name.starts_with("macos_")) && !macos);
-        if !owned_elsewhere {
-            files.push(path);
-        }
-    }
-    files.sort();
-    let target_dir = system_root.join("targets").join(target);
-    let mut nested = Vec::new();
-    collect_omg(&target_dir, &mut nested)?;
-    if nested.is_empty() {
-        return Err(format!("{} holds no .omg files", target_dir.display()));
-    }
-    let families_root = system_root.join("families");
-    for (include, subdir) in [
-        (posix, "posix"),
-        (linux, "linux"),
-        (macos, "darwin"),
-        (windows, "windows"),
-    ] {
-        let dir = families_root.join(subdir);
-        if include && dir.is_dir() {
-            collect_omg(&dir, &mut nested)?;
-        }
-    }
-    if linux && target != SHARED_LINUX_ADAPTERS {
-        collect_omg(
-            &system_root.join("targets").join(SHARED_LINUX_ADAPTERS),
-            &mut nested,
-        )?;
-    }
-    if windows && target != SHARED_WINDOWS_ADAPTERS {
-        collect_omg(
-            &system_root.join("targets").join(SHARED_WINDOWS_ADAPTERS),
-            &mut nested,
-        )?;
-    }
-    if macos && target != SHARED_MACOS_ADAPTERS {
-        collect_omg(
-            &system_root.join("targets").join(SHARED_MACOS_ADAPTERS),
-            &mut nested,
-        )?;
-    }
-    nested.sort();
-    files.extend(nested);
-    Ok(files)
-}
-
-fn collect_omg(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-    let entries =
-        fs::read_dir(dir).map_err(|error| format!("cannot list {}: {error}", dir.display()))?;
-    for entry in entries {
-        let path = entry.map_err(|error| error.to_string())?.path();
-        if path.is_dir() {
-            collect_omg(&path, out)?;
-        } else if path.extension().is_some_and(|ext| ext == "omg") {
-            out.push(path);
-        }
-    }
-    Ok(())
-}
 
 /// One target's top-level machines and provider blocks, comments stripped.
 #[derive(Default)]
@@ -131,18 +35,32 @@ enum Member {
 }
 
 impl Family {
-    pub(super) fn load(system_root: &Path, target: &str) -> Result<Self, String> {
+    /// Load the selected implementations and their local imports, including
+    /// adapters shared across OS or architecture boundaries.
+    pub(super) fn load(
+        system_root: &Path,
+        target: &str,
+        selections: &super::ProviderSelections,
+    ) -> Result<Self, String> {
         let mut family = Family::default();
-        for path in family_files(system_root, target)? {
-            let text = strip_comments(&read(&path)?);
-            let relative = path.strip_prefix(system_root).map_err(|_| {
-                format!(
-                    "adapter source {} lies outside {}",
-                    path.display(),
-                    system_root.display()
-                )
-            })?;
-            family.add_source(relative, &text)?;
+        let mut pending: Vec<PathBuf> = selections
+            .values()
+            .filter_map(|targets| targets.get(target))
+            .map(|(file, _)| PathBuf::from(file))
+            .collect();
+        while let Some(file) = pending.pop() {
+            if family.files.contains_key(&file) {
+                continue;
+            }
+            let text = super::system_source(system_root, &file)?;
+            family.add_source(&file, &text)?;
+            pending.extend(
+                family.files[&file]
+                    .aliases
+                    .values()
+                    .filter(|path| !path.starts_with("{omega}") && !path.starts_with("{system}"))
+                    .cloned(),
+            );
         }
         Ok(family)
     }
@@ -699,46 +617,42 @@ LinuxTime satisfies TimeHost {
     }
 
     #[test]
-    fn family_files_walks_matching_families_and_shared_linux_adapters() {
+    fn selected_provider_loads_shared_adapters_but_not_other_platforms() {
+        use std::fs;
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!("xtask-portable-family-{unique}"));
-        for rel in [
-            "shared.omg",
-            "families/posix/fs.omg",
-            "families/linux/fs_native.omg",
-            "time/platforms/darwin/clock.omg",
-            "families/windows/fs.omg",
-            "targets/linux_x86_64/cpu.omg",
-            "entry/platforms/linux/arm64/entry.omg",
-        ] {
-            let path = root.join(rel);
+        let sources = [
+            (
+                "build.omg",
+                "use fs/platforms/linux/bindings.omg as linux;\n|linux|::configure(builder);",
+            ),
+            (
+                "fs/platforms/linux/bindings.omg",
+                "use fs/platforms/posix/adapter.omg;\nBuild::select_provider::<Filesystem, |adapter|::Adapter>(builder, linux_arm64);",
+            ),
+            (
+                "fs/platforms/posix/adapter.omg",
+                "use fs/fs.omg;\nAdapter satisfies Filesystem {\n    machine open() {}\n}",
+            ),
+            ("fs/fs.omg", ""),
+            ("fs/platforms/windows/adapter.omg", "use missing.omg;"),
+        ];
+        for (file, text) in sources {
+            let path = root.join(file);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, "").unwrap();
+            fs::write(path, text).unwrap();
         }
-        let got: BTreeSet<String> = family_files(&root, "linux_arm64")
-            .unwrap()
-            .into_iter()
-            .map(|p| {
-                p.strip_prefix(&root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/")
-            })
-            .collect();
+        let selections = super::super::system_selections(&root).unwrap();
+        let mut family = Family::load(&root, "linux_arm64", &selections).unwrap();
         let _ = fs::remove_dir_all(&root);
-        let expected: BTreeSet<String> = [
-            "shared.omg",
-            "families/posix/fs.omg",
-            "families/linux/fs_native.omg",
-            "targets/linux_x86_64/cpu.omg",
-            "entry/platforms/linux/arm64/entry.omg",
-        ]
-        .into_iter()
-        .map(String::from)
-        .collect();
-        assert_eq!(got, expected);
+        let (file, provider) = &selections["Filesystem"]["linux_arm64"];
+        family
+            .select("Filesystem", Path::new(file), provider)
+            .unwrap();
+        assert!(family.files.contains_key(Path::new("fs/fs.omg")));
+        assert_eq!(family.files.len(), 2);
     }
 }
