@@ -304,10 +304,18 @@ public machine rw_write_unix_os_str(
     match tag_status.code == |lim|::REC_OK {
         false -> tag_status,
         true -> {
-            let sequence_status: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, path_bytes.length);
-            match sequence_status.code == |lim|::REC_OK {
-                true -> |wr|::rw_extend(w, buf, path_bytes),
-                false -> sequence_status
+            let enter: |lim|::RecordStatus = |wr|::rw_enter_record(w);
+            match enter.code == |lim|::REC_OK {
+                false -> enter,
+                true -> {
+                    let sequence_status: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, path_bytes.length);
+                    let final_status: |lim|::RecordStatus = match sequence_status.code == |lim|::REC_OK {
+                        true -> |wr|::rw_extend(w, buf, path_bytes),
+                        false -> sequence_status
+                    };
+                    |wr|::rw_leave_record(w);
+                    final_status
+                }
             }
         }
     }
@@ -1240,7 +1248,11 @@ public machine rr_read_bool_slice(
                                 true -> {
                                     let st: |lim|::RecordStatus = read_bool_direct_loop(bytes, base, out, seq.value, 0u64);
                                     r.position = st.position;
-                                    ReadSliceLenRes { status: st, count: seq.value }
+                                    let read_count: u64 = match st.code == |lim|::REC_OK {
+                                        true -> seq.value,
+                                        false -> 0u64
+                                    };
+                                    ReadSliceLenRes { status: st, count: read_count }
                                 }
                             }
                         }

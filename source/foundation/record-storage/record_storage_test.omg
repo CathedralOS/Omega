@@ -339,10 +339,33 @@ public machine test_values_codecs_and_canonical_order(
     require_true(os.status.code == |lim|::REC_OK && os.end >= os.start && os.end - os.start == 5u64);
     require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..56]).code == |lim|::REC_OK);
 
-    // Reject foreign OsString tag (`1u8`) and mismatched fixed-array length.
+    // Reject foreign OsString tag (`1u8`) and enforce symmetric depth framing on write and read.
     let foreign_os: [u8; 2] = [1u8, 0u8];
     require_true(|rd|::rr_init(@mutable bufs.reader, 2u64, limits).code == |lim|::REC_OK);
     require_true(|val|::rr_read_unix_os_str(@mutable bufs.reader, @foreign_os[..]).status.code == |lim|::REC_ERR_INVALID_TAG);
+    let zero_depth_limits: |lim|::RecordLimits = |lim|::RecordLimits {
+        bytes: limits.bytes,
+        allocation: limits.allocation,
+        elements: limits.elements,
+        depth: 0u64
+    };
+    |wr|::rw_init(@mutable bufs.writer, zero_depth_limits);
+    require_true(|val|::rw_write_unix_os_str(@mutable bufs.writer, @mutable bufs.buf[..], @unix_path[..]).code == |lim|::REC_ERR_DEPTH_LIMIT);
+    let one_depth_limits: |lim|::RecordLimits = |lim|::RecordLimits {
+        bytes: limits.bytes,
+        allocation: limits.allocation,
+        elements: limits.elements,
+        depth: 1u64
+    };
+    |wr|::rw_init(@mutable bufs.writer, one_depth_limits);
+    require_true(|val|::rw_write_unix_os_str(@mutable bufs.writer, @mutable bufs.buf[..], @unix_path[..]).code == |lim|::REC_OK);
+    require_true(bufs.writer.remaining_depth == 1u64 && bufs.writer.pos == 7u64);
+    require_true(|rd|::rr_init(@mutable bufs.reader, 7u64, zero_depth_limits).code == |lim|::REC_OK);
+    require_true(|val|::rr_read_unix_os_str(@mutable bufs.reader, @bufs.buf[0..7]).status.code == |lim|::REC_ERR_DEPTH_LIMIT);
+    require_true(|rd|::rr_init(@mutable bufs.reader, 7u64, one_depth_limits).code == |lim|::REC_OK);
+    let os_one_depth: |rd|::TakeResult = |val|::rr_read_unix_os_str(@mutable bufs.reader, @bufs.buf[0..7]);
+    require_true(os_one_depth.status.code == |lim|::REC_OK && os_one_depth.end >= os_one_depth.start && os_one_depth.end - os_one_depth.start == 5u64);
+    require_true(bufs.reader.remaining_depth == 1u64);
 
     // Canonical key ordering (empty, singleton, multi-key, and duplicate rejection).
     let blob: [u8; 9] = [99u8, 97u8, 116u8, 97u8, 112u8, 101u8, 98u8, 111u8, 120u8];
@@ -412,11 +435,11 @@ public machine test_values_codecs_and_canonical_order(
     require_true(r_bool.status.code == |lim|::REC_OK && r_bool.count == 4u64 && bool_dst[0u64] && !bool_dst[1u64] && bool_dst[2u64] && bool_dst[3u64]);
     require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..35]).code == |lim|::REC_OK);
 
-    // Reject invalid bool byte in bulk bool slice at exact 1-based byte offset (4).
+    // Reject invalid bool byte in bulk bool slice at exact 1-based byte offset (4) and report zero count.
     bufs.buf[33u64] = 2u8;
     require_true(|rd|::rr_init(@mutable bufs.reader, 5u64, limits).code == |lim|::REC_OK);
     let bad_bool: |val|::ReadSliceLenRes = |entrypoints|::rr_read_bool_slice(@mutable bufs.reader, @bufs.buf[30..35], @mutable bool_dst[..]);
-    require_true(bad_bool.status.code == |lim|::REC_ERR_INVALID_BOOL && bad_bool.status.position == 4u64);
+    require_true(bad_bool.status.code == |lim|::REC_ERR_INVALID_BOOL && bad_bool.status.position == 4u64 && bad_bool.count == 0u64);
 
     let dup_spans: [|val|::KeyByteSpan; 2] = [
         |val|::KeyByteSpan { start: 0u64, end: 3u64 },
@@ -496,20 +519,33 @@ public machine test_varint_wire_limits(
     require_true(|rd|::rr_init(@mutable bufs.reader, 9u64, limits).code == |lim|::REC_OK);
     require_true(|rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[13..22]).status.code == |lim|::REC_ERR_TRUNCATED);
 
-    // Scratch reset preserves installed renumbering while clearing position, budgets, and shared identities.
+    // Scratch reset preserves installed renumbering and external binding while clearing position, budgets, and non-external shared identities.
     let renum: [u32; 2] = [1u32, 0u32];
     |wr|::rw_init_beside(@mutable bufs.writer, limits, 99u64, 700u64);
     require_true(!|wr|::rw_is_renumbering(@bufs.writer));
     require_true(|wr|::rw_install_renumbering(@mutable bufs.writer, 5u64, 11u64, @renum[..]).code == |lim|::REC_OK);
     require_true(|wr|::rw_is_renumbering(@bufs.writer));
+    let before_reset_shared: |wr|::SharedIdentityResult = |wr|::rw_shared_identity(@mutable bufs.writer, 55u64, 800u64, 8u64);
+    require_true(before_reset_shared.status.code == |lim|::REC_OK && before_reset_shared.first && before_reset_shared.identity == 2u64);
     require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 300u64).code == |lim|::REC_OK);
     |wr|::rw_reset_scratch(@mutable bufs.writer);
-    require_true(bufs.writer.pos == 0u64 && bufs.writer.shared_count == 0u64 && !bufs.writer.has_external);
+    require_true(bufs.writer.pos == 0u64 && bufs.writer.shared_count == 1u64 && bufs.writer.has_external);
+    require_true(bufs.writer.external_type_tag == 99u64 && bufs.writer.external_ptr_id == 700u64);
+    let ext_after_reset: |wr|::SharedIdentityResult = |wr|::rw_shared_identity(@mutable bufs.writer, 99u64, 700u64, 0u64);
+    require_true(ext_after_reset.status.code == |lim|::REC_OK && !ext_after_reset.first && ext_after_reset.identity == 1u64);
+    let ext_second_after_reset: |wr|::SharedIdentityResult = |wr|::rw_shared_identity(@mutable bufs.writer, 99u64, 701u64, 0u64);
+    require_true(ext_second_after_reset.status.code == |lim|::REC_ERR_EXTERNAL_SECOND);
+    let fresh_after_reset: |wr|::SharedIdentityResult = |wr|::rw_shared_identity(@mutable bufs.writer, 55u64, 800u64, 8u64);
+    require_true(fresh_after_reset.status.code == |lim|::REC_OK && fresh_after_reset.first && fresh_after_reset.identity == 2u64);
     require_true(|wr|::rw_is_renumbering(@bufs.writer));
     require_true(|wr|::rw_renumbered(@bufs.writer, 5u64, 0u64).mapped == 1u64);
     |wr|::rw_clear_renumbering(@mutable bufs.writer);
     require_true(!|wr|::rw_is_renumbering(@bufs.writer));
     require_true(|wr|::rw_renumbered(@bufs.writer, 5u64, 0u64).mapped == 0u64);
+    |wr|::rw_init(@mutable bufs.writer, limits);
+    require_true(|wr|::rw_shared_identity(@mutable bufs.writer, 55u64, 800u64, 8u64).status.code == |lim|::REC_OK);
+    |wr|::rw_reset_scratch(@mutable bufs.writer);
+    require_true(bufs.writer.pos == 0u64 && bufs.writer.shared_count == 0u64 && !bufs.writer.has_external);
 }
 
 public machine test_wired_record_storage_entrypoints(

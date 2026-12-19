@@ -266,17 +266,27 @@ public machine rw_renumbered(
     rw_renumbered_slice(@h, @w.renumber_numbers[..], type_tag, slot)
 }
 
-// Mirrors `RecordWriter::reset_scratch_record` while preserving any installed renumbering.
+// Mirrors `RecordWriter::reset_scratch_record` while preserving any installed renumbering and external binding.
 public machine rw_reset_scratch(
     w: @mutable RecordWriter
 ) {
     w.pos = 0;
     w.remaining_elements = w.limits.elements;
     w.remaining_depth = w.limits.depth;
-    w.shared_count = 0;
-    w.has_external = false;
-    w.external_type_tag = 0;
-    w.external_ptr_id = 0;
+    match w.has_external {
+        true -> {
+            w.shared_keys[0u64] = SharedKeyEntry {
+                type_tag: w.external_type_tag,
+                ptr_id: w.external_ptr_id,
+                len: 0u64,
+                identity: 1u64
+            };
+            w.shared_count = 1u64;
+        },
+        false -> {
+            w.shared_count = 0u64;
+        }
+    };
 }
 
 public machine rw_is_renumbering(
