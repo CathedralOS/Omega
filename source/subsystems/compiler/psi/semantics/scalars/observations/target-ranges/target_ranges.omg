@@ -1,13 +1,16 @@
-// Canonical entrypoint facade for `psi_semantics_scalar_target_ranges`, wiring
-// all 6 direct modules (`calls`, `flat_captures`, `flat_tables`, `guards`,
-// `scalar_target_ranges`, and `storage`).
+// Target scalar range observations entry point (`psi_semantics_scalar_target_ranges`).
+//
+// Directory map:
+// - `tables/`: sorted position-indexed capture (`flat_captures.omg`) and visit/claim (`flat_tables.omg`) tables
+// - `analysis/`: storage tracing (`storage.omg`), guard extraction (`guards.omg`),
+//   call prerequisite substitution (`calls.omg`), and RPN interval evaluation (`scalar_target_ranges.omg`)
 
-use calls.omg as tr_calls;
-use flat_captures.omg as tr_fc;
-use flat_tables.omg as tr_ft;
-use guards.omg as tr_guards;
-use scalar_target_ranges.omg as tr_str;
-use storage.omg as tr_storage;
+use analysis/calls.omg as tr_calls;
+use tables/flat_captures.omg as tr_fc;
+use tables/flat_tables.omg as tr_ft;
+use analysis/guards.omg as tr_guards;
+use analysis/scalar_target_ranges.omg as tr_str;
+use analysis/storage.omg as tr_storage;
 
 public machine target_ranges_has_duplicate_obligation(
     ids: @[u64],

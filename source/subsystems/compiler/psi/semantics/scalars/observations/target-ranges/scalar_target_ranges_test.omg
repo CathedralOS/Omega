@@ -1,13 +1,13 @@
 // Unit tests for psi/semantics/scalar-target-ranges: storage tracing, guard
 // extraction & indicators, call substitution, and RPN interval evaluation.
 
-use storage.omg as st;
-use flat_tables.omg as ft;
-use flat_captures.omg as fc;
-use guards.omg as gd;
-use calls.omg as cl;
-use scalar_target_ranges.omg as str;
-use target_ranges_entrypoints.omg as tr_ep;
+use analysis/storage.omg as st;
+use tables/flat_tables.omg as ft;
+use tables/flat_captures.omg as fc;
+use analysis/guards.omg as gd;
+use analysis/calls.omg as cl;
+use analysis/scalar_target_ranges.omg as str;
+use target_ranges.omg as tr_ep;
 
 public trait PsiSemanticsScalarTargetRangesTests {
     machine run()
