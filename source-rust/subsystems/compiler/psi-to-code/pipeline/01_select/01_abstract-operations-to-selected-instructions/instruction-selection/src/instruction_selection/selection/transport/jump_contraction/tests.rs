@@ -3403,3 +3403,222 @@ fn fuse_compare_zero_and_boolean_branch_guard_inlined_obligations_and_unclaimed_
         SelectedInstructionKind::CompareI64Zero
     );
 }
+
+#[test]
+fn fuse_materialized_boolean_branches_guards_branch_kind_operands_obligations_and_clobbers() {
+    use crate::instruction_selection::selection::constraints::{instruction, row};
+    use selected_instructions::{VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin};
+    use semantic_vocabulary::{IntegerSign, IntegerType, ObligationId, ScalarType, ValueId};
+    use std::sync::Arc;
+    use target::NativeTarget;
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let catalog = env.constraints().clone();
+    let keys = env.selected_keys();
+    let gpr_class = row(&catalog, keys.copy_i64).unwrap().operands[0].class;
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let make_succ = |target: u32, src: u64| SelectedSuccessor {
+        role: SelectedSuccessorRole::Semantic,
+        psi_edge: None,
+        block: SelectedBlockId(target),
+        source_target: BlockId::new(src).unwrap(),
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        structural_case: None,
+        work: Vec::new(),
+    };
+
+    let build = |branch_inst: SelectedInstruction| -> SelectedFunction {
+        let cmp = instruction(
+            SelectedInstructionId(0),
+            SelectedInstructionKind::CompareI64,
+            keys.compare_i64,
+            &[VirtualRegisterId(0), VirtualRegisterId(1)],
+            SelectedInstructionProvenance::default(),
+            &catalog,
+        )
+        .unwrap();
+        let mat = instruction(
+            SelectedInstructionId(1),
+            SelectedInstructionKind::MaterializeBooleanU64LessThan,
+            keys.materialize_boolean,
+            &[VirtualRegisterId(2)],
+            SelectedInstructionProvenance::default(),
+            &catalog,
+        )
+        .unwrap();
+        let cmp_zero = instruction(
+            SelectedInstructionId(2),
+            SelectedInstructionKind::CompareI64Zero,
+            keys.compare_i64_zero,
+            &[VirtualRegisterId(2)],
+            SelectedInstructionProvenance::default(),
+            &catalog,
+        )
+        .unwrap();
+        let ret = instruction(
+            SelectedInstructionId(4),
+            SelectedInstructionKind::ReturnScalar,
+            keys.return_i64,
+            &[VirtualRegisterId(0)],
+            SelectedInstructionProvenance::default(),
+            &catalog,
+        )
+        .unwrap();
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                local_storage_slots: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        scalar_type: u64_ty,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(1),
+                        scalar_type: u64_ty,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(2).unwrap(),
+                            parameter_index: 1,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(2),
+                        scalar_type: u64_ty,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(1),
+                            source_value: ValueId::new(3).unwrap(),
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![cmp, mat, cmp_zero],
+                    terminator: SelectedTerminator::ConditionalBranch {
+                        instruction: branch_inst,
+                        when_nonzero: make_succ(1, 2),
+                        when_zero: make_succ(1, 2),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: ret,
+                        psi_return_edge: EdgeId::new(10).unwrap(),
+                    },
+                },
+            ]
+            .into(),
+        }
+    };
+
+    // 1. Positive: plain flags-reading ConditionalBranchNonZero fuses cleanly.
+    let plain_br = instruction(
+        SelectedInstructionId(3),
+        SelectedInstructionKind::ConditionalBranchNonZero,
+        keys.conditional_branch,
+        &[],
+        SelectedInstructionProvenance::default(),
+        &catalog,
+    )
+    .unwrap();
+    let mut ok_fn = build(plain_br.clone());
+    assert!(
+        super::boolean_branch_fusion::fuse_materialized_boolean_branches(
+            &mut ok_fn,
+            &[false, false],
+        )
+    );
+    assert_eq!(ok_fn.blocks[0].instructions.len(), 1);
+    assert!(matches!(
+        ok_fn.blocks[0].terminator,
+        SelectedTerminator::ConditionalBranchU64LessThan { .. }
+    ));
+
+    // 2. Negative: register-operand BranchIfNonZeroI64 inside ConditionalBranch must NOT fuse.
+    let cbnz_br = instruction(
+        SelectedInstructionId(3),
+        SelectedInstructionKind::BranchIfNonZeroI64,
+        keys.branch_if_zero.unwrap(),
+        &[VirtualRegisterId(0)],
+        SelectedInstructionProvenance::default(),
+        &catalog,
+    )
+    .unwrap();
+    let mut cbnz_fn = build(cbnz_br);
+    assert!(
+        !super::boolean_branch_fusion::fuse_materialized_boolean_branches(
+            &mut cbnz_fn,
+            &[false, false],
+        )
+    );
+    assert_eq!(cbnz_fn.blocks[0].instructions.len(), 3);
+
+    // 3. Negative: MaterializeBoolean with flag clobber must NOT fuse.
+    let mut clobber_fn = build(plain_br.clone());
+    let flag_units = clobber_fn.blocks[0].instructions[0].implicit_defs.clone();
+    clobber_fn.blocks[0].instructions[1].clobbers = flag_units;
+    assert!(
+        !super::boolean_branch_fusion::fuse_materialized_boolean_branches(
+            &mut clobber_fn,
+            &[false, false],
+        )
+    );
+    assert_eq!(clobber_fn.blocks[0].instructions.len(), 3);
+
+    // 4. Negative: inlined obligation on removed CompareI64Zero or terminator must NOT fuse.
+    let mut obl_cmp_fn = build(plain_br.clone());
+    obl_cmp_fn.blocks[0].instructions[2]
+        .provenance
+        .push_inlined_obligation(MachineId::new(3).unwrap(), ObligationId::new(9).unwrap());
+    assert!(
+        !super::boolean_branch_fusion::fuse_materialized_boolean_branches(
+            &mut obl_cmp_fn,
+            &[false, false],
+        )
+    );
+    assert_eq!(obl_cmp_fn.blocks[0].instructions.len(), 3);
+
+    let mut obl_term_br = plain_br;
+    obl_term_br
+        .provenance
+        .push_inlined_obligation(MachineId::new(3).unwrap(), ObligationId::new(10).unwrap());
+    let mut obl_term_fn = build(obl_term_br);
+    assert!(
+        !super::boolean_branch_fusion::fuse_materialized_boolean_branches(
+            &mut obl_term_fn,
+            &[false, false],
+        )
+    );
+    assert_eq!(obl_term_fn.blocks[0].instructions.len(), 3);
+}
