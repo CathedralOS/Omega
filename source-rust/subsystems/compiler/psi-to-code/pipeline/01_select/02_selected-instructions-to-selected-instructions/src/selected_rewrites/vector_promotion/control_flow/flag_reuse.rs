@@ -83,6 +83,35 @@ fn inst_reads_nzcv(
     inst.implicit_uses.iter().any(|u| nzcv_units.contains(u))
 }
 
+fn is_work_motion_barrier(inst: &SelectedInstruction) -> bool {
+    inst.kind.is_call_or_barrier() || matches!(inst.kind, SelectedInstructionKind::Crash)
+}
+
+fn merged_provenance_valid(
+    target: &SelectedInstructionProvenance,
+    source: &SelectedInstructionProvenance,
+) -> bool {
+    if source.work.is_empty() {
+        return true;
+    }
+    let mut merged = target.clone();
+    merge_provenance_data(&mut merged, source.clone());
+    merged.work_settles_only_claimed_sites()
+}
+
+fn terminator_allows_work_transfer(terminator: &SelectedTerminator) -> bool {
+    !matches!(
+        terminator,
+        SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+    ) && !terminator_successors(terminator).iter().any(|s| {
+        matches!(
+            s.role,
+            selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
+        )
+    }) && !is_work_motion_barrier(terminator_instruction(terminator))
+}
+
 fn bump_vreg_use(uses: &mut Vec<usize>, vreg: VirtualRegisterId) {
     let idx = vreg.0 as usize;
     if idx >= uses.len() {
@@ -354,9 +383,15 @@ pub(super) fn fold_select_flag_reuse(
                     .map(|c| (c, None))
                     .or_else(|| {
                         let saved = *saved_bool_compares.get(cond_vreg.0)?;
+                        let src_cmp = &block.instructions[saved.cmp_idx];
+                        let cur_inst = &block.instructions[i];
                         let cmp_ok = !delete[saved.cmp_idx]
-                            && extract_live_compare(&block.instructions[saved.cmp_idx])
-                                == Some(saved.cmp);
+                            && extract_live_compare(src_cmp) == Some(saved.cmp)
+                            && src_cmp.implicit_defs == cur_inst.implicit_defs
+                            && src_cmp
+                                .clobbers
+                                .iter()
+                                .all(|u| cur_inst.clobbers.contains(u));
                         let uses = vreg_use_count(&use_counts, cond_vreg);
                         let worth_resinking =
                             uses <= 2 || !matches!(saved.cmp, LiveCompare::Pair(..));
@@ -575,9 +610,49 @@ pub(super) fn fold_select_flag_reuse(
                     }
                 }
                 let deletes_current_compare = resink_cmp.is_none();
+                let delete_provenance_ok = if deletes_current_compare {
+                    let cur_prov = &block.instructions[i].provenance;
+                    if !cur_prov.edges.is_empty() {
+                        false
+                    } else if cur_prov.work.is_empty() {
+                        true
+                    } else if term_new_cond.is_some() && consumer_rewrites.is_empty() {
+                        if let Some((cmp_idx, _)) = live_cmp
+                            && !delete[cmp_idx]
+                        {
+                            ((cmp_idx + 1)..i).all(|k| {
+                                delete[k] || !is_work_motion_barrier(&block.instructions[k])
+                            }) && merged_provenance_valid(
+                                &block.instructions[cmp_idx].provenance,
+                                cur_prov,
+                            )
+                        } else {
+                            terminator_allows_work_transfer(&block.terminator)
+                                && ((i + 1)..len).all(|k| {
+                                    delete[k] || !is_work_motion_barrier(&block.instructions[k])
+                                })
+                                && merged_provenance_valid(
+                                    &terminator_instruction(&block.terminator).provenance,
+                                    cur_prov,
+                                )
+                        }
+                    } else if let Some(&(consumer_idx, _)) = consumer_rewrites.first() {
+                        ((i + 1)..=consumer_idx)
+                            .all(|k| delete[k] || !is_work_motion_barrier(&block.instructions[k]))
+                            && merged_provenance_valid(
+                                &block.instructions[consumer_idx].provenance,
+                                cur_prov,
+                            )
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                };
                 if can_fold
                     && (!consumer_rewrites.is_empty() || term_new_cond.is_some())
                     && (!deletes_current_compare || !origin_index.has_any(block.instructions[i].id))
+                    && delete_provenance_ok
                 {
                     for &(j, new_kind) in &consumer_rewrites {
                         block.instructions[j].kind = new_kind;
@@ -605,6 +680,8 @@ pub(super) fn fold_select_flag_reuse(
                     } else {
                         if let Some(cmp_idx) = swap_cmp_for_term {
                             swap_compare_pair_operands(&mut block.instructions[cmp_idx]);
+                            bool_producers.clear();
+                            live_negated_bool = None;
                             live_cmp = extract_live_compare(&block.instructions[cmp_idx])
                                 .map(|c| (cmp_idx, c));
                         }
@@ -751,10 +828,19 @@ pub(super) fn fold_select_flag_reuse(
             // 2. Elide duplicate consecutive compare with identical live operands.
             if (!has_mem_accesses || !mem_access_insts.contains(block.instructions[i].id.0))
                 && !origin_index.has_any(block.instructions[i].id)
+                && block.instructions[i].provenance.edges.is_empty()
                 && let Some(cur_cmp) = extract_live_compare(&block.instructions[i])
                 && let Some((prev_idx, prev_cmp)) = live_cmp
+                && !delete[prev_idx]
             {
-                if prev_cmp == cur_cmp {
+                let can_merge_into_prev = block.instructions[i].provenance.work.is_empty()
+                    || (((prev_idx + 1)..i)
+                        .all(|k| delete[k] || !is_work_motion_barrier(&block.instructions[k]))
+                        && merged_provenance_valid(
+                            &block.instructions[prev_idx].provenance,
+                            &block.instructions[i].provenance,
+                        ));
+                if prev_cmp == cur_cmp && can_merge_into_prev {
                     let dup_prov = std::mem::take(&mut block.instructions[i].provenance);
                     merge_provenance_data(&mut block.instructions[prev_idx].provenance, dup_prov);
                     delete[i] = true;
@@ -842,6 +928,7 @@ pub(super) fn fold_select_flag_reuse(
                     }
                     if all_consumers_mappable
                         && !consumers.is_empty()
+                        && can_merge_into_prev
                         && (flags_redefined || (!term_reads_nzcv && !succ_reads_nzcv))
                     {
                         for (consumer_idx, mapped_condition) in consumers {
@@ -1064,6 +1151,7 @@ pub(super) fn fold_select_flag_reuse(
                     || !inst.implicit_defs.is_empty()
                     || !inst.clobbers.is_empty()
                     || !inst.provenance.obligations.is_empty()
+                    || !inst.provenance.edges.is_empty()
                     || inst
                         .operands
                         .iter()
@@ -1085,38 +1173,41 @@ pub(super) fn fold_select_flag_reuse(
                 {
                     continue;
                 }
+                let has_work = !inst.provenance.work.is_empty();
                 let later_host = (i + 1..len).find(|&k| !delete[k]);
-                let earlier_host = if later_host.is_none() {
-                    (0..i).rev().find(|&k| {
-                        !delete[k]
-                            && block.instructions[k].kind.call_target().is_none()
-                            && !matches!(
-                                block.instructions[k].kind,
-                                SelectedInstructionKind::NormalizedForeignCall { .. }
-                            )
-                    })
-                } else {
-                    None
-                };
-                let body_host = later_host.or(earlier_host);
-                if body_host.is_none() {
-                    let can_transfer_to_term = !matches!(
-                        block.terminator,
-                        SelectedTerminator::OperationInvokeNoNormal { .. }
-                            | SelectedTerminator::OperationTrap { .. }
-                    ) && !selected_instructions::terminator_successors(&block.terminator)
-                        .iter()
-                        .any(|s| {
-                            matches!(
-                                s.role,
-                                selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
-                            )
-                        });
-                    if (!can_transfer_to_term && !inst.provenance.work.is_empty())
-                        || !inst.provenance.edges.is_empty()
+                let body_host = if let Some(host_idx) = later_host {
+                    if has_work
+                        && (is_work_motion_barrier(&block.instructions[host_idx])
+                            || !merged_provenance_valid(
+                                &block.instructions[host_idx].provenance,
+                                &inst.provenance,
+                            ))
                     {
                         continue;
                     }
+                    Some(host_idx)
+                } else if let Some(prev_idx) = (0..i).rev().find(|&k| !delete[k]) {
+                    let prev_inst = &block.instructions[prev_idx];
+                    if !is_work_motion_barrier(prev_inst)
+                        && (!has_work
+                            || merged_provenance_valid(&prev_inst.provenance, &inst.provenance))
+                    {
+                        Some(prev_idx)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if body_host.is_none()
+                    && has_work
+                    && (!terminator_allows_work_transfer(&block.terminator)
+                        || !merged_provenance_valid(
+                            &terminator_instruction(&block.terminator).provenance,
+                            &inst.provenance,
+                        ))
+                {
+                    continue;
                 }
                 for op in &inst.operands {
                     if op.access == RegisterOperandAccess::Use {
@@ -1148,25 +1239,24 @@ pub(super) fn fold_select_flag_reuse(
                     && !flags_live
                     && (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
                     && !origin_index.has_any(inst.id)
+                    && inst.provenance.edges.is_empty()
                 {
+                    let has_work = !inst.provenance.work.is_empty();
                     let later_host = (i + 1..len).find(|&k| !delete[k]);
-                    let can_transfer = if later_host.is_some() {
-                        true
+                    let can_transfer = if let Some(host_idx) = later_host {
+                        !has_work
+                            || (!is_work_motion_barrier(&block.instructions[host_idx])
+                                && merged_provenance_valid(
+                                    &block.instructions[host_idx].provenance,
+                                    &inst.provenance,
+                                ))
                     } else {
-                        let can_transfer_to_term = !matches!(
-                            block.terminator,
-                            SelectedTerminator::OperationInvokeNoNormal { .. }
-                                | SelectedTerminator::OperationTrap { .. }
-                        ) && !selected_instructions::terminator_successors(&block.terminator)
-                            .iter()
-                            .any(|s| {
-                                matches!(
-                                    s.role,
-                                    selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
-                                )
-                            });
-                        (can_transfer_to_term || inst.provenance.work.is_empty())
-                            && inst.provenance.edges.is_empty()
+                        !has_work
+                            || (terminator_allows_work_transfer(&block.terminator)
+                                && merged_provenance_valid(
+                                    &terminator_instruction(&block.terminator).provenance,
+                                    &inst.provenance,
+                                ))
                     };
                     if can_transfer {
                         for op in &inst.operands {
@@ -1619,5 +1709,151 @@ mod tests {
                 .iter()
                 .any(|inst| inst.kind == SelectedInstructionKind::CompareI64Zero)
         );
+    }
+
+    #[test]
+    fn fold_select_flag_reuse_guards_duplicate_compare_work_barriers_and_edges() {
+        use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+        use semantic_vocabulary::OperationId;
+
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let cmp_row = env.constraint(keys.compare_i64).unwrap();
+        let mat_bool_row = env.constraint(keys.materialize_boolean).unwrap();
+        let gpr = cmp_row.operands[0].class;
+
+        let make_func = |with_work_barrier: bool, with_edge: bool| {
+            let op_id = OperationId::new(1).unwrap();
+            let mut dup_prov = SelectedInstructionProvenance::default();
+            if with_work_barrier {
+                dup_prov.operations.push(op_id);
+                dup_prov.work.push(WorkSettlement {
+                    site: PsiProvenance::Operation(op_id),
+                    units: 1,
+                });
+            }
+            if with_edge {
+                dup_prov.edges.push(EdgeId::new(7).unwrap());
+            }
+            let mut instructions = vec![SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::CompareI64,
+                constraint: keys.compare_i64,
+                operands: cleanup::make_operands(
+                    cmp_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                ),
+                implicit_uses: cmp_row.implicit_uses.clone(),
+                implicit_defs: cmp_row.implicit_defs.clone(),
+                clobbers: cmp_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            }];
+            if with_work_barrier {
+                instructions.push(SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::AtomicFence,
+                    constraint: keys.jump,
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+            }
+            instructions.push(SelectedInstruction {
+                id: SelectedInstructionId(3),
+                kind: SelectedInstructionKind::CompareI64,
+                constraint: keys.compare_i64,
+                operands: cleanup::make_operands(
+                    cmp_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                ),
+                implicit_uses: cmp_row.implicit_uses.clone(),
+                implicit_defs: cmp_row.implicit_defs.clone(),
+                clobbers: cmp_row.clobbers.clone(),
+                provenance: dup_prov,
+            });
+            instructions.push(SelectedInstruction {
+                id: SelectedInstructionId(4),
+                kind: SelectedInstructionKind::MaterializeBooleanEqual,
+                constraint: keys.materialize_boolean,
+                operands: cleanup::make_operands(mat_bool_row, &[VirtualRegisterId(2)]),
+                implicit_uses: mat_bool_row.implicit_uses.clone(),
+                implicit_defs: mat_bool_row.implicit_defs.clone(),
+                clobbers: mat_bool_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            });
+            let ret_row = env.constraint(keys.return_i64).unwrap();
+            empty_function(
+                vec![
+                    make_vreg(
+                        0,
+                        gpr,
+                        VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                    ),
+                    make_vreg(
+                        1,
+                        gpr,
+                        VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(2).unwrap(),
+                            parameter_index: 1,
+                        },
+                    ),
+                    make_vreg(
+                        2,
+                        gpr,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(4),
+                            operand: 0,
+                        },
+                    ),
+                ],
+                Vec::new(),
+                Vec::new(),
+                vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions,
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(5),
+                            kind: SelectedInstructionKind::ReturnScalar,
+                            constraint: keys.return_i64,
+                            operands: cleanup::make_operands(ret_row, &[VirtualRegisterId(2)]),
+                            implicit_uses: ret_row.implicit_uses.clone(),
+                            implicit_defs: ret_row.implicit_defs.clone(),
+                            clobbers: ret_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]
+                .into(),
+            )
+        };
+
+        let mut plain = make_func(false, false);
+        assert!(
+            fold_select_flag_reuse(&mut plain, &env, &keys),
+            "plain duplicate compare should be elided"
+        );
+        assert_eq!(plain.blocks[0].instructions.len(), 2);
+
+        let mut blocked_barrier = make_func(true, false);
+        assert!(
+            !fold_select_flag_reuse(&mut blocked_barrier, &env, &keys),
+            "must not move duplicate compare work settlement backward across AtomicFence"
+        );
+        assert_eq!(blocked_barrier.blocks[0].instructions.len(), 4);
+
+        let mut blocked_edge = make_func(false, true);
+        assert!(
+            !fold_select_flag_reuse(&mut blocked_edge, &env, &keys),
+            "must not delete duplicate compare carrying provenance edges"
+        );
+        assert_eq!(blocked_edge.blocks[0].instructions.len(), 3);
     }
 }
