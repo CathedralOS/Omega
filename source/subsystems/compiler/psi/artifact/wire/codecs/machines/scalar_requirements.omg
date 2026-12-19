@@ -122,8 +122,10 @@ machine term(
     bytes: @[u8],
     locals: @|homes|::Locals,
     formals: u64,
-    ty: |scalar|::ScalarType
+    ty: |scalar|::ScalarType,
+    source: @mutable |scalar|::ScalarType
 ) -> Term {
+    $source = ty;
     mutable reader: |wire|::WireReader;
     let size: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
@@ -133,10 +135,18 @@ machine term(
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let input: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
             let index: |scalar|::ScalarType = |scalar|::admitted_type(input.value);
+            let operation: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
             transition {
                 id.status != |err|::CODEC_OK || id.value == 0 || input.status != |err|::CODEC_OK -> Term::Invalid,
+                operation.status != |err|::CODEC_OK -> Term::Invalid,
+                operation.value != 40 -> {
+                    $source = index;
+                    transition widening(bytes, @mutable reader, operation.value, index, ty) {
+                        true -> Term::Value { id: id.value },
+                        false -> Term::Invalid
+                    }
+                },
                 index.width == 0 || index.width > 64 || !|scalar|::same_type(index, |scalar|::unsigned_type(index.width)) -> Term::Invalid,
-                |wire|::read_u8(@mutable reader, bytes).value != 40 -> Term::Invalid,
                 _ -> {
                     let root: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     let element: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
@@ -150,7 +160,7 @@ machine term(
                 }
             }
         },
-        size.value == 3 && tag.value == 1 && !|scalar|::is_boolean(ty) -> binary(bytes, @mutable reader, ty),
+        (size.value == 3 || size.value == 5) && tag.value == 1 && !|scalar|::is_boolean(ty) -> binary(bytes, @mutable reader, ty, size.value == 5, source),
         size.value == 1 && tag.value == 1 -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             match id.status == |err|::CODEC_OK && id.value != 0 {
@@ -279,29 +289,50 @@ machine array_field(
     }
 }
 
-// The proposition reader has already checked the postfix row handles.
-// Each operand must have the same carrier as the final operation.
+// The proposition reader has checked the postfix child handles. Retain
+// the original integer carrier only for lossless, same-sign extensions.
+machine widening(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    operation: u8,
+    source: |scalar|::ScalarType,
+    target: |scalar|::ScalarType
+) -> bool {
+    let from: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+    let to: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+    let child: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+    (operation == 21 || operation == 22) && from.status == |err|::CODEC_OK && to.status == |err|::CODEC_OK && child.status == |err|::CODEC_OK
+        && |scalar|::fixed_integer(source) && |scalar|::fixed_integer(target) && source.width < target.width && source.signed == target.signed
+        && |scalar|::same_type(source, |scalar|::admitted_type(from.value)) && |scalar|::same_type(target, |scalar|::admitted_type(to.value))
+}
+
 machine binary(
     bytes: @[u8],
     reader: @mutable |wire|::WireReader,
-    ty: |scalar|::ScalarType
+    ty: |scalar|::ScalarType,
+    widened: bool,
+    source: @mutable |scalar|::ScalarType
 ) -> Term {
     let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let input: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+    let original: |scalar|::ScalarType = |scalar|::admitted_type(input.value);
+    $source = original;
     transition {
         id.status != |err|::CODEC_OK || id.value == 0 || input.status != |err|::CODEC_OK -> Term::Invalid,
-        !|scalar|::same_type(ty, |scalar|::admitted_type(input.value)) -> Term::Invalid,
+        !widened && !|scalar|::same_type(ty, original) -> Term::Invalid,
+        widened && !extension(bytes, reader, original, ty) -> Term::Invalid,
         _ ->
             match |wire|::read_u8(reader, bytes).value {
                 1 -> {
                     let rhs: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                     let second: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+                    let valid: bool = !widened || extension(bytes, reader, original, ty);
                     let operation: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                     let result: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
                     transition {
                         rhs.status != |err|::CODEC_OK || rhs.value == 0 || second.status != |err|::CODEC_OK -> Term::Invalid,
-                        (operation.value != 25 && operation.value != 26) || result.status != |err|::CODEC_OK -> Term::Invalid,
-                        !|scalar|::same_type(ty, |scalar|::admitted_type(second.value)) || !|scalar|::same_type(ty, |scalar|::admitted_type(result.value)) ->
+                        !valid || (operation.value != 25 && operation.value != 26) || result.status != |err|::CODEC_OK -> Term::Invalid,
+                        !|scalar|::same_type(original, |scalar|::admitted_type(second.value)) || !|scalar|::same_type(ty, |scalar|::admitted_type(result.value)) ->
                             Term::Invalid,
                         _ -> Term::Additive {
                                 left: id.value,
@@ -313,13 +344,23 @@ machine binary(
                 3 -> {
                     let modulus: |ranges|::ScalarInterval = |predicates|::literal(bytes, reader);
                     transition {
-                        ty.signed || !modulus.valid || modulus.lo <= 0 || !|scalar|::same_type(ty, modulus.ty) -> Term::Invalid,
+                        widened || ty.signed || !modulus.valid || modulus.lo <= 0 || !|scalar|::same_type(ty, modulus.ty) -> Term::Invalid,
                         |wire|::read_u8(reader, bytes).value != 29 -> Term::Invalid,
                         _ -> Term::Remainder { id: id.value, divisor: |ranges|::word(modulus.lo) }
                     }
                 },
                 _ -> Term::Invalid
             }
+    }
+
+    machine extension(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        source: |scalar|::ScalarType,
+        target: |scalar|::ScalarType
+    ) -> bool {
+        let operation: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+        operation.status == |err|::CODEC_OK && widening(bytes, reader, operation.value, source, target)
     }
 }
 
@@ -417,7 +458,14 @@ machine math_operand(
             let carrier: |scalar|::ScalarType = |scalar|::unsigned_type(64);
             transition status == |err|::CODEC_OK && |scalar|::same_type(|scalar|::admitted_type(source), carrier) {
                 false -> Term::Invalid,
-                true -> term(@bytes[start..bytes.length], locals, formals, carrier)
+                true -> {
+                    mutable original: |scalar|::ScalarType;
+                    let operand: Term = term(@bytes[start..bytes.length], locals, formals, carrier, @mutable original);
+                    transition |scalar|::same_type(carrier, original) {
+                        true -> operand,
+                        false -> Term::Invalid
+                    }
+                }
             }
         },
         _ -> Term::Invalid
@@ -459,13 +507,18 @@ public machine comparison(
                 ty == 1 -> |scalar|::signed_type(width),
                 _ -> |scalar|::unsigned_type(width)
             };
-            let left: Term = term(@bytes[row.operands.left..row.operands.right], locals, formals, carrier);
-            let right: Term = term(@bytes[row.operands.right..row.end], locals, formals, carrier);
+            mutable first: |scalar|::ScalarType;
+            mutable second: |scalar|::ScalarType;
+            let left: Term = term(@bytes[row.operands.left..row.operands.right], locals, formals, carrier, @mutable first);
+            let right: Term = term(@bytes[row.operands.right..row.end], locals, formals, carrier, @mutable second);
             transition {
-                left in Term::Invalid || right in Term::Invalid -> Comparison { .. },
+                left in Term::Invalid || right in Term::Invalid || !|scalar|::same_type(first, second) -> Comparison { .. },
+                // An equal value on the same source carrier witnesses that the
+                // exact result fits. A wider inequality supplies no such fact.
+                !|scalar|::same_type(first, carrier) && (row.tag != |proposition|::EQUAL || (value_id(left) == 0 && value_id(right) == 0)) -> Comparison { .. },
                 row.tag == |proposition|::EQUAL && (value_id(left) == 0 || value_id(left) != value_id(right)) && !before(bytes, row.operands.left, row.operands.right, row.end) ->
                     Comparison { .. },
-                _ -> Comparison { relation: row.tag, ty: carrier, left: left, right: right }
+                _ -> Comparison { relation: row.tag, ty: first, left: left, right: right }
             }
         }
     }
