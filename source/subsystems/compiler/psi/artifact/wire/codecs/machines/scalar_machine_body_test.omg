@@ -33,6 +33,7 @@ use {psi_declaration_encoding}/tags.omg;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/layout/native_record_places.omg as homes;
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use codecs/structural/structural_operation_encode.omg as structural;
 
 public trait ScalarMachineBodyTests {
@@ -1696,10 +1697,11 @@ public machine test_scalar_array_calls_preserve_shared_borrows()
     let owned: u8 = |tags|::ACCESS_OWNED;
     require_true(|homes|::pass_array(@locals, 1, owned));
     require_true(|homes|::pass_array(@locals, 1, shared));
-    require_true(!|homes|::pass_array(@locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
+    require_true(|homes|::pass_array(@locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
     require_true(!|homes|::pass_array(@locals, 1, |tags|::ACCESS_WRITE_ONLY_BORROW));
     locals.readable_parameters = |sets|::single(1);
     require_true(|homes|::pass_array(@locals, 1, shared));
+    require_true(!|homes|::pass_array(@locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
     require_true(!|homes|::pass_array(@locals, 1, owned));
     locals.slots[0].multiplicity = |tags|::MULTIPLICITY_AFFINE;
     require_true(!|homes|::pass_array(@locals, 1, shared));
@@ -8160,4 +8162,120 @@ public machine test_mutable_element_view_write_and_view_call_matching()
     };
     require_true(|sources|::source(@blocks, @caller, @args[..], @ops[..2], 1, 0, 0) in |conditions|::Term::Invalid);
     require_true(|conditions|::same(|sources|::source(@blocks, @caller, @args[..], @ops[..2], 2, 1, 0), |conditions|::Term::Constant { bits: 3 }));
+}
+
+public machine test_mutable_fixed_array_parameter_and_pass_array()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Wire payload:
+    //   [0..4)   primitive scalar u8: tag=SCALAR_INTEGER(2), sub=UNSIGNED(0), width=8u16 LE
+    //   [4..21)  fixed array [u8; 3]: element_type=1u64 LE, EXTENT_LITERAL(0), length=3u64 LE
+    //   [21..38) place declarations: count=1u32 LE, place_id=1u64 LE, PLACE_PARAMETER(1), ordinal=0u32 LE
+    mutable wire: [u8; 38];
+    wire[0] = |places|::SCALAR_INTEGER;
+    wire[1] = |places|::INT_WIRE_UNSIGNED;
+    wire[2] = 8u8;
+    wire[3] = 0u8;
+    wire[4] = 1u8;
+    wire[12] = |stype|::EXTENT_LITERAL;
+    wire[13] = 3u8;
+    wire[21] = 1u8;
+    wire[25] = 1u8;
+    wire[33] = |places|::PLACE_PARAMETER;
+
+    let records: [|catalog|::StructuralRow; 2] = [
+        |catalog|::StructuralRow {
+            header: |stype|::DeclarationHeader {
+                type_id: 1u64,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                shape: |stype|::ShapeHeaderDecoded { shape_tag: |stype|::TAG_PRIMITIVE_SCALAR, offset: 0u64, .. },
+                ..
+            },
+            payload_end: 4u64,
+            end: 4u64,
+            ..
+        },
+        |catalog|::StructuralRow {
+            header: |stype|::DeclarationHeader {
+                type_id: 2u64,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                shape: |stype|::ShapeHeaderDecoded { shape_tag: |stype|::TAG_FIXED_ARRAY, offset: 4u64, .. },
+                ..
+            },
+            payload_end: 21u64,
+            end: 21u64,
+            target_type: 1u64,
+            ..
+        }
+    ];
+
+    // Positive 1: @mutable [u8; 3] parameter is admitted and marked readable, writable, and addressed.
+    mutable locals: |homes|::Locals;
+    mutable params: [|inputs|::Input; 1];
+    params[0] = |inputs|::Input {
+        place: 1u64,
+        storage: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 21u64 };
+    require_true(|homes|::declarations(@wire[..], @mutable pos, @records[..], @mutable locals, @mutable params[..]));
+    require_true(pos.offset == wire.length && params[0].array_extent == 3u64 && !|homes|::is_shared(@locals, 1u64));
+    require_true(|homes|::live_array(@locals, 1u64) && |homes|::array_index(@locals, 1u64, 2u64) && !|homes|::array_index(@locals, 1u64, 3u64));
+    // Reborrowing a mutable fixed-array parameter permits mutable and shared loans, not write-only.
+    require_true(|homes|::pass_array(@locals, 1u64, |tags|::ACCESS_MUTABLE_BORROW));
+    require_true(|homes|::pass_array(@locals, 1u64, |tags|::ACCESS_SHARED_BORROW));
+    require_true(!|homes|::pass_array(@locals, 1u64, |tags|::ACCESS_WRITE_ONLY_BORROW));
+
+    // Positive 2 + Negative twin: shared @[u8; 3] parameter admits shared reborrow, refuses mutable upgrade.
+    params[0] = |inputs|::Input {
+        place: 1u64,
+        storage: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    pos.offset = 21u64;
+    require_true(|homes|::declarations(@wire[..], @mutable pos, @records[..], @mutable locals, @mutable params[..]));
+    require_true(|homes|::is_shared(@locals, 1u64));
+    require_true(|homes|::pass_array(@locals, 1u64, |tags|::ACCESS_SHARED_BORROW));
+    require_true(!|homes|::pass_array(@locals, 1u64, |tags|::ACCESS_MUTABLE_BORROW));
+
+    // Negative twin: @write [u8; 3] fixed-array parameter remains refused.
+    params[0] = |inputs|::Input {
+        place: 1u64,
+        storage: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        access: |tags|::ACCESS_WRITE_ONLY_BORROW,
+        ..
+    };
+    pos.offset = 21u64;
+    require_true(!|homes|::declarations(@wire[..], @mutable pos, @records[..], @mutable locals, @mutable params[..]));
+
+    // Positive 3 + Negative twin: owned [u8; 3] local passes as mutable or shared borrow, not write-only.
+    mutable owned_locals: |homes|::Locals;
+    owned_locals.count = 1u64;
+    owned_locals.copies = |sets|::single(1u64);
+    owned_locals.slots[0] = |homes|::Place {
+        storage: 2u64,
+        extent: 3u64,
+        element: |places|::ScalarTypeWire {
+            tag: |places|::SCALAR_INTEGER,
+            sub_tag: |places|::INT_WIRE_UNSIGNED,
+            width_bits: 8u16,
+            ..
+        },
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        live: true,
+        ..
+    };
+    require_true(|homes|::pass_array(@owned_locals, 1u64, |tags|::ACCESS_MUTABLE_BORROW));
+    require_true(|homes|::pass_array(@owned_locals, 1u64, |tags|::ACCESS_SHARED_BORROW));
+    require_true(!|homes|::pass_array(@owned_locals, 1u64, |tags|::ACCESS_WRITE_ONLY_BORROW));
 }
