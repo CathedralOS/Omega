@@ -249,6 +249,12 @@ pub(crate) fn lower_machine_bodies(
         let plan_overrides = context.plan_const_overrides(&plan).to_vec();
         let prev_const_overrides =
             std::mem::replace(&mut context.active_const_overrides, plan_overrides);
+        // A specialized body must resolve a type parameter against the
+        // same declaration and qualified arguments as its signature.
+        let prev_type_parameters = context.active_type_parameters;
+        context.active_type_parameters = context
+            .machine_decl(plan.source)
+            .map(|decl| context.effective_machine_type_parameters(Some(plan.source), decl));
         let plan_arg_refs = context.spec_type_arg_refs_for(plan.spec_id);
         let prev_arg_refs =
             std::mem::replace(&mut context.active_spec_type_arg_refs, plan_arg_refs);
@@ -260,6 +266,7 @@ pub(crate) fn lower_machine_bodies(
             &mut scratch,
             collected_calls,
         );
+        context.active_type_parameters = prev_type_parameters;
         context.active_spec_type_arg_refs = prev_arg_refs;
         context.active_const_overrides = prev_const_overrides;
         let (body, ranking) = lowered_result?;
@@ -1190,38 +1197,22 @@ fn lower_single_machine(
                     state.return_type,
                 )
                 .unwrap_or_else(|| "value".to_owned());
-                let format_domains = |domains: crate::body::DomainSet| -> String {
-                    domains
-                        .members()
-                        .map(|domain| {
-                            let name = lowerer
-                                .context
-                                .domain_name_for_symbol(domain.identity.0)
-                                .unwrap_or("<unknown>");
-                            if name.contains("::") {
-                                name.to_owned()
-                            } else {
-                                format!("{carrier}::{name}")
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" & ")
-                };
+                let format_domains = |domains| lowerer.context.format_domain_set(domains, &carrier);
                 let body_owner = lowerer.names.machine.clone();
                 let detail = match (
                     actual_qual.domains.is_empty(),
                     expected_qual.domains.is_empty(),
                 ) {
                     (true, false) => format!(
-                        "this value's type carries no domain and the machine's result declares `{}` while reading the body of `{body_owner}`",
+                        "this value's type carries no domain and the machine's result declares {} while reading the body of `{body_owner}`",
                         format_domains(expected_qual.domains),
                     ),
                     (false, true) => format!(
-                        "this value's type carries `{}` and the machine's result declares no domain while reading the body of `{body_owner}`",
+                        "this value's type carries {} and the machine's result declares no domain while reading the body of `{body_owner}`",
                         format_domains(actual_qual.domains),
                     ),
                     _ => format!(
-                        "this value's type carries `{}` and the machine's result declares `{}` while reading the body of `{body_owner}`",
+                        "this value's type carries {} and the machine's result declares {} while reading the body of `{body_owner}`",
                         format_domains(actual_qual.domains),
                         format_domains(expected_qual.domains),
                     ),
