@@ -1,3 +1,9 @@
+// Boundary applications evidence entry point (`boundary_applications`).
+//
+// Directory map:
+// - `boundary_applications.omg`: entry facade
+// - `coverage.omg`, `opaque_applications.omg`, `realization.omg`: boundary coverage, opaque applications, and realization
+
 use {wire}/hashes/digest_encoder.omg as dde;
 use coverage.omg as cov;
 use opaque_applications.omg as oa;

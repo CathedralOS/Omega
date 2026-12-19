@@ -1,5 +1,8 @@
-// Unified entrypoints for all 3 `optimization_core` modules:
-// `budget`, `emission`, and `identities`.
+// Optimization records entry point (`optimization_core`).
+//
+// Directory map:
+// - `optimization_records.omg`: entry facade
+// - `budget.omg`, `emission.omg`, `identities.omg`: optimization budget, emission, and identity records
 
 use budget.omg as bg;
 use emission.omg as em;

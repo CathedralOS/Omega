@@ -6,7 +6,7 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use coverage.omg as cov;
 use opaque_applications.omg as oa;
 use realization.omg as real;
-use boundary_applications_entrypoints.omg as ep;
+use boundary_applications.omg as ep;
 
 public data BoundaryAppTestBufs {
     opaque: |oa|::BoundaryOpaqueRepresentationApplications;
