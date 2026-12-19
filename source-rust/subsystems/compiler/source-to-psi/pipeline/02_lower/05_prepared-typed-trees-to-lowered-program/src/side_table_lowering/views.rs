@@ -519,7 +519,7 @@ impl BodyLowerer<'_, '_> {
         expected: Option<ValueType>,
         source: crate::SourceOrigin,
     ) -> Checked<Option<Expression>> {
-        if self.context.views.is_empty() || !call.callee.is_valid() {
+        if !call.callee.is_valid() {
             return Ok(None);
         }
         let expressions = &self.context.syntax.expressions;
@@ -531,6 +531,9 @@ impl BodyLowerer<'_, '_> {
         let fail = || unsupported(machine);
         let args = expressions.expression_handles(call.arguments);
         if library_member(self.context, path, ACCESS, "view_mut") {
+            if self.context.views.is_empty() {
+                return Ok(None);
+            }
             let [argument] = args else { return Err(fail()) };
             let Some(ValueType::Record(carrier, ..)) = expected else {
                 return Err(fail());
@@ -622,134 +625,273 @@ impl BodyLowerer<'_, '_> {
         {
             let is_mut = library_member(self.context, path, ACCESS, "view_resident_mut");
             let [argument] = args else { return Err(fail()) };
-            let ExpressionNode::Borrow(borrow) = expressions.expression(*argument) else {
-                return Err(fail());
-            };
             let required_access = if is_mut {
                 language_core::ReferenceAccess::Mutable
             } else {
                 language_core::ReferenceAccess::Shared
             };
-            if borrow.access != required_access {
-                return Err(fail());
-            }
-            let Some(ValueType::Record(carrier, ..)) = expected else {
-                return Err(fail());
+            let arg_source = crate::SourceOrigin::of(expressions.source_span(*argument));
+            let place = if let ExpressionNode::Borrow(borrow) = expressions.expression(*argument) {
+                if borrow.access != required_access {
+                    return Err(fail());
+                }
+                self.lower_expression(borrow.target)?
+            } else {
+                let borrowed = self.lower_expression(*argument)?;
+                let Some(ValueType::Record(rec_id, qual, regions)) = borrowed.result else {
+                    return Err(fail());
+                };
+                if let Some(StorageShape::Reference { access, referent }) =
+                    self.context.records.get(rec_id).map(|r| &r.shape)
+                {
+                    if is_mut && *access != StructuralAccess::MutableBorrow {
+                        return Err(fail());
+                    }
+                    Expression {
+                        source: borrowed.source,
+                        call_context: None,
+                        result: Some(ValueType::Record(*referent, qual, regions)),
+                        kind: ExpressionKind::Referent(Box::new(borrowed)),
+                    }
+                } else {
+                    borrowed
+                }
             };
             let [placement_argument, source_argument, view_argument] =
                 call.machine_arguments.as_ref()
             else {
                 return Err(fail());
             };
-            let [source_type] = source_argument.path.as_ref() else {
-                return Err(fail());
-            };
-            if source_argument.application.is_some()
-                || placed(self.context, machine, view_argument.type_reference)? != Some(carrier)
+            let expand_type_alias_ref =
+                |context: &SideTableContext<'_>,
+                 mut r: syntax_trees::types::TypeReferenceHandle| {
+                    for _ in 0..16 {
+                        if !r.is_valid() {
+                            break;
+                        }
+                        if let TypeReferenceNode::Named(alias) =
+                            context.syntax.type_references.type_reference(r)
+                        {
+                            let next = context
+                                .resolved
+                                .type_symbol(context.dense_index, r)
+                                .and_then(|sym| context.item_for_symbol(sym.raw()))
+                                .and_then(|h| match context.syntax.items.item(h) {
+                                    Item::TypeAlias(a) if a.type_parameters.is_empty() => {
+                                        if a.expansion.is_valid() {
+                                            Some(a.expansion)
+                                        } else if a.authored_expansion.is_valid() {
+                                            Some(a.authored_expansion)
+                                        } else {
+                                            None
+                                        }
+                                    }
+                                    _ => None,
+                                })
+                                .or_else(|| {
+                                    let alias_source = alias.source_span().source_id;
+                                    let alias_name = alias.as_str(context.syntax);
+                                    context.syntax.root_items().find_map(|item| match item {
+                                        Item::TypeAlias(a)
+                                            if a.type_parameters.is_empty()
+                                                && a.name.source_span().source_id
+                                                    == alias_source
+                                                && a.name.as_str(context.syntax) == alias_name =>
+                                        {
+                                            if a.expansion.is_valid() {
+                                                Some(a.expansion)
+                                            } else if a.authored_expansion.is_valid() {
+                                                Some(a.authored_expansion)
+                                            } else {
+                                                None
+                                            }
+                                        }
+                                        _ => None,
+                                    })
+                                });
+                            if let Some(next) = next
+                                && next != r
+                            {
+                                r = next;
+                                continue;
+                            }
+                        }
+                        break;
+                    }
+                    r
+                };
+            let mut placement_ref =
+                expand_type_alias_ref(self.context, placement_argument.type_reference);
+            if !placement_ref.is_valid()
+                && let [alias] = placement_argument.path.as_ref()
             {
-                return Err(fail());
-            }
-            let view = self
-                .context
-                .views
-                .iter()
-                .find(|view| view.carrier == carrier)
-                .ok_or_else(fail)?;
-            let view_domain_symbol = view.domain.declaration.arena_index();
-            let item = self
-                .context
-                .item_for_symbol(view_domain_symbol)
-                .ok_or_else(fail)?;
-            let Item::Domain(domain) = self.context.syntax.items.item(item) else {
-                return Err(fail());
-            };
-            if self
-                .context
-                .format_schema_type_reference(domain.target_type)
-                != source_type.as_str(self.context.syntax)
-            {
-                return Err(fail());
-            }
-            let mut placement_ref = placement_argument.type_reference;
-            let expand_alias = |context: &SideTableContext<'_>, alias_source, alias_name: &str| {
-                context.syntax.root_items().find_map(|item| match item {
+                let alias_source = alias.source_span().source_id;
+                let alias_name = alias.as_str(self.context.syntax);
+                if let Some(expanded) = self.context.syntax.root_items().find_map(|item| match item
+                {
                     Item::TypeAlias(a)
-                        if a.name.source_span().source_id == alias_source
-                            && a.name.as_str(context.syntax) == alias_name
-                            && a.authored_expansion.is_valid() =>
+                        if a.type_parameters.is_empty()
+                            && a.name.source_span().source_id == alias_source
+                            && a.name.as_str(self.context.syntax) == alias_name =>
                     {
-                        Some(a.authored_expansion)
+                        if a.expansion.is_valid() {
+                            Some(a.expansion)
+                        } else if a.authored_expansion.is_valid() {
+                            Some(a.authored_expansion)
+                        } else {
+                            None
+                        }
                     }
                     _ => None,
-                })
+                }) {
+                    placement_ref = expanded;
+                }
+            }
+            let placement_label = if placement_argument.type_reference.is_valid() {
+                self.context
+                    .format_schema_type_reference(placement_argument.type_reference)
+            } else {
+                placement_argument
+                    .path
+                    .iter()
+                    .map(|p| p.as_str(self.context.syntax))
+                    .collect::<Vec<_>>()
+                    .join("::")
             };
-            if placement_ref.is_valid()
-                && let TypeReferenceNode::Named(alias) = self
+            let source_label = if source_argument.type_reference.is_valid() {
+                self.context
+                    .format_schema_type_reference(source_argument.type_reference)
+            } else {
+                source_argument
+                    .path
+                    .iter()
+                    .map(|p| p.as_str(self.context.syntax))
+                    .collect::<Vec<_>>()
+                    .join("::")
+            };
+            let (placement_base_ref, placement_domains): (
+                syntax_trees::types::TypeReferenceHandle,
+                Vec<(u32, String)>,
+            ) = if placement_ref.is_valid()
+                && let TypeReferenceNode::Constrained {
+                    base_type,
+                    constraints,
+                } = *self
                     .context
                     .syntax
                     .type_references
                     .type_reference(placement_ref)
+                && !constraints.is_empty()
             {
-                if let Some(expanded) = self
+                let mut doms = Vec::new();
+                for (ordinal, constraint) in self
                     .context
-                    .resolved
-                    .type_symbol(self.context.dense_index, placement_ref)
-                    .and_then(|sym| self.context.item_for_symbol(sym.raw()))
-                    .and_then(|h| match self.context.syntax.items.item(h) {
-                        Item::TypeAlias(a) if a.authored_expansion.is_valid() => {
-                            Some(a.authored_expansion)
-                        }
-                        _ => None,
-                    })
-                    .or_else(|| {
-                        expand_alias(
-                            self.context,
-                            alias.source_span().source_id,
-                            alias.as_str(self.context.syntax),
-                        )
-                    })
+                    .syntax
+                    .type_references
+                    .constraints(constraints)
+                    .iter()
+                    .enumerate()
                 {
-                    placement_ref = expanded;
+                    let name = constraint.name.as_str(self.context.syntax);
+                    let lookup = name
+                        .strip_prefix('|')
+                        .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
+                        .unwrap_or(name);
+                    if let Some(def) = self
+                        .context
+                        .constraint_definition(placement_ref, ordinal)
+                        .or_else(|| self.context.domain_definition_by_name(lookup))
+                        && let Some(sym) = super::access::domain_symbol(self.context, def)
+                    {
+                        let qname = super::contracts::format_domain_qualified_name(
+                            self.context.syntax,
+                            def,
+                        );
+                        doms.push((sym, qname));
+                    }
                 }
-            } else if !placement_ref.is_valid()
-                && let [alias] = placement_argument.path.as_ref()
-                && let Some(expanded) = expand_alias(
-                    self.context,
-                    alias.source_span().source_id,
-                    alias.as_str(self.context.syntax),
-                )
-            {
-                placement_ref = expanded;
-            }
-            let placement_matches = placement_ref.is_valid()
-                && matches!(
-                    self.context.syntax.type_references.type_reference(placement_ref),
-                    TypeReferenceNode::Constrained { constraints, .. }
-                    if self.context.syntax.type_references.constraints(*constraints).iter().enumerate().any(|(ordinal, constraint)| {
-                        let name = constraint.name.as_str(self.context.syntax);
-                        let lookup = name
-                            .strip_prefix('|')
-                            .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
-                            .unwrap_or(name);
-                        self.context
-                            .constraint_definition(placement_ref, ordinal)
-                            .or_else(|| self.context.domain_definition_by_name(lookup))
-                            .and_then(|def| super::access::domain_symbol(self.context, def))
-                            == Some(view_domain_symbol)
-                    })
-                );
-            if !placement_matches {
-                let view_domain_name =
-                    super::contracts::format_domain_qualified_name(self.context.syntax, domain);
+                (base_type, doms)
+            } else {
                 return Err(crate::reject(
                     machine,
                     source,
                     format!(
-                        "resident view domain `{view_domain_name}` does not match resident placement"
+                        "placement index `{placement_label}` must name a domain-qualified type"
+                    ),
+                ));
+            };
+            let placement_base_ty = self.context.type_reference_type(placement_base_ref);
+            let source_arg_ty = if source_argument.type_reference.is_valid() {
+                self.context
+                    .type_reference_type(source_argument.type_reference)
+            } else {
+                self.context
+                    .resolved
+                    .static_argument_symbol(self.context.dense_index, source_argument)
+                    .and_then(|sym| {
+                        self.context
+                            .typed
+                            .symbol_type(sym.zero_based_index() as u32)
+                    })
+                    .or_else(|| match source_label.as_str() {
+                        "u8" => Some(typed_trees::side_table::TypeId::U8),
+                        "u16" => Some(typed_trees::side_table::TypeId::U16),
+                        "u32" => Some(typed_trees::side_table::TypeId::U32),
+                        "u64" => Some(typed_trees::side_table::TypeId::U64),
+                        "i8" => Some(typed_trees::side_table::TypeId::I8),
+                        "i16" => Some(typed_trees::side_table::TypeId::I16),
+                        "i32" => Some(typed_trees::side_table::TypeId::I32),
+                        "i64" => Some(typed_trees::side_table::TypeId::I64),
+                        "bool" => Some(typed_trees::side_table::TypeId::BOOL),
+                        "f32" => Some(typed_trees::side_table::TypeId::F32),
+                        "f64" => Some(typed_trees::side_table::TypeId::F64),
+                        "address" | "usize" => Some(typed_trees::side_table::TypeId::ADDRESS),
+                        "isize" => Some(typed_trees::side_table::TypeId::ISIZE),
+                        _ => {
+                            let [single] = source_argument.path.as_ref() else {
+                                return None;
+                            };
+                            let source_id = single.source_span().source_id;
+                            let name = single.as_str(self.context.syntax);
+                            self.context
+                                .syntax
+                                .roots
+                                .items
+                                .iter()
+                                .find_map(|&item_handle| {
+                                    let Item::Data(data) =
+                                        self.context.syntax.items.item(item_handle)
+                                    else {
+                                        return None;
+                                    };
+                                    if data.name.source_span().source_id != source_id
+                                        || data.name.as_str(self.context.syntax) != name
+                                    {
+                                        return None;
+                                    }
+                                    let sym = self
+                                        .context
+                                        .resolved
+                                        .item_symbol(self.context.dense_index, item_handle)?;
+                                    self.context
+                                        .typed
+                                        .symbol_type(sym.zero_based_index() as u32)
+                                        .or_else(|| self.context.data_type_for_symbol(sym))
+                                })
+                        }
+                    })
+            };
+            if let (Some(p_base), Some(s_ty)) = (placement_base_ty, source_arg_ty)
+                && p_base != s_ty
+            {
+                return Err(crate::reject(
+                    machine,
+                    source,
+                    format!(
+                        "placement index `{placement_label}` does not qualify the supplied value type `{source_label}`"
                     ),
                 ));
             }
-            let place = self.lower_expression(borrow.target)?;
             let Some(ValueType::Record(extent_carrier, qualification, _)) = place.result else {
                 return Err(fail());
             };
@@ -774,6 +916,7 @@ impl BodyLowerer<'_, '_> {
             let length = field_id_named("length").ok_or_else(fail)?;
             let mut granted = None;
             let mut resident = None;
+            let mut resident_def = None;
             for member in qualification.domains.members() {
                 if let Some(domain_item) = self
                     .context
@@ -785,23 +928,166 @@ impl BodyLowerer<'_, '_> {
                         granted = Some(member);
                     } else if domain_name == "Resident" || domain_name.ends_with("::Resident") {
                         resident = Some(member);
+                        resident_def = Some(domain_decl);
                     }
                 }
             }
             let Some(granted) = granted else {
                 return Err(crate::reject(
                     machine,
-                    source,
+                    arg_source,
                     "resident view requires `Extent::Granted` custody",
                 ));
             };
             let Some(resident) = resident else {
                 return Err(crate::reject(
                     machine,
-                    source,
+                    arg_source,
                     "resident view requires `Extent::Resident` custody",
                 ));
             };
+            if let Some(resident_decl) = resident_def
+                && placement_ref.is_valid()
+                && (source_argument.type_reference.is_valid() || source_arg_ty.is_some())
+            {
+                let expected_resident = super::access::instance_with_argument_refs(
+                    self.context,
+                    resident_decl,
+                    machine,
+                    &[
+                        (placement_ref, placement_base_ty),
+                        (source_argument.type_reference, source_arg_ty),
+                    ],
+                    self.spec_type_args,
+                )?;
+                if resident != expected_resident {
+                    let actual_set = crate::body::DomainSet::EMPTY
+                        .with(granted)
+                        .and_then(|s| s.with(resident))
+                        .unwrap_or(qualification.domains);
+                    let expected_set = crate::body::DomainSet::EMPTY
+                        .with(granted)
+                        .and_then(|s| s.with(expected_resident))
+                        .unwrap_or(crate::body::DomainSet::EMPTY);
+                    let body_owner = self.names.machine.clone();
+                    return Err(crate::reject(
+                        machine,
+                        arg_source,
+                        format!(
+                            "this value's type carries {} and the parameter it is passed for declares {} while reading the body of `{body_owner}`",
+                            self.context.format_domain_set(actual_set, "Extent"),
+                            self.context.format_domain_set(expected_set, "Extent"),
+                        ),
+                    ));
+                }
+            }
+            let view_ref = expand_type_alias_ref(self.context, view_argument.type_reference);
+            let view_domains: Vec<(u32, String)> = if view_ref.is_valid()
+                && let TypeReferenceNode::Constrained { constraints, .. } =
+                    *self.context.syntax.type_references.type_reference(view_ref)
+            {
+                let mut doms = Vec::new();
+                for (ordinal, constraint) in self
+                    .context
+                    .syntax
+                    .type_references
+                    .constraints(constraints)
+                    .iter()
+                    .enumerate()
+                {
+                    let name = constraint.name.as_str(self.context.syntax);
+                    let lookup = name
+                        .strip_prefix('|')
+                        .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
+                        .unwrap_or(name);
+                    if let Some(def) = self
+                        .context
+                        .constraint_definition(view_ref, ordinal)
+                        .or_else(|| self.context.domain_definition_by_name(lookup))
+                        && let Some(sym) = super::access::domain_symbol(self.context, def)
+                    {
+                        let qname = super::contracts::format_domain_qualified_name(
+                            self.context.syntax,
+                            def,
+                        );
+                        doms.push((sym, qname));
+                    }
+                }
+                doms
+            } else {
+                Vec::new()
+            };
+            let mut placement_syms: Vec<u32> = placement_domains.iter().map(|(s, _)| *s).collect();
+            placement_syms.sort_unstable();
+            placement_syms.dedup();
+            let mut view_syms: Vec<u32> = view_domains.iter().map(|(s, _)| *s).collect();
+            view_syms.sort_unstable();
+            view_syms.dedup();
+            if placement_syms != view_syms {
+                let p_names = placement_domains
+                    .iter()
+                    .map(|(_, n)| n.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" & ");
+                let v_names = view_domains
+                    .iter()
+                    .map(|(_, n)| n.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" & ");
+                return Err(crate::reject(
+                    machine,
+                    source,
+                    format!(
+                        "resident placement carries `{p_names}` but the requested view carries `{v_names}`"
+                    ),
+                ));
+            }
+            let Some(ValueType::Record(carrier, ..)) = expected else {
+                return Err(crate::reject(
+                    machine,
+                    source,
+                    "resident view needs evaluated layout, content, profile and policy custody",
+                ));
+            };
+            let [source_type] = source_argument.path.as_ref() else {
+                return Err(fail());
+            };
+            if source_argument.application.is_some()
+                || placed(self.context, machine, view_argument.type_reference)? != Some(carrier)
+            {
+                return Err(crate::reject(
+                    machine,
+                    source,
+                    "resident view needs evaluated layout, content, profile and policy custody",
+                ));
+            }
+            let Some(view) = self
+                .context
+                .views
+                .iter()
+                .find(|view| view.carrier == carrier)
+            else {
+                return Err(crate::reject(
+                    machine,
+                    source,
+                    "resident view needs evaluated layout, content, profile and policy custody",
+                ));
+            };
+            let view_domain_symbol = view.domain.declaration.arena_index();
+            let item = self
+                .context
+                .item_for_symbol(view_domain_symbol)
+                .ok_or_else(fail)?;
+            let Item::Domain(domain) = self.context.syntax.items.item(item) else {
+                return Err(fail());
+            };
+            if self
+                .context
+                .format_schema_type_reference(domain.target_type)
+                != source_type.as_str(self.context.syntax)
+            {
+                return Err(fail());
+            }
             let reference = self.context.intern_reference_record(
                 machine,
                 ValueType::record(carrier),
@@ -816,7 +1102,7 @@ impl BodyLowerer<'_, '_> {
                 call_context: None,
                 result: Some(ValueType::record(reference)),
                 kind: ExpressionKind::EstablishAccessReference {
-                    access: borrow.access,
+                    access: required_access,
                     place: Box::new(place),
                     resident: Some(crate::body::ReadResidentReference {
                         extent_carrier,
@@ -827,6 +1113,9 @@ impl BodyLowerer<'_, '_> {
                     }),
                 },
             }));
+        }
+        if self.context.views.is_empty() {
+            return Ok(None);
         }
         let accessor_kind = if library_member(self.context, path, LAYOUT, "read") {
             Some(TerminalAccessorKind::Read)

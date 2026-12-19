@@ -1415,7 +1415,7 @@ impl<'input> SideTableTyper<'input> {
                 let applies_alias = self.find_alias(owner_symbol_id).is_some();
                 self.type_argument_depth += 1;
                 let enclosing = self.type_argument_owner.replace(owner_symbol_id);
-                for (arg_index, argument_ref) in arg_handles.into_iter().enumerate() {
+                for (arg_index, &argument_ref) in arg_handles.iter().enumerate() {
                     let expected_const_ty = self
                         .generic_params
                         .iter()
@@ -1514,6 +1514,22 @@ impl<'input> SideTableTyper<'input> {
                 lowered_arguments.extend(inferred_trailing_const_args.into_iter().map(TypeId::raw));
                 self.type_argument_depth -= 1;
                 self.type_argument_owner = enclosing;
+                if self.resolved.intrinsic(owner_symbol_id) == Some(IntrinsicDeclaration::Run)
+                    && arg_handles.len() == 2
+                {
+                    self.validate_run_placement_pair(
+                        arg_handles[0],
+                        arg_handles[1],
+                        base_name.source_span(),
+                    );
+                } else if !applies_alias && !arg_handles.is_empty() && self.type_argument_depth < 4
+                {
+                    self.validate_nested_data_run_placements(
+                        owner_symbol_id,
+                        &arg_handles,
+                        base_name.source_span(),
+                    );
+                }
                 if matches!(base_spelling, "u" | "i") && lowered_arguments.len() == 1 {
                     // Preserve the width binder until substitution. Reading it as an
                     // ordinary value here would cache its u64 carrier as the width.
@@ -1826,5 +1842,398 @@ impl<'input> SideTableTyper<'input> {
                 self.typed.metrics.lowered_type_refs.saturating_add(1);
         }
         lowered
+    }
+
+    pub(super) fn unwrap_transparent_alias_ref(
+        &self,
+        mut handle: TypeReferenceHandle,
+    ) -> TypeReferenceHandle {
+        for _ in 0..16 {
+            if !handle.is_valid() {
+                break;
+            }
+            if let TypeReferenceNode::Named(_) = self.ast.type_references.type_reference(handle)
+                && let Some(sym) = self.resolved.type_symbol(self.dense_index, handle)
+                && let Some(expanded) = self.find_alias(sym.raw())
+                && expanded.is_valid()
+                && expanded != handle
+            {
+                handle = expanded;
+                continue;
+            }
+            break;
+        }
+        handle
+    }
+
+    pub(super) fn type_ref_domain_constraints(&self, handle: TypeReferenceHandle) -> Vec<SymbolId> {
+        let mut out = Vec::new();
+        let mut cur = handle;
+        for _ in 0..16 {
+            cur = self.unwrap_transparent_alias_ref(cur);
+            if !cur.is_valid() {
+                break;
+            }
+            if let TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } = self.ast.type_references.type_reference(cur)
+            {
+                let count = self.ast.type_references.constraints(*constraints).len();
+                for ordinal in 0..count {
+                    if let Some(sym) = self
+                        .resolved
+                        .constraint_domain(self.dense_index, cur, ordinal)
+                        .or_else(|| {
+                            (ordinal == 0)
+                                .then(|| self.resolved.type_symbol(self.dense_index, cur))
+                                .flatten()
+                        })
+                    {
+                        out.push(sym);
+                    }
+                }
+                cur = *base_type;
+                continue;
+            }
+            break;
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    pub(super) fn format_type_ref_with_domains(&self, handle: TypeReferenceHandle) -> String {
+        let expanded = self.unwrap_transparent_alias_ref(handle);
+        if !expanded.is_valid() {
+            return String::new();
+        }
+        match self.ast.type_references.type_reference(expanded) {
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => {
+                let base = self.format_type_ref_with_domains(*base_type);
+                let mut names = Vec::new();
+                for (ordinal, constraint) in self
+                    .ast
+                    .type_references
+                    .constraints(*constraints)
+                    .iter()
+                    .enumerate()
+                {
+                    let name = self
+                        .resolved
+                        .constraint_domain(self.dense_index, expanded, ordinal)
+                        .and_then(|sym| self.domain_display_name(sym))
+                        .unwrap_or_else(|| constraint.name.as_str(self.ast).to_owned());
+                    names.push(name);
+                }
+                if names.is_empty() {
+                    base
+                } else {
+                    format!("{base} in {}", names.join(" & "))
+                }
+            }
+            TypeReferenceNode::Named(ident) => ident.as_str(self.ast).to_owned(),
+            TypeReferenceNode::Generic {
+                base_name,
+                arguments,
+                ..
+            } => {
+                let args: Vec<String> = self
+                    .ast
+                    .type_references
+                    .type_reference_handles(*arguments)
+                    .iter()
+                    .map(|&arg| self.format_type_ref_with_domains(arg))
+                    .collect();
+                format!("{}<{}>", base_name.as_str(self.ast), args.join(", "))
+            }
+            TypeReferenceNode::Reference { referee, .. } => {
+                format!("@{}", self.format_type_ref_with_domains(*referee))
+            }
+            TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => self
+                .dense_index
+                .type_reference_slot(expanded)
+                .and_then(|slot| self.typed.type_reference_type(slot))
+                .and_then(|ty| self.type_description(ty, 0, None))
+                .unwrap_or_default(),
+        }
+    }
+
+    fn type_ref_short_label(&self, handle: TypeReferenceHandle) -> String {
+        if !handle.is_valid() {
+            return String::new();
+        }
+        match self.ast.type_references.type_reference(handle) {
+            TypeReferenceNode::Named(ident) => ident.as_str(self.ast).to_owned(),
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::Generic { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => self.format_type_ref_with_domains(handle),
+        }
+    }
+
+    pub(super) fn validate_run_placement_pair(
+        &mut self,
+        placement_ref: TypeReferenceHandle,
+        value_ref: TypeReferenceHandle,
+        fallback_span: SourceSpan,
+    ) {
+        if !placement_ref.is_valid() {
+            return;
+        }
+        let expanded_placement = self.unwrap_transparent_alias_ref(placement_ref);
+        let placement_ty = self.lower_type_reference(placement_ref, fallback_span);
+        if let Some(ty) = placement_ty
+            && self.typed.type_pool.kind(ty) == Some(TypeKind::GenericParam)
+        {
+            return;
+        }
+        let TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } = *self.ast.type_references.type_reference(expanded_placement)
+        else {
+            let label = self.type_ref_short_label(placement_ref);
+            self.record_diagnostic(
+                TypeRefusalKind::TypeMismatch,
+                fallback_span,
+                None,
+                placement_ty,
+                format!("placement index `{label}` must name a domain-qualified type"),
+            );
+            return;
+        };
+        if constraints.is_empty() {
+            let label = self.type_ref_short_label(placement_ref);
+            self.record_diagnostic(
+                TypeRefusalKind::TypeMismatch,
+                fallback_span,
+                None,
+                placement_ty,
+                format!("placement index `{label}` must name a domain-qualified type"),
+            );
+            return;
+        }
+        if !value_ref.is_valid() {
+            return;
+        }
+        let Some(value_ty) = self.lower_type_reference(value_ref, fallback_span) else {
+            return;
+        };
+        if self.typed.type_pool.kind(value_ty) == Some(TypeKind::GenericParam) {
+            return;
+        }
+        let Some(base_ty) = self.lower_type_reference(base_type, fallback_span) else {
+            return;
+        };
+        if self.typed.type_pool.kind(base_ty) == Some(TypeKind::GenericParam) {
+            return;
+        }
+        if base_ty != value_ty {
+            let p_label = self.type_ref_short_label(placement_ref);
+            let v_label = self.type_ref_short_label(value_ref);
+            self.record_diagnostic(
+                TypeRefusalKind::TypeMismatch,
+                fallback_span,
+                Some(base_ty),
+                Some(value_ty),
+                format!(
+                    "placement index `{p_label}` does not qualify the supplied value type `{v_label}`"
+                ),
+            );
+        }
+    }
+
+    fn substitute_placement_type_ref(
+        &self,
+        handle: TypeReferenceHandle,
+        bindings: &[(SymbolId, TypeReferenceHandle)],
+    ) -> TypeReferenceHandle {
+        if !handle.is_valid() {
+            return handle;
+        }
+        if let TypeReferenceNode::Named(_) = self.ast.type_references.type_reference(handle)
+            && let Some(sym) = self.resolved.type_symbol(self.dense_index, handle)
+            && let Some(&(_, replacement)) = bindings.iter().find(|&&(p, _)| p == sym)
+        {
+            return replacement;
+        }
+        handle
+    }
+
+    pub(super) fn validate_nested_run_placements_in_ref(
+        &mut self,
+        type_ref: TypeReferenceHandle,
+        bindings: &[(SymbolId, TypeReferenceHandle)],
+        fallback_span: SourceSpan,
+        depth: usize,
+    ) {
+        if depth >= 6 || !type_ref.is_valid() {
+            return;
+        }
+        let resolved_ref = self.substitute_placement_type_ref(type_ref, bindings);
+        let unwrapped = self.unwrap_transparent_alias_ref(resolved_ref);
+        match *self.ast.type_references.type_reference(unwrapped) {
+            TypeReferenceNode::Reference { referee, .. } => {
+                self.validate_nested_run_placements_in_ref(
+                    referee,
+                    bindings,
+                    fallback_span,
+                    depth + 1,
+                );
+            }
+            TypeReferenceNode::Constrained { base_type, .. } => {
+                self.validate_nested_run_placements_in_ref(
+                    base_type,
+                    bindings,
+                    fallback_span,
+                    depth + 1,
+                );
+            }
+            TypeReferenceNode::FixedArray { element_type, .. }
+            | TypeReferenceNode::Slice { element_type } => {
+                self.validate_nested_run_placements_in_ref(
+                    element_type,
+                    bindings,
+                    fallback_span,
+                    depth + 1,
+                );
+            }
+            TypeReferenceNode::Generic { arguments, .. } => {
+                let arg_handles: Vec<TypeReferenceHandle> = self
+                    .ast
+                    .type_references
+                    .type_reference_handles(arguments)
+                    .iter()
+                    .map(|&arg| self.substitute_placement_type_ref(arg, bindings))
+                    .collect();
+                if let Some(owner_sym) = self.resolved.type_symbol(self.dense_index, unwrapped) {
+                    if self.resolved.intrinsic(owner_sym.raw()) == Some(IntrinsicDeclaration::Run)
+                        && arg_handles.len() == 2
+                    {
+                        self.validate_run_placement_pair(
+                            arg_handles[0],
+                            arg_handles[1],
+                            fallback_span,
+                        );
+                    } else if !arg_handles.is_empty() {
+                        self.validate_nested_data_run_placements_depth(
+                            owner_sym.raw(),
+                            &arg_handles,
+                            fallback_span,
+                            depth + 1,
+                        );
+                    }
+                }
+            }
+            TypeReferenceNode::Named(_)
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => {}
+        }
+    }
+
+    pub(super) fn validate_nested_data_run_placements(
+        &mut self,
+        owner_symbol_id: u32,
+        arg_handles: &[TypeReferenceHandle],
+        fallback_span: SourceSpan,
+    ) {
+        self.validate_nested_data_run_placements_depth(
+            owner_symbol_id,
+            arg_handles,
+            fallback_span,
+            0,
+        );
+    }
+
+    fn validate_nested_data_run_placements_depth(
+        &mut self,
+        owner_symbol_id: u32,
+        arg_handles: &[TypeReferenceHandle],
+        fallback_span: SourceSpan,
+        depth: usize,
+    ) {
+        if depth >= 6 {
+            return;
+        }
+        let Some((tparam_syms, field_refs)) =
+            self.ast.roots.items.iter().find_map(|&item_handle| {
+                if self
+                    .resolved
+                    .item_symbol(self.dense_index, item_handle)
+                    .map(SymbolId::raw)
+                    != Some(owner_symbol_id)
+                {
+                    return None;
+                }
+                let Item::Data(data) = self.ast.items.item(item_handle) else {
+                    return None;
+                };
+                if data.type_parameters.is_empty() {
+                    return None;
+                }
+                let syms: Vec<Option<SymbolId>> = self
+                    .ast
+                    .items
+                    .type_parameters(data.type_parameters)
+                    .iter()
+                    .map(|param| self.resolved.parameter_symbol(param.name.source_span()))
+                    .collect();
+                let mut refs = Vec::new();
+                for member in self.ast.items.data_members(data.members) {
+                    match member {
+                        syntax_trees::item::DataMember::Field(field) => {
+                            refs.push(field.type_reference);
+                        }
+                        syntax_trees::item::DataMember::Variant(variant) => {
+                            for field in self.ast.items.data_payload_fields(variant.payload) {
+                                refs.push(field.type_reference);
+                            }
+                        }
+                        syntax_trees::item::DataMember::Retired(_) => {}
+                    }
+                }
+                Some((syms, refs))
+            })
+        else {
+            return;
+        };
+        let bindings: Vec<(SymbolId, TypeReferenceHandle)> = tparam_syms
+            .into_iter()
+            .zip(arg_handles.iter().copied())
+            .filter_map(|(sym, arg)| sym.map(|s| (s, arg)))
+            .collect();
+        if bindings.is_empty() {
+            return;
+        }
+        for field_ref in field_refs {
+            self.validate_nested_run_placements_in_ref(
+                field_ref,
+                &bindings,
+                fallback_span,
+                depth + 1,
+            );
+        }
     }
 }

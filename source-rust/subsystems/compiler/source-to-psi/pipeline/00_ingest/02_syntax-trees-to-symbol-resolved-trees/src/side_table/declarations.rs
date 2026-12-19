@@ -211,7 +211,10 @@ pub(crate) fn index_file_aliases(
                 | BundledFile::CoreAtomic
                 | BundledFile::CoreContent
                 | BundledFile::CoreInteger
-                | BundledFile::CoreNumericPolicy),
+                | BundledFile::CoreNumericPolicy
+                | BundledFile::CoreRun
+                | BundledFile::CoreExtent
+                | BundledFile::CoreAccess),
             ) = core
             {
                 let module = symbols.ensure_source_module(file.source_id);

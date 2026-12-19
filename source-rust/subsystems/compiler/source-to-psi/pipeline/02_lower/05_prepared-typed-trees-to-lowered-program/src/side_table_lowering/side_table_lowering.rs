@@ -3753,6 +3753,27 @@ fn lower_from_side_tables_internal(
     context.target = target;
     context.bind_contract_sources(sources);
 
+    if let Some(source_map) = context.sources {
+        for item in context.syntax.root_items() {
+            if let syntax_trees::item::Item::Machine(machine) = item
+                && machine.bodyless
+                && !machine.boundary
+                && source_map
+                    .get(machine.name.source_span().source_id)
+                    .is_some_and(|file| file.origin != source_admission::SourceOrigin::Toolchain)
+            {
+                let name = machine.name.as_str(context.syntax);
+                return Err(crate::reject(
+                    entry_fallback,
+                    crate::SourceOrigin::of(machine.name.source_span()),
+                    format!(
+                        "`{name}` has no body and is neither a boundary signature nor a compiler-catalog primitive"
+                    ),
+                ));
+            }
+        }
+    }
+
     let mut signatures = lower_declarations_and_signatures(
         &mut context,
         input.entry_specialization,

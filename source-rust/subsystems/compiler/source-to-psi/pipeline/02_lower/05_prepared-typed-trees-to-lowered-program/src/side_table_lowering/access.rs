@@ -693,6 +693,29 @@ pub(super) fn instance_with_arguments(
     arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
     spec_type_args: &[u32],
 ) -> Checked<DomainInstance> {
+    let arg_pairs: Vec<(
+        syntax_trees::types::TypeReferenceHandle,
+        Option<typed_trees::side_table::TypeId>,
+    )> = context
+        .syntax
+        .type_references
+        .type_reference_handles(arguments)
+        .iter()
+        .map(|&r| (r, None))
+        .collect();
+    instance_with_argument_refs(context, definition, machine, &arg_pairs, spec_type_args)
+}
+
+pub(super) fn instance_with_argument_refs(
+    context: &mut SideTableContext<'_>,
+    definition: &DomainDefinition,
+    machine: MachineId,
+    arg_handles: &[(
+        syntax_trees::types::TypeReferenceHandle,
+        Option<typed_trees::side_table::TypeId>,
+    )],
+    spec_type_args: &[u32],
+) -> Checked<DomainInstance> {
     let params = context
         .syntax
         .items
@@ -709,10 +732,6 @@ pub(super) fn instance_with_arguments(
         return Err(unsupported(machine));
     }
     let symbol = domain_symbol(context, definition).ok_or_else(|| unsupported(machine))?;
-    let arg_handles = context
-        .syntax
-        .type_references
-        .type_reference_handles(arguments);
     if generic_type_only && arg_handles.len() == params.len() {
         use application_identity::type_identity::encoding::{atom, compound};
         use application_identity::type_identity::vocabulary::{ConstraintForm, Label, TypeForm};
@@ -733,8 +752,10 @@ pub(super) fn instance_with_arguments(
                     .map(|decl| context.effective_machine_type_parameters(Some(plan.source), decl))
                     .filter(|span| !span.is_empty())
             });
-        for &arg_ref in arg_handles {
-            let raw_ty = if let Some(arg_ty) = context.type_reference_type(arg_ref) {
+        for &(arg_ref, explicit_ty) in arg_handles {
+            let raw_ty = if let Some(ty) = explicit_ty {
+                ty.raw()
+            } else if let Some(arg_ty) = context.type_reference_type(arg_ref) {
                 arg_ty.raw()
             } else {
                 let sym = context.resolved.type_symbol(context.dense_index, arg_ref);
@@ -875,37 +896,99 @@ pub(super) fn instance_with_arguments(
                 }
             };
             // The type pool erases placement domains. Include them in the
-            // same application identity used for lookup and publication.
-            let actual = context
+            // same application identity used for lookup and publication,
+            // unwrapping transparent non-generic type aliases along the way.
+            let mut actual = context
                 .active_spec_arg_ref_for_type_reference(arg_ref)
                 .map_or(arg_ref, |(_, reference)| reference);
-            if let TypeReferenceNode::Constrained { constraints, .. } =
-                context.syntax.type_references.type_reference(actual)
-            {
-                let mut qualifiers = Vec::new();
-                for (ordinal, constraint) in context
-                    .syntax
-                    .type_references
-                    .constraints(*constraints)
-                    .iter()
-                    .enumerate()
-                {
-                    if !constraint.arguments.is_empty() {
-                        return Err(unsupported(machine));
-                    }
-                    let domain = context
-                        .constraint_definition(actual, ordinal)
-                        .ok_or_else(|| unsupported(machine))?;
-                    let symbol =
-                        domain_symbol(context, domain).ok_or_else(|| unsupported(machine))?;
-                    let name =
-                        super::contracts::format_domain_qualified_name(context.syntax, domain);
-                    let encoded = compound(
-                        ConstraintForm::DeclaredDomain,
-                        [atom(Label::Name, &format!("{name}@{symbol}"))],
-                    );
-                    qualifiers.push((encoded, name));
+            let mut qualifiers = Vec::new();
+            for _ in 0..16 {
+                if !actual.is_valid() {
+                    break;
                 }
+                match context.syntax.type_references.type_reference(actual) {
+                    TypeReferenceNode::Named(alias_ident) => {
+                        let expanded = context
+                            .resolved
+                            .type_symbol(context.dense_index, actual)
+                            .and_then(|sym| context.item_for_symbol(sym.raw()))
+                            .and_then(|handle| match context.syntax.items.item(handle) {
+                                Item::TypeAlias(alias) if alias.type_parameters.is_empty() => {
+                                    if alias.expansion.is_valid() {
+                                        Some(alias.expansion)
+                                    } else if alias.authored_expansion.is_valid() {
+                                        Some(alias.authored_expansion)
+                                    } else {
+                                        None
+                                    }
+                                }
+                                _ => None,
+                            })
+                            .or_else(|| {
+                                let alias_source = alias_ident.source_span().source_id;
+                                let alias_name = alias_ident.as_str(context.syntax);
+                                context.syntax.root_items().find_map(|item| match item {
+                                    Item::TypeAlias(alias)
+                                        if alias.type_parameters.is_empty()
+                                            && alias.name.source_span().source_id
+                                                == alias_source
+                                            && alias.name.as_str(context.syntax) == alias_name =>
+                                    {
+                                        if alias.expansion.is_valid() {
+                                            Some(alias.expansion)
+                                        } else if alias.authored_expansion.is_valid() {
+                                            Some(alias.authored_expansion)
+                                        } else {
+                                            None
+                                        }
+                                    }
+                                    _ => None,
+                                })
+                            });
+                        if let Some(next) = expanded
+                            && next != actual
+                        {
+                            actual = next;
+                            continue;
+                        }
+                        break;
+                    }
+                    TypeReferenceNode::Constrained {
+                        base_type,
+                        constraints,
+                    } => {
+                        for (ordinal, constraint) in context
+                            .syntax
+                            .type_references
+                            .constraints(*constraints)
+                            .iter()
+                            .enumerate()
+                        {
+                            if !constraint.arguments.is_empty() {
+                                return Err(unsupported(machine));
+                            }
+                            let domain = context
+                                .constraint_definition(actual, ordinal)
+                                .ok_or_else(|| unsupported(machine))?;
+                            let symbol = domain_symbol(context, domain)
+                                .ok_or_else(|| unsupported(machine))?;
+                            let name = super::contracts::format_domain_qualified_name(
+                                context.syntax,
+                                domain,
+                            );
+                            let encoded = compound(
+                                ConstraintForm::DeclaredDomain,
+                                [atom(Label::Name, &format!("{name}@{symbol}"))],
+                            );
+                            qualifiers.push((encoded, name));
+                        }
+                        actual = *base_type;
+                        continue;
+                    }
+                    _ => break,
+                }
+            }
+            if !qualifiers.is_empty() {
                 qualifiers.sort_unstable();
                 qualifiers.dedup();
                 for (index, (_, name)) in qualifiers.iter().enumerate() {
@@ -941,7 +1024,7 @@ pub(super) fn instance_with_arguments(
         context.generic_access_domains.push((
             symbol,
             canonical_args,
-            format!("<{}>", labels.join(",")),
+            format!("<{}>", labels.join(", ")),
             arg_identities,
         ));
         return Ok(DomainInstance {

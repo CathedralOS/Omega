@@ -288,28 +288,81 @@ impl<'a> SideTableContext<'a> {
         &self,
         handle: TypeReferenceHandle,
     ) -> bool {
-        if !handle.is_valid() {
+        self.type_reference_has_constrained_descendant_depth(handle, 0)
+    }
+
+    fn type_reference_has_constrained_descendant_depth(
+        &self,
+        handle: TypeReferenceHandle,
+        depth: usize,
+    ) -> bool {
+        if !handle.is_valid() || depth >= 16 {
             return false;
         }
         match self.syntax.type_references.type_reference(handle) {
             syntax_trees::types::TypeReferenceNode::Constrained { .. } => true,
-            syntax_trees::types::TypeReferenceNode::Named(_) => self
-                .active_spec_arg_ref_for_type_reference(handle)
-                .is_some_and(|(_, arg_ref)| {
-                    self.type_reference_has_constrained_descendant(arg_ref)
-                }),
+            syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                if self
+                    .active_spec_arg_ref_for_type_reference(handle)
+                    .is_some_and(|(_, arg_ref)| {
+                        self.type_reference_has_constrained_descendant_depth(arg_ref, depth + 1)
+                    })
+                {
+                    return true;
+                }
+                let expanded = self
+                    .resolved
+                    .type_symbol(self.dense_index, handle)
+                    .and_then(|sym| self.item_for_symbol(sym.raw()))
+                    .and_then(|item_handle| match self.syntax.items.item(item_handle) {
+                        Item::TypeAlias(alias) if alias.type_parameters.is_empty() => {
+                            if alias.expansion.is_valid() {
+                                Some(alias.expansion)
+                            } else if alias.authored_expansion.is_valid() {
+                                Some(alias.authored_expansion)
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        let source_id = ident.source_span().source_id;
+                        let name = ident.as_str(self.syntax);
+                        self.syntax.root_items().find_map(|item| match item {
+                            Item::TypeAlias(alias)
+                                if alias.type_parameters.is_empty()
+                                    && alias.name.source_span().source_id == source_id
+                                    && alias.name.as_str(self.syntax) == name =>
+                            {
+                                if alias.expansion.is_valid() {
+                                    Some(alias.expansion)
+                                } else if alias.authored_expansion.is_valid() {
+                                    Some(alias.authored_expansion)
+                                } else {
+                                    None
+                                }
+                            }
+                            _ => None,
+                        })
+                    });
+                expanded.is_some_and(|target| {
+                    target != handle
+                        && self.type_reference_has_constrained_descendant_depth(target, depth + 1)
+                })
+            }
             syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } => self
                 .syntax
                 .type_references
                 .type_reference_handles(*arguments)
                 .iter()
-                .any(|&arg| self.type_reference_has_constrained_descendant(arg)),
+                .any(|&arg| self.type_reference_has_constrained_descendant_depth(arg, depth + 1)),
             syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
-                self.type_reference_has_constrained_descendant(*referee)
+                self.type_reference_has_constrained_descendant_depth(*referee, depth + 1)
             }
             syntax_trees::types::TypeReferenceNode::Slice { element_type }
             | syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. } => {
-                self.type_reference_has_constrained_descendant(*element_type)
+                self.type_reference_has_constrained_descendant_depth(*element_type, depth + 1)
             }
             _ => false,
         }

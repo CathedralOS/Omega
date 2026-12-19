@@ -1118,6 +1118,36 @@ pub(super) fn close_specializations(
                                     && forwarded != 0
                                 {
                                     forwarded
+                                } else if !arg.type_reference.is_valid()
+                                    && let [single] = arg.path.as_ref()
+                                    && arg.application.is_none()
+                                    && let Some(alias_target) =
+                                        syntax.root_items().find_map(|item| {
+                                            let syntax_trees::item::Item::TypeAlias(alias) = item
+                                            else {
+                                                return None;
+                                            };
+                                            if !alias.type_parameters.is_empty()
+                                                || alias.name.source_span().source_id
+                                                    != single.source_span().source_id
+                                                || alias.name.as_str(syntax)
+                                                    != single.as_str(syntax)
+                                            {
+                                                return None;
+                                            }
+                                            let target = if alias.expansion.is_valid() {
+                                                alias.expansion
+                                            } else {
+                                                alias.authored_expansion
+                                            };
+                                            (target.is_valid()
+                                                && prep_type_reference_has_constrained_descendant(
+                                                    syntax, target,
+                                                ))
+                                            .then_some(target)
+                                        })
+                                {
+                                    pack_type_reference_handle(alias_target)
                                 } else {
                                     0
                                 };
@@ -1430,22 +1460,59 @@ fn prep_type_reference_has_constrained_descendant(
     syntax: &SyntaxTrees,
     handle: TypeReferenceHandle,
 ) -> bool {
-    if !handle.is_valid() {
+    prep_type_reference_has_constrained_descendant_depth(syntax, handle, 0)
+}
+
+fn prep_type_reference_has_constrained_descendant_depth(
+    syntax: &SyntaxTrees,
+    handle: TypeReferenceHandle,
+    depth: usize,
+) -> bool {
+    if !handle.is_valid() || depth >= 16 {
         return false;
     }
     match syntax.type_references.type_reference(handle) {
         TypeReferenceNode::Constrained { .. } => true,
+        TypeReferenceNode::Named(ident) => {
+            let source_id = ident.source_span().source_id;
+            let name = ident.as_str(syntax);
+            syntax.root_items().any(|item| {
+                let syntax_trees::item::Item::TypeAlias(alias) = item else {
+                    return false;
+                };
+                if !alias.type_parameters.is_empty()
+                    || alias.name.source_span().source_id != source_id
+                    || alias.name.as_str(syntax) != name
+                {
+                    return false;
+                }
+                let target = if alias.expansion.is_valid() {
+                    alias.expansion
+                } else {
+                    alias.authored_expansion
+                };
+                target.is_valid()
+                    && target != handle
+                    && prep_type_reference_has_constrained_descendant_depth(
+                        syntax,
+                        target,
+                        depth + 1,
+                    )
+            })
+        }
         TypeReferenceNode::Generic { arguments, .. } => syntax
             .type_references
             .type_reference_handles(*arguments)
             .iter()
-            .any(|&arg| prep_type_reference_has_constrained_descendant(syntax, arg)),
+            .any(|&arg| {
+                prep_type_reference_has_constrained_descendant_depth(syntax, arg, depth + 1)
+            }),
         TypeReferenceNode::Reference { referee, .. } => {
-            prep_type_reference_has_constrained_descendant(syntax, *referee)
+            prep_type_reference_has_constrained_descendant_depth(syntax, *referee, depth + 1)
         }
         TypeReferenceNode::Slice { element_type }
         | TypeReferenceNode::FixedArray { element_type, .. } => {
-            prep_type_reference_has_constrained_descendant(syntax, *element_type)
+            prep_type_reference_has_constrained_descendant_depth(syntax, *element_type, depth + 1)
         }
         TypeReferenceNode::StaticSelection(argument)
         | TypeReferenceNode::ConstructorCarrier(argument) => {
@@ -1458,15 +1525,19 @@ fn prep_type_reference_has_constrained_descendant(
                 .state_parameters(signature.parameters)
                 .iter()
                 .any(|&param_handle| {
-                    prep_type_reference_has_constrained_descendant(
+                    prep_type_reference_has_constrained_descendant_depth(
                         syntax,
                         syntax.items.state_parameter(param_handle).type_reference,
+                        depth + 1,
                     )
                 })
-                || prep_type_reference_has_constrained_descendant(syntax, signature.return_type)
+                || prep_type_reference_has_constrained_descendant_depth(
+                    syntax,
+                    signature.return_type,
+                    depth + 1,
+                )
         }
         TypeReferenceNode::ConstExpression(_)
-        | TypeReferenceNode::Named(_)
         | TypeReferenceNode::SomeOpening(_)
         | TypeReferenceNode::Unit => false,
     }
