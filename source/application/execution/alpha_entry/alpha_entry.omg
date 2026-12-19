@@ -1046,16 +1046,21 @@ public machine handle_standalone_request_with_workspace(
     crashes? Trap {
     transition truncated || request_bytes.length > |standalone|::OCREQ_STAGING_LIMIT_BYTES {
         true -> {
+            // The stream stops at the first excess byte. A supplied slice can expose more.
+            let observed: u64 = match request_bytes.length > |standalone|::OCREQ_STAGING_LIMIT_BYTES {
+                true -> |standalone|::clamp_public_u64(request_bytes.length),
+                false -> ALPHA_REQUEST_STAGING_CAPACITY
+            };
             let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
                 response_output,
                 |standalone|::HALT_INCOMPLETE,
                 |standalone|::SPACE_REQUEST,
                 26u32,
-                0u64,
+                |standalone|::OCREQ_STAGING_LIMIT_BYTES,
                 0u32,
                 0u32,
                 |standalone|::OCREQ_STAGING_LIMIT_BYTES,
-                |standalone|::OCREQ_STAGING_LIMIT_BYTES + 1u64
+                observed
             );
             dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
         },

@@ -347,7 +347,7 @@ machine check_framing_and_single_file(
     response: @mutable [u8],
     request_buffer: @mutable [u8]
 )
-    requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 2048u64
+    requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 65538u64
     crashes? Trap {
     // 1. Malformed prefix ("OCRX"): rejects at offset 3 with OCOUT V1 Reject frame (exit 1).
     let bad_magic: [u8; 4] = [79u8, 67u8, 82u8, 88u8];
@@ -360,6 +360,21 @@ machine check_framing_and_single_file(
     let overflow_outcome: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@bad_magic[..], true, workspace, response);
     require_ok(overflow_outcome.encoded && overflow_outcome.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES && overflow_outcome.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE);
     require_ok(response[8u64] == |standalone|::HALT_INCOMPLETE && response[9u64] == |standalone|::SPACE_REQUEST && response[12u64] == 26u8);
+
+    // Little-endian coordinate and limit are 65,536. The stream saw one extra byte.
+    require_ok(response[16u64] == 0u8 && response[18u64] == 1u8 && response[26u64] == 1u8);
+    require_ok(response[32u64] == 1u8 && response[34u64] == 1u8);
+
+    // Direct callers can supply a longer slice. Preserve the observed length.
+    let oversized: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @request_buffer[..65538u64],
+        false,
+        workspace,
+        response
+    );
+    require_ok(oversized.encoded && oversized.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && oversized.response_length == 40u64);
+    require_ok(response[12u64] == 26u8 && response[18u64] == 1u8 && response[26u64] == 1u8);
+    require_ok(response[32u64] == 2u8 && response[34u64] == 1u8);
 
     // 3. Valid 16-byte OCREQ header with empty subject/invocation fails Phase 2 at offset 16 (exit 1).
     let empty_sections: [u8; 16] = [
@@ -802,7 +817,7 @@ public machine test_alpha_entry_e2e_compile_and_fail_closed()
     crashes? Trap {
     mutable workspace: |entry|::AlphaCompileWorkspace;
     mutable response: [u8; |entry|::ALPHA_RESPONSE_CAPACITY];
-    mutable request_buffer: [u8; 2048];
+    mutable request_buffer: [u8; 65538];
     check_framing_and_single_file(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
     check_multi_file_same_package(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
     check_cross_package_and_refusals(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
