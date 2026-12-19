@@ -333,10 +333,29 @@ fn type_reference_target_label(
     let (element_type, closing) = match node {
         TypeReferenceNode::Slice { element_type } => (*element_type, "]"),
         TypeReferenceNode::FixedArray { element_type, .. } => (*element_type, "; N]"),
-        _ => {
+        TypeReferenceNode::Reference { .. }
+        | TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::Generic { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::Named(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => {
             let element = match node {
                 TypeReferenceNode::Named(name) => name.as_str(syntax_trees),
-                _ => "?",
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => "?",
             };
             let mut label = String::with_capacity(depth + element.len() + suffix_length);
             label.extend(std::iter::repeat_n('[', depth));

@@ -33,7 +33,29 @@ fn evidence_projections_retain_identifiers_without_a_path() {
         .iter_expressions()
         .find_map(|(_, node)| match node {
             ExpressionNode::Call(call) => Some(call),
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .unwrap();
     let [plain, qualified, name] = &*call.machine_arguments else {
@@ -63,7 +85,29 @@ fn nested_static_arguments_keep_each_list_contiguous() {
         .iter_expressions()
         .find_map(|(_, node)| match node {
             ExpressionNode::Call(call) => Some(call),
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .unwrap();
     assert_eq!(call.lifetime_arguments[0].as_str(&syntax), "outer");
@@ -97,7 +141,29 @@ fn nested_static_arguments_keep_each_list_contiguous() {
         .iter_expressions()
         .find_map(|(_, node)| match node {
             ExpressionNode::Call(call) => Some(call),
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .unwrap();
     let [owner, footer] = &*call.machine_arguments else {
@@ -196,7 +262,17 @@ fn check_call_extents(text: &str, expected: &[(&str, &str, &str)]) {
             .root_items()
             .filter_map(|item| match item {
                 syntax_trees::item::Item::Const(definition) => Some(definition.initializer),
-                _ => None,
+                syntax_trees::item::Item::Capability(_)
+                | syntax_trees::item::Item::Conformance(_)
+                | syntax_trees::item::Item::Data(_)
+                | syntax_trees::item::Item::Domain(_)
+                | syntax_trees::item::Item::Measure(_)
+                | syntax_trees::item::Item::Package(_)
+                | syntax_trees::item::Item::Proposition(_)
+                | syntax_trees::item::Item::Use(_)
+                | syntax_trees::item::Item::Machine(_)
+                | syntax_trees::item::Item::Trait(_)
+                | syntax_trees::item::Item::TypeAlias(_) => None,
             })
             .collect::<Vec<_>>();
         let mut spans = Vec::new();
@@ -327,7 +403,17 @@ fn applied_requirement_call_keeps_its_trait_application_as_static_receiver() {
         .root_items()
         .filter_map(|item| match item {
             syntax_trees::item::Item::Const(definition) => Some(definition.initializer),
-            _ => None,
+            syntax_trees::item::Item::Capability(_)
+            | syntax_trees::item::Item::Conformance(_)
+            | syntax_trees::item::Item::Data(_)
+            | syntax_trees::item::Item::Domain(_)
+            | syntax_trees::item::Item::Measure(_)
+            | syntax_trees::item::Item::Package(_)
+            | syntax_trees::item::Item::Proposition(_)
+            | syntax_trees::item::Item::Use(_)
+            | syntax_trees::item::Item::Machine(_)
+            | syntax_trees::item::Item::Trait(_)
+            | syntax_trees::item::Item::TypeAlias(_) => None,
         })
         .collect::<Vec<_>>();
     let applied = |expression, trait_name: &str, arity: u32, member: &str, static_arguments| {
@@ -433,7 +519,29 @@ fn chained_requirement_calls_retain_only_the_receiver_selection() {
             .iter_expressions()
             .find_map(|(_, node)| match node {
                 ExpressionNode::Call(call) => Some(call),
-                _ => None,
+                ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Name { .. }
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => None,
             })
             .unwrap();
         assert!(call.target_is_static && !call.callee.is_valid());
@@ -618,7 +726,17 @@ fn boolean_type_operands_do_not_turn_qualified_type_arguments_into_indices() {
         .root_items()
         .find_map(|item| match item {
             syntax_trees::item::Item::Machine(machine) => Some(machine),
-            _ => None,
+            syntax_trees::item::Item::Capability(_)
+            | syntax_trees::item::Item::Conformance(_)
+            | syntax_trees::item::Item::Const(_)
+            | syntax_trees::item::Item::Data(_)
+            | syntax_trees::item::Item::Domain(_)
+            | syntax_trees::item::Item::Measure(_)
+            | syntax_trees::item::Item::Package(_)
+            | syntax_trees::item::Item::Proposition(_)
+            | syntax_trees::item::Item::Use(_)
+            | syntax_trees::item::Item::Trait(_)
+            | syntax_trees::item::Item::TypeAlias(_) => None,
         })
         .expect("machine");
     let state = syntax
@@ -665,7 +783,17 @@ fn explicit_arguments_belong_to_their_expression_path_component() {
         .root_items()
         .filter_map(|item| match item {
             syntax_trees::item::Item::Const(definition) => Some(definition.initializer),
-            _ => None,
+            syntax_trees::item::Item::Capability(_)
+            | syntax_trees::item::Item::Conformance(_)
+            | syntax_trees::item::Item::Data(_)
+            | syntax_trees::item::Item::Domain(_)
+            | syntax_trees::item::Item::Measure(_)
+            | syntax_trees::item::Item::Package(_)
+            | syntax_trees::item::Item::Proposition(_)
+            | syntax_trees::item::Item::Use(_)
+            | syntax_trees::item::Item::Machine(_)
+            | syntax_trees::item::Item::Trait(_)
+            | syntax_trees::item::Item::TypeAlias(_) => None,
         })
         .collect::<Vec<_>>();
     let call = |index: usize| {

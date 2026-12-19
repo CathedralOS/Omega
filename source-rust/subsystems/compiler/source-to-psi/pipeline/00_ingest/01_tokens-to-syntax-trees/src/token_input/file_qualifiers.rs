@@ -44,7 +44,16 @@ fn schema_name(trees: &SyntaxTrees, schema: TypeReferenceHandle) -> Option<&str>
         | TypeReferenceNode::Generic {
             base_name: name, ..
         } => Some(name.as_str(trees)),
-        _ => None,
+        TypeReferenceNode::Reference { .. }
+        | TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Slice { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => None,
     }
 }
 
@@ -235,7 +244,29 @@ impl<'source> FileQualifiers<'source> {
                             .last()
                             .is_some_and(|part| part.as_str(trees) == "tests")
                 }
-                _ => false,
+                ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Name { .. }
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => false,
             };
             if !is_tests_facet {
                 return;
@@ -399,7 +430,7 @@ impl<'source> FileQualifiers<'source> {
             match usage.role {
                 QualifierUse::Description(_) => needs_description_apis = true,
                 QualifierUse::RootOperand(_) => needs_root_operand_traits = true,
-                _ => {}
+                QualifierUse::Host | QualifierUse::Product | QualifierUse::Service => {}
             }
             if needs_description_apis && needs_root_operand_traits {
                 break;
@@ -438,7 +469,18 @@ impl<'source> FileQualifiers<'source> {
                             .as_ref()
                             .is_some_and(|name| name.as_str(trees) == "Build");
                     }
-                    _ => {}
+                    Item::Capability(_)
+                    | Item::Conformance(_)
+                    | Item::Const(_)
+                    | Item::Data(_)
+                    | Item::Domain(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Proposition(_)
+                    | Item::Use(_)
+                    | Item::Machine(_)
+                    | Item::Trait(_)
+                    | Item::TypeAlias(_) => {}
                 }
             }
             if !description_apis.is_sorted() {

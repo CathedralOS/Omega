@@ -329,7 +329,29 @@ fn check_static_addition(source: &str, inline_values: &[i64], left: i64, right: 
         .iter_expressions()
         .find_map(|(_, node)| match node {
             ExpressionNode::Call(call) => Some(call),
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .unwrap();
     // The callee, two operands, addition and call are the only expression rows.
@@ -495,7 +517,29 @@ fn static_arithmetic_keeps_the_selected_name_as_an_operand() {
             .iter_expressions()
             .find_map(|(_, node)| match node {
                 ExpressionNode::Call(call) => Some(call),
-                _ => None,
+                ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Name { .. }
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => None,
             })
             .expect("allocation call");
         let argument = &call.machine_arguments[argument_index];
@@ -543,7 +587,29 @@ fn static_operands_keep_called_members_on_their_receiver() {
         .iter_expressions()
         .filter_map(|(handle, node)| match node {
             ExpressionNode::Call(call) => Some((handle, call)),
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         });
     let (size_expression, size) = calls.next().expect("size call");
     assert!(size.target_is_static && !size.callee.is_valid());
@@ -580,7 +646,29 @@ fn static_operands_keep_called_members_on_their_receiver() {
         .iter_expressions()
         .find_map(|(_, node)| match node {
             ExpressionNode::Call(call) => call.machine_arguments[0].application.as_ref(),
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .expect("uninvoked layout selection");
     let member = selection.expressions.static_member(layout.member).unwrap();
@@ -611,7 +699,29 @@ fn static_paths_use_the_storage_of_their_final_operand() {
         .iter_expressions()
         .find_map(|(_, node)| match node {
             ExpressionNode::Call(call) => Some(call),
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .expect("encode call");
     let [packet, width, evidence, header] = call.machine_arguments.as_ref() else {

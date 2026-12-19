@@ -20,7 +20,68 @@ pub(crate) fn parse_operator_spelling<'tokens, 'source>(
             {
                 break;
             }
-            _ => count += 1,
+            PunctuationKind::PlusWrapping
+            | PunctuationKind::PlusSaturating
+            | PunctuationKind::PlusTrapping
+            | PunctuationKind::PlusEqual
+            | PunctuationKind::Plus
+            | PunctuationKind::MinusWrapping
+            | PunctuationKind::MinusSaturating
+            | PunctuationKind::MinusTrapping
+            | PunctuationKind::Arrow
+            | PunctuationKind::MinusEqual
+            | PunctuationKind::Minus
+            | PunctuationKind::AsteriskWrapping
+            | PunctuationKind::AsteriskSaturating
+            | PunctuationKind::AsteriskTrapping
+            | PunctuationKind::AsteriskEqual
+            | PunctuationKind::Asterisk
+            | PunctuationKind::SlashWrapping
+            | PunctuationKind::SlashSaturating
+            | PunctuationKind::SlashTrapping
+            | PunctuationKind::SlashEqual
+            | PunctuationKind::Slash
+            | PunctuationKind::PercentWrapping
+            | PunctuationKind::PercentSaturating
+            | PunctuationKind::PercentTrapping
+            | PunctuationKind::PercentEqual
+            | PunctuationKind::Percent
+            | PunctuationKind::LessLessWrapping
+            | PunctuationKind::LessLessSaturating
+            | PunctuationKind::LessLessTrapping
+            | PunctuationKind::LessLess
+            | PunctuationKind::LessEqual
+            | PunctuationKind::Less
+            | PunctuationKind::ColonColon
+            | PunctuationKind::Colon
+            | PunctuationKind::DotDotEqual
+            | PunctuationKind::DotDot
+            | PunctuationKind::Dot
+            | PunctuationKind::EqualEqual
+            | PunctuationKind::Equal
+            | PunctuationKind::ExclamationEqual
+            | PunctuationKind::Exclamation
+            | PunctuationKind::GreaterEqual
+            | PunctuationKind::Greater
+            | PunctuationKind::Backslash
+            | PunctuationKind::Dollar
+            | PunctuationKind::At
+            | PunctuationKind::AndAnd
+            | PunctuationKind::Ampersand
+            | PunctuationKind::PipePipe
+            | PunctuationKind::Pipe
+            | PunctuationKind::Apostrophe
+            | PunctuationKind::Caret
+            | PunctuationKind::Comma
+            | PunctuationKind::Hash
+            | PunctuationKind::LeftBrace
+            | PunctuationKind::LeftBracket
+            | PunctuationKind::LeftParen
+            | PunctuationKind::RightBrace
+            | PunctuationKind::RightBracket
+            | PunctuationKind::RightParen
+            | PunctuationKind::Question
+            | PunctuationKind::Tilde => count += 1,
         }
     }
 

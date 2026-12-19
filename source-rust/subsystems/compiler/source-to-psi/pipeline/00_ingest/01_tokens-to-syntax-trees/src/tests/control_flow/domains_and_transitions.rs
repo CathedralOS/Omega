@@ -487,7 +487,9 @@ fn retains_complete_default_domain_predicate() {
                 DataMember::Variant(variant) => {
                     parsed.items.proof_facts(variant.requires_facts).len()
                 }
-                _ => panic!("expected only variant members"),
+                DataMember::Field(_) | DataMember::Retired(_) => {
+                    panic!("expected only variant members")
+                }
             });
     assert_eq!(
         fact_counts.next(),
@@ -553,7 +555,7 @@ fn parses_value_and_policy_domain_chain_as_one_constrained_type() {
         .iter()
         .find_map(|member| match member {
             DataMember::Field(field) => Some(field),
-            _ => None,
+            DataMember::Variant(_) | DataMember::Retired(_) => None,
         })
         .expect("data field");
     let TypeReferenceNode::Constrained { constraints, .. } =
@@ -585,7 +587,18 @@ fn preserves_open_index_operator_expression_in_domain_argument() {
         .root_items()
         .find_map(|item| match item {
             Item::Data(data) if data.name.as_str(&parsed) == "Rate" => Some(data),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("Rate data");
     let field = parsed
@@ -594,7 +607,7 @@ fn preserves_open_index_operator_expression_in_domain_argument() {
         .iter()
         .find_map(|member| match member {
             DataMember::Field(field) => Some(field),
-            _ => None,
+            DataMember::Variant(_) | DataMember::Retired(_) => None,
         })
         .expect("Rate::value field");
     let TypeReferenceNode::Constrained { constraints, .. } =
@@ -641,7 +654,7 @@ fn qualified_field_domains_keep_their_written_names() {
         .iter()
         .filter_map(|member| match member {
             DataMember::Field(field) => Some(field),
-            _ => None,
+            DataMember::Variant(_) | DataMember::Retired(_) => None,
         })
         .collect::<Vec<_>>();
 
@@ -762,7 +775,16 @@ fn borrows_bind_before_casts_and_after_field_and_index_access() {
         .iter()
         .filter_map(|handle| match parsed.statements.statement(*handle) {
             StatementNode::LocalData(local) => Some(local),
-            _ => None,
+            StatementNode::Assembly(_)
+            | StatementNode::RootBinding(_)
+            | StatementNode::AssemblyFact(_)
+            | StatementNode::Assignment(_)
+            | StatementNode::Call(_)
+            | StatementNode::ProofOutputBindingStatement(_)
+            | StatementNode::Expression(_)
+            | StatementNode::Transition(_)
+            | StatementNode::Dispatch(_)
+            | StatementNode::AuthoredAssembly(_) => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(locals.len(), 2);
@@ -809,7 +831,16 @@ fn parses_structural_recast_targets_as_type_references() {
         .iter()
         .filter_map(|handle| match parsed.statements.statement(*handle) {
             StatementNode::LocalData(local) => Some(local),
-            _ => None,
+            StatementNode::Assembly(_)
+            | StatementNode::RootBinding(_)
+            | StatementNode::AssemblyFact(_)
+            | StatementNode::Assignment(_)
+            | StatementNode::Call(_)
+            | StatementNode::ProofOutputBindingStatement(_)
+            | StatementNode::Expression(_)
+            | StatementNode::Transition(_)
+            | StatementNode::Dispatch(_)
+            | StatementNode::AuthoredAssembly(_) => None,
         })
         .collect::<Vec<_>>();
 
@@ -1253,7 +1284,18 @@ fn parses_outcome_arm_payload_and_erased_proof_selectors() {
         .root_items()
         .find_map(|item| match item {
             Item::Machine(machine) if machine.name.as_str(&parsed) == "inspect" => Some(machine),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .into_iter()
         .flat_map(|machine| parsed.items.state_handles(machine.states))
@@ -1308,7 +1350,18 @@ fn outcome_proof_selectors_preserve_one_subject_and_the_same_arm_shape() {
                 Item::Machine(machine) if machine.name.as_str(&parsed) == "inspect" => {
                     Some(machine)
                 }
-                _ => None,
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_) => None,
             })
             .expect("inspect machine");
         let entry = parsed

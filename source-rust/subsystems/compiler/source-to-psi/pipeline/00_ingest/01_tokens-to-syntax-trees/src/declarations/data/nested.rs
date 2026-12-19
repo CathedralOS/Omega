@@ -46,7 +46,14 @@ fn nominal_head(node: &TypeReferenceNode) -> Option<&Identifier> {
         } => Some(name),
         TypeReferenceNode::ConstructorCarrier(selection)
         | TypeReferenceNode::StaticSelection(selection) => selection.path.first(),
-        _ => None,
+        TypeReferenceNode::Reference { .. }
+        | TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Slice { .. }
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => None,
     }
 }
 
@@ -132,7 +139,28 @@ impl NestedData {
                     }
                     continue;
                 }
-                _ => continue,
+                ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Name { .. }
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => continue,
             };
             if let Some(head) = path(syntax.expressions.identifier_path_members(members)) {
                 expression_paths.push((handle, head));
@@ -182,7 +210,14 @@ impl NestedData {
                     | TypeReferenceNode::StaticSelection(selection) => {
                         selection.path[0] = qualified
                     }
-                    _ => unreachable!("matched a nominal head"),
+                    TypeReferenceNode::Reference { .. }
+                    | TypeReferenceNode::Constrained { .. }
+                    | TypeReferenceNode::FixedArray { .. }
+                    | TypeReferenceNode::Slice { .. }
+                    | TypeReferenceNode::Callable { .. }
+                    | TypeReferenceNode::ConstExpression(_)
+                    | TypeReferenceNode::SomeOpening(_)
+                    | TypeReferenceNode::Unit => unreachable!("matched a nominal head"),
                 }
                 node
             };

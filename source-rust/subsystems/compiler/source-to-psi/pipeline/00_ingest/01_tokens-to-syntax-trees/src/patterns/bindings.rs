@@ -617,7 +617,12 @@ fn rewrite_block_statements(
             StatementNode::Call(call) => StmtPlan::Call(call.expression),
             StatementNode::Expression(expression) => StmtPlan::Expression(*expression),
             StatementNode::Dispatch(dispatch) => StmtPlan::Dispatch(*dispatch),
-            _ => StmtPlan::Skip,
+            StatementNode::Assembly(_)
+            | StatementNode::RootBinding(_)
+            | StatementNode::AssemblyFact(_)
+            | StatementNode::ProofOutputBindingStatement(_)
+            | StatementNode::Transition(_)
+            | StatementNode::AuthoredAssembly(_) => StmtPlan::Skip,
         };
         match plan {
             StmtPlan::Skip => {}

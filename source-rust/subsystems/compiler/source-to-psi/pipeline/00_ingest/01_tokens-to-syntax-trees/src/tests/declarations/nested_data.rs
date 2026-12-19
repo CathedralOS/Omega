@@ -12,7 +12,18 @@ fn data<'p>(parsed: &'p SyntaxTrees, name: &str) -> &'p DataDefinition {
         .root_items()
         .find_map(|item| match item {
             Item::Data(data) if data.name.as_str(parsed) == name => Some(data),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .unwrap_or_else(|| panic!("no root data declaration `{name}`"))
 }
@@ -22,7 +33,17 @@ fn root_data_names(parsed: &SyntaxTrees) -> Vec<&str> {
         .root_items()
         .filter_map(|item| match item {
             Item::Data(data) => Some(data.name.as_str(parsed)),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .collect()
 }
@@ -32,7 +53,16 @@ fn member_types(parsed: &SyntaxTrees, data: &DataDefinition) -> Vec<(String, Str
     let named = |handle: TypeReferenceHandle| match parsed.type_references.type_reference(handle) {
         TypeReferenceNode::Named(name) => name.as_str(parsed).to_owned(),
         TypeReferenceNode::Generic { base_name, .. } => format!("{}<..>", base_name.as_str(parsed)),
-        other => format!("{other:?}"),
+        other @ TypeReferenceNode::Reference { .. }
+        | other @ TypeReferenceNode::Constrained { .. }
+        | other @ TypeReferenceNode::FixedArray { .. }
+        | other @ TypeReferenceNode::Slice { .. }
+        | other @ TypeReferenceNode::StaticSelection(_)
+        | other @ TypeReferenceNode::ConstructorCarrier(_)
+        | other @ TypeReferenceNode::Callable { .. }
+        | other @ TypeReferenceNode::ConstExpression(_)
+        | other @ TypeReferenceNode::SomeOpening(_)
+        | other @ TypeReferenceNode::Unit => format!("{other:?}"),
     };
     let mut types = Vec::new();
     for member in parsed.items.data_members(data.members) {
@@ -95,7 +125,9 @@ fn a_nested_declaration_is_a_root_declaration_under_its_owner_name() {
         .iter()
         .map(|member| match member {
             DataMember::Variant(variant) => variant.name.as_str(&parsed),
-            _ => panic!("the nested sum holds only its cases"),
+            DataMember::Field(_) | DataMember::Retired(_) => {
+                panic!("the nested sum holds only its cases")
+            }
         })
         .collect();
     assert_eq!(cases, ["GetUser", "CountUsers"]);
@@ -202,7 +234,17 @@ fn a_nested_declaration_keeps_its_own_parameters() {
         .root_items()
         .find_map(|item| match item {
             Item::TypeAlias(alias) => Some(alias),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_) => None,
         })
         .expect("the nested alias is a root declaration");
     assert_eq!(header.name.as_str(&parsed), "Outer::Header");
@@ -296,7 +338,28 @@ fn a_nested_case_in_a_requirement_keeps_its_owner_and_authored_span() {
                 assert_eq!(&source[at.start..at.end], "Operation::Value");
                 constructors.push(name.as_str(&parsed));
             }
-            _ => {}
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => {}
         }
     }
     assert_eq!(heads, ["Outer::Operation", "Operation"]);
@@ -317,7 +380,29 @@ fn qualifying_a_nested_callee_leaves_its_single_name_receiver_unqualified() {
         .iter_expressions()
         .find_map(|(_, node)| match node {
             ExpressionNode::Call(call) => Some(call),
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .expect("nested call");
     let head = |handle| {

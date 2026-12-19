@@ -294,7 +294,17 @@ machine build(builder: @mutable Build) {
                         .iter()
                         .all(|usage| usage.role == syntax_trees::item::FileQualifierRole::Product),
             )),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -342,7 +352,17 @@ machine build(builder: @mutable BuildPlan) {
                     .map(|usage| usage.role)
                     .collect::<Vec<_>>(),
             )),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -731,7 +751,17 @@ fn root_operand_file_roles_follow_the_declared_build_record() {
                         .iter()
                         .all(|usage| usage.role == syntax_trees::item::FileQualifierRole::Product),
             ),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         });
         assert_eq!(import, Some(product_only), "{text}");
     }
@@ -753,7 +783,17 @@ fn product_operand_nested_type_arguments_keep_product_file_qualifier_role() {
             Item::Use(UseItem { qualifiers, .. }) => {
                 Some(parsed.items.file_qualifiers(*qualifiers))
             }
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("provider use item");
     assert_eq!(qualifiers.len(), 3);
@@ -790,7 +830,18 @@ fn applied_reflection_records_each_file_qualified_type_in_its_operand() {
                     .map(|qualifier| qualifier.role)
                     .collect::<Vec<_>>(),
             ),
-            _ => None,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
         })
         .expect("the model file import");
     assert_eq!(

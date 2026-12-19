@@ -301,7 +301,16 @@ fn parse_refinement_clause<'tokens, 'source>(
                         TypeReferenceNode::Generic { base_name, .. } => {
                             Some(base_name.as_str(syntax_trees))
                         }
-                        _ => None,
+                        TypeReferenceNode::Reference { .. }
+                        | TypeReferenceNode::Constrained { .. }
+                        | TypeReferenceNode::FixedArray { .. }
+                        | TypeReferenceNode::Slice { .. }
+                        | TypeReferenceNode::StaticSelection(_)
+                        | TypeReferenceNode::ConstructorCarrier(_)
+                        | TypeReferenceNode::Callable { .. }
+                        | TypeReferenceNode::ConstExpression(_)
+                        | TypeReferenceNode::SomeOpening(_)
+                        | TypeReferenceNode::Unit => None,
                     },
                 );
             let qualifies_base =

@@ -137,7 +137,18 @@ pub(crate) fn parse_item<'tokens, 'source>(
                         match item {
                             Item::Data(data) => data.is_public = true,
                             Item::TypeAlias(alias) => alias.is_public = true,
-                            _ => unreachable!("a data family holds data and type aliases"),
+                            Item::Capability(_)
+                            | Item::Conformance(_)
+                            | Item::Const(_)
+                            | Item::Domain(_)
+                            | Item::Measure(_)
+                            | Item::Package(_)
+                            | Item::Proposition(_)
+                            | Item::Use(_)
+                            | Item::Machine(_)
+                            | Item::Trait(_) => {
+                                unreachable!("a data family holds data and type aliases")
+                            }
                         }
                     }
                 }
@@ -150,7 +161,7 @@ pub(crate) fn parse_item<'tokens, 'source>(
                     Item::Machine(machine) => machine.is_public = true,
                     Item::Proposition(proposition) => proposition.is_public = true,
                     Item::Trait(trait_definition) => trait_definition.is_public = true,
-                    _ => {
+                    Item::Capability(_) | Item::Measure(_) | Item::Package(_) | Item::Use(_) => {
                         return Err(rest
                             .error_here("`public` is not yet supported on this declaration kind"));
                     }

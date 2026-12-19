@@ -180,7 +180,66 @@ fn cast_entry_kind(input: Input<'_, '_>) -> Option<CastEntryKind> {
         PunctuationKind::Plus => Some(CastEntryKind::Add),
         PunctuationKind::Minus => Some(CastEntryKind::Remove),
         PunctuationKind::Equal => Some(CastEntryKind::Keep),
-        _ => None,
+        PunctuationKind::PlusWrapping
+        | PunctuationKind::PlusSaturating
+        | PunctuationKind::PlusTrapping
+        | PunctuationKind::PlusEqual
+        | PunctuationKind::MinusWrapping
+        | PunctuationKind::MinusSaturating
+        | PunctuationKind::MinusTrapping
+        | PunctuationKind::Arrow
+        | PunctuationKind::MinusEqual
+        | PunctuationKind::AsteriskWrapping
+        | PunctuationKind::AsteriskSaturating
+        | PunctuationKind::AsteriskTrapping
+        | PunctuationKind::AsteriskEqual
+        | PunctuationKind::Asterisk
+        | PunctuationKind::SlashWrapping
+        | PunctuationKind::SlashSaturating
+        | PunctuationKind::SlashTrapping
+        | PunctuationKind::SlashEqual
+        | PunctuationKind::Slash
+        | PunctuationKind::PercentWrapping
+        | PunctuationKind::PercentSaturating
+        | PunctuationKind::PercentTrapping
+        | PunctuationKind::PercentEqual
+        | PunctuationKind::Percent
+        | PunctuationKind::LessLessWrapping
+        | PunctuationKind::LessLessSaturating
+        | PunctuationKind::LessLessTrapping
+        | PunctuationKind::LessLess
+        | PunctuationKind::LessEqual
+        | PunctuationKind::Less
+        | PunctuationKind::ColonColon
+        | PunctuationKind::Colon
+        | PunctuationKind::DotDotEqual
+        | PunctuationKind::DotDot
+        | PunctuationKind::Dot
+        | PunctuationKind::EqualEqual
+        | PunctuationKind::ExclamationEqual
+        | PunctuationKind::Exclamation
+        | PunctuationKind::GreaterEqual
+        | PunctuationKind::Greater
+        | PunctuationKind::Backslash
+        | PunctuationKind::Dollar
+        | PunctuationKind::At
+        | PunctuationKind::AndAnd
+        | PunctuationKind::Ampersand
+        | PunctuationKind::PipePipe
+        | PunctuationKind::Pipe
+        | PunctuationKind::Apostrophe
+        | PunctuationKind::Caret
+        | PunctuationKind::Comma
+        | PunctuationKind::Hash
+        | PunctuationKind::LeftBrace
+        | PunctuationKind::LeftBracket
+        | PunctuationKind::LeftParen
+        | PunctuationKind::RightBrace
+        | PunctuationKind::RightBracket
+        | PunctuationKind::RightParen
+        | PunctuationKind::Semicolon
+        | PunctuationKind::Question
+        | PunctuationKind::Tilde => None,
     }
 }
 
@@ -269,7 +328,67 @@ pub(crate) fn range_separator(input: &Input<'_, '_>) -> Option<bool> {
     match input.first_punctuation()? {
         PunctuationKind::DotDotEqual => Some(true),
         PunctuationKind::DotDot => Some(false),
-        _ => None,
+        PunctuationKind::PlusWrapping
+        | PunctuationKind::PlusSaturating
+        | PunctuationKind::PlusTrapping
+        | PunctuationKind::PlusEqual
+        | PunctuationKind::Plus
+        | PunctuationKind::MinusWrapping
+        | PunctuationKind::MinusSaturating
+        | PunctuationKind::MinusTrapping
+        | PunctuationKind::Arrow
+        | PunctuationKind::MinusEqual
+        | PunctuationKind::Minus
+        | PunctuationKind::AsteriskWrapping
+        | PunctuationKind::AsteriskSaturating
+        | PunctuationKind::AsteriskTrapping
+        | PunctuationKind::AsteriskEqual
+        | PunctuationKind::Asterisk
+        | PunctuationKind::SlashWrapping
+        | PunctuationKind::SlashSaturating
+        | PunctuationKind::SlashTrapping
+        | PunctuationKind::SlashEqual
+        | PunctuationKind::Slash
+        | PunctuationKind::PercentWrapping
+        | PunctuationKind::PercentSaturating
+        | PunctuationKind::PercentTrapping
+        | PunctuationKind::PercentEqual
+        | PunctuationKind::Percent
+        | PunctuationKind::LessLessWrapping
+        | PunctuationKind::LessLessSaturating
+        | PunctuationKind::LessLessTrapping
+        | PunctuationKind::LessLess
+        | PunctuationKind::LessEqual
+        | PunctuationKind::Less
+        | PunctuationKind::ColonColon
+        | PunctuationKind::Colon
+        | PunctuationKind::Dot
+        | PunctuationKind::EqualEqual
+        | PunctuationKind::Equal
+        | PunctuationKind::ExclamationEqual
+        | PunctuationKind::Exclamation
+        | PunctuationKind::GreaterEqual
+        | PunctuationKind::Greater
+        | PunctuationKind::Backslash
+        | PunctuationKind::Dollar
+        | PunctuationKind::At
+        | PunctuationKind::AndAnd
+        | PunctuationKind::Ampersand
+        | PunctuationKind::PipePipe
+        | PunctuationKind::Pipe
+        | PunctuationKind::Apostrophe
+        | PunctuationKind::Caret
+        | PunctuationKind::Comma
+        | PunctuationKind::Hash
+        | PunctuationKind::LeftBrace
+        | PunctuationKind::LeftBracket
+        | PunctuationKind::LeftParen
+        | PunctuationKind::RightBrace
+        | PunctuationKind::RightBracket
+        | PunctuationKind::RightParen
+        | PunctuationKind::Semicolon
+        | PunctuationKind::Question
+        | PunctuationKind::Tilde => None,
     }
 }
 
@@ -331,7 +450,28 @@ pub(crate) fn build_call_expression_handle(
             }
             (target, receiver, false)
         }
-        _ => (
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => (
             Identifier::new("$callable", syntax_trees.expressions.source_span(callee)),
             ExpressionHandle::invalid(),
             false,
@@ -613,7 +753,28 @@ fn try_parse_static_value_argument<'tokens, 'source>(
                 ..Default::default()
             }
         }
-        _ => StaticMachineArgument {
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => StaticMachineArgument {
             type_reference: syntax.type_references.insert(
                 syntax_trees::types::TypeReferenceNode::ConstExpression(expression),
             ),

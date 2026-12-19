@@ -90,7 +90,17 @@ fn nested_initializer_match_retains_expression_local_dispatch() {
         .root_items()
         .find_map(|item| match item {
             syntax_trees::item::Item::Machine(machine) => Some(machine),
-            _ => None,
+            syntax_trees::item::Item::Capability(_)
+            | syntax_trees::item::Item::Conformance(_)
+            | syntax_trees::item::Item::Const(_)
+            | syntax_trees::item::Item::Data(_)
+            | syntax_trees::item::Item::Domain(_)
+            | syntax_trees::item::Item::Measure(_)
+            | syntax_trees::item::Item::Package(_)
+            | syntax_trees::item::Item::Proposition(_)
+            | syntax_trees::item::Item::Use(_)
+            | syntax_trees::item::Item::Trait(_)
+            | syntax_trees::item::Item::TypeAlias(_) => None,
         })
         .expect("machine");
     let state = trees
@@ -102,7 +112,16 @@ fn nested_initializer_match_retains_expression_local_dispatch() {
         .iter()
         .find_map(|statement| match trees.statements.statement(*statement) {
             syntax_trees::statement::StatementNode::LocalData(local) => Some(local),
-            _ => None,
+            syntax_trees::statement::StatementNode::Assembly(_)
+            | syntax_trees::statement::StatementNode::RootBinding(_)
+            | syntax_trees::statement::StatementNode::AssemblyFact(_)
+            | syntax_trees::statement::StatementNode::Assignment(_)
+            | syntax_trees::statement::StatementNode::Call(_)
+            | syntax_trees::statement::StatementNode::ProofOutputBindingStatement(_)
+            | syntax_trees::statement::StatementNode::Expression(_)
+            | syntax_trees::statement::StatementNode::Transition(_)
+            | syntax_trees::statement::StatementNode::Dispatch(_)
+            | syntax_trees::statement::StatementNode::AuthoredAssembly(_) => None,
         })
         .expect("initializer owner");
     let ExpressionNode::Match(outer) = trees.expressions.expression(local.initial_value) else {
@@ -135,7 +154,29 @@ fn nested_match_spans_stop_before_trailing_comments() {
                 table.source_span(handle).span,
                 table.match_arms(dispatch.arms),
             )),
-            _ => None,
+            ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         });
     let (inner_span, [condition, fallback]) = matches.next().expect("inner match") else {
         panic!("expected both inner arms");
@@ -161,7 +202,29 @@ fn nested_tuple_subjects_preserve_order_and_enclosing_arguments() {
         .iter_expressions()
         .find_map(|(_, node)| match node {
             ExpressionNode::Call(call) => Some(call),
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .expect("enclosing call");
     let name = |expression| {
@@ -286,7 +349,29 @@ fn nested_field_tests_publish_one_contiguous_span_per_arm() {
     let table = &trees.expressions;
     let mut matches = table.iter_expressions().filter_map(|(_, node)| match node {
         ExpressionNode::Match(dispatch) => Some(dispatch),
-        _ => None,
+        ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => None,
     });
     let inner = matches.next().expect("nested match");
     let outer = matches.next().expect("outer match");
@@ -405,7 +490,29 @@ fn value_match_keeps_proof_selectors_on_each_destructure() {
         .iter_expressions()
         .find_map(|(_, node)| match node {
             ExpressionNode::Match(dispatch) => Some(dispatch),
-            _ => None,
+            ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .expect("value match");
     let [success, failure, empty] = trees.expressions.match_arms(dispatch.arms) else {
@@ -689,7 +796,29 @@ fn bound_values_keep_nested_fields_and_operands_contiguous() {
         .iter_expressions()
         .find_map(|(_, node)| match node {
             ExpressionNode::Match(dispatch) => Some(*dispatch),
-            _ => None,
+            ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .expect("match");
     let capture = table.match_captures(dispatch)[0];
@@ -750,7 +879,30 @@ fn rewritten_match_rows_survive_a_nested_arm_between_changes() {
         .iter_expressions()
         .find_map(|(_, node)| match node {
             ExpressionNode::Match(dispatch) if dispatch.arms.len() == 1 => Some(*dispatch),
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .expect("outer match");
     let capture = table.match_captures(outer)[0];
@@ -773,7 +925,30 @@ fn rewritten_match_rows_survive_a_nested_arm_between_changes() {
             ExpressionNode::Match(dispatch) if dispatch.arms.len() == 4 => {
                 Some(table.match_arms(dispatch.arms))
             }
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .expect("original arms");
     assert_eq!(&original[0], unchanged);
@@ -825,7 +1000,29 @@ fn shadowed_binding_keeps_the_original_nested_match() {
         .iter_expressions()
         .filter_map(|(handle, node)| match node {
             ExpressionNode::Match(dispatch) => Some((handle, *dispatch)),
-            _ => None,
+            ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         });
     let (inner_handle, inner) = matches.next().expect("inner match");
     let (_, outer) = matches.next().expect("outer match");
@@ -901,7 +1098,30 @@ fn nested_match_reuses_the_unaffected_tuple_subject() {
     let table = &trees.expressions;
     let mut tuples = table.iter_expressions().filter_map(|(_, node)| match node {
         ExpressionNode::Match(dispatch) if dispatch.subjects.len() == 2 => Some(*dispatch),
-        _ => None,
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => None,
     });
     let original = tuples.next().expect("authored tuple");
     let rewritten = tuples.next().expect("tuple reading the outer binding");
@@ -983,7 +1203,29 @@ fn tuple_record_fields_bind_after_sibling_tests() {
         .iter_expressions()
         .filter_map(|(_, node)| match node {
             ExpressionNode::Match(dispatch) => Some(*dispatch),
-            _ => None,
+            ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .last()
         .expect("outer match");
@@ -1044,7 +1286,29 @@ fn tuple_components_keep_nested_rows_and_enclosing_bindings() {
         .iter_expressions()
         .filter_map(|(_, node)| match node {
             ExpressionNode::Match(dispatch) => Some(*dispatch),
-            _ => None,
+            ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .last()
         .expect("outer match");
@@ -1158,7 +1422,29 @@ fn positional_match_projections_keep_their_subject_and_position() {
         .iter_expressions()
         .find_map(|(_, node)| match node {
             ExpressionNode::Match(dispatch) => Some(*dispatch),
-            _ => None,
+            ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .expect("tuple match");
     let [first, second] = table.match_captures(dispatch) else {
@@ -1209,7 +1495,29 @@ fn a_single_subject_keeps_empty_and_comma_separated_patterns_positional() {
         .iter_expressions()
         .find_map(|(_, node)| match node {
             ExpressionNode::Match(dispatch) => Some(*dispatch),
-            _ => None,
+            ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         })
         .unwrap();
     let [empty, pair, rest, grouped, fallback] = table.match_arms(dispatch.arms) else {
