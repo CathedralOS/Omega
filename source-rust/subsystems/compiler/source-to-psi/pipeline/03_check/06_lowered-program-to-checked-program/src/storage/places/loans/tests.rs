@@ -87,6 +87,59 @@ requires slot < 2u64
 }
 
 #[test]
+fn joined_provider_view_retains_its_storage_parent() {
+    let source = r#"
+public data Row {
+    bytes: [u8; 2];
+    length: u64;
+}
+
+public boundary trait Pages {
+    machine bytes<'row>(row: @'row Row) -> @'row[u8] reaches none;
+}
+
+machine view<'row>(row: @'row Row) -> @'row[u8]
+    reaches Pages
+{
+    transition {
+        row.length == 0 -> "",
+        row.length <= 2 -> @row.bytes[0..row.length],
+        _ -> Pages::bytes(row)
+    }
+}
+
+machine measure(bytes: @[u8]) -> u64 {
+    bytes.length
+}
+
+public machine entry(row: @mutable Row) -> u64
+    reaches Pages
+{
+    let chosen: @[u8] = view(row);
+    measure(chosen)
+}
+"#;
+    let verdict = judge_entry(source);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "the provider and inline alternatives each have their own permission: {verdict:?}"
+    );
+
+    let conflicting = source.replace(
+        "    measure(chosen)",
+        "    row.bytes[0] = 7u8;\n    measure(chosen)",
+    );
+    let verdict = judge_entry(&conflicting);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "the provider alternative must not release the inline borrow: {verdict:?}"
+    );
+}
+
+#[test]
 fn joined_byte_view_keeps_the_index_captured_at_a_call_terminator() {
     let source = r#"
 data Row { bytes: [u8; 2]; length: u64; }
