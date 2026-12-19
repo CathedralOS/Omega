@@ -23,95 +23,107 @@ pub struct DirectCallParts<'a> {
 /// Read a direct call through the operands its invocation declares, adding
 /// only the call's result role and its outcome-specific evidence.
 pub fn direct_call_parts(kind: &OperationKind) -> Option<DirectCallParts<'_>> {
-    match kind {
-        OperationKind::Call {
-            callee, arguments, ..
-        } => Some(DirectCallParts {
+    if let OperationKind::Call {
+        callee, arguments, ..
+    } = kind
+    {
+        Some(DirectCallParts {
             callee: *callee,
             role: DirectCallRole::Scalar,
             arguments,
             structural_arguments: &[],
             selected_evidence: &[],
-        }),
-        OperationKind::CallStructuralScalar {
-            callee,
-            arguments,
-            structural_arguments,
-            ..
-        } => Some(DirectCallParts {
+        })
+    } else if let OperationKind::CallStructuralScalar {
+        callee,
+        arguments,
+        structural_arguments,
+        ..
+    } = kind
+    {
+        Some(DirectCallParts {
             callee: *callee,
             role: DirectCallRole::Scalar,
             arguments,
             structural_arguments,
             selected_evidence: &[],
-        }),
-        OperationKind::CallUnit {
-            callee,
-            arguments,
-            structural_arguments,
-            ..
-        } => Some(DirectCallParts {
+        })
+    } else if let OperationKind::CallUnit {
+        callee,
+        arguments,
+        structural_arguments,
+        ..
+    } = kind
+    {
+        Some(DirectCallParts {
             callee: *callee,
             role: DirectCallRole::Unit,
             arguments,
             structural_arguments,
             selected_evidence: &[],
-        }),
-        OperationKind::CallStructural {
-            callee,
-            structural_arguments,
-            selected_evidence,
-            ..
-        } => Some(DirectCallParts {
+        })
+    } else if let OperationKind::CallStructural {
+        callee,
+        structural_arguments,
+        selected_evidence,
+        ..
+    } = kind
+    {
+        Some(DirectCallParts {
             callee: *callee,
             role: DirectCallRole::Structural,
             arguments: &[],
             structural_arguments,
             selected_evidence,
-        }),
-        OperationKind::CallStructuralWithScalarArguments {
-            callee,
-            arguments,
-            structural_arguments,
-            selected_evidence,
-            ..
-        } => Some(DirectCallParts {
+        })
+    } else if let OperationKind::CallStructuralWithScalarArguments {
+        callee,
+        arguments,
+        structural_arguments,
+        selected_evidence,
+        ..
+    } = kind
+    {
+        Some(DirectCallParts {
             callee: *callee,
             role: DirectCallRole::Structural,
             arguments,
             structural_arguments,
             selected_evidence,
-        }),
-        _ => None,
+        })
+    } else {
+        None
     }
 }
 
 pub fn call_structural_arguments(kind: &OperationKind) -> &[StructuralArgument] {
-    match kind {
-        OperationKind::BoundaryCall {
-            structural_arguments,
-            ..
-        }
-        | OperationKind::CallMachine {
-            structural_arguments,
-            ..
-        }
-        | OperationKind::CallUnit {
-            structural_arguments,
-            ..
-        }
-        | OperationKind::CallStructuralScalar {
-            structural_arguments,
-            ..
-        }
-        | OperationKind::CallStructural {
-            structural_arguments,
-            ..
-        }
-        | OperationKind::CallStructuralWithScalarArguments {
-            structural_arguments,
-            ..
-        } => structural_arguments,
-        _ => &[],
+    if let OperationKind::BoundaryCall {
+        structural_arguments,
+        ..
+    }
+    | OperationKind::CallMachine {
+        structural_arguments,
+        ..
+    }
+    | OperationKind::CallUnit {
+        structural_arguments,
+        ..
+    }
+    | OperationKind::CallStructuralScalar {
+        structural_arguments,
+        ..
+    }
+    | OperationKind::CallStructural {
+        structural_arguments,
+        ..
+    }
+    | OperationKind::CallStructuralWithScalarArguments {
+        structural_arguments,
+        ..
+    } = kind
+    {
+        structural_arguments
+    } else {
+        &[]
     }
 }

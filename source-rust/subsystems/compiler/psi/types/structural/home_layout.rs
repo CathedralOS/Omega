@@ -304,7 +304,16 @@ fn field_nonzero_info<'types>(
                         })
                     }
                 }
-                _ => {
+                StructuralFieldType::Scalar(_)
+                | StructuralFieldType::Atomic(_)
+                | StructuralFieldType::AtomicBoundedInteger(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
+                | StructuralFieldType::IeeeFloat(_)
+                | StructuralFieldType::ByteSequence(_)
+                | StructuralFieldType::PredicateByteSequence { .. }
+                | StructuralFieldType::Structural(_)
+                | StructuralFieldType::Erased { .. } => {
                     let mut nested = field_nonzero_info(
                         find,
                         inner,
@@ -326,7 +335,13 @@ fn field_nonzero_info<'types>(
             visited.pop();
             result
         }
-        _ => None,
+        StructuralFieldType::Scalar(_)
+        | StructuralFieldType::Atomic(_)
+        | StructuralFieldType::AtomicBoundedInteger(_)
+        | StructuralFieldType::IeeeFloat(_)
+        | StructuralFieldType::ByteSequence(_)
+        | StructuralFieldType::PredicateByteSequence { .. }
+        | StructuralFieldType::Erased { .. } => None,
     }
 }
 
@@ -487,21 +502,36 @@ fn proposition_proves_nonzero(
                 || (target.matches_math(right)
                     && math_constant_signum(left).is_some_and(|s| s != 0))
         }
-        _ => false,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => false,
     }
 }
 
 fn is_equality_to_zero(prop: &Proposition, target: &Target<'_>) -> bool {
-    match prop {
-        Proposition::Equal(left, right) => {
-            (target.matches_scalar(left) && scalar_constant_signum(right) == Some(0))
-                || (target.matches_scalar(right) && scalar_constant_signum(left) == Some(0))
-        }
-        Proposition::IntegerMathEqual(left, right) => {
-            (target.matches_math(left) && math_constant_signum(right) == Some(0))
-                || (target.matches_math(right) && math_constant_signum(left) == Some(0))
-        }
-        _ => false,
+    if let Proposition::Equal(left, right) = prop {
+        (target.matches_scalar(left) && scalar_constant_signum(right) == Some(0))
+            || (target.matches_scalar(right) && scalar_constant_signum(left) == Some(0))
+    } else if let Proposition::IntegerMathEqual(left, right) = prop {
+        (target.matches_math(left) && math_constant_signum(right) == Some(0))
+            || (target.matches_math(right) && math_constant_signum(left) == Some(0))
+    } else {
+        false
     }
 }
 
@@ -513,60 +543,62 @@ fn proposition_is_exact_nonzero(
     integer_type: IntegerType,
     case_guard: Option<StructuralCaseId>,
 ) -> bool {
-    match prop {
-        Proposition::Implication {
-            premise,
-            conclusion,
-        } => {
-            if let Some(case) = case_guard
-                && is_case_membership(premise, case)
-            {
-                return proposition_is_exact_nonzero(conclusion, target, integer_type, None);
-            }
-            matches!(conclusion.as_ref(), Proposition::Falsehood)
-                && is_equality_to_zero(premise, target)
-        }
-        Proposition::Disjunction(parts) if parts.len() == 2 => {
-            let lt_zero = |p: &Proposition| match p {
-                Proposition::LessThan(l, r) => {
-                    target.matches_scalar(l) && scalar_constant_signum(r) == Some(0)
-                }
-                Proposition::IntegerMathLessThan(l, r) => {
-                    target.matches_math(l) && math_constant_signum(r) == Some(0)
-                }
-                _ => false,
-            };
-            let gt_zero = |p: &Proposition| match p {
-                Proposition::LessThan(l, r) => {
-                    target.matches_scalar(r) && scalar_constant_signum(l) == Some(0)
-                }
-                Proposition::IntegerMathLessThan(l, r) => {
-                    target.matches_math(r) && math_constant_signum(l) == Some(0)
-                }
-                _ => false,
-            };
-            (lt_zero(&parts[0]) && gt_zero(&parts[1])) || (gt_zero(&parts[0]) && lt_zero(&parts[1]))
-        }
-        // For unsigned integers, `0 < x` and `1 <= x` are equivalent to `x != 0`.
-        Proposition::LessThan(left, right) if integer_type.sign() == IntegerSign::Unsigned => {
-            target.matches_scalar(right) && scalar_constant_signum(left) == Some(0)
-        }
-        Proposition::LessOrEqual(left, right) if integer_type.sign() == IntegerSign::Unsigned => {
-            target.matches_scalar(right)
-                && matches!(
-                    left,
-                    ScalarTerm::Integer {
-                        value: IntegerValue::Unsigned(1),
-                        ..
-                    }
-                )
-        }
-        Proposition::IntegerMathLessThan(left, right)
-            if integer_type.sign() == IntegerSign::Unsigned =>
+    if let Proposition::Implication {
+        premise,
+        conclusion,
+    } = prop
+    {
+        if let Some(case) = case_guard
+            && is_case_membership(premise, case)
         {
-            target.matches_math(right) && math_constant_signum(left) == Some(0)
+            return proposition_is_exact_nonzero(conclusion, target, integer_type, None);
         }
-        _ => false,
+        matches!(conclusion.as_ref(), Proposition::Falsehood)
+            && is_equality_to_zero(premise, target)
+    } else if let Proposition::Disjunction(parts) = prop
+        && parts.len() == 2
+    {
+        let lt_zero = |p: &Proposition| {
+            if let Proposition::LessThan(l, r) = p {
+                target.matches_scalar(l) && scalar_constant_signum(r) == Some(0)
+            } else if let Proposition::IntegerMathLessThan(l, r) = p {
+                target.matches_math(l) && math_constant_signum(r) == Some(0)
+            } else {
+                false
+            }
+        };
+        let gt_zero = |p: &Proposition| {
+            if let Proposition::LessThan(l, r) = p {
+                target.matches_scalar(r) && scalar_constant_signum(l) == Some(0)
+            } else if let Proposition::IntegerMathLessThan(l, r) = p {
+                target.matches_math(r) && math_constant_signum(l) == Some(0)
+            } else {
+                false
+            }
+        };
+        (lt_zero(&parts[0]) && gt_zero(&parts[1])) || (gt_zero(&parts[0]) && lt_zero(&parts[1]))
+    } else if let Proposition::LessThan(left, right) = prop
+        && integer_type.sign() == IntegerSign::Unsigned
+    {
+        // For unsigned integers, `0 < x` and `1 <= x` are equivalent to `x != 0`.
+        target.matches_scalar(right) && scalar_constant_signum(left) == Some(0)
+    } else if let Proposition::LessOrEqual(left, right) = prop
+        && integer_type.sign() == IntegerSign::Unsigned
+    {
+        target.matches_scalar(right)
+            && matches!(
+                left,
+                ScalarTerm::Integer {
+                    value: IntegerValue::Unsigned(1),
+                    ..
+                }
+            )
+    } else if let Proposition::IntegerMathLessThan(left, right) = prop
+        && integer_type.sign() == IntegerSign::Unsigned
+    {
+        target.matches_math(right) && math_constant_signum(left) == Some(0)
+    } else {
+        false
     }
 }
 

@@ -519,10 +519,15 @@ impl BoundaryMachineDeclaration {
     /// Admission validates any primitive link before execution consumes it.
     pub const fn external_completion_requirement(&self) -> semantic_vocabulary::BoundaryMachineId {
         match &self.declaration {
-            Some(declaration) => match declaration.execution {
-                CheckedBoundaryExecution::HostedPrimitive { requirement, .. } => requirement,
-                _ => self.id,
-            },
+            Some(declaration) => {
+                if let CheckedBoundaryExecution::HostedPrimitive { requirement, .. } =
+                    declaration.execution
+                {
+                    requirement
+                } else {
+                    self.id
+                }
+            }
             None => self.id,
         }
     }
@@ -576,7 +581,7 @@ impl BoundaryMachineDeclaration {
         }
         let result_domains = (match &self.result {
             BoundaryMachineResult::Structural(result) => Some(result),
-            _ => None,
+            BoundaryMachineResult::Unit | BoundaryMachineResult::Scalar(_) => None,
         })
         .into_iter()
         .flat_map(|result| {
@@ -589,7 +594,7 @@ impl BoundaryMachineDeclaration {
         })
         .chain(self.membership_ensures.iter().filter_map(|row| match row {
             crate::RuntimeDomainMembership::Structural { domain, .. } => Some(domain),
-            _ => None,
+            crate::RuntimeDomainMembership::Scalar { .. } => None,
         }));
         let mut consumed_qualifications: Option<Vec<StructuralDomainId>> = None;
         let mut consumes_qualification = |required: StructuralDomainId| {

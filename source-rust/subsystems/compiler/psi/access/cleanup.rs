@@ -71,7 +71,7 @@ impl TerminalAffineCleanupAction {
     pub const fn invoked_machine(&self) -> Option<MachineId> {
         match self {
             Self::InvokeOwned(cleanup) => Some(cleanup.cleanup_machine),
-            _ => None,
+            Self::DiscardRoot(_) | Self::DiscardResidual(_) | Self::RetireHome(_) => None,
         }
     }
 

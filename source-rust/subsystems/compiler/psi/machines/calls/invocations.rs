@@ -55,8 +55,8 @@ impl super::super::Block {
                     },
                 })
             })
-            .chain(match &self.terminator {
-                Terminator::ExternalCompletion {
+            .chain(
+                if let Terminator::ExternalCompletion {
                     edge,
                     boundary,
                     kind,
@@ -64,17 +64,21 @@ impl super::super::Block {
                     structural_arguments,
                     requirement_obligations,
                     ..
-                } => Some(BoundaryInvocation {
-                    block: self.id,
-                    site: InvocationSite::ExternalCompletion(*edge),
-                    boundary: *boundary,
-                    arguments,
-                    structural_arguments,
-                    requirement_obligations,
-                    completion: BoundaryInvocationCompletion::External(*kind),
-                }),
-                _ => None,
-            })
+                } = &self.terminator
+                {
+                    Some(BoundaryInvocation {
+                        block: self.id,
+                        site: InvocationSite::ExternalCompletion(*edge),
+                        boundary: *boundary,
+                        arguments,
+                        structural_arguments,
+                        requirement_obligations,
+                        completion: BoundaryInvocationCompletion::External(*kind),
+                    })
+                } else {
+                    None
+                },
+            )
     }
 }
 
@@ -224,15 +228,16 @@ impl OperationKind {
             claim_transfers,
             requirement_obligations,
             crash_continuations,
-        ) = match self {
-            Self::Call {
-                callee,
-                arguments,
-                erased_arguments,
-                erased_proof_arguments,
-                requirement_obligations,
-                crash_continuations,
-            } => (
+        ) = if let Self::Call {
+            callee,
+            arguments,
+            erased_arguments,
+            erased_proof_arguments,
+            requirement_obligations,
+            crash_continuations,
+        } = self
+        {
+            (
                 *callee,
                 arguments.as_slice(),
                 erased_arguments.as_slice(),
@@ -241,38 +246,40 @@ impl OperationKind {
                 &[][..],
                 requirement_obligations.as_slice(),
                 crash_continuations.as_slice(),
-            ),
-            Self::CallUnit {
-                callee,
-                arguments,
-                erased_arguments,
-                erased_proof_arguments,
-                structural_arguments,
-                claim_transfers,
-                requirement_obligations,
-                crash_continuations,
-            }
-            | Self::CallStructuralScalar {
-                callee,
-                arguments,
-                erased_arguments,
-                erased_proof_arguments,
-                structural_arguments,
-                claim_transfers,
-                requirement_obligations,
-                crash_continuations,
-            }
-            | Self::CallStructuralWithScalarArguments {
-                callee,
-                arguments,
-                erased_arguments,
-                erased_proof_arguments,
-                structural_arguments,
-                claim_transfers,
-                requirement_obligations,
-                crash_continuations,
-                ..
-            } => (
+            )
+        } else if let Self::CallUnit {
+            callee,
+            arguments,
+            erased_arguments,
+            erased_proof_arguments,
+            structural_arguments,
+            claim_transfers,
+            requirement_obligations,
+            crash_continuations,
+        }
+        | Self::CallStructuralScalar {
+            callee,
+            arguments,
+            erased_arguments,
+            erased_proof_arguments,
+            structural_arguments,
+            claim_transfers,
+            requirement_obligations,
+            crash_continuations,
+        }
+        | Self::CallStructuralWithScalarArguments {
+            callee,
+            arguments,
+            erased_arguments,
+            erased_proof_arguments,
+            structural_arguments,
+            claim_transfers,
+            requirement_obligations,
+            crash_continuations,
+            ..
+        } = self
+        {
+            (
                 *callee,
                 arguments.as_slice(),
                 erased_arguments.as_slice(),
@@ -281,15 +288,17 @@ impl OperationKind {
                 claim_transfers.as_slice(),
                 requirement_obligations.as_slice(),
                 crash_continuations.as_slice(),
-            ),
-            Self::CallStructural {
-                callee,
-                structural_arguments,
-                claim_transfers,
-                requirement_obligations,
-                crash_continuations,
-                ..
-            } => (
+            )
+        } else if let Self::CallStructural {
+            callee,
+            structural_arguments,
+            claim_transfers,
+            requirement_obligations,
+            crash_continuations,
+            ..
+        } = self
+        {
+            (
                 *callee,
                 &[][..],
                 &[][..],
@@ -298,8 +307,9 @@ impl OperationKind {
                 claim_transfers.as_slice(),
                 requirement_obligations.as_slice(),
                 crash_continuations.as_slice(),
-            ),
-            _ => return None,
+            )
+        } else {
+            return None;
         };
         Some(ModuleInvocationInputs {
             callee,
@@ -328,15 +338,16 @@ impl Terminator {
         InvocationSite,
         ModuleInvocationInputs<'_, super::super::TargetMachineCallable>,
     )> {
-        match self {
-            Self::ExternalCompletion {
-                edge,
-                boundary,
-                arguments,
-                structural_arguments,
-                requirement_obligations,
-                ..
-            } => Some((
+        if let Self::ExternalCompletion {
+            edge,
+            boundary,
+            arguments,
+            structural_arguments,
+            requirement_obligations,
+            ..
+        } = self
+        {
+            Some((
                 InvocationSite::ExternalCompletion(*edge),
                 ModuleInvocationInputs {
                     callee: super::super::TargetMachineCallable::Boundary(*boundary),
@@ -350,10 +361,10 @@ impl Terminator {
                     requirement_obligations,
                     crash_continuations: &[],
                 },
-            )),
-            _ => self
-                .module_invocation_record()
-                .map(|call| (call.site, call.inputs.declared())),
+            ))
+        } else {
+            self.module_invocation_record()
+                .map(|call| (call.site, call.inputs.declared()))
         }
     }
 
@@ -496,7 +507,114 @@ impl OperationKind {
             | Self::GlobalDescriptorTable { service, .. }
             | Self::PortWrite { service, .. } => ExternalReach::InstructionService(Some(*service)),
             Self::RegisterAccess { service, .. } => ExternalReach::InstructionService(*service),
-            _ => return None,
+            Self::CpuSupports { .. }
+            | Self::PackedIntegerUnary { .. }
+            | Self::PackedIntegerBinary { .. }
+            | Self::PackedIntegerTernary { .. }
+            | Self::PackedFloatUnary { .. }
+            | Self::PackedFloatBinary { .. }
+            | Self::PackedFloatTernary { .. }
+            | Self::ReadScalarApplication { .. }
+            | Self::EstablishNativeCodeLayout { .. }
+            | Self::MachineAddress { .. }
+            | Self::BorrowAt { .. }
+            | Self::UpgradeMutability { .. }
+            | Self::StorageAddress { .. }
+            | Self::StorageAlignment { .. }
+            | Self::FixedArrayLength { .. }
+            | Self::FxState { .. }
+            | Self::EstablishAccessReference { .. }
+            | Self::EstablishReference { .. }
+            | Self::ReleaseReference { .. }
+            | Self::EstablishScalarArray { .. }
+            | Self::EstablishActivationClaim { .. }
+            | Self::ReleaseActivationClaim { .. }
+            | Self::SplitActivationClaim { .. }
+            | Self::MergeActivationClaim { .. }
+            | Self::EstablishStructuralArray { .. }
+            | Self::EstablishZeroedStructural { .. }
+            | Self::EstablishStructuralLocal { .. }
+            | Self::EstablishPrimitiveLocal { .. }
+            | Self::PrimitiveScalarRead { .. }
+            | Self::StructuralByteSequenceFieldLength { .. }
+            | Self::StructuralByteSequenceFieldByteStore { .. }
+            | Self::WriteOnlyPrimitiveStore { .. }
+            | Self::ByteSequenceStore { .. }
+            | Self::StructuralByteSequenceFieldStore { .. }
+            | Self::StructuralByteViewFieldStore { .. }
+            | Self::StructuralByteSequenceFieldRead { .. }
+            | Self::StructuralScalarFieldStore { .. }
+            | Self::MoveStructuralField { .. }
+            | Self::StoreStructuralField { .. }
+            | Self::EstablishScalarCase { .. }
+            | Self::EstablishStructuralCase { .. }
+            | Self::StructuralCaseMembership { .. }
+            | Self::MoveStructuralValue { .. }
+            | Self::DecomposeStructuralValue { .. }
+            | Self::TransformContent { .. }
+            | Self::StructuralLeafCopy { .. }
+            | Self::StructuralCaseLeafCopy { .. }
+            | Self::EstablishByteSequenceConcatenation { .. }
+            | Self::EstablishByteSequenceLiteral { .. }
+            | Self::ByteSequenceLength { .. }
+            | Self::ByteSequenceRead { .. }
+            | Self::ByteSequenceWrite { .. }
+            | Self::ByteSequenceSubslice { .. }
+            | Self::ByteSequencePredicate { .. }
+            | Self::ByteSequenceEqual { .. }
+            | Self::EstablishElementView { .. }
+            | Self::EstablishMutableElementView { .. }
+            | Self::ElementViewLength { .. }
+            | Self::ElementViewRead { .. }
+            | Self::ElementViewSubslice { .. }
+            | Self::ElementViewFixedArray { .. }
+            | Self::ElementViewWrite { .. }
+            | Self::EstablishTrivialAffineLocal { .. }
+            | Self::EstablishRecord { .. }
+            | Self::SelectMachine { .. }
+            | Self::IntegerConstant { .. }
+            | Self::BooleanConstant { .. }
+            | Self::IeeeFloatConstant { .. }
+            | Self::FloatResultPolicy { .. }
+            | Self::IeeeFloatCompare { .. }
+            | Self::ScalarRepresentationView { .. }
+            | Self::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | Self::BooleanStructuralField { .. }
+            | Self::ScalarStructuralField { .. }
+            | Self::BooleanNot { .. }
+            | Self::BooleanEqual { .. }
+            | Self::IntegerEqual { .. }
+            | Self::IntegerLessThan { .. }
+            | Self::IntegerLessOrEqual { .. }
+            | Self::IntegerBitwiseNot { .. }
+            | Self::IntegerBitOp { .. }
+            | Self::IntegerWiden { .. }
+            | Self::IntegerExactCast { .. }
+            | Self::IntegerBitwiseAnd { .. }
+            | Self::IntegerBitwiseOr { .. }
+            | Self::IntegerBitwiseXor { .. }
+            | Self::WrappingIntegerShiftLeft { .. }
+            | Self::WrappingIntegerShiftRight { .. }
+            | Self::ExactIntegerShiftLeft { .. }
+            | Self::ExactIntegerShiftRight { .. }
+            | Self::ExactIntegerAdd { .. }
+            | Self::ExactIntegerSubtract { .. }
+            | Self::ExactIntegerMultiply { .. }
+            | Self::ExactIntegerDivide { .. }
+            | Self::ExactIntegerRemainder { .. }
+            | Self::WrappingIntegerDivide { .. }
+            | Self::WrappingIntegerRemainder { .. }
+            | Self::SaturatingIntegerDivide { .. }
+            | Self::SaturatingIntegerRemainder { .. }
+            | Self::WrappingIntegerAdd { .. }
+            | Self::SaturatingIntegerAdd { .. }
+            | Self::WrappingIntegerSubtract { .. }
+            | Self::SaturatingIntegerSubtract { .. }
+            | Self::WrappingIntegerMultiply { .. }
+            | Self::SaturatingIntegerMultiply { .. }
+            | Self::TrappingInteger { .. }
+            | Self::AtomicAccess { .. }
+            | Self::AtomicFence { .. } => return None,
         })
     }
 }
@@ -514,7 +632,15 @@ impl Terminator {
                 InvocationSite::ExternalCompletion(*edge),
                 ExternalReach::Boundary(*boundary),
             )),
-            _ => None,
+            Self::EliminateEmpty { .. }
+            | Self::Jump { .. }
+            | Self::Conditional { .. }
+            | Self::StructuralCase { .. }
+            | Self::Return { .. }
+            | Self::ReturnUnit { .. }
+            | Self::ReturnStructural { .. }
+            | Self::Crash { .. }
+            | Self::PrivilegeExit { .. } => None,
         }
     }
 }

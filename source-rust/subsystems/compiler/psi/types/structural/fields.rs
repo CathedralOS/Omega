@@ -28,11 +28,10 @@ pub enum StructuralFieldType {
 
 impl From<semantic_vocabulary::AtomicCellType> for StructuralFieldType {
     fn from(cell: semantic_vocabulary::AtomicCellType) -> Self {
-        match cell {
-            semantic_vocabulary::AtomicCellType::BoundedInteger(bounds) => {
-                Self::AtomicBoundedInteger(Box::new(bounds))
-            }
-            cell => Self::Atomic(cell.scalar_type()),
+        if let semantic_vocabulary::AtomicCellType::BoundedInteger(bounds) = cell {
+            Self::AtomicBoundedInteger(Box::new(bounds))
+        } else {
+            Self::Atomic(cell.scalar_type())
         }
     }
 }
@@ -43,7 +42,14 @@ impl StructuralFieldType {
         let cell = match self {
             Self::Atomic(scalar) => AtomicCellType::from_scalar(*scalar)?,
             Self::AtomicBoundedInteger(bounds) => AtomicCellType::BoundedInteger(**bounds),
-            _ => return None,
+            Self::Scalar(_)
+            | Self::BoundedInteger(_)
+            | Self::RefinedScalar(_)
+            | Self::IeeeFloat(_)
+            | Self::ByteSequence(_)
+            | Self::PredicateByteSequence { .. }
+            | Self::Structural(_)
+            | Self::Erased { .. } => return None,
         };
         cell.is_supported().then_some(cell)
     }
@@ -73,14 +79,29 @@ impl StructuralFieldType {
             Self::ByteSequence(carrier) | Self::PredicateByteSequence { carrier, .. } => {
                 Some(*carrier)
             }
-            _ => None,
+            Self::Scalar(_)
+            | Self::Atomic(_)
+            | Self::AtomicBoundedInteger(_)
+            | Self::BoundedInteger(_)
+            | Self::RefinedScalar(_)
+            | Self::IeeeFloat(_)
+            | Self::Structural(_)
+            | Self::Erased { .. } => None,
         }
     }
 
     pub const fn byte_predicates(&self) -> crate::ByteSequencePredicateSet {
         match self {
             Self::PredicateByteSequence { predicates, .. } => *predicates,
-            _ => crate::ByteSequencePredicateSet::EMPTY,
+            Self::Scalar(_)
+            | Self::Atomic(_)
+            | Self::AtomicBoundedInteger(_)
+            | Self::BoundedInteger(_)
+            | Self::RefinedScalar(_)
+            | Self::IeeeFloat(_)
+            | Self::ByteSequence(_)
+            | Self::Structural(_)
+            | Self::Erased { .. } => crate::ByteSequencePredicateSet::EMPTY,
         }
     }
 
@@ -119,7 +140,14 @@ impl StructuralFieldType {
     pub fn canonical_leaf_type(&self) -> Option<Self> {
         match self {
             Self::BoundedInteger(_) | Self::RefinedScalar(_) => Some(self.clone()),
-            _ => self.canonical_leaf_shape().and_then(Self::from_leaf_shape),
+            Self::Scalar(_)
+            | Self::Atomic(_)
+            | Self::AtomicBoundedInteger(_)
+            | Self::IeeeFloat(_)
+            | Self::ByteSequence(_)
+            | Self::PredicateByteSequence { .. }
+            | Self::Structural(_)
+            | Self::Erased { .. } => self.canonical_leaf_shape().and_then(Self::from_leaf_shape),
         }
     }
 
@@ -168,7 +196,14 @@ impl StructuralFieldType {
         } else {
             match self {
                 Self::BoundedInteger(_) | Self::RefinedScalar(_) => self.shared_observation_type(),
-                _ => self.canonical_leaf_type(),
+                Self::Scalar(_)
+                | Self::Atomic(_)
+                | Self::AtomicBoundedInteger(_)
+                | Self::IeeeFloat(_)
+                | Self::ByteSequence(_)
+                | Self::PredicateByteSequence { .. }
+                | Self::Structural(_)
+                | Self::Erased { .. } => self.canonical_leaf_type(),
             }
         }?;
         if let Some(expected) = expected
@@ -198,10 +233,12 @@ impl StructuralFieldType {
     }
 
     fn from_leaf_shape(shape: StructuralTypeShape) -> Option<Self> {
-        match shape {
-            StructuralTypeShape::PrimitiveScalar(scalar) => Some(Self::Scalar(scalar)),
-            StructuralTypeShape::ByteSequence(carrier) => Some(Self::ByteSequence(carrier)),
-            _ => None,
+        if let StructuralTypeShape::PrimitiveScalar(scalar) = shape {
+            Some(Self::Scalar(scalar))
+        } else if let StructuralTypeShape::ByteSequence(carrier) = shape {
+            Some(Self::ByteSequence(carrier))
+        } else {
+            None
         }
     }
 
@@ -225,7 +262,13 @@ impl StructuralFieldType {
             Self::ByteSequence(carrier) => {
                 Some((StructuralTypeShape::ByteSequence(*carrier), None))
             }
-            _ => self.canonical_leaf_shape().map(|shape| (shape, None)),
+            Self::Scalar(_)
+            | Self::Atomic(_)
+            | Self::AtomicBoundedInteger(_)
+            | Self::IeeeFloat(_)
+            | Self::PredicateByteSequence { .. }
+            | Self::Structural(_)
+            | Self::Erased { .. } => self.canonical_leaf_shape().map(|shape| (shape, None)),
         }) else {
             return false;
         };
@@ -240,7 +283,14 @@ impl StructuralFieldType {
             Self::RefinedScalar(refinement) => {
                 Some(StructuralTypeShape::PrimitiveScalar(refinement.carrier()))
             }
-            _ => self.canonical_leaf_shape(),
+            Self::Scalar(_)
+            | Self::Atomic(_)
+            | Self::AtomicBoundedInteger(_)
+            | Self::IeeeFloat(_)
+            | Self::ByteSequence(_)
+            | Self::PredicateByteSequence { .. }
+            | Self::Structural(_)
+            | Self::Erased { .. } => self.canonical_leaf_shape(),
         }
     }
 

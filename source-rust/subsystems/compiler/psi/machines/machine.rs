@@ -69,13 +69,13 @@ impl TerminalMachine {
             .map(|parameter| parameter.structural_type)
             .or_else(|| {
                 let row = self.structural_place(place)?;
-                match row.kind {
-                    semantic_vocabulary::StructuralPlaceKind::Result => self
-                        .result
+                if matches!(row.kind, semantic_vocabulary::StructuralPlaceKind::Result) {
+                    self.result
                         .structural()
                         .filter(|result| result.place == place)
-                        .map(|result| result.structural_type),
-                    _ => row.kind.produced_structural_type(),
+                        .map(|result| result.structural_type)
+                } else {
+                    row.kind.produced_structural_type()
                 }
             })
     }

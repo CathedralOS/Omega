@@ -91,7 +91,7 @@ impl<Operand: Copy> AtomicAccessEvent<Operand> {
             Self::Store { value, .. } | Self::Swap { value, .. } => Some(value),
             Self::CompareExchange { replacement, .. }
             | Self::CompareExchangeOnce { replacement, .. } => Some(replacement),
-            _ => None,
+            Self::Load { .. } | Self::ReadModifyWrite { .. } => None,
         }
     }
 
@@ -100,7 +100,11 @@ impl<Operand: Copy> AtomicAccessEvent<Operand> {
     ) -> Option<language_core::atomic::AtomicCompareExchangeOnceResultCustody> {
         match self {
             Self::CompareExchangeOnce { custody, .. } => Some(custody),
-            _ => None,
+            Self::Load { .. }
+            | Self::Store { .. }
+            | Self::ReadModifyWrite { .. }
+            | Self::Swap { .. }
+            | Self::CompareExchange { .. } => None,
         }
     }
     pub const fn ordering_plan(self) -> AtomicOrderingPlan {

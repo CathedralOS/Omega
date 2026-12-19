@@ -41,9 +41,12 @@ pub fn unique_structural_declaration<'d>(
 pub fn structural_children(
     fields: &[StructuralFieldDeclaration],
 ) -> impl Iterator<Item = StructuralTypeId> + '_ {
-    fields.iter().filter_map(|field| match field.field_type {
-        StructuralFieldType::Structural(child) => Some(child),
-        _ => None,
+    fields.iter().filter_map(|field| {
+        if let StructuralFieldType::Structural(child) = field.field_type {
+            Some(child)
+        } else {
+            None
+        }
     })
 }
 
@@ -268,12 +271,19 @@ fn push_concrete_reference_children(shape: &StructuralTypeShape, pending: &mut S
                 pending.extend(structural_children(&case.fields));
             }
         }
-        StructuralTypeShape::FixedArray { element, length }
-            if *length != crate::ArrayExtent::Literal(0) =>
-        {
-            pending.push(*element);
+        StructuralTypeShape::FixedArray { element, length } => {
+            if *length != crate::ArrayExtent::Literal(0) {
+                pending.push(*element);
+            }
         }
-        _ => {}
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => {}
     }
 }
 

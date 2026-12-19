@@ -19,6 +19,7 @@
 //! The wire format, artifact envelope and receiving authorization have separate owners.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 pub use machines::effect_contracts;
 
