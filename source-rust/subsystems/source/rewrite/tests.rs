@@ -220,6 +220,39 @@ machine helper(
     assert!(rewrite_error.contains("guaranteed"), "{rewrite_error}");
 }
 
+#[cfg(unix)]
+#[test]
+fn transaction_replaces_only_the_selected_name_and_preserves_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = temp_dir("replace");
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("main.omg");
+    let other_name = directory.join("other.omg");
+    let original = b"machine example() terminates? { }\n";
+    let replacement = "machine example() { }\n";
+    std::fs::write(&path, original).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::fs::hard_link(&path, &other_name).unwrap();
+
+    commit_file_edits(
+        &directory,
+        &[FileRewriteCommit {
+            path: path.clone(),
+            original_bytes: original.to_vec(),
+            updated_text: replacement.to_owned(),
+        }],
+    )
+    .unwrap();
+
+    assert_eq!(std::fs::read(&other_name).unwrap(), original);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), replacement);
+    let permissions = std::fs::metadata(&path).unwrap().permissions();
+    assert_eq!(permissions.mode() & 0o777, 0o640);
+    assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 2);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
 #[test]
 fn transaction_refuses_changed_bytes_and_requires_exact_eof() {
     let directory = temp_dir("exact_contents");
