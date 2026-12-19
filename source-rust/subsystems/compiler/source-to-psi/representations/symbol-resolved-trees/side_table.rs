@@ -390,13 +390,21 @@ pub struct ResolvedImportedMachine {
 /// temporary name pool as handles into the same frozen syntax.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum TypeLookup {
-    Call,
+    Call(Option<ItemHandle>),
+    ValueLookup(Option<ItemHandle>),
     Reference {
         reference: TypeReferenceHandle,
         declaration: ItemHandle,
     },
     PrivateInterface(ItemHandle),
     ConformanceTrait(ItemHandle),
+    ConformanceSelection {
+        conformance: ItemHandle,
+        ordinal: u32,
+    },
+    CaseConstructorArguments,
+    CapturedRuntimeBinding(ExpressionHandle),
+    DuplicateLocal(syntax_trees::statement::StatementHandle),
     ImplementationOperation(ExpressionHandle),
     DataMember(ExpressionHandle),
 }
@@ -1503,10 +1511,89 @@ impl ResolvedSyntaxProgram {
         use syntax_trees::types::TypeReferenceNode;
 
         let (reference, declaration) = match lookup {
-            TypeLookup::Call => return Some(
-                "side-table resolution refused (UndeclaredIdentifier) because this call has no visible declaration in its source scope"
-                    .into(),
-            ),
+            TypeLookup::Call(enclosing) => {
+                let mut message = String::from(
+                    "side-table resolution refused (UndeclaredIdentifier) because this call has no visible declaration in its source scope: an unknown machine name is an error wherever it appears, in a statement that never executes as in any other",
+                );
+                if let Some(item_handle) = enclosing
+                    && let Item::Machine(machine) = self.ast.root_item(item_handle)
+                {
+                    let name = machine.name.as_str(&self.ast);
+                    if !name.is_empty() {
+                        message.push_str(&format!(" while reading the signature of `{name}`"));
+                    }
+                }
+                return Some(message);
+            }
+            TypeLookup::ValueLookup(enclosing) => {
+                let mut message = String::from(
+                    "side-table resolution refused (UndeclaredIdentifier): this expression has no visible value declaration in its source scope",
+                );
+                if let Some(item_handle) = enclosing
+                    && let Item::Machine(machine) = self.ast.root_item(item_handle)
+                {
+                    let name = machine.name.as_str(&self.ast);
+                    if !name.is_empty() {
+                        message.push_str(&format!(" while reading the body of `{name}`"));
+                    }
+                }
+                return Some(message);
+            }
+            TypeLookup::CaseConstructorArguments => {
+                return Some("constructor arguments must apply to a declared type".into());
+            }
+            TypeLookup::CapturedRuntimeBinding(handle) => {
+                if let syntax_trees::expression::ExpressionNode::Name { members, .. } =
+                    self.ast.expressions.expression(handle)
+                    && let Some(ident) = self
+                        .ast
+                        .expressions
+                        .identifier_path_members(*members)
+                        .first()
+                {
+                    return Some(format!(
+                        "cannot capture enclosing runtime binding `{}`",
+                        ident.as_str(&self.ast)
+                    ));
+                }
+                return None;
+            }
+            TypeLookup::DuplicateLocal(stmt_handle) => {
+                if let syntax_trees::statement::StatementNode::LocalData(local) =
+                    self.ast.statements.statement(stmt_handle)
+                {
+                    return Some(format!(
+                        "duplicate local data `{}`",
+                        local.name.as_str(&self.ast)
+                    ));
+                }
+                return None;
+            }
+            TypeLookup::ConformanceSelection {
+                conformance,
+                ordinal,
+            } => {
+                let Item::Conformance(conformance_item) = self.ast.root_item(conformance) else {
+                    return None;
+                };
+                if let Some(syntax_trees::item::ConformanceMember::Selection {
+                    declaring_trait,
+                    requirement,
+                    ..
+                }) = self
+                    .ast
+                    .items
+                    .conformance_members(conformance_item.members)
+                    .get(ordinal as usize)
+                {
+                    return Some(format!(
+                        "no inherited requirement slot `{}::{}`",
+                        declaring_trait.as_str(&self.ast),
+                        requirement.as_str(&self.ast)
+                    ));
+                }
+                return None;
+            }
             TypeLookup::Reference {
                 reference,
                 declaration,

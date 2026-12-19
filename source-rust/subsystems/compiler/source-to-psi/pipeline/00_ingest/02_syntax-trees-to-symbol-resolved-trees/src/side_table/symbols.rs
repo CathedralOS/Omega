@@ -433,7 +433,7 @@ const STANDARD_BUILTIN_ORDERINGS: &[&str] = &[
     "Receive",
 ];
 
-const EXTRA_BUILTIN_FUNCTIONS: &[&str] = &["size_of", "align_of"];
+const EXTRA_BUILTIN_FUNCTIONS: &[&str] = &["size_of", "align_of", "no_wrap"];
 
 impl SideTableSymbolIndex {
     #[cfg(test)]
@@ -1029,7 +1029,7 @@ impl SideTableSymbolIndex {
                         "visit_runtime_fields_mut" => Intrinsic::VisitRuntimeFieldsMut,
                         "visit_active_fields" => Intrinsic::VisitActiveFields,
                         "visit_active_fields_mut" => Intrinsic::VisitActiveFieldsMut,
-                        "callable" | "field" | "parameter" => Intrinsic::Reflection,
+                        "callable" | "field" | "parameter" | "case_of" => Intrinsic::Reflection,
                         _ => continue,
                     }
                 }
@@ -1671,6 +1671,12 @@ impl SideTableSymbolIndex {
                 let Some(record) = self.record(scope_symbol) else {
                     break;
                 };
+                if record.kind == SideTableSymbolKind::Trait
+                    && let Some(found) =
+                        self.find_inherited_trait_member(scope_symbol, name_id, namespace_mask)
+                {
+                    return Some(found);
+                }
                 if record.kind == SideTableSymbolKind::Module {
                     if self.is_build_scope_source(record.source_id) {
                         if let Some(prelude_module) = self.build_prelude_module
@@ -1741,6 +1747,47 @@ impl SideTableSymbolIndex {
             ));
         }
 
+        None
+    }
+
+    /// Checks whether `name` refers to a runtime binding (`Parameter`, `Local`, or
+    /// `PatternBinding`) in an enclosing scope past a `Machine`/`State` boundary.
+    pub(crate) fn enclosing_runtime_binding(
+        &self,
+        scope: SymbolId,
+        name: &str,
+    ) -> Option<SymbolId> {
+        let name_id = self.names.lookup(name)?;
+        let mut current_scope = Some(scope);
+        let mut crossed_machine = false;
+        let mut depth = 0usize;
+        while let Some(scope_symbol) = current_scope {
+            if depth >= MAX_SCOPE_WALK_DEPTH {
+                break;
+            }
+            depth += 1;
+            if crossed_machine
+                && let Some(found) = self.find_lexical_child(scope_symbol, name_id, NS_VALUE, true)
+                && self.record(found).is_some_and(|record| {
+                    matches!(
+                        record.kind,
+                        SideTableSymbolKind::Parameter
+                            | SideTableSymbolKind::Local
+                            | SideTableSymbolKind::PatternBinding
+                    )
+                })
+            {
+                return Some(found);
+            }
+            let record = self.record(scope_symbol)?;
+            if matches!(
+                record.kind,
+                SideTableSymbolKind::Machine | SideTableSymbolKind::State
+            ) {
+                crossed_machine = true;
+            }
+            current_scope = record.parent;
+        }
         None
     }
 
@@ -2094,6 +2141,34 @@ impl SideTableSymbolIndex {
         };
         let mut current = alias_entry.target_scope;
         let require_public = !alias_entry.same_instance;
+
+        if (final_namespace_mask & NS_DOMAIN) != 0 && segments.len() >= 3 {
+            let leaf = segments[segments.len() - 1];
+            let carrier_segments = &segments[1..segments.len() - 1];
+            let carrier_name = if carrier_segments.len() == 1 {
+                std::borrow::Cow::Borrowed(carrier_segments[0])
+            } else {
+                std::borrow::Cow::Owned(carrier_segments.join("::"))
+            };
+            if let (Some(leaf_name_id), Some(carrier_name_id)) = (
+                self.names.lookup(leaf),
+                self.names.lookup(carrier_name.as_ref()),
+            ) && let Some(domain) = self.find_direct_domain_for_carrier(
+                alias_entry.target_scope,
+                leaf_name_id,
+                carrier_name_id,
+                None,
+            ) {
+                if require_public && !self.record(domain).is_some_and(|record| record.is_public) {
+                    return QualifiedNameLookup::NotFound;
+                }
+                return QualifiedNameLookup::Resolved {
+                    symbol: domain,
+                    call_route: None,
+                    public_only: require_public,
+                };
+            }
+        }
 
         for (segment_index, &segment) in segments[1..].iter().enumerate() {
             let is_last = segment_index + 1 == segments.len() - 1;

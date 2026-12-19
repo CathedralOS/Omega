@@ -47,6 +47,7 @@ pub(super) struct ResolveSink<'a> {
     pub(super) side_table: &'a mut ResolvedSideTable,
     member_types: Option<Vec<SymbolId>>, // Worklist populated by `bind_type_symbol` only during `resolve_member_types` queries.
     recursion_depth: u16, // Current Rust call-stack depth across expression/type/statement/machine recursion.
+    pub(super) current_item: Option<ItemHandle>, // Enclosing declaration item for resolution diagnostics.
 }
 
 impl ResolveSink<'_> {
@@ -382,6 +383,7 @@ fn resolve(
             side_table: &mut program.side_table,
             member_types: member.map(|_| Vec::new()),
             recursion_depth: 0,
+            current_item: None,
         };
         index_imported_interfaces(imported_interfaces, &mut sink, &mut symbol_index);
         declarations::index_file_aliases(
