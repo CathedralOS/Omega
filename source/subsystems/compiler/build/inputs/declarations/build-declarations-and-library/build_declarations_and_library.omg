@@ -1,4 +1,10 @@
-// Unified package entrypoints for compiler build declarations and library inputs.
+// Package entry point for `build_inputs_declarations_and_library` (`compiler/build/inputs/declarations/build-declarations-and-library`).
+//
+// Directory map:
+// - `build_declarations.omg` — canonical build declaration tags and schemas
+// - `build_library.omg`      — bundled build library vocabulary
+// - `toolchain_library.omg`  — toolchain library declarations
+
 use build_declarations.omg;
 use build_library.omg;
 use toolchain_library.omg;

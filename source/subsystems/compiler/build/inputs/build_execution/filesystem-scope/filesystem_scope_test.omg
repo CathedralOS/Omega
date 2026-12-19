@@ -1,6 +1,6 @@
 use delegated_and_successor.omg as ds;
 use filesystem_scope_core.omg as core;
-use filesystem_scope_entrypoints.omg as entrypoints;
+use filesystem_scope.omg as entrypoints;
 
 public trait FilesystemScopeTests {
     machine run()

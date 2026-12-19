@@ -62,7 +62,7 @@ use {build_filesystem_authority}/metadata.omg as cb_w_07;
 use {build_input_trees}/captured_source.omg as cb_w_08;
 use {build_input_trees}/required_outputs_roster.omg as cb_w_09;
 use {build_input_trees}/source_snapshot_rows.omg as cb_w_10;
-use {build_inputs}/inputs_entrypoints.omg as cb_w_11;
+use {build_inputs}/inputs.omg as cb_w_11;
 use {build_inputs}/inputs_subpackages.omg as cb_w_12;
 use {build_inputs_build_execution_inputs}/restricted_requests.omg as cb_w_13;
 use {build_inputs_completed_outputs}/completed_verification.omg as cb_w_14;
@@ -524,7 +524,7 @@ public machine verify_all_compiler_build_submodules_wired(
     let chg_bad: |cb_w_10|::CeilingChargeResult = |cb_w_10|::charge_capture_path_bytes(95u64, 10u64, 100u64);
     let ok10: bool = chg_ok.ok && !chg_bad.ok;
 
-    // 12. build_inputs/inputs_entrypoints.omg
+    // 12. build_inputs/inputs.omg
     let ok11: bool = |cb_w_11|::validate_input_relative_path("src/main.omg") == 0u8 && |cb_w_11|::validate_input_relative_path("../escape.omg") != 0u8;
 
     // 13. build_inputs/inputs_subpackages.omg

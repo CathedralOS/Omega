@@ -1,6 +1,12 @@
-// Unified entrypoints for all 6 `build_input_trees` modules:
-// `captured_source`, `namespace_and_memory_tree`, `portable_paths`,
-// `required_outputs_roster`, `source_snapshot_rows`, and `staged_output_tree`.
+// Package entry point for `build_input_trees` (`compiler/build/inputs/trees`).
+//
+// Directory map:
+// - `captured_source.omg`           — captured source trees
+// - `namespace_and_memory_tree.omg` — namespace and in-memory directory trees
+// - `portable_paths.omg`            — portable relative path validation
+// - `required_outputs_roster.omg`   — required output rosters
+// - `source_snapshot_rows.omg`      — source snapshot rows
+// - `staged_output_tree.omg`        — staged output directory trees
 
 use captured_source.omg as cs;
 use namespace_and_memory_tree.omg as nmt;

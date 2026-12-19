@@ -1,4 +1,9 @@
-// Unified package entrypoints for compiler build completed outputs.
+// Package entry point for `compiler/build/inputs/build_execution/completed-outputs`.
+//
+// Directory map:
+// - `completed_manifest.omg`     — completed output manifest and content identity
+// - `completed_verification.omg` — completed output verification
+
 use completed_manifest.omg;
 use completed_verification.omg;
 

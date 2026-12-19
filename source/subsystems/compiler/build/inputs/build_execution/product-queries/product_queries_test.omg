@@ -1,6 +1,6 @@
 use checked_sources.omg as cs;
 use product_queries.omg as pq;
-use product_queries_entrypoints.omg as entrypoints;
+use product_queries.omg as entrypoints;
 
 public trait ProductQueriesTests {
     machine run()

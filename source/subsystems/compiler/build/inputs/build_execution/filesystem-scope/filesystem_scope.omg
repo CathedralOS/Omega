@@ -1,4 +1,9 @@
-// Unified package entrypoints for compiler build filesystem scope.
+// Package entry point for `compiler/build/inputs/build_execution/filesystem-scope`.
+//
+// Directory map:
+// - `delegated_and_successor.omg` — delegated and successor filesystem scopes
+// - `filesystem_scope_core.omg`   — core filesystem scope containment checks
+
 use delegated_and_successor.omg;
 use filesystem_scope_core.omg;
 

@@ -6,7 +6,7 @@ use {compiler_foundation}/optimization-selections/catalog.omg as cat;
 use {compiler_foundation}/optimization-selections/selections.omg as osel;
 use {compiler_build_settings}/normalized_settings.omg as ns;
 use {compiler_build_settings}/optimization_requests.omg as oreq;
-use build_value_entrypoints.omg as entrypoints;
+use build_value.omg as entrypoints;
 use cpu_features.omg as cf;
 use optimization.omg as opt;
 use configuration.omg as cfg;

@@ -1,5 +1,5 @@
 use build_declarations.omg as bd;
-use build_declarations_and_library_entrypoints.omg as entrypoints;
+use build_declarations_and_library.omg as entrypoints;
 use build_library.omg as bl;
 use toolchain_library.omg as toolchain;
 
