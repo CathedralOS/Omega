@@ -6152,7 +6152,14 @@ public machine test_exact_additive_predicates_bind_both_formals_and_reject_overf
     mutable facts: |conditions|::Conditions;
     facts.count = 2;
     facts.rows[0] = read(@wire[..]);
-    require_true(facts.rows[0].relation == 4 && |conditions|::same(facts.rows[0].right, |conditions|::Term::Additive { left: 1, right: 2, subtract: false }));
+    require_true(facts.rows[0].relation == 4 && |conditions|::same(
+        facts.rows[0].right,
+        |conditions|::Term::Additive {
+            left: |conditions|::Operand::Value { id: 1 },
+            right: |conditions|::Operand::Value { id: 2 },
+            subtract: false
+        }
+    ));
     facts.rows[1] = |conditions|::Comparison {
         relation: 5,
         left: |conditions|::Term::Constant { bits: 0 },
@@ -6168,7 +6175,14 @@ public machine test_exact_additive_predicates_bind_both_formals_and_reject_overf
     require_true(|body|::direct_range(@facts, @params[..], @ops[..0], 1).hi == 60);
     wire[60] = 26;
     facts.rows[0] = read(@wire[..]);
-    require_true(facts.rows[0].relation == 4 && !|conditions|::same(facts.rows[0].right, |conditions|::Term::Additive { left: 2, right: 1, subtract: true }));
+    require_true(facts.rows[0].relation == 4 && !|conditions|::same(
+        facts.rows[0].right,
+        |conditions|::Term::Additive {
+            left: |conditions|::Operand::Value { id: 2 },
+            right: |conditions|::Operand::Value { id: 1 },
+            subtract: true
+        }
+    ));
     require_true(|body|::direct_range(@facts, @params[..], @ops[..0], 1).lo == 60);
     require_true(|body|::direct_range(@facts, @params[..], @ops[..0], 2).hi == 195);
     wire[58] = 16;
@@ -6586,12 +6600,20 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
     crashes? Trap
 {
     let word: |body|::ScalarType = |body|::signed_type(32);
-    let source: |conditions|::Term = |conditions|::Term::Additive { left: 2, right: 1, subtract: true };
+    let source: |conditions|::Term = |conditions|::Term::Additive {
+        left: |conditions|::Operand::Value { id: 2 },
+        right: |conditions|::Operand::Value { id: 1 },
+        subtract: true
+    };
     mutable params: [|body|::ScalarValue; 2];
     params[0] = |body|::ScalarValue { id: 1, scalar_type: word };
     params[1] = |body|::ScalarValue { id: 2, scalar_type: word };
     let args: [u64; 2] = [2, 1];
-    let expected: |conditions|::Term = |conditions|::Term::Additive { left: 1, right: 2, subtract: true };
+    let expected: |conditions|::Term = |conditions|::Term::Additive {
+        left: |conditions|::Operand::Value { id: 1 },
+        right: |conditions|::Operand::Value { id: 2 },
+        subtract: true
+    };
     let linked: |conditions|::Term = |body|::substitute(source, @params[..], @args[..]);
     require_true(|conditions|::same(expected, linked));
     require_true(|body|::substitute(source, @params[..], @args[..1]) in |conditions|::Term::Invalid);
@@ -6653,7 +6675,14 @@ public machine test_exact_equality_needs_one_lossless_source_carrier()
     ).ok);
     let eq: |conditions|::Comparison = read(@wire[..]);
     require_true(eq.relation == 4 && |body|::same_type(eq.ty, |body|::signed_type(32)));
-    require_true(|conditions|::value_id(eq.left) == 3 && |conditions|::same(eq.right, |conditions|::Term::Additive { left: 1, right: 2, subtract: false }));
+    require_true(|conditions|::value_id(eq.left) == 3 && |conditions|::same(
+        eq.right,
+        |conditions|::Term::Additive {
+            left: |conditions|::Operand::Value { id: 1 },
+            right: |conditions|::Operand::Value { id: 2 },
+            subtract: false
+        }
+    ));
     wire[4] = 6;
     require_true(read(@wire[..]).relation == 0);
     wire[4] = 4;
@@ -6694,4 +6723,26 @@ public machine test_exact_equality_needs_one_lossless_source_carrier()
         mutable pos: |cursor|::Cursor;
         |conditions|::read(bytes, @locals, 0, @mutable pos)
     }
+}
+
+public machine test_literal_operand_survives_call_substitution()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Rust callback_result_relation: v2 == v1 + 1. A literal one
+    // must remain constant when the call renames formal one.
+    let data: [u8; 72] = "\x01\0\0\0\x04\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\x03\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x03\x02\x40\0\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x19\x02\x40\0\0\0\0\0\x01\0\0\0";
+    mutable locals: |homes|::Locals;
+    mutable pos: |cursor|::Cursor;
+    let equation: |conditions|::Comparison = |conditions|::read(@data [..], @locals, 0, @mutable pos);
+    require_true(pos.offset == data.length && equation.relation == 4 && |conditions|::value_id(equation.left) == 2);
+    let args: [u64; 1] = [17];
+    let ty: |body|::ScalarType = |body|::unsigned_type(64);
+    let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: ty }];
+    let actual: |conditions|::Term = |body|::substitute(equation.right, @params[..], @args[..]);
+    let value: |conditions|::Operand = |conditions|::Operand::Value { id: 17 };
+    let one: |conditions|::Operand = |conditions|::Operand::Constant { bits: 1 };
+    require_true(|conditions|::same(actual, |conditions|::Term::Additive { left: one, right: value, subtract: false }));
+    require_true(!|conditions|::same(actual, |conditions|::Term::Additive { left: value, right: value, subtract: false }));
+    require_true(!|conditions|::same(actual, |conditions|::Term::Additive { left: value, right: one, subtract: true }));
 }
