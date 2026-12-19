@@ -147,6 +147,20 @@ machine select(
                     transition slot < files.local_count && slot < files.local_paths.length {
                         false -> false,
                         true -> {
+                            closure.ceilings.services[index].imported_root = root;
+                            closure.ceilings.services[index].imported_stem = stem;
+                            closure.ceilings.services[index].identity = |ceilings|::Identity::Selected { page: slot + 1, member: member };
+                            select(closure, files, count, index + 1)
+                        }
+                    }
+                },
+                |ceilings|::Identity::Selected { member,.. } -> {
+                    let root: |views|::FieldSpan = closure.ceilings.services[index].imported_root;
+                    let stem: |views|::FieldSpan = closure.ceilings.services[index].imported_stem;
+                    let slot: u64 = reserve_file(closure, closure.ceilings.services[index].alias_offset, root, stem, files);
+                    transition slot < files.local_count && slot < files.local_paths.length {
+                        false -> false,
+                        true -> {
                             closure.ceilings.services[index].identity = |ceilings|::Identity::Selected { page: slot + 1, member: member };
                             select(closure, files, count, index + 1)
                         }
