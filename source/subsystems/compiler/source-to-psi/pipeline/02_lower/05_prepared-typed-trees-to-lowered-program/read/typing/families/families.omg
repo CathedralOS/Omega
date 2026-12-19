@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `read/typing/families`.
+//
+// Directory map:
+// - `families.omg`: package entry point wiring family declarations and evidence field rules.
+// - `declarations.omg`: family data declaration and theorem predicates.
+// - `evidence_fields.omg`: family evidence field projection and checks.
+// - `typing_families_test.omg`: Psi + native verification suite.
+
 use declarations.omg as decl;
 use evidence_fields.omg as ef;
 

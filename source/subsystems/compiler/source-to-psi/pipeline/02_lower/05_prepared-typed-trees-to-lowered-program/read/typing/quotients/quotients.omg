@@ -1,6 +1,10 @@
-// Stage 05 mathematical and executable quotient validation, custody-free carrier checks,
-// and congruence schema verification.
-// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/typing/quotients.rs.
+// Package entry point for Stage 05 `read/typing/quotients`.
+// Executable quotient table lookup and law-script dispatch classification.
+//
+// Directory map:
+// - `quotients.omg`: package entry point for executable quotient lookup.
+// - `scripts.omg`: law-script dispatch mode classification.
+// - `typing_quotients_test.omg`: Psi + native verification suite.
 
 public const STATUS_OK: u64 = 0u64;
 public const STATUS_VIOLATION: u64 = 1u64;

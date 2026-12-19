@@ -1,5 +1,10 @@
-// Stage 05 domain theory resolution, refinement-chain closure, and scalar clause domain casts.
-// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/typing/types/domains.rs.
+// Package entry point for Stage 05 `read/typing/domains`.
+// Domain vocabulary policies, refinement chains, and scalar domain cast checking.
+//
+// Directory map:
+// - `domains.omg`: package entry point for domain set operations and scalar domain casts.
+// - `type_parameters.omg`: implementation parameter eligibility checks.
+// - `typing_domains_test.omg`: Psi + native verification suite.
 
 public const STATUS_OK: u64 = 0u64;
 public const STATUS_VIOLATION: u64 = 1u64;

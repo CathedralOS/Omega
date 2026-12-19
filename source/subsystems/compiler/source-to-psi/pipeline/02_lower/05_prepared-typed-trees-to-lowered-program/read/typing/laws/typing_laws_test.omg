@@ -1,6 +1,6 @@
 use named_laws.omg as nl;
 use theorems_and_integers.omg as ti;
-use typing_laws_entrypoints.omg as ep;
+use laws.omg as ep;
 
 public data Trap {}
 

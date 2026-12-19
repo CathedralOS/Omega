@@ -1,5 +1,10 @@
-// Unified package entrypoints for `05_prepared-typed-trees-to-lowered-program/read/typing/values_and_order`.
-// Wires `natural_order.omg` and `value_types.omg` behind a single package facade.
+// Package entry point for Stage 05 `read/typing/values_and_order`.
+//
+// Directory map:
+// - `values_and_order.omg`: package entry point wiring natural term ordering and value types.
+// - `natural_order.omg`: natural ordering term extraction over data shapes.
+// - `value_types.omg`: typed value-type resolution and queries.
+// - `typing_values_and_order_test.omg`: Psi + native verification suite.
 
 use natural_order.omg as no;
 use value_types.omg as vt;

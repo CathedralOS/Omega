@@ -1,6 +1,5 @@
 use quotients.omg as q;
 use scripts.omg as sc;
-use typing_quotients_entrypoints.omg as ep;
 
 public data Trap {}
 
@@ -380,8 +379,8 @@ public machine test_wired_all_typing_quotients_entrypoints()
 {
     // quotients.omg through facade
     let table: [|q|::QuotientEntry; 1] = [|q|::QuotientEntry { record_id: 7u64, carrier_id: 100u64, relation_symbol: 200u64 }];
-    assert_eq_u64(|ep|::lookup_executable_quotient(@table[..], true, false, false, 7u64), 0u64);
-    assert_eq_u64(|ep|::lookup_executable_quotient(@table[..], true, true, false, 7u64), |q|::NOT_FOUND);
+    assert_eq_u64(|q|::lookup_executable_quotient(@table[..], true, false, false, 7u64), 0u64);
+    assert_eq_u64(|q|::lookup_executable_quotient(@table[..], true, true, false, 7u64), |q|::NOT_FOUND);
 
     // scripts.omg through facade
     let disp_cases: |sc|::ScriptDispatchInput = |sc|::ScriptDispatchInput {
@@ -402,8 +401,8 @@ public machine test_wired_all_typing_quotients_entrypoints()
         has_fuel: false,
         callable_param_count: 0u64
     };
-    assert_eq_u64(|ep|::classify_law_script_dispatch(disp_cases).mode, |sc|::MODE_CASES);
-    assert_eq_u64(|ep|::classify_law_script_dispatch(disp_direct).mode, |sc|::MODE_DIRECT);
+    assert_eq_u64(|sc|::classify_law_script_dispatch(disp_cases).mode, |sc|::MODE_CASES);
+    assert_eq_u64(|sc|::classify_law_script_dispatch(disp_direct).mode, |sc|::MODE_DIRECT);
 }
 
 public machine test_quotient_lift_is_mere_and_cast_identity_twins()

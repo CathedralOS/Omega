@@ -1,5 +1,10 @@
-// Unified package entrypoints for `05_prepared-typed-trees-to-lowered-program/read/typing/generics`.
-// Wires `static_contexts.omg` and `templates.omg` behind a single package facade.
+// Package entry point for Stage 05 `read/typing/generics`.
+//
+// Directory map:
+// - `generics.omg`: package entry point wiring static reach contexts and generic templates.
+// - `static_contexts.omg`: static reach parameter context resolution.
+// - `templates.omg`: generic template instantiation helpers.
+// - `typing_generics_test.omg`: Psi + native verification suite.
 
 use static_contexts.omg as sc;
 use templates.omg as tmpl;
