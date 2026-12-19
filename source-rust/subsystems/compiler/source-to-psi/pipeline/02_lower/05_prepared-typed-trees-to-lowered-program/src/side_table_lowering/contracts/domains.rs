@@ -1657,7 +1657,9 @@ pub(super) fn expand_formal_domain_predicates(
     scope: &ClauseScope<'_>,
     position: usize,
     type_ref: syntax_trees::types::TypeReferenceHandle,
-    out: &mut Vec<Proposition>,
+    signature: &Signature,
+    requires: &mut Vec<Proposition>,
+    ensures: &mut Vec<Proposition>,
 ) -> Checked<()> {
     if !type_reference_has_non_policy_domain(context, type_ref) {
         return Ok(());
@@ -1693,6 +1695,7 @@ pub(super) fn expand_formal_domain_predicates(
         }
         ValueType::Rigid(_) => (None, None),
     };
+    let first_predicate = requires.len();
     expand_domain_constraints_on_scope(
         context,
         scope,
@@ -1700,8 +1703,17 @@ pub(super) fn expand_formal_domain_predicates(
         self_scalar,
         self_structural,
         Some(formal_ty),
-        out,
-    )
+        requires,
+    )?;
+    // Current place terms bind to the incoming storage at entry and to the
+    // final storage at each normal exit. Only the declared domain is owed back.
+    if signature
+        .borrowed(position)
+        .is_some_and(|formal| formal.access == language_core::ReferenceAccess::Mutable)
+    {
+        ensures.extend_from_slice(&requires[first_predicate..]);
+    }
+    Ok(())
 }
 
 pub(super) fn expand_result_domain_predicates(
