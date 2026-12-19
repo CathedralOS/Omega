@@ -844,6 +844,8 @@ pub(crate) struct SideTableContext<'a> {
     /// Persistent existential `some T` witness records keyed by `(owner_symbol, param_index)`.
     some_witnesses_by_owner: Vec<(u32, usize, StructuralTypeId)>,
     /// Specialized generic `boundary trait` call-site bindings `(caller_scope, call_expr_slot, boundary_id)`.
+    pub(super) collection_contracts:
+        Vec<(BoundaryCallSiteScope, u32, crate::body::CollectionContract)>,
     call_site_to_boundary: Vec<(BoundaryCallSiteScope, u32, BoundaryMachineId)>,
     /// Concrete specializations of generic `boundary trait` methods registered in Pass 3e.
     pub(super) activation_applications: Vec<(BoundaryMachineId, Vec<u32>)>,
@@ -964,6 +966,7 @@ impl<'a> SideTableContext<'a> {
             builtin_signed_width_symbols: Vec::new(),
             active_some_witnesses: Vec::new(),
             some_witnesses_by_owner: Vec::new(),
+            collection_contracts: Vec::new(),
             call_site_to_boundary: Vec::new(),
             activation_applications: Vec::new(),
             disambiguated_boundaries: Vec::new(),

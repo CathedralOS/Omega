@@ -1073,7 +1073,11 @@ impl<'a> SideTableContext<'a> {
                 .expression_slot(handle)
                 .and_then(|slot| self.typed.call_target_for_expression(slot))
                 .is_some_and(|target| target != symbol.raw())
-            || !call.machine_arguments.is_empty()
+            || (!call.machine_arguments.is_empty()
+                && !matches!(
+                    operation,
+                    symbol_resolved_trees::side_table::CoreObservation::Collection(_)
+                ))
             || !call.evidence_arguments.is_empty()
             || acknowledgement.suspend_modality.is_guaranteed()
             || acknowledgement.block_modality.is_guaranteed()

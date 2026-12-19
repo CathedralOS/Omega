@@ -829,6 +829,7 @@ fn core_observation(
     // Catalog filter: non-observation compiler primitives fail closed to `None`.
     #[allow(clippy::wildcard_enum_match_arm)]
     Some(match primitive {
+        CompilerPrimitive::Collection(operation) => CoreObservation::Collection(operation),
         CompilerPrimitive::ByteObservation(predicate) => CoreObservation::Bytes(predicate),
         CompilerPrimitive::CpuHint(CpuHintPrimitive::StoreStreamU8x16) => {
             CoreObservation::StoreStreamU8x16

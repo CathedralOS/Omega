@@ -14,6 +14,7 @@
 
 mod active_visitation;
 mod calls;
+mod collections;
 mod casts;
 mod coercion;
 mod coverage;

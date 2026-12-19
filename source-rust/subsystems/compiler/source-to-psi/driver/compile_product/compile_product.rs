@@ -2045,7 +2045,7 @@ fn compile_product_for_extent_target(
                 }
             }
         }
-    } else {
+    } else if explicit_entry_machine.is_none() {
         // Check uncalled monomorphic runtime machines authored in the subject
         // package so unreachable proof/domain violations still fail closed.
         let user_product_sources: Vec<source_text::SourceId> = source

@@ -124,6 +124,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .context
             .core_observation(self.machine_id, handle, call)?
         {
+            if let symbol_resolved_trees::side_table::CoreObservation::Collection(primitive) =
+                operation
+            {
+                let arguments = self
+                    .context
+                    .syntax
+                    .expressions
+                    .expression_handles(call.arguments);
+                return self.collection_call(handle, primitive, arguments, result_type, source);
+            }
             return self.lower_core_observation(operation, call, source);
         }
         if let Some(layout_expr) = self.try_lower_data_layout_query(handle, call, source)? {

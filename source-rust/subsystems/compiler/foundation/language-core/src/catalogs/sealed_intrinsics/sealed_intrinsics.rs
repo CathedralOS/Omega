@@ -218,7 +218,7 @@ mod packed_integer;
 pub use packed_integer::PackedIntegerPrimitive;
 
 /// Generic core collection operation supplied by the compiler.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum CollectionPrimitive {
     Read,
     Borrow,
