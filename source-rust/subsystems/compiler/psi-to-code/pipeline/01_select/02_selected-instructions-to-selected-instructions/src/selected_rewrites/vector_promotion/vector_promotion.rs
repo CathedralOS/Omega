@@ -1912,6 +1912,51 @@ fn promote_function(
     let n = function.blocks.len();
     let entry_idx = function.block_index(function.entry_block).unwrap_or(0);
 
+    let mut settled_blocks: FlatSet<usize> = FlatSet::new();
+    for settlement in &function.boundary_settlements {
+        if let Some(b_idx) = function.block_index(settlement.block) {
+            settled_blocks.insert(b_idx);
+        }
+    }
+    let mut obligation_read_insts = InstSet::new();
+    for access in &function.memory_accesses {
+        if licm::is_obligation_read_role(&access.role) {
+            obligation_read_insts.insert(access.instruction);
+        }
+    }
+    let flag_units = environment
+        .physical()
+        .model()
+        .view_named("condition_flags")
+        .map_or(&[][..], |view| view.units.as_slice());
+    let touches_flags = |units: &[register_model::RegisterUnitId]| {
+        !flag_units.is_empty() && units.iter().any(|u| flag_units.contains(u))
+    };
+    let frame_address_clobbers_flags = !flag_units.is_empty()
+        && keys
+            .frame_address
+            .and_then(|key| environment.constraint(key))
+            .is_some_and(|row| touches_flags(&row.implicit_defs) || touches_flags(&row.clobbers));
+    let alu_clobbers_flags = !flag_units.is_empty()
+        && [
+            keys.multiply_i64,
+            keys.extend_integer_word,
+            keys.subtract_i64,
+        ]
+        .into_iter()
+        .filter_map(|key| environment.constraint(key))
+        .any(|row| touches_flags(&row.implicit_defs) || touches_flags(&row.clobbers));
+    let flags_live_on_entry =
+        if !flag_units.is_empty() && (frame_address_clobbers_flags || alu_clobbers_flags) {
+            strength_reduce::compute_flags_live_on_entry(&function.blocks, flag_units)
+        } else {
+            vec![false; n]
+        };
+    let skip_block_promotion = |b_idx: usize| -> bool {
+        settled_blocks.contains(&b_idx)
+            || ((frame_address_clobbers_flags || alu_clobbers_flags) && flags_live_on_entry[b_idx])
+    };
+
     // Unique-predecessor unconditional `Jump` chains forward their symbolic/pending
     // state directly across blocks without needing `BlockParameter`s (including
     // `Operation` blocks produced by call inlining).
@@ -1919,7 +1964,7 @@ fn promote_function(
     let mut linear_forward_target: Vec<u32> = vec![NO_INDEX; n];
     let mut has_linear_pred = vec![false; n];
     for p in 0..n {
-        if !cfg.reachable[p] {
+        if !cfg.reachable[p] || skip_block_promotion(p) {
             continue;
         }
         if matches!(
@@ -1940,6 +1985,7 @@ fn promote_function(
             if cfg.reachable[s]
                 && s != entry_idx
                 && s != p
+                && !skip_block_promotion(s)
                 && cfg.incoming_edges(s).len() == 1
                 && structural_ok
                 && let Ok(s_u32) = u32::try_from(s)
@@ -1988,6 +2034,7 @@ fn promote_function(
             for b in 0..n {
                 if !cfg.reachable[b]
                     || b == entry_idx
+                    || skip_block_promotion(b)
                     || has_linear_pred[b]
                     || cfg.incoming_edges(b).is_empty()
                     || cfg.in_call_cycle[b]
@@ -2003,6 +2050,10 @@ fn promote_function(
                 let mut base_len: Option<usize> = None;
                 let mut edges_ok = true;
                 for &(p, edge_ord) in cfg.incoming_edges(b) {
+                    if skip_block_promotion(p) {
+                        edges_ok = false;
+                        break;
+                    }
                     let succs = terminator_successors(&function.blocks[p].terminator);
                     let Some(edge) = succs.get(edge_ord) else {
                         edges_ok = false;
@@ -2289,6 +2340,9 @@ fn promote_function(
     let mut resolved_edge_spans: Vec<(usize, usize, usize)> = Vec::new();
     let mut resolved_edge_pairs: Vec<(usize, VirtualRegisterId)> = Vec::new();
     for &block_idx in &cfg.rpo {
+        if skip_block_promotion(block_idx) {
+            continue;
+        }
         let mut ctx = BlockCtx::new(
             environment,
             keys,
@@ -2304,6 +2358,12 @@ fn promote_function(
             &low8_only_vregs,
             &param_place_info,
             &vreg_use_blocks,
+            &obligation_read_insts,
+            block_state::FlagClobberPolicy {
+                flag_units,
+                frame_address_clobbers_flags,
+                alu_clobbers_flags,
+            },
             &mut next_inst_id,
             &mut next_vreg_id,
             &mut new_vregs,
@@ -2345,7 +2405,13 @@ fn promote_function(
         }
 
         let mut block = function.blocks[block_idx].clone();
-        let mut out = ctx.promote_block_body(&block)?;
+        let term_inst_pre = terminator_instruction(&block.terminator);
+        let flags_live_at_term = touches_flags(&term_inst_pre.implicit_uses)
+            || cfg
+                .succs(block_idx)
+                .iter()
+                .any(|&(_, succ_idx)| flags_live_on_entry[succ_idx]);
+        let mut out = ctx.promote_block_body(&block, flags_live_at_term)?;
 
         let target_slot = linear_forward_target[block_idx];
         if target_slot != NO_INDEX {
@@ -2447,22 +2513,59 @@ fn promote_function(
             ctx.pending_vec_writes.clear();
 
             // Place block-end resolution and deferred-store flushes before any
-            // flag-defining instruction feeding the block terminator so neither
-            // `FrameAddress`/frame accesses nor subsequent register-allocator
-            // spill reloads fall inside a live condition-flag span.
+            // flag-defining instruction feeding the block terminator (or a
+            // successor with live entry flags) so neither `FrameAddress`/frame
+            // accesses nor subsequent register-allocator spill reloads fall
+            // inside a live condition-flag span.
             if !epilogue.is_empty() {
                 let term_inst = terminator_instruction(&block.terminator);
-                let flag_def_idx = if term_inst.implicit_uses.is_empty() {
-                    None
+                let flag_def_idx = if !flags_live_at_term {
+                    if term_inst.implicit_uses.is_empty() {
+                        None
+                    } else {
+                        out.iter().rposition(|inst| {
+                            inst.implicit_defs
+                                .iter()
+                                .any(|u| term_inst.implicit_uses.contains(u))
+                                && !inst
+                                    .implicit_uses
+                                    .iter()
+                                    .any(|u| term_inst.implicit_uses.contains(u))
+                        })
+                    }
                 } else {
                     out.iter().rposition(|inst| {
-                        inst.implicit_defs
-                            .iter()
-                            .any(|u| term_inst.implicit_uses.contains(u))
+                        (touches_flags(&inst.implicit_defs) || touches_flags(&inst.clobbers))
+                            && !touches_flags(&inst.implicit_uses)
                     })
                 };
                 let can_splice_before_flags = flag_def_idx.is_some_and(|idx| {
-                    !epilogue.iter().any(|inst| {
+                    let epilogue_writes_mem = epilogue.iter().any(|inst| {
+                        matches!(
+                            inst.kind.effect().memory,
+                            selected_instructions::MemoryEffect::Write
+                                | selected_instructions::MemoryEffect::CallOrBarrier
+                        )
+                    });
+                    let epilogue_reads_mem = epilogue.iter().any(|inst| {
+                        matches!(
+                            inst.kind.effect().memory,
+                            selected_instructions::MemoryEffect::Read
+                                | selected_instructions::MemoryEffect::CallOrBarrier
+                        )
+                    });
+                    let mem_conflict = out[idx..].iter().any(|tail| {
+                        let tail_mem = tail.kind.effect().memory;
+                        match tail_mem {
+                            selected_instructions::MemoryEffect::None => false,
+                            selected_instructions::MemoryEffect::Read => epilogue_writes_mem,
+                            selected_instructions::MemoryEffect::Write
+                            | selected_instructions::MemoryEffect::CallOrBarrier => {
+                                epilogue_writes_mem || epilogue_reads_mem
+                            }
+                        }
+                    });
+                    let reg_conflict = epilogue.iter().any(|inst| {
                         inst.operands.iter().any(|op| {
                             op.access != RegisterOperandAccess::Def
                                 && out[idx..].iter().any(|tail| {
@@ -2472,10 +2575,32 @@ fn promote_function(
                                     })
                                 })
                         })
-                    })
+                    });
+                    !mem_conflict && !reg_conflict
                 });
                 if let (Some(idx), true) = (flag_def_idx, can_splice_before_flags) {
                     out.splice(idx..idx, epilogue);
+                } else if let Some(idx) = flag_def_idx
+                    && frame_address_clobbers_flags
+                {
+                    let mut hoisted_frame_addrs = Vec::new();
+                    let mut remaining = Vec::with_capacity(epilogue.len());
+                    for inst in epilogue {
+                        if matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
+                            && inst
+                                .operands
+                                .iter()
+                                .all(|op| op.access == RegisterOperandAccess::Def)
+                        {
+                            hoisted_frame_addrs.push(inst);
+                        } else {
+                            remaining.push(inst);
+                        }
+                    }
+                    if !hoisted_frame_addrs.is_empty() {
+                        out.splice(idx..idx, hoisted_frame_addrs);
+                    }
+                    out.extend(remaining);
                 } else {
                     out.extend(epilogue);
                 }

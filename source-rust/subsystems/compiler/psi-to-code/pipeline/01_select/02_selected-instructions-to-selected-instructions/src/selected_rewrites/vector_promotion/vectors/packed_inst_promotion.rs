@@ -342,22 +342,32 @@ impl<'a> BlockCtx<'a> {
                     }
                     ops[1 + i] = v;
                 }
-                let (dst_addr, is_ext_write) =
-                    match self.resolve_ptr(inst.operands[1].virtual_register) {
-                        Some(PtrOrigin::External { base, offset }) => {
-                            (self.ext_addr_at_offset(out, base, offset)?, true)
-                        }
-                        Some(PtrOrigin::Local { slot, offset }) => {
-                            let total = (count as u32) * chunk_bytes;
+                let (dst_addr, is_ext_write) = match self
+                    .resolve_ptr(inst.operands[1].virtual_register)
+                {
+                    Some(PtrOrigin::External { base, offset }) => {
+                        (self.ext_addr_at_offset(out, base, offset)?, true)
+                    }
+                    Some(PtrOrigin::Local { slot, offset }) => {
+                        let total = (count as u32) * chunk_bytes;
+                        if let Some(end) = (offset as usize).checked_add(total as usize)
+                            && self.slot_bytes.get(&slot).is_some_and(|b| end <= b.len())
+                        {
                             self.flush_pending_overlap(out, slot, offset, total, true)?;
                             if let Some(bytes) = self.slot_bytes.get_mut(&slot) {
-                                bytes[(offset as usize)..(offset as usize + total as usize)]
-                                    .fill(SymByte::Unknown);
+                                bytes[(offset as usize)..end].fill(SymByte::Unknown);
                             }
-                            (self.local_addr_at_offset(out, slot, offset)?, false)
+                        } else if let Some(len) = self.slot_bytes.get(&slot).map(|b| b.len() as u32)
+                        {
+                            self.flush_pending_overlap(out, slot, 0, len, false)?;
+                            if let Some(bytes) = self.slot_bytes.get_mut(&slot) {
+                                bytes.fill(SymByte::Unknown);
+                            }
                         }
-                        None => return Err(StructuralRewriteError::custody()),
-                    };
+                        (self.local_addr_at_offset(out, slot, offset)?, false)
+                    }
+                    None => return Err(StructuralRewriteError::custody()),
+                };
                 ops[0] = dst_addr;
                 let s_inst =
                     self.make_inst(reg_kind, reg_key, &ops[..=count], inst.provenance.clone())?;

@@ -122,10 +122,31 @@ impl<'a> BlockCtx<'a> {
     pub(super) fn promote_block_body(
         &mut self,
         block: &SelectedBlock,
+        flags_live_at_term: bool,
     ) -> Result<Vec<SelectedInstruction>, StructuralRewriteError> {
         let orig_insts = &block.instructions;
         if orig_insts.is_empty() {
             return Ok(Vec::new());
+        }
+        let mut flags_live_before = vec![false; orig_insts.len() + 1];
+        if !self.flag_units.is_empty()
+            && (self.frame_address_clobbers_flags || self.alu_clobbers_flags)
+        {
+            let touches_flags = |units: &[register_model::RegisterUnitId]| {
+                units.iter().any(|u| self.flag_units.contains(u))
+            };
+            let mut live = flags_live_at_term;
+            flags_live_before[orig_insts.len()] = live;
+            for idx in (0..orig_insts.len()).rev() {
+                let inst = &orig_insts[idx];
+                if touches_flags(&inst.implicit_defs) || touches_flags(&inst.clobbers) {
+                    live = false;
+                }
+                if touches_flags(&inst.implicit_uses) {
+                    live = true;
+                }
+                flags_live_before[idx] = live;
+            }
         }
         let arch = self.environment.physical().model().architecture;
         let bsl_target = self
@@ -143,6 +164,7 @@ impl<'a> BlockCtx<'a> {
         let mut out: Vec<SelectedInstruction> = Vec::with_capacity(orig_insts.len());
 
         for idx in 0..orig_insts.len() {
+            self.current_flags_live = flags_live_before[idx];
             let inst = &orig_insts[idx];
             #[allow(clippy::wildcard_enum_match_arm)]
             // Block promotion handles recognized ops explicitly and routes unmatched ops to the conservative flush+invalidate fallback arm.
@@ -551,6 +573,12 @@ impl<'a> BlockCtx<'a> {
                             );
                             if let Some((base, off_l, root_idx, stride, extra_off, total_off)) =
                                 matched
+                                && !(self.current_flags_live
+                                    && self.alu_clobbers_flags
+                                    && stride != 1
+                                    && !self
+                                        .materialized_scaled_mul
+                                        .contains_key(&(root_idx, stride)))
                             {
                                 let scaled_vreg = if stride == 1 {
                                     root_idx
@@ -645,15 +673,35 @@ impl<'a> BlockCtx<'a> {
                             self.resolve_ptr(inst.operands[0].virtual_register)
                     {
                         let dst = inst.operands[1].virtual_register;
-                        let total_off = offset + *byte_offset;
+                        let Some(total_off) = offset.checked_add(*byte_offset) else {
+                            if let Some(len) = self.slot_bytes.get(&slot).map(|b| b.len() as u32) {
+                                self.flush_pending_overlap(&mut out, slot, 0, len, false)?;
+                            }
+                            out.push(inst.clone());
+                            continue;
+                        };
+                        let Some(end_off) = (total_off as usize).checked_add(width as usize) else {
+                            if let Some(len) = self.slot_bytes.get(&slot).map(|b| b.len() as u32) {
+                                self.flush_pending_overlap(&mut out, slot, 0, len, false)?;
+                            }
+                            out.push(inst.clone());
+                            continue;
+                        };
+                        if end_off > self.slot_bytes[&slot].len() {
+                            let len = self.slot_bytes[&slot].len() as u32;
+                            self.flush_pending_overlap(&mut out, slot, 0, len, false)?;
+                            out.push(inst.clone());
+                            continue;
+                        }
                         let mut bytes = [SymByte::Const(0); 8];
-                        let src_slice = &self.slot_bytes[&slot]
-                            [(total_off as usize)..(total_off as usize + width as usize)];
+                        let src_slice = &self.slot_bytes[&slot][(total_off as usize)..end_off];
                         bytes[..(width as usize)].copy_from_slice(src_slice);
                         let can_forward_base = (width == 8 || width == 4)
                             && !self.multi_def_vregs.contains(&dst)
                             && inst.provenance.obligations.is_empty()
-                            && inst.operands[1].fixed_view.is_none();
+                            && !self.obligation_read_insts.contains(&inst.id)
+                            && inst.operands[1].fixed_view.is_none()
+                            && inst.operands[1].tied_to.is_none();
                         let forward_gpr = can_forward_base
                             .then(|| {
                                 if width == 8 {
@@ -961,18 +1009,25 @@ impl<'a> BlockCtx<'a> {
                             self.resolve_ptr(inst.operands[0].virtual_register)
                     {
                         let dst = inst.operands[1].virtual_register;
-                        let total_off = offset + *byte_offset;
-                        let in_bounds =
-                            (total_off as usize) + (width as usize) <= self.slot_bytes[&slot].len();
+                        let total_off_opt = offset.checked_add(*byte_offset);
+                        let in_bounds = total_off_opt.is_some_and(|total_off| {
+                            (total_off as usize)
+                                .checked_add(width as usize)
+                                .is_some_and(|end| end <= self.slot_bytes[&slot].len())
+                        });
                         let all_known = in_bounds
-                            && !self.slot_bytes[&slot]
-                                [(total_off as usize)..(total_off as usize + width as usize)]
-                                .iter()
-                                .any(|b| matches!(b, SymByte::Unknown));
-                        if all_known
+                            && total_off_opt.is_some_and(|total_off| {
+                                !self.slot_bytes[&slot]
+                                    [(total_off as usize)..(total_off as usize + width as usize)]
+                                    .iter()
+                                    .any(|b| matches!(b, SymByte::Unknown))
+                            });
+                        if let Some(total_off) = total_off_opt
+                            && all_known
                             && inst.operands[1].fixed_view.is_none()
                             && inst.operands[1].tied_to.is_none()
                             && inst.provenance.obligations.is_empty()
+                            && !self.obligation_read_insts.contains(&inst.id)
                             && let Some(copy_key) = self.packed_keys.copy_128_reg
                         {
                             let need_zero_ext_to_16 =
@@ -1009,7 +1064,12 @@ impl<'a> BlockCtx<'a> {
                             self.mem_delete.insert(inst.id);
                             continue;
                         }
-                        self.flush_pending_overlap(&mut out, slot, total_off, width, false)?;
+                        if let Some(total_off) = total_off_opt {
+                            self.flush_pending_overlap(&mut out, slot, total_off, width, false)?;
+                        } else if let Some(len) = self.slot_bytes.get(&slot).map(|b| b.len() as u32)
+                        {
+                            self.flush_pending_overlap(&mut out, slot, 0, len, false)?;
+                        }
                     } else if inst.operands.len() == 2
                         && width == 16
                         && let Some(PtrOrigin::External { base, offset }) =
@@ -1019,6 +1079,7 @@ impl<'a> BlockCtx<'a> {
                         && inst.operands[1].fixed_view.is_none()
                         && inst.operands[1].tied_to.is_none()
                         && inst.provenance.obligations.is_empty()
+                        && !self.obligation_read_insts.contains(&inst.id)
                         && let Some(copy_key) = self.packed_keys.copy_128_reg
                     {
                         let dst = inst.operands[1].virtual_register;
@@ -1327,12 +1388,21 @@ impl<'a> BlockCtx<'a> {
                     };
                     let width = width as u32;
                     let val = inst.operands[0].virtual_register;
-                    self.flush_pending_overlap(&mut out, slot, byte_offset, width, true)?;
-                    let bytes = self.gpr_bytes_or_symbolic(val);
-                    let target = self.slot_bytes.get_mut(&slot).unwrap();
-                    target[(byte_offset as usize)..(byte_offset as usize + width as usize)]
-                        .copy_from_slice(&bytes[..(width as usize)]);
-                    self.maybe_complete_local_vec_chunk(slot, byte_offset, width);
+                    if let Some(end) = (byte_offset as usize).checked_add(width as usize)
+                        && self.slot_bytes.get(&slot).is_some_and(|b| end <= b.len())
+                    {
+                        self.flush_pending_overlap(&mut out, slot, byte_offset, width, true)?;
+                        let bytes = self.gpr_bytes_or_symbolic(val);
+                        let target = self.slot_bytes.get_mut(&slot).unwrap();
+                        target[(byte_offset as usize)..end]
+                            .copy_from_slice(&bytes[..(width as usize)]);
+                        self.maybe_complete_local_vec_chunk(slot, byte_offset, width);
+                    } else if let Some(len) = self.slot_bytes.get(&slot).map(|b| b.len() as u32) {
+                        self.flush_pending_overlap(&mut out, slot, 0, len, false)?;
+                        if let Some(target) = self.slot_bytes.get_mut(&slot) {
+                            target.fill(SymByte::Unknown);
+                        }
+                    }
                     out.push(inst.clone());
                 }
                 SelectedInstructionKind::PackedStore128Frame {
@@ -1385,14 +1455,25 @@ impl<'a> BlockCtx<'a> {
                     let val = inst.operands[1].virtual_register;
                     match self.resolve_ptr(ptr) {
                         Some(PtrOrigin::Local { slot, offset }) => {
-                            let off = offset + *byte_offset;
                             let sz = *byte_size as u32;
-                            self.flush_pending_overlap(&mut out, slot, off, sz, true)?;
-                            let src_bytes = self.gpr_bytes_or_symbolic(val);
-                            let target = self.slot_bytes.get_mut(&slot).unwrap();
-                            target[(off as usize)..(off as usize + sz as usize)]
-                                .copy_from_slice(&src_bytes[..(sz as usize)]);
-                            self.maybe_complete_local_vec_chunk(slot, off, sz);
+                            if let Some(off) = offset.checked_add(*byte_offset)
+                                && let Some(end) = (off as usize).checked_add(sz as usize)
+                                && self.slot_bytes.get(&slot).is_some_and(|b| end <= b.len())
+                            {
+                                self.flush_pending_overlap(&mut out, slot, off, sz, true)?;
+                                let src_bytes = self.gpr_bytes_or_symbolic(val);
+                                let target = self.slot_bytes.get_mut(&slot).unwrap();
+                                target[(off as usize)..end]
+                                    .copy_from_slice(&src_bytes[..(sz as usize)]);
+                                self.maybe_complete_local_vec_chunk(slot, off, sz);
+                            } else if let Some(len) =
+                                self.slot_bytes.get(&slot).map(|b| b.len() as u32)
+                            {
+                                self.flush_pending_overlap(&mut out, slot, 0, len, false)?;
+                                if let Some(target) = self.slot_bytes.get_mut(&slot) {
+                                    target.fill(SymByte::Unknown);
+                                }
+                            }
                             out.push(inst.clone());
                         }
                         Some(PtrOrigin::External { base, offset })
@@ -1465,17 +1546,27 @@ impl<'a> BlockCtx<'a> {
                             if let Some(PtrOrigin::Local { slot, offset }) =
                                 self.resolve_ptr(inst.operands[spec.in_count].virtual_register)
                             {
-                                self.flush_pending_overlap(
-                                    &mut out,
-                                    slot,
-                                    offset,
-                                    spec.out_bytes,
-                                    true,
-                                )?;
-                                if let Some(bytes) = self.slot_bytes.get_mut(&slot) {
-                                    bytes[(offset as usize)
-                                        ..(offset as usize + spec.out_bytes as usize)]
-                                        .fill(SymByte::Unknown);
+                                if let Some(end) =
+                                    (offset as usize).checked_add(spec.out_bytes as usize)
+                                    && self.slot_bytes.get(&slot).is_some_and(|b| end <= b.len())
+                                {
+                                    self.flush_pending_overlap(
+                                        &mut out,
+                                        slot,
+                                        offset,
+                                        spec.out_bytes,
+                                        true,
+                                    )?;
+                                    if let Some(bytes) = self.slot_bytes.get_mut(&slot) {
+                                        bytes[(offset as usize)..end].fill(SymByte::Unknown);
+                                    }
+                                } else if let Some(len) =
+                                    self.slot_bytes.get(&slot).map(|b| b.len() as u32)
+                                {
+                                    self.flush_pending_overlap(&mut out, slot, 0, len, false)?;
+                                    if let Some(bytes) = self.slot_bytes.get_mut(&slot) {
+                                        bytes.fill(SymByte::Unknown);
+                                    }
                                 }
                             } else {
                                 self.invalidate_ext_loads();
@@ -1517,12 +1608,23 @@ impl<'a> BlockCtx<'a> {
                         match self.resolve_ptr(ptr) {
                             Some(PtrOrigin::Local { slot, offset }) => {
                                 let sz = u32::from(byte_size);
-                                self.flush_pending_overlap(&mut out, slot, offset, sz, true)?;
-                                let src_bytes = self.gpr_bytes_or_symbolic(val);
-                                let target = self.slot_bytes.get_mut(&slot).unwrap();
-                                target[(offset as usize)..(offset as usize + sz as usize)]
-                                    .copy_from_slice(&src_bytes[..(sz as usize)]);
-                                self.maybe_complete_local_vec_chunk(slot, offset, sz);
+                                if let Some(end) = (offset as usize).checked_add(sz as usize)
+                                    && self.slot_bytes.get(&slot).is_some_and(|b| end <= b.len())
+                                {
+                                    self.flush_pending_overlap(&mut out, slot, offset, sz, true)?;
+                                    let src_bytes = self.gpr_bytes_or_symbolic(val);
+                                    let target = self.slot_bytes.get_mut(&slot).unwrap();
+                                    target[(offset as usize)..end]
+                                        .copy_from_slice(&src_bytes[..(sz as usize)]);
+                                    self.maybe_complete_local_vec_chunk(slot, offset, sz);
+                                } else if let Some(len) =
+                                    self.slot_bytes.get(&slot).map(|b| b.len() as u32)
+                                {
+                                    self.flush_pending_overlap(&mut out, slot, 0, len, false)?;
+                                    if let Some(target) = self.slot_bytes.get_mut(&slot) {
+                                        target.fill(SymByte::Unknown);
+                                    }
+                                }
                                 out.push(store_inst);
                             }
                             Some(PtrOrigin::External { base, offset })
@@ -1586,14 +1688,16 @@ impl<'a> BlockCtx<'a> {
                         let dst = inst.operands[5].virtual_register;
                         let loaded_slice = if !self.multi_def_vregs.contains(&dst)
                             && inst.provenance.obligations.is_empty()
+                            && !self.obligation_read_insts.contains(&inst.id)
                             && let Some(PtrOrigin::Local { slot, offset }) = self.resolve_ptr(ptr)
                         {
                             let start = offset as usize;
-                            let end = start + usize::from(byte_size);
-                            self.slot_bytes
-                                .get(&slot)
-                                .filter(|bytes| end <= bytes.len())
-                                .map(|bytes| &bytes[start..end])
+                            start.checked_add(usize::from(byte_size)).and_then(|end| {
+                                self.slot_bytes
+                                    .get(&slot)
+                                    .filter(|bytes| end <= bytes.len())
+                                    .map(|bytes| &bytes[start..end])
+                            })
                         } else {
                             None
                         };
@@ -1641,6 +1745,7 @@ impl<'a> BlockCtx<'a> {
                                 clobbers: copy_row.clobbers.clone(),
                                 provenance: inst.provenance.clone(),
                             });
+                            self.mem_delete.insert(inst.id);
                         } else {
                             if let Some(PtrOrigin::Local { slot, offset }) = self.resolve_ptr(ptr) {
                                 self.flush_pending_overlap(
@@ -1724,6 +1829,7 @@ impl<'a> BlockCtx<'a> {
             }
         }
 
+        self.current_flags_live = false;
         Ok(out)
     }
 

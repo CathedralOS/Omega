@@ -5711,3 +5711,940 @@ fn integer_sums_reserve_a_carry_bit_before_removing_extensions() {
         }
     }
 }
+
+#[test]
+fn vec128_promotion_preserves_boundary_settlement_block_indices() {
+    use selected_instructions::{
+        SelectedBoundarySettlement, SelectedBoundarySettlementPayload, SelectedSuccessor,
+        SelectedTerminator,
+    };
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let fa_key = keys.frame_address.unwrap();
+    let load128_key = keys.packed_load_128.unwrap();
+    let store128_key = keys.packed_store_128.unwrap();
+    let load64_key = keys.load64.unwrap();
+    let jump_key = keys.jump;
+    let ret_key = keys.return_unit;
+
+    let fa_row = env.constraint(fa_key).unwrap();
+    let load128_row = env.constraint(load128_key).unwrap();
+    let store128_row = env.constraint(store128_key).unwrap();
+    let load64_row = env.constraint(load64_key).unwrap();
+    let gpr = fa_row.operands[0].class;
+    let vec_class = load128_row.operands[1].class;
+
+    let slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let ext_ptr = VirtualRegisterId(0);
+    let p_b0 = VirtualRegisterId(1);
+    let v_in = VirtualRegisterId(2);
+    let p_b1 = VirtualRegisterId(3);
+    let loaded_b1 = VirtualRegisterId(4);
+    let u128_ty = ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 128)
+            .unwrap(),
+    );
+
+    let mut func = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            local_storage_slots: vec![SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 16,
+                alignment: 16,
+            }],
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: vec![SelectedBoundarySettlement {
+                block: SelectedBlockId(1),
+                instruction_index: 1,
+                settlement: SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                    edge: EdgeId::new(2).unwrap(),
+                    execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                        target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                    ),
+                    boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                    source: ValueId::new(1).unwrap(),
+                },
+            }],
+            virtual_registers: vec![
+                VirtualRegister {
+                    id: ext_ptr,
+                    scalar_type: i64_ty(),
+                    class: gpr,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                make_vreg(p_b0, gpr, SelectedInstructionId(0), 0),
+                VirtualRegister {
+                    id: v_in,
+                    scalar_type: u128_ty,
+                    class: vec_class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(1),
+                        operand: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                make_vreg(p_b1, gpr, SelectedInstructionId(4), 0),
+                make_vreg(loaded_b1, gpr, SelectedInstructionId(5), 1),
+            ],
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![
+            // B0: writes `v_in` to local `slot`, jumps to settled block B1.
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot),
+                            byte_offset: 0,
+                        },
+                        constraint: fa_key,
+                        operands: vec![op_from(fa_row, 0, p_b0)],
+                        implicit_uses: fa_row.implicit_uses.clone(),
+                        implicit_defs: fa_row.implicit_defs.clone(),
+                        clobbers: fa_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                        constraint: load128_key,
+                        operands: vec![
+                            op_from(load128_row, 0, ext_ptr),
+                            op_from(load128_row, 1, v_in),
+                        ],
+                        implicit_uses: load128_row.implicit_uses.clone(),
+                        implicit_defs: load128_row.implicit_defs.clone(),
+                        clobbers: load128_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                        constraint: store128_key,
+                        operands: vec![
+                            op_from(store128_row, 0, p_b0),
+                            op_from(store128_row, 1, v_in),
+                        ],
+                        implicit_uses: store128_row.implicit_uses.clone(),
+                        implicit_defs: store128_row.implicit_defs.clone(),
+                        clobbers: store128_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ],
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: jump_key,
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    successor: SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(EdgeId::new(1).unwrap()),
+                        block: SelectedBlockId(1),
+                        source_target: BlockId::new(2).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            },
+            // B1 (settled at instruction_index 1): reads from local `slot`.
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(4),
+                        kind: SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot),
+                            byte_offset: 0,
+                        },
+                        constraint: fa_key,
+                        operands: vec![op_from(fa_row, 0, p_b1)],
+                        implicit_uses: fa_row.implicit_uses.clone(),
+                        implicit_defs: fa_row.implicit_defs.clone(),
+                        clobbers: fa_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(5),
+                        kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+                        constraint: load64_key,
+                        operands: vec![
+                            op_from(load64_row, 0, p_b1),
+                            op_from(load64_row, 1, loaded_b1),
+                        ],
+                        implicit_uses: load64_row.implicit_uses.clone(),
+                        implicit_defs: load64_row.implicit_defs.clone(),
+                        clobbers: load64_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(6),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: ret_key,
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(2).unwrap(),
+                },
+            },
+        ]
+        .into(),
+    };
+
+    promote_packed_functions(std::slice::from_mut(&mut func), None, &env).unwrap();
+
+    // B0 must flush its pending PackedStore128 before jumping into settled block B1, and
+    // B1's instructions must remain intact at the settlement index.
+    let settlement = &func.boundary_settlements[0];
+    let settled_block = func
+        .blocks
+        .iter()
+        .find(|b| b.id == settlement.block)
+        .expect("settled block must survive");
+    assert!(
+        (settlement.instruction_index as usize) < settled_block.instructions.len(),
+        "settlement index {} must remain in bounds of settled block len {}",
+        settlement.instruction_index,
+        settled_block.instructions.len()
+    );
+    assert!(
+        matches!(
+            settled_block.instructions[settlement.instruction_index as usize].kind,
+            SelectedInstructionKind::Load64 { .. } | SelectedInstructionKind::Load64Frame { .. }
+        ),
+        "Load64 in settled block must stay at settlement index, got {:?}",
+        settled_block.instructions[settlement.instruction_index as usize].kind
+    );
+    assert!(
+        func.blocks
+            .iter()
+            .flat_map(|b| b.instructions.iter())
+            .any(|i| matches!(
+                i.kind,
+                SelectedInstructionKind::PackedStore128 { .. }
+                    | SelectedInstructionKind::PackedStore128Frame { .. }
+            )),
+        "pending PackedStore128 must be flushed to memory before entering settled block"
+    );
+}
+
+#[test]
+fn vec128_promotion_preserves_obligation_bearing_loads_and_deletes_forwarded_encoded_scalar_access()
+{
+    use selected_instructions::{
+        SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
+    };
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let fa_key = keys.frame_address.unwrap();
+    let load128_key = keys.packed_load_128.unwrap();
+    let store128_key = keys.packed_store_128.unwrap();
+    let store_key = keys.store.unwrap();
+    let load64_key = keys.load64.unwrap();
+    let load_enc_key = keys.load_encoded_scalar.unwrap();
+    let mat_key = keys.materialize_i64;
+    let ret_key = keys.return_unit;
+
+    let fa_row = env.constraint(fa_key).unwrap();
+    let load128_row = env.constraint(load128_key).unwrap();
+    let store128_row = env.constraint(store128_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let load64_row = env.constraint(load64_key).unwrap();
+    let load_enc_row = env.constraint(load_enc_key).unwrap();
+    let mat_row = env.constraint(mat_key).unwrap();
+    let gpr = fa_row.operands[0].class;
+    let vec_class = load128_row.operands[1].class;
+
+    let slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let u128_ty = ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 128)
+            .unwrap(),
+    );
+
+    let ext_ptr = VirtualRegisterId(0);
+    let val_in = VirtualRegisterId(1);
+    let p_slot = VirtualRegisterId(2);
+    let v_in = VirtualRegisterId(3);
+    let v_obs = VirtualRegisterId(4);
+    let g_obs = VirtualRegisterId(5);
+    let codec_v = VirtualRegisterId(6);
+    let s0 = VirtualRegisterId(7);
+    let s1 = VirtualRegisterId(8);
+    let s2 = VirtualRegisterId(9);
+    let g_enc = VirtualRegisterId(10);
+
+    let mut func = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            local_storage_slots: vec![SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 16,
+                alignment: 16,
+            }],
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: vec![
+                // Obligation-bearing external PackedLoad128 (inst 3) must NOT be deleted.
+                SelectedMemoryAccess {
+                    instruction: SelectedInstructionId(3),
+                    origin: SelectedMemoryAccessOrigin::Operation(
+                        semantic_vocabulary::OperationId::new(10).unwrap(),
+                    ),
+                    place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                    byte_offset: 0,
+                    byte_count: 16,
+                    role: SelectedMemoryAccessRole::ReadByteSpan {
+                        length: ValueId::new(2).unwrap(),
+                        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                        accepted_fact:
+                            optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+                    },
+                },
+                // Obligation-bearing local Load64 (inst 5) must NOT be deleted.
+                SelectedMemoryAccess {
+                    instruction: SelectedInstructionId(5),
+                    origin: SelectedMemoryAccessOrigin::Operation(
+                        semantic_vocabulary::OperationId::new(11).unwrap(),
+                    ),
+                    place: semantic_vocabulary::PlaceId::new(2).unwrap(),
+                    byte_offset: 0,
+                    byte_count: 8,
+                    role: SelectedMemoryAccessRole::ReadByteSpan {
+                        length: ValueId::new(2).unwrap(),
+                        obligation: semantic_vocabulary::ObligationId::new(2).unwrap(),
+                        accepted_fact:
+                            optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]),
+                    },
+                },
+                // Non-obligation local LoadEncodedScalar (inst 7) forwarded to ZeroExtendU32
+                // MUST have its memory access deleted.
+                SelectedMemoryAccess {
+                    instruction: SelectedInstructionId(7),
+                    origin: SelectedMemoryAccessOrigin::Operation(
+                        semantic_vocabulary::OperationId::new(12).unwrap(),
+                    ),
+                    place: semantic_vocabulary::PlaceId::new(3).unwrap(),
+                    byte_offset: 0,
+                    byte_count: 4,
+                    role: SelectedMemoryAccessRole::ReadLocal { slot },
+                },
+            ],
+            boundary_settlements: Vec::new(),
+            virtual_registers: vec![
+                VirtualRegister {
+                    id: ext_ptr,
+                    scalar_type: i64_ty(),
+                    class: gpr,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: val_in,
+                    scalar_type: i64_ty(),
+                    class: gpr,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(2).unwrap(),
+                        parameter_index: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                make_vreg(p_slot, gpr, SelectedInstructionId(0), 0),
+                VirtualRegister {
+                    id: v_in,
+                    scalar_type: u128_ty,
+                    class: vec_class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(1),
+                        operand: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_obs,
+                    scalar_type: u128_ty,
+                    class: vec_class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(3),
+                        operand: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                make_vreg(g_obs, gpr, SelectedInstructionId(5), 1),
+                make_vreg(codec_v, gpr, SelectedInstructionId(6), 0),
+                make_vreg(s0, gpr, SelectedInstructionId(7), 2),
+                make_vreg(s1, gpr, SelectedInstructionId(7), 3),
+                make_vreg(s2, gpr, SelectedInstructionId(7), 4),
+                make_vreg(g_enc, gpr, SelectedInstructionId(7), 5),
+            ],
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                SelectedInstruction {
+                    id: SelectedInstructionId(0),
+                    kind: SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 0,
+                    },
+                    constraint: fa_key,
+                    operands: vec![op_from(fa_row, 0, p_slot)],
+                    implicit_uses: fa_row.implicit_uses.clone(),
+                    implicit_defs: fa_row.implicit_defs.clone(),
+                    clobbers: fa_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                    constraint: load128_key,
+                    operands: vec![
+                        op_from(load128_row, 0, ext_ptr),
+                        op_from(load128_row, 1, v_in),
+                    ],
+                    implicit_uses: load128_row.implicit_uses.clone(),
+                    implicit_defs: load128_row.implicit_defs.clone(),
+                    clobbers: load128_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                    constraint: store128_key,
+                    operands: vec![
+                        op_from(store128_row, 0, ext_ptr),
+                        op_from(store128_row, 1, v_in),
+                    ],
+                    implicit_uses: store128_row.implicit_uses.clone(),
+                    implicit_defs: store128_row.implicit_defs.clone(),
+                    clobbers: store128_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                // Obligation-bearing external PackedLoad128 right after PackedStore128.
+                SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                    constraint: load128_key,
+                    operands: vec![
+                        op_from(load128_row, 0, ext_ptr),
+                        op_from(load128_row, 1, v_obs),
+                    ],
+                    implicit_uses: load128_row.implicit_uses.clone(),
+                    implicit_defs: load128_row.implicit_defs.clone(),
+                    clobbers: load128_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(4),
+                    kind: SelectedInstructionKind::Store {
+                        byte_offset: 0,
+                        byte_size: 8,
+                    },
+                    constraint: store_key,
+                    operands: vec![op_from(store_row, 0, p_slot), op_from(store_row, 1, val_in)],
+                    implicit_uses: store_row.implicit_uses.clone(),
+                    implicit_defs: store_row.implicit_defs.clone(),
+                    clobbers: store_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                // Obligation-bearing local Load64 right after Store.
+                SelectedInstruction {
+                    id: SelectedInstructionId(5),
+                    kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    constraint: load64_key,
+                    operands: vec![
+                        op_from(load64_row, 0, p_slot),
+                        op_from(load64_row, 1, g_obs),
+                    ],
+                    implicit_uses: load64_row.implicit_uses.clone(),
+                    implicit_defs: load64_row.implicit_defs.clone(),
+                    clobbers: load64_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(6),
+                    kind: SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(4),
+                    },
+                    constraint: mat_key,
+                    operands: vec![op_from(mat_row, 0, codec_v)],
+                    implicit_uses: mat_row.implicit_uses.clone(),
+                    implicit_defs: mat_row.implicit_defs.clone(),
+                    clobbers: mat_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                // Non-obligation local LoadEncodedScalar forwarded to ZeroExtendU32.
+                SelectedInstruction {
+                    id: SelectedInstructionId(7),
+                    kind: SelectedInstructionKind::LoadEncodedScalar,
+                    constraint: load_enc_key,
+                    operands: vec![
+                        op_from(load_enc_row, 0, p_slot),
+                        op_from(load_enc_row, 1, codec_v),
+                        op_from(load_enc_row, 2, s0),
+                        op_from(load_enc_row, 3, s1),
+                        op_from(load_enc_row, 4, s2),
+                        op_from(load_enc_row, 5, g_enc),
+                    ],
+                    implicit_uses: load_enc_row.implicit_uses.clone(),
+                    implicit_defs: load_enc_row.implicit_defs.clone(),
+                    clobbers: load_enc_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                // Keep all results live via external stores.
+                SelectedInstruction {
+                    id: SelectedInstructionId(8),
+                    kind: SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
+                    constraint: store128_key,
+                    operands: vec![
+                        op_from(store128_row, 0, ext_ptr),
+                        op_from(store128_row, 1, v_obs),
+                    ],
+                    implicit_uses: store128_row.implicit_uses.clone(),
+                    implicit_defs: store128_row.implicit_defs.clone(),
+                    clobbers: store128_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(9),
+                    kind: SelectedInstructionKind::Store {
+                        byte_offset: 32,
+                        byte_size: 8,
+                    },
+                    constraint: store_key,
+                    operands: vec![op_from(store_row, 0, ext_ptr), op_from(store_row, 1, g_obs)],
+                    implicit_uses: store_row.implicit_uses.clone(),
+                    implicit_defs: store_row.implicit_defs.clone(),
+                    clobbers: store_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(10),
+                    kind: SelectedInstructionKind::Store {
+                        byte_offset: 40,
+                        byte_size: 8,
+                    },
+                    constraint: store_key,
+                    operands: vec![op_from(store_row, 0, ext_ptr), op_from(store_row, 1, g_enc)],
+                    implicit_uses: store_row.implicit_uses.clone(),
+                    implicit_defs: store_row.implicit_defs.clone(),
+                    clobbers: store_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            ],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(11),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        }]
+        .into(),
+    };
+
+    promote_packed_functions(std::slice::from_mut(&mut func), None, &env).unwrap();
+
+    // Both obligation-bearing ReadByteSpan accesses must survive on actual load instructions.
+    let read_byte_span_count = func
+        .memory_accesses
+        .iter()
+        .filter(|a| matches!(a.role, SelectedMemoryAccessRole::ReadByteSpan { .. }))
+        .count();
+    assert_eq!(
+        read_byte_span_count, 2,
+        "both obligation-bearing ReadByteSpan loads must be preserved"
+    );
+    for access in &func.memory_accesses {
+        let inst = func
+            .blocks
+            .iter()
+            .flat_map(|b| b.instructions.iter())
+            .find(|i| i.id == access.instruction)
+            .expect("memory_access must reference a surviving instruction");
+        assert!(
+            inst.kind.effect().memory != selected_instructions::MemoryEffect::None,
+            "memory_access {:?} must not point to non-memory instruction {:?}",
+            access.role,
+            inst.kind
+        );
+    }
+    assert!(
+        !func
+            .memory_accesses
+            .iter()
+            .any(|a| matches!(a.role, SelectedMemoryAccessRole::ReadLocal { .. })),
+        "forwarded LoadEncodedScalar memory_access must be deleted"
+    );
+}
+
+#[test]
+fn vec128_promotion_hoists_mid_block_frame_address_before_live_flag_producer() {
+    use selected_instructions::{SelectedSuccessor, SelectedTerminator};
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let fa_key = keys.frame_address.unwrap();
+    let load128_key = keys.packed_load_128.unwrap();
+    let store128_key = keys.packed_store_128.unwrap();
+    let cmp0_key = keys.compare_i64_zero;
+    let load8_key = keys.load8.unwrap();
+    let store_key = keys.store.unwrap();
+    let br_key = keys.conditional_branch;
+    let ret_key = keys.return_unit;
+
+    let fa_row = env.constraint(fa_key).unwrap();
+    let load128_row = env.constraint(load128_key).unwrap();
+    let store128_row = env.constraint(store128_key).unwrap();
+    let cmp0_row = env.constraint(cmp0_key).unwrap();
+    let load8_row = env.constraint(load8_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let br_row = env.constraint(br_key).unwrap();
+    let gpr = fa_row.operands[0].class;
+    let vec_class = load128_row.operands[1].class;
+    let flag_units = env
+        .physical()
+        .model()
+        .view_named("condition_flags")
+        .unwrap()
+        .units
+        .clone();
+
+    let slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let u128_ty = ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 128)
+            .unwrap(),
+    );
+
+    let ext_ptr = VirtualRegisterId(0);
+    let cond_v = VirtualRegisterId(1);
+    let p_slot = VirtualRegisterId(2);
+    let v_in = VirtualRegisterId(3);
+    let byte_out = VirtualRegisterId(4);
+
+    let mut func = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            local_storage_slots: vec![SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 16,
+                alignment: 16,
+            }],
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers: vec![
+                VirtualRegister {
+                    id: ext_ptr,
+                    scalar_type: i64_ty(),
+                    class: gpr,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: cond_v,
+                    scalar_type: i64_ty(),
+                    class: gpr,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(2).unwrap(),
+                        parameter_index: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                make_vreg(p_slot, gpr, SelectedInstructionId(0), 0),
+                VirtualRegister {
+                    id: v_in,
+                    scalar_type: u128_ty,
+                    class: vec_class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(1),
+                        operand: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                make_vreg(byte_out, gpr, SelectedInstructionId(4), 1),
+            ],
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot),
+                            byte_offset: 0,
+                        },
+                        constraint: fa_key,
+                        operands: vec![op_from(fa_row, 0, p_slot)],
+                        implicit_uses: fa_row.implicit_uses.clone(),
+                        implicit_defs: fa_row.implicit_defs.clone(),
+                        clobbers: fa_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                        constraint: load128_key,
+                        operands: vec![
+                            op_from(load128_row, 0, ext_ptr),
+                            op_from(load128_row, 1, v_in),
+                        ],
+                        implicit_uses: load128_row.implicit_uses.clone(),
+                        implicit_defs: load128_row.implicit_defs.clone(),
+                        clobbers: load128_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    // Deferred pending local vector write.
+                    SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                        constraint: store128_key,
+                        operands: vec![
+                            op_from(store128_row, 0, p_slot),
+                            op_from(store128_row, 1, v_in),
+                        ],
+                        implicit_uses: store128_row.implicit_uses.clone(),
+                        implicit_defs: store128_row.implicit_defs.clone(),
+                        clobbers: store128_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    // Flag producer live through the Load8 + Store to ConditionalBranchNonZero.
+                    SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::CompareI64Zero,
+                        constraint: cmp0_key,
+                        operands: vec![op_from(cmp0_row, 0, cond_v)],
+                        implicit_uses: cmp0_row.implicit_uses.clone(),
+                        implicit_defs: cmp0_row.implicit_defs.clone(),
+                        clobbers: cmp0_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    // Forces mid-block `flush_pending_overlap` -> `local_addr_vreg` -> `FrameAddress`.
+                    SelectedInstruction {
+                        id: SelectedInstructionId(4),
+                        kind: SelectedInstructionKind::Load8 { byte_offset: 0 },
+                        constraint: load8_key,
+                        operands: vec![
+                            op_from(load8_row, 0, p_slot),
+                            op_from(load8_row, 1, byte_out),
+                        ],
+                        implicit_uses: load8_row.implicit_uses.clone(),
+                        implicit_defs: load8_row.implicit_defs.clone(),
+                        clobbers: load8_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(5),
+                        kind: SelectedInstructionKind::Store {
+                            byte_offset: 16,
+                            byte_size: 1,
+                        },
+                        constraint: store_key,
+                        operands: vec![
+                            op_from(store_row, 0, ext_ptr),
+                            op_from(store_row, 1, byte_out),
+                        ],
+                        implicit_uses: store_row.implicit_uses.clone(),
+                        implicit_defs: store_row.implicit_defs.clone(),
+                        clobbers: store_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ],
+                terminator: SelectedTerminator::ConditionalBranch {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(6),
+                        kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                        constraint: br_key,
+                        operands: Vec::new(),
+                        implicit_uses: br_row.implicit_uses.clone(),
+                        implicit_defs: br_row.implicit_defs.clone(),
+                        clobbers: br_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    when_nonzero: SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(EdgeId::new(1).unwrap()),
+                        block: SelectedBlockId(1),
+                        source_target: BlockId::new(2).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                    when_zero: SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(EdgeId::new(2).unwrap()),
+                        block: SelectedBlockId(2),
+                        source_target: BlockId::new(3).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![SelectedInstruction {
+                    id: SelectedInstructionId(9),
+                    kind: SelectedInstructionKind::Store {
+                        byte_offset: 24,
+                        byte_size: 8,
+                    },
+                    constraint: store_key,
+                    operands: vec![
+                        op_from(store_row, 0, ext_ptr),
+                        op_from(store_row, 1, cond_v),
+                    ],
+                    implicit_uses: store_row.implicit_uses.clone(),
+                    implicit_defs: store_row.implicit_defs.clone(),
+                    clobbers: store_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                }],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(7),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: ret_key,
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(3).unwrap(),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(8),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: ret_key,
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(4).unwrap(),
+                },
+            },
+        ]
+        .into(),
+    };
+
+    promote_packed_functions(std::slice::from_mut(&mut func), None, &env).unwrap();
+
+    assert!(
+        matches!(
+            func.blocks[0].terminator,
+            SelectedTerminator::ConditionalBranch { .. }
+        ),
+        "ConditionalBranch must remain live on B0"
+    );
+    let cmp_pos = func.blocks[0]
+        .instructions
+        .iter()
+        .position(|i| i.kind == SelectedInstructionKind::CompareI64Zero)
+        .expect("CompareI64Zero must remain");
+    for tail_inst in &func.blocks[0].instructions[(cmp_pos + 1)..] {
+        assert!(
+            !tail_inst.clobbers.iter().any(|u| flag_units.contains(u))
+                && !tail_inst
+                    .implicit_defs
+                    .iter()
+                    .any(|u| flag_units.contains(u)),
+            "instruction {:?} emitted after CompareI64Zero clobbers live condition_flags before ConditionalBranch; block insts={:?}; term={:?}",
+            tail_inst.kind,
+            func.blocks[0]
+                .instructions
+                .iter()
+                .map(|i| &i.kind)
+                .collect::<Vec<_>>(),
+            selected_instructions::terminator_instruction(&func.blocks[0].terminator).kind,
+        );
+    }
+}

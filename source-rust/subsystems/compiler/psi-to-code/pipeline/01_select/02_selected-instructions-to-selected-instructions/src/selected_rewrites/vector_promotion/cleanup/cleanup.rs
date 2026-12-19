@@ -1839,21 +1839,19 @@ pub(super) fn dce_and_copy_prop_with_policy(
     let mut obligation_read_insts = StampSet::new();
     let mut write_place_pairs: Vec<(SelectedInstructionId, semantic_vocabulary::PlaceId)> =
         Vec::new();
-    if !view_places.is_empty() {
-        for access in &function.memory_accesses {
-            if licm::is_obligation_read_role(&access.role) {
-                obligation_read_insts.insert(access.instruction.0);
-            }
-            if matches!(access.role, SelectedMemoryAccessRole::WritePlace) {
-                write_place_pairs.push((access.instruction, access.place));
-            }
+    for access in &function.memory_accesses {
+        if licm::is_obligation_read_role(&access.role) {
+            obligation_read_insts.insert(access.instruction.0);
         }
-        if write_place_pairs.len() > 1 {
-            if !write_place_pairs.is_sorted() {
-                write_place_pairs.sort_unstable();
-            }
-            write_place_pairs.dedup();
+        if !view_places.is_empty() && matches!(access.role, SelectedMemoryAccessRole::WritePlace) {
+            write_place_pairs.push((access.instruction, access.place));
         }
+    }
+    if write_place_pairs.len() > 1 {
+        if !write_place_pairs.is_sorted() {
+            write_place_pairs.sort_unstable();
+        }
+        write_place_pairs.dedup();
     }
     let has_written_place = |inst_id: SelectedInstructionId,
                              place: semantic_vocabulary::PlaceId|
@@ -2504,6 +2502,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             )
                         })
                         && is_pure_provenance(&inst.provenance)
+                        && !obligation_read_insts.contains(inst.id.0)
                         && !has_protected_foreign_op(inst, &protected_foreign_ops)
                     {
                         let dst = inst.operands[0].virtual_register;
@@ -2549,6 +2548,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                                 && !frame_slot_ptr
                                     .contains_key(inst.operands[0].virtual_register.0)
                                 && view_desc_load_key(inst).is_none()))
+                        && !obligation_read_insts.contains(inst.id.0)
                         && !has_protected_foreign_op(inst, &protected_foreign_ops)
                     {
                         let dst = inst.operands[1].virtual_register;
@@ -2924,6 +2924,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     return false;
                 }
                 let protected = protected_origin_insts.contains(inst.id.0)
+                    || obligation_read_insts.contains(inst.id.0)
                     || inst
                         .provenance
                         .operations
@@ -2966,6 +2967,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
             let mut keep = Vec::with_capacity(orig_len);
             for inst in std::mem::take(&mut block.instructions) {
                 let protected = protected_origin_insts.contains(inst.id.0)
+                    || obligation_read_insts.contains(inst.id.0)
                     || inst
                         .provenance
                         .operations
