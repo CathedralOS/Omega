@@ -820,6 +820,9 @@ machine link_result(
             match derived.valid {
                 true -> {
                     result.result_interval = |ranges|::intersection(callee.body.result_bound.range, derived);
+                    // Intersecting the declared bounds cannot remove a
+                    // factor guaranteed by this substituted equation.
+                    result.result_interval.divisor = derived.divisor;
                 },
                 false -> {}
             };

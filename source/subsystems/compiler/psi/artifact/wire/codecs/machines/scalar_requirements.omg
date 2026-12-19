@@ -80,6 +80,8 @@ public data Term [copy] {
     case Invalid;
     case Constant(bits: u64);
     case Value(id: u64);
+    // Exact unsigned scale and offset before any result conversion.
+    case Affine(id: u64, width: u16, scale: u64, offset: u64);
     case Remainder(id: u64, divisor: u64);
     case Additive(left: Operand, right: Operand, subtract: bool);
     case Widened(id: u64, width: u16);
@@ -143,6 +145,7 @@ public machine formal_id(
                 true -> operand_id(right),
                 false -> operand_id(left)
             },
+        Term::Affine { id,.. } -> id,
         Term::Indexed { id,.. } -> id,
         Term::Remainder { id,.. } -> id,
         Term::Widened { id,.. } -> id,
@@ -155,6 +158,7 @@ public machine input_type(
     carrier: |scalar|::ScalarType
 ) -> |scalar|::ScalarType {
     match operand {
+        Term::Affine { width,.. } -> |scalar|::unsigned_type(width),
         Term::Indexed { width,.. } -> |scalar|::unsigned_type(width),
         Term::Widened { width,.. } -> |scalar|::unsigned_type(width),
         _ -> carrier
@@ -418,11 +422,12 @@ machine binary(
             $source = ty;
             closed(bytes, ty)
         },
-        // Exactly the two checked postfix handles must remain.
-        reader.offset > bytes.length || bytes.length - reader.offset != 8 -> Term::Invalid,
         !|scalar|::same_type($source, second) || left in Operand::Invalid || right in Operand::Invalid -> Term::Invalid,
         next.status != |err|::CODEC_OK || op.status != |err|::CODEC_OK || result.status != |err|::CODEC_OK -> Term::Invalid,
         !|scalar|::same_type(ty, |scalar|::admitted_type(result.value)) -> Term::Invalid,
+        op.value == 27 && !ty.signed && |scalar|::same_type($source, ty) -> product(bytes, reader, ty, left, right),
+        // Exactly the two checked postfix handles must remain.
+        reader.offset > bytes.length || bytes.length - reader.offset != 8 -> Term::Invalid,
         op.value == 25 || op.value == 26 -> Term::Additive { left: left, right: right, subtract: op.value == 26 },
         op.value == 29 && |scalar|::same_type($source, ty) && !ty.signed && operand_id(left) != 0 ->
             match right {
@@ -434,6 +439,64 @@ machine binary(
                 _ -> Term::Invalid
             },
         _ -> Term::Invalid
+    }
+
+    // The proposition reader checked all postfix handles. Keep the
+    // original width, even when the result binder has a narrower type.
+    machine product(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        ty: |scalar|::ScalarType,
+        left: Operand,
+        right: Operand
+    ) -> Term {
+        let reverse: bool = left in Operand::Constant;
+        let value: Operand = match reverse {
+            true -> right,
+            false -> left
+        };
+        let factor: Operand = match reverse {
+            true -> left,
+            false -> right
+        };
+        transition {
+            !(value in Operand::Value) || !(factor in Operand::Constant) -> Term::Invalid,
+            reader.offset > bytes.length || bytes.length - reader.offset < 8 -> Term::Invalid,
+            _ -> {
+                let scale: u64 = match factor {
+                    Operand::Constant { bits } -> bits,
+                    _ -> 0
+                };
+                // Skip the two already verified handles of the product.
+                reader.offset = reader.offset + 8;
+                transition reader.offset == bytes.length {
+                    true -> Term::Affine {
+                            id: operand_id(value),
+                            width: ty.width,
+                            scale: scale,
+                            offset: 0
+                        },
+                    false -> {
+                        let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                        let literal: |ranges|::ScalarInterval = |predicates|::literal(bytes, reader);
+                        let add: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                        let output: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+                        transition {
+                            tag.value != 3 || !literal.valid || !|scalar|::same_type(literal.ty, ty) -> Term::Invalid,
+                            add.value != 25 || output.status != |err|::CODEC_OK || !|scalar|::same_type(ty, |scalar|::admitted_type(output.value)) ->
+                                Term::Invalid,
+                            reader.offset > bytes.length || bytes.length - reader.offset != 8 -> Term::Invalid,
+                            _ -> Term::Affine {
+                                    id: operand_id(value),
+                                    width: ty.width,
+                                    scale: scale,
+                                    offset: |ranges|::word(literal.lo)
+                                }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine operand(
@@ -728,6 +791,11 @@ public machine same(
         Term::Constant { bits } ->
             match b {
                 Term::Constant { bits as other } -> bits == other,
+                _ -> false
+            },
+        Term::Affine { id, width, scale, offset } ->
+            match b {
+                Term::Affine { id as other, width as w, scale as k, offset as c } -> id != 0 && id == other && width == w && scale == k && offset == c,
                 _ -> false
             },
         Term::Additive { left, right, subtract } ->
