@@ -122,7 +122,9 @@ fn plan(
     temps: u32,
     gprs: u32,
     vectors: u32,
-) -> Option<(usize, usize, u32, u32, u32)> {
+    writable_gprs: u32,
+    writable_vectors: u32,
+) -> Option<(usize, usize, Option<(u32, u32)>, u32)> {
     if temps & !gprs != 0 {
         return None;
     }
@@ -188,9 +190,16 @@ fn plan(
         }
     }
     let (eb, ei) = entry?;
-    let x = (gprs & 0x3fe00 & !(used as u32)).trailing_zeros();
-    let v = (vectors & !((used >> 32) as u32)).trailing_zeros();
-    (x < 31 && v < 32).then_some((eb, ei, x, v, gprs & 0x3fe00 & !(used as u32)))
+    let raw_free_gprs = gprs & 0x3fe00 & !(used as u32);
+    let raw_free_vectors = vectors & !((used >> 32) as u32);
+    if raw_free_gprs == 0 || raw_free_vectors == 0 {
+        return None;
+    }
+    let free_gprs = raw_free_gprs & writable_gprs;
+    let x = free_gprs.trailing_zeros();
+    let v = (raw_free_vectors & writable_vectors).trailing_zeros();
+    let hoist = (x < 31 && v < 32).then_some((x, v));
+    Some((eb, ei, hoist, free_gprs))
 }
 
 pub(super) fn fold(
@@ -199,6 +208,8 @@ pub(super) fn fold(
     contracts: Option<&SelectedProgramContracts>,
     vectors: u32,
     frame: Option<&machine_code::FunctionTargetFrameLayout>,
+    writable_gprs: u32,
+    writable_vectors: u32,
 ) -> bool {
     if vectors == 0 || f.blocks.len() > 64 || f.byte_count > 4096 {
         return false;
@@ -212,7 +223,16 @@ pub(super) fn fold(
             let Some(r) = ramp(&f.blocks[b].instructions[i..i + 7]) else {
                 continue;
             };
-            let Some((eb, ei, x, v, free)) = plan(f, b, i, r.temps, gprs, vectors) else {
+            let Some((eb, ei, Some((x, v)), free)) = plan(
+                f,
+                b,
+                i,
+                r.temps,
+                gprs,
+                vectors,
+                writable_gprs,
+                writable_vectors,
+            ) else {
                 continue;
             };
             let [a, c, d] = r.offsets;
@@ -249,12 +269,14 @@ pub(super) fn fold(
             return true;
         }
     }
-    if let Some((_, _, _, _, free)) = plan(f, 0, 0, 0, gprs, vectors) {
+    if let Some((_, _, _, free)) = plan(f, 0, 0, 0, gprs, vectors, writable_gprs, writable_vectors)
+    {
         if super::aarch64_unroll::unroll(f, edges, free) {
             return true;
         }
         if let Some(frame) = frame
-            && super::aarch64_records::lower(f, edges, frame, gprs, vectors).is_some()
+            && super::aarch64_records::lower(f, edges, frame, gprs, vectors, writable_gprs)
+                .is_some()
         {
             return true;
         }

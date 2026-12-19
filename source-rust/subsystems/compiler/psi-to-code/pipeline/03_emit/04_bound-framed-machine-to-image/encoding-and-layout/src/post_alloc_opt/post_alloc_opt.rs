@@ -73,6 +73,74 @@ pub(crate) struct PlacementContext<'a> {
     pub controls: &'a mut crate::pgo_layout::ResolvedControls, // Mutable so AArch64 loop rotation and bound pruning can record new branch forms.
     pub contracts: Option<&'a selected_instructions::SelectedProgramContracts>, // Used for AArch64 ABI scratch-register queries when available.
     pub next_machine: Option<semantic_vocabulary::MachineId>, // Immediately following function in `.text` when adjacent-tail elision is enabled.
+    pub preserve_unwritten_volatiles: bool, // True for AArch64 IPRA callees whose callers may keep live values in unwritten caller-saved registers.
+}
+
+const AARCH64_IPRA_FRAME_SCRATCH_GPRS: u32 = (1 << 16) | (1 << 17);
+
+pub(crate) fn direct_internal_callee(
+    control: &FunctionFragmentControlProvenance,
+) -> Option<semantic_vocabulary::MachineId> {
+    match control {
+        FunctionFragmentControlProvenance::InternalCall {
+            target: selected_instructions::SelectedCallTarget::Machine(callee),
+            ..
+        }
+        | FunctionFragmentControlProvenance::TailCall {
+            target: selected_instructions::SelectedCallTarget::Machine(callee),
+            ..
+        } => Some(*callee),
+        FunctionFragmentControlProvenance::EliminateEmpty { .. }
+        | FunctionFragmentControlProvenance::OperationTrap { .. }
+        | FunctionFragmentControlProvenance::Crash { .. }
+        | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+        | FunctionFragmentControlProvenance::HostedExitProcess { .. }
+        | FunctionFragmentControlProvenance::None
+        | FunctionFragmentControlProvenance::Jump { .. }
+        | FunctionFragmentControlProvenance::InternalCall {
+            target: selected_instructions::SelectedCallTarget::Callable { .. },
+            ..
+        }
+        | FunctionFragmentControlProvenance::TailCall {
+            target: selected_instructions::SelectedCallTarget::Callable { .. },
+            ..
+        }
+        | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
+        | FunctionFragmentControlProvenance::ConditionalBranch { .. }
+        | FunctionFragmentControlProvenance::Return { .. } => None,
+    }
+}
+
+/// Conservative under-approximation of AArch64 GPRs (`x0..=x30`) and SIMD
+/// vectors (`v0..=v31`) already written by pure body instructions prior to
+/// post-allocation rewrites. Used to keep IPRA callees from introducing writes
+/// to caller-saved registers that Stage 03 reported as preserved.
+fn aarch64_written_registers(fragment: &FunctionFragment) -> (u32, u32) {
+    let mut writes = 0u128;
+    for block in &fragment.blocks {
+        for row in &block.instructions {
+            if row.branch.is_some()
+                || !matches!(row.control, FunctionFragmentControlProvenance::None)
+                || row.internal_machine_fixup.is_some()
+                || row.normalized_foreign_call_fixup.is_some()
+                || row.bytes.len() % 4 != 0
+            {
+                continue;
+            }
+            for &bytes in row.bytes.as_chunks::<4>().0 {
+                let word = u32::from_le_bytes(bytes);
+                if let Some((_, w)) = aarch64_ramp::registers(word) {
+                    writes |= w;
+                } else {
+                    let decoded = aarch64_decode::decode_aarch64(word);
+                    if !decoded.is_barrier {
+                        writes |= decoded.writes;
+                    }
+                }
+            }
+        }
+    }
+    ((writes as u32) & 0x7fff_ffff, (writes >> 32) as u32)
 }
 
 /// Optimize a framed `FunctionFragment` in place. Both targets elide fallthrough
@@ -94,6 +162,19 @@ pub(crate) fn optimize_function_fragment(
     trace_spans(fragment, "framed");
     let Some(successors) = spill_reload::build_successors(fragment) else {
         return Ok(());
+    };
+    let (writable_gprs, writable_vectors) = if architecture == Architecture::Aarch64
+        && placement
+            .as_ref()
+            .is_some_and(|context| context.preserve_unwritten_volatiles)
+    {
+        let (written_gprs, written_vectors) = aarch64_written_registers(fragment);
+        (
+            written_gprs | AARCH64_IPRA_FRAME_SCRATCH_GPRS,
+            written_vectors,
+        )
+    } else {
+        (u32::MAX, u32::MAX)
     };
     let mut changed =
         spill_reload::forward_reloads(fragment, architecture, frame_layout, &successors);
@@ -131,9 +212,19 @@ pub(crate) fn optimize_function_fragment(
         let vectors = aarch64_neon::return_scratch(fragment, contracts);
         if let (Some(c), Some(ctx)) = (contracts, placement.as_mut()) {
             changed |= aarch64_pairwise::fold(fragment, c);
-            changed |= aarch64_borrow::promote(fragment, &successors, c, ctx.controls).is_some();
+            changed |=
+                aarch64_borrow::promote(fragment, &successors, c, ctx.controls, writable_gprs)
+                    .is_some();
         }
-        changed |= aarch64_ramp::fold(fragment, &successors, contracts, vectors, frame_layout);
+        changed |= aarch64_ramp::fold(
+            fragment,
+            &successors,
+            contracts,
+            vectors,
+            frame_layout,
+            writable_gprs,
+            writable_vectors,
+        );
 
         changed |= aarch64_control::fold_tests(fragment, &successors);
         if let Some(context) = placement.as_mut() {

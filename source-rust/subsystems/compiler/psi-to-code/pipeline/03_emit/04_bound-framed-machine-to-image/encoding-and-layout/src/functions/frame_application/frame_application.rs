@@ -63,6 +63,8 @@ pub(crate) fn validate_function_fragment_frame_application(
     let run_pgo_layout = selections.contains(optimization_core::Optimization::PgoBlockLayout);
     let run_post_alloc_peephole =
         selections.contains(optimization_core::Optimization::PostAllocPeephole);
+    let run_ipra =
+        selections.contains(optimization_core::Optimization::InterproceduralRegisterAllocation);
     // Use the replayed rows for installed branch checks too. Post-allocation
     // can change both the physical destination and the width of a jump.
     let branches = validate_frame_protocol_application(
@@ -73,6 +75,7 @@ pub(crate) fn validate_function_fragment_frame_application(
         Some(&program.context.contracts),
         run_pgo_layout,
         run_post_alloc_peephole,
+        run_ipra,
         crate::text_placement::allows_adjacent_tails(program),
         staged.application(),
     )?;

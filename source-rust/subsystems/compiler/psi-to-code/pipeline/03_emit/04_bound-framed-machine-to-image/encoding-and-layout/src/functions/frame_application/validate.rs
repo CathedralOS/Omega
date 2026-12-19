@@ -121,6 +121,7 @@ impl std::ops::Deref for FragmentRef<'_> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn validate_frame_protocol_application(
     source: &FunctionFragmentEmissionPlan,
     protocol: &TargetFrameProtocolEncodingPlan,
@@ -129,6 +130,7 @@ pub(crate) fn validate_frame_protocol_application(
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
     run_pgo_layout: bool,
     run_post_alloc_peephole: bool,
+    run_ipra: bool,
     adjacent_tails: bool,
     candidate: &FunctionFragmentFrameApplication,
 ) -> Result<Vec<FunctionFrameBranchOrigins>, FunctionFragmentFrameApplicationError> {
@@ -150,6 +152,15 @@ pub(crate) fn validate_frame_protocol_application(
     };
     let frame_lookup = FrameLookup::build(frame_plan);
     let protocol_lookup = ProtocolLookup::build(&source.functions, &protocol.functions);
+    let ipra_callees = if run_post_alloc_peephole
+        && source.target.architecture == Architecture::Aarch64
+        && source.functions.len() >= 2
+        && run_ipra
+    {
+        collect_fragment_direct_callees(&source.functions)
+    } else {
+        Vec::new()
+    };
     let mut origins = Vec::with_capacity(source.functions.len());
     for (index, (((source_function, candidate_function), application), controls)) in source
         .functions
@@ -191,6 +202,7 @@ pub(crate) fn validate_frame_protocol_application(
                 .get(index + 1)
                 .filter(|_| adjacent_tails)
                 .map(|next| next.machine),
+            ipra_callees.binary_search(&source_function.machine).is_ok(),
         )?);
     }
     if protocol.functions.len() != source.functions.len() {
@@ -231,6 +243,25 @@ pub(crate) fn unique_protocol(
     Ok(row)
 }
 
+fn collect_fragment_direct_callees(functions: &[FunctionFragment]) -> Vec<MachineId> {
+    let mut callees = Vec::new();
+    for function in functions {
+        for block in &function.blocks {
+            for row in &block.instructions {
+                if let Some(callee) = crate::post_alloc_opt::direct_internal_callee(&row.control)
+                    && callee != function.machine
+                {
+                    callees.push(callee);
+                }
+            }
+        }
+    }
+    callees.sort_unstable();
+    callees.dedup();
+    callees
+}
+
+#[allow(clippy::too_many_arguments)]
 fn validate_function(
     source: &FunctionFragment,
     candidate: &FunctionFragment,
@@ -246,6 +277,7 @@ fn validate_function(
     run_post_alloc_peephole: bool,
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
     next_machine: Option<MachineId>,
+    preserve_unwritten_volatiles: bool,
 ) -> Result<FunctionFrameBranchOrigins, FunctionFragmentFrameApplicationError> {
     let (reordered, mut resolved_controls) = if run_pgo_layout {
         let (reordered, resolved_controls) = crate::pgo_layout::replay_reordered_source(
@@ -271,6 +303,7 @@ fn validate_function(
                 controls: &mut resolved_controls,
                 contracts,
                 next_machine,
+                preserve_unwritten_volatiles,
             }),
             frame_layout,
         )?)
