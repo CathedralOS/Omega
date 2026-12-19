@@ -19,7 +19,18 @@ use {psi_semantics_logical_providers}/logical_providers.omg as logical;
 use {wire}/record_views.omg as views;
 use {psi_declaration_encoding}/wire.omg as encoding;
 
+// A synchronous entry and each of its leaf requirements must have one
+// provider across all targets, even when lowering for a single target.
+data SynchronousChoice [copy] {
+    required: bool;
+    covered: bool;
+    provider: u32;
+    declaration: u32;
+}
+
 data Surface {
+    synchronous: [SynchronousChoice; 512];
+    needs_agreement: bool;
     names: [|wire|::ByteSpan; 256];
     methods: [|logical|::CandidateRow; 512];
     package_offset: u64;
@@ -51,7 +62,18 @@ public machine install(
         !checked_bodies(@tables.provider_candidates[..candidates], @tables.machines[..counts.machine_count], 0) -> false,
         _ -> {
             clear(bodies, 0);
-            choices_for_target(bytes, target, names, counts, tables, @tables.provider_selections[..choices], @mutable surface, bodies, 0)
+            let boundaries: @[|calling|::BoundaryMachineRow] = @tables.boundary_machines[..counts.boundary_machine_count];
+            bodies.length <= surface.synchronous.length && synchronous_entries(bytes, boundaries, @mutable surface, 0) && choices_for_target(
+                bytes,
+                target,
+                names,
+                counts,
+                tables,
+                @tables.provider_selections[..choices],
+                @mutable surface,
+                bodies,
+                0
+            )
         }
     }
 }
@@ -110,13 +132,20 @@ machine choices_for_target(
     terminates by choices.length - i
 {
     transition i == choices.length {
-        true -> covered(@bodies[..], 0),
+        true ->
+            counts.provider_candidate_count <= tables.provider_candidates.length && covered(
+                @bodies[..],
+                @surface.synchronous[..],
+                @tables.provider_candidates[..counts.provider_candidate_count],
+                0
+            ),
         false -> {
             let choice: |providers|::ProviderSelectionRow = choices[i];
             let label: |views|::FieldSpan = |views|::FieldSpan { offset: choice.target_start, length: choice.target_length };
+            let selected: bool = |views|::view_bytes_equal(bytes, label, target);
             transition {
-                !|views|::view_bytes_equal(bytes, label, target) -> choices_for_target(bytes, target, names, counts, tables, choices, surface, bodies, i + 1),
-                choice.composition_mode != |wire|::TAG_COMPOSITION_FUSED -> false,
+                !selected && !surface.needs_agreement -> choices_for_target(bytes, target, names, counts, tables, choices, surface, bodies, i + 1),
+                selected && choice.composition_mode != |wire|::TAG_COMPOSITION_FUSED -> false,
                 counts.service_schema_count > tables.service_schemas.length -> false,
                 _ -> {
                     let at: u64 = schema_slot(@tables.service_schemas[..counts.service_schema_count], choice, 0);
@@ -130,7 +159,9 @@ machine choices_for_target(
                             surface.has_method = false;
                             transition {
                                 decoded.status != 0 || decoded.offset != row.end || decoded.header.identity_count as u64 > surface.names.length -> false,
-                                !methods(bytes, names, counts, tables, choice, decoded, surface, bodies, decoded.first_method, decoded.method_count as u64) ->
+                                surface.needs_agreement && !review_service(bytes, names, tables, counts.service_count, choice, decoded, surface, bodies.length) ->
+                                    false,
+                                selected && !methods(bytes, names, counts, tables, choice, decoded, surface, bodies, decoded.first_method, decoded.method_count as u64) ->
                                     false,
                                 _ -> choices_for_target(bytes, target, names, counts, tables, choices, surface, bodies, i + 1)
                             }
@@ -142,8 +173,12 @@ machine choices_for_target(
     }
 }
 
+// The requested target installed every body. Synchronous calls additionally
+// require a covering choice and an unambiguous body for that provider.
 machine covered(
     bodies: @[|scope|::ProviderBody],
+    selected: @[SynchronousChoice],
+    rows: @[|providers|::ProviderCandidateRow],
     i: u64
 ) -> bool
     requires i <= bodies.length
@@ -151,8 +186,26 @@ machine covered(
 {
     transition {
         i == bodies.length -> true,
-        bodies[i].callee == 0 -> false,
-        _ -> covered(bodies, i + 1)
+        i >= selected.length || bodies[i].callee == 0 -> false,
+        selected[i].required && (!selected[i].covered || !candidates(rows, bodies[i], selected[i], 0)) -> false,
+        _ -> covered(bodies, selected, rows, i + 1)
+    }
+
+    machine candidates(
+        rows: @[|providers|::ProviderCandidateRow],
+        body: |scope|::ProviderBody,
+        selected: SynchronousChoice,
+        i: u64
+    ) -> bool
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition {
+            i == rows.length -> true,
+            rows[i].boundary == body.boundary && rows[i].provider_identity == selected.provider && rows[i].provider_declaration == selected.declaration && rows[i].candidate != body.callee ->
+                false,
+            _ -> candidates(rows, body, selected, i + 1)
+        }
     }
 }
 
@@ -296,6 +349,7 @@ machine collect(
                             collect(bytes, names, counts, tables, choice, schema_row, key, surface, bodies, rows, i + 1, count),
                         row.has_source_candidate_package && (row.source_candidate_package_offset == 0 || row.source_candidate_package_offset > bytes.length || bytes.length - row.source_candidate_package_offset < 32) ->
                             failed,
+                        surface.synchronous[slot].required && !agree(@mutable surface.synchronous[slot], choice, false) -> failed,
                         bodies[slot].callee != 0 || !install_body(bytes, row, tables.boundary_machines[slot], tables.machines[body].contract, @mutable bodies[slot]) ->
                             failed,
                         _ -> {
@@ -420,7 +474,9 @@ machine same_reach(
 ) -> bool {
     let count: u64 = boundary.fixed_reach_count;
     transition {
-        boundary.synchronous_count != 0 || body.published_synchronous_entry_count != 0 -> false,
+        boundary.synchronous_count != body.published_synchronous_entry_count || boundary.synchronous_count > bytes.length / 8 -> false,
+        boundary.synchronous_count != 0 && !|wire|::spans_equal_loop(bytes, boundary.synchronous_start, body.published_synchronous_entries_start, 4 +| (boundary.synchronous_count *| 8)) ->
+            false,
         count != boundary.ceiling_count || count != row.realized_service_ceiling_count || count != body.published_service_ceiling_count -> false,
         count == 0 -> true,
         boundary.service_reach_is_installation_bound || count > bytes.length / 8 -> false,
@@ -527,26 +583,152 @@ machine belongs(
                 receivers
             )
     }
+}
 
-    machine matches_receiver(
+machine matches_receiver(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    id: u32,
+    local: @[|wire|::ByteSpan],
+    cursor: u64,
+    left: u64
+) -> bool
+    terminates by left
+{
+    transition left == 0 || id == 0 {
+        true -> false,
+        false -> {
+            let item: |receiver|::Decoded = |receiver|::decode(bytes, cursor);
+            transition {
+                item.code != |wire|::OK -> false,
+                same_name(bytes, names, id, local, item.value.application) || same_name(bytes, names, id, local, item.value.trait_name) -> true,
+                _ -> matches_receiver(bytes, names, id, local, item.offset, left - 1)
+            }
+        }
+    }
+}
+
+// Match local_provider_choice in the Rust synchronization scan. Every
+// service must have an owner, and every owner of that service is a leaf.
+machine synchronous_entries(
+    bytes: @[u8],
+    boundaries: @[|calling|::BoundaryMachineRow],
+    surface: @mutable Surface,
+    i: u64
+) -> bool
+    requires i <= boundaries.length
+    terminates by boundaries.length - i
+{
+    transition {
+        i == boundaries.length -> true,
+        i >= surface.synchronous.length -> false,
+        boundaries[i].synchronous_count == 0 -> synchronous_entries(bytes, boundaries, surface, i + 1),
+        _ -> {
+            surface.needs_agreement = true;
+            surface.synchronous[i].required = true;
+            mutable reader: |encoding|::WireReader = |encoding|::WireReader { offset: boundaries[i].synchronous_start };
+            let count: |encoding|::ReadU32Result = |encoding|::read_u32(@mutable reader, bytes);
+            transition {
+                count.status != 0 || count.value as u64 != boundaries[i].synchronous_count -> false,
+                !services(bytes, @mutable reader, boundaries, @mutable surface.synchronous[..], count.value) -> false,
+                _ -> synchronous_entries(bytes, boundaries, surface, i + 1)
+            }
+        }
+    }
+
+    machine services(
         bytes: @[u8],
-        names: @[|prefix|::IdentitySlot],
-        id: u32,
-        local: @[|wire|::ByteSpan],
-        cursor: u64,
-        left: u64
+        reader: @mutable |encoding|::WireReader,
+        boundaries: @[|calling|::BoundaryMachineRow],
+        choices: @mutable [SynchronousChoice],
+        left: u32
     ) -> bool
         terminates by left
     {
-        transition left == 0 || id == 0 {
-            true -> false,
+        transition left == 0 {
+            true -> true,
             false -> {
-                let item: |receiver|::Decoded = |receiver|::decode(bytes, cursor);
+                let id: |encoding|::ReadU64Result = |encoding|::read_id(reader, bytes);
                 transition {
-                    item.code != |wire|::OK -> false,
-                    same_name(bytes, names, id, local, item.value.application) || same_name(bytes, names, id, local, item.value.trait_name) -> true,
-                    _ -> matches_receiver(bytes, names, id, local, item.offset, left - 1)
+                    id.status != 0 || !leaves(boundaries, choices, id.value, 0, false) -> false,
+                    _ -> services(bytes, reader, boundaries, choices, left - 1)
                 }
+            }
+        }
+    }
+
+    machine leaves(
+        rows: @[|calling|::BoundaryMachineRow],
+        choices: @mutable [SynchronousChoice],
+        service: u64,
+        i: u64,
+        found: bool
+    ) -> bool
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition {
+            i == rows.length -> found,
+            !rows[i].has_owning_service || rows[i].owning_service != service -> leaves(rows, choices, service, i + 1, found),
+            i >= choices.length || rows[i].synchronous_count != 0 -> false,
+            _ -> {
+                choices[i].required = true;
+                leaves(rows, choices, service, i + 1, true)
+            }
+        }
+    }
+}
+
+machine agree(
+    slot: @mutable SynchronousChoice,
+    choice: |providers|::ProviderSelectionRow,
+    covered: bool
+) -> bool {
+    transition {
+        choice.provider_identity == 0 || choice.provider_declaration == 0 -> false,
+        slot.provider != 0 && (slot.provider != choice.provider_identity || slot.declaration != choice.provider_declaration) -> false,
+        _ -> {
+            slot.provider = choice.provider_identity;
+            slot.declaration = choice.provider_declaration;
+            slot.covered = slot.covered || covered;
+            true
+        }
+    }
+}
+
+// Only the requested target installs a body. All selections covering a
+// synchronous service must agree on the provider identity and declaration.
+machine review_service(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    tables: @|catalog|::ModuleCatalogTables,
+    services: u64,
+    choice: |providers|::ProviderSelectionRow,
+    decoded: |schema|::Decoded,
+    surface: @mutable Surface,
+    n: u64
+) -> bool
+    terminates by n
+{
+    transition {
+        n == 0 -> true,
+        n > surface.synchronous.length || n > tables.boundary_machines.length || decoded.header.identity_count as u64 > surface.names.length -> false,
+        !surface.synchronous[n - 1].required -> review_service(bytes, names, tables, services, choice, decoded, surface, n - 1),
+        _ -> {
+            let row: |calling|::BoundaryMachineRow = tables.boundary_machines[n - 1];
+            let service: u32 = |scope|::service_identity(tables, row.owning_service, services);
+            let covers: bool = choice.schema_application == service || matches_receiver(
+                bytes,
+                names,
+                service,
+                @surface.names[..decoded.header.identity_count as u64],
+                decoded.header.offset,
+                decoded.header.value.receiver_count as u64
+            );
+            transition {
+                !row.has_owning_service || service == 0 -> false,
+                covers && !agree(@mutable surface.synchronous[n - 1], choice, true) -> false,
+                _ -> review_service(bytes, names, tables, services, choice, decoded, surface, n - 1)
             }
         }
     }
