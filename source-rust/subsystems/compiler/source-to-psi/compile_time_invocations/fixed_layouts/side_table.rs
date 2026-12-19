@@ -49,6 +49,8 @@ pub struct SideTableEvaluatedLayout {
     pub byte_size: u64,
     pub byte_alignment: u64,
     pub entries: Vec<SideTableFieldLayoutEntry>,
+    pub is_overlay: bool,
+    pub overlay_members: Vec<(u32, u64)>,
 }
 
 /// Discovers and reflects closed top-level `data` declarations directly from
@@ -315,10 +317,25 @@ pub fn validate_returned_layout_from_side_tables(
     field_names: &[String],
     result: &BuildTimeValue,
 ) -> Result<SideTableEvaluatedLayout, String> {
+    validate_returned_layout_from_side_tables_with_endianness(
+        layout_schema,
+        field_names,
+        result,
+        true,
+    )
+}
+
+pub fn validate_returned_layout_from_side_tables_with_endianness(
+    layout_schema: &LayoutSchema,
+    field_names: &[String],
+    result: &BuildTimeValue,
+    little_endian: bool,
+) -> Result<SideTableEvaluatedLayout, String> {
     let plan = validation::returned_plan(result)?;
     let fields = &layout_schema.fields;
-    let mut placements_out = Vec::with_capacity(plan.entries.len());
-    let mut occupied_spans: Vec<(u64, u64)> = Vec::with_capacity(plan.entries.len());
+    let mut field_entries: Vec<(usize, LayoutPlacementReport)> =
+        Vec::with_capacity(plan.entries.len());
+    let mut groups: Vec<Option<u64>> = Vec::new();
 
     for cell in plan.entries {
         let (key_value, representation) = validation::field_pair(cell, "key", "representation")?;
@@ -327,57 +344,142 @@ pub fn validate_returned_layout_from_side_tables(
             .iter()
             .position(|candidate| candidate.key == key)
             .ok_or_else(|| format!("layout refers to unknown field key {key}"))?;
-        let source_field = &fields[field_index];
-        let placement = placements::field_plan(representation)?;
-
-        if let LayoutPlacementReport::At {
-            offset: byte_offset,
-        } = placement
+        if let BuildTimeValue::Case { variant, payload } = representation
+            && variant.rsplit("::").next() == Some("Overlay")
         {
-            if !source_field.byte_alignment.is_power_of_two()
-                || source_field.byte_alignment > plan.align
-                || !byte_offset.is_multiple_of(source_field.byte_alignment)
+            let [(name, value)] = payload.as_slice() else {
+                return Err("overlay membership needs its group".into());
+            };
+            if groups.is_empty() {
+                groups.resize(fields.len(), None);
+            }
+            if name != "group"
+                || groups[field_index]
+                    .replace(validation::count(value, "group")?)
+                    .is_some()
             {
                 return Err(format!(
-                    "layout placement of field key {key} violates its alignment"
+                    "invalid or repeated overlay group for field key {key}"
                 ));
             }
-            let Some(byte_end) = byte_offset.checked_add(source_field.byte_size) else {
-                return Err(format!("layout field key {key} offset overflows u64"));
-            };
-            if byte_end > plan.size {
-                return Err(format!(
-                    "layout field key {key} extends past the fixed storage size"
-                ));
-            }
-            if source_field.byte_size > 0 {
-                occupied_spans.push((byte_offset, byte_end));
-            }
+        } else {
+            let placement = placements::field_plan(representation)?;
+            field_entries.push((field_index, placement));
         }
+    }
 
+    if field_entries.len() > 1
+        && !field_entries.is_sorted_by_key(|(field_index, placement)| {
+            (
+                *field_index,
+                layout_plans::layout_placement_sort_key(placement),
+            )
+        })
+    {
+        field_entries.sort_unstable_by_key(|(field_index, placement)| {
+            (
+                *field_index,
+                layout_plans::layout_placement_sort_key(placement),
+            )
+        });
+    }
+
+    let mut placements_out = Vec::with_capacity(field_entries.len());
+    let mut report = layout_plans::LayoutPlanReport {
+        schema_report_fingerprint: 0,
+        entries: Vec::with_capacity(field_entries.len()),
+        offsets: None,
+        size: Some(plan.size),
+        align: plan.align,
+    };
+    let mut spans = Vec::with_capacity(field_entries.len());
+    let mut fe_cursor = 0usize;
+    for (field_index, source_field) in fields.iter().enumerate() {
+        let group = groups.get(field_index).copied().flatten();
         let field_name = field_names
             .get(field_index)
             .cloned()
             .unwrap_or_else(|| format!("field_{field_index}"));
-        placements_out.push(SideTableFieldLayoutEntry {
-            field_name,
-            key,
-            placement,
-        });
+        while fe_cursor < field_entries.len() && field_entries[fe_cursor].0 == field_index {
+            let placement = field_entries[fe_cursor].1;
+            report.entries.push(layout_plans::LayoutFieldEntryReport {
+                field: field_name.clone(),
+                member_identity: source_field.identity,
+                placement,
+            });
+            placements_out.push(SideTableFieldLayoutEntry {
+                field_name: field_name.clone(),
+                key: source_field.key,
+                placement,
+            });
+            fe_cursor += 1;
+        }
+        let storage = source_field
+            .record_storage(&report, &field_name)
+            .map_err(str::to_owned)?;
+        let key = source_field.key;
+        match &storage {
+            semantic_vocabulary::AuthoredFieldStorage::Direct { byte_offset } => {
+                if !source_field.byte_alignment.is_power_of_two()
+                    || source_field.byte_alignment > plan.align
+                    || !byte_offset.is_multiple_of(source_field.byte_alignment)
+                {
+                    return Err(format!(
+                        "layout placement of field key {key} violates its alignment"
+                    ));
+                }
+                if byte_offset
+                    .checked_add(source_field.byte_size)
+                    .is_none_or(|end| end > plan.size)
+                {
+                    return Err(format!(
+                        "layout field key {key} extends past the fixed storage size"
+                    ));
+                }
+            }
+            semantic_vocabulary::AuthoredFieldStorage::Fragmented(recipe) => {
+                let width = source_field
+                    .byte_size
+                    .checked_mul(8)
+                    .ok_or_else(|| format!("layout field key {key} bit width overflows u64"))?;
+                recipe
+                    .validate(width, plan.size)
+                    .map_err(|reason| format!("layout field key {key}: {reason}"))?;
+            }
+            _ => return Err("layout field does not have a public fixed placement".into()),
+        }
+        spans.extend(
+            storage
+                .occupied_bits(source_field.byte_size, little_endian)?
+                .into_iter()
+                .map(|(start, end)| layout_plans::overlay::FieldBits {
+                    start,
+                    end,
+                    field: key,
+                    group,
+                }),
+        );
     }
 
-    // Verify non-overlapping direct byte spans.
-    occupied_spans.sort_unstable();
-    for pair in occupied_spans.windows(2) {
-        if pair[0].1 > pair[1].0 {
-            return Err("layout direct field placements overlap".into());
-        }
+    if let Some((first, second)) = layout_plans::overlay::conflicting_fields(&mut spans) {
+        return Err(format!(
+            "layout placements of field keys {first} and {second} overlap"
+        ));
     }
+
+    let overlay_members: Vec<(u32, u64)> = fields
+        .iter()
+        .zip(groups)
+        .filter_map(|(field, group)| Some((field.declaration_position, group?)))
+        .collect();
+    let is_overlay = !overlay_members.is_empty();
 
     Ok(SideTableEvaluatedLayout {
         byte_size: plan.size,
         byte_alignment: plan.align,
         entries: placements_out,
+        is_overlay,
+        overlay_members,
     })
 }
 
@@ -982,7 +1084,12 @@ fn validate_to_prepared_entry(
     target: &LayoutTargetFacts,
     result: &BuildTimeValue,
 ) -> Result<PreparedFixedLayoutEntry, String> {
-    let evaluated = validate_returned_layout_from_side_tables(layout_schema, field_names, result)?;
+    let evaluated = validate_returned_layout_from_side_tables_with_endianness(
+        layout_schema,
+        field_names,
+        result,
+        target.little_endian,
+    )?;
     let report_entries: Vec<layout_plans::LayoutFieldEntryReport> = evaluated
         .entries
         .iter()
@@ -1035,8 +1142,8 @@ fn validate_to_prepared_entry(
         byte_size: evaluated.byte_size,
         byte_alignment: evaluated.byte_alignment,
         field_storages,
-        is_overlay: false,
-        overlay_members: Vec::new(),
+        is_overlay: evaluated.is_overlay,
+        overlay_members: evaluated.overlay_members,
     })
 }
 

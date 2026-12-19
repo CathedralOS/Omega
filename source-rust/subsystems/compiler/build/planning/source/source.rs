@@ -656,6 +656,9 @@ pub fn finish_assembled_in_project(
     let interval = stage
         .prepare_side_table_with_providers(&execution.interpreter_providers, &mut scratch)
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
+    preparations
+        .file_imports
+        .observe_build_syntax(&assembled.parsed);
     let needs_provisional_check = execution
         .checks_whole_subject_first(inputs, assembled.anonymous_owner.as_ref())
         && interval.requires_provisional_subject_check(

@@ -785,7 +785,7 @@ pub fn lower_syntax_to_psi_via_side_tables_with_policies(
     stats: Option<&mut FrontendStageStats>,
 ) -> Result<Elaboration, Vec<Diagnostic>> {
     let (elaboration, mathematics, _) =
-        lower_syntax_to_psi_via_side_tables_inner(request, stats, None, Some(policies))?;
+        lower_syntax_to_psi_via_side_tables_inner(request, stats, None, Some(policies), None)?;
     if !mathematics.is_empty() {
         return Err(vec![Diagnostic::error(
             "indexed evidence needs the compilation's mathematical signature".to_owned(),
@@ -799,6 +799,7 @@ fn lower_syntax_to_psi_via_side_tables_inner(
     mut stats: Option<&mut FrontendStageStats>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     policies: Option<&SideTablePolicyBindings>,
+    mut timings: Option<&mut CompileTimings>,
 ) -> Result<
     (
         Elaboration,
@@ -814,12 +815,42 @@ fn lower_syntax_to_psi_via_side_tables_inner(
     let sources_for_usage = request.resolution.sources.clone();
     let entry_name_for_usage = request.entry_machine_name.clone();
 
+    let syntax_nodes = crate::driver::frontend_stats::SyntaxStageCounts::from_syntax_trees(
+        &request.resolution.syntax,
+    )
+    .total_node_count;
     // Stage 02: SyntaxTrees -> ResolvedSyntaxProgram (zero-copy move).
-    let resolved_program =
+    let resolved_program = if let Some(timings) = timings.as_deref_mut() {
+        timings.record_scope_counted(
+            artifacts::compile_timings::source::RESOLVE,
+            |_| {
+                syntax_trees_to_symbol_resolved_trees::resolve_to_side_table_with_imported_interfaces(
+                    request.resolution,
+                    &request.imported_interfaces,
+                )
+            },
+            |resolved| {
+                artifacts::compile_timings::BoundaryCounts::new(
+                    syntax_nodes,
+                    "syntax_nodes",
+                    crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
+                        &resolved.side_table,
+                    )
+                    .symbol_count,
+                    "symbols",
+                )
+            },
+        )
+    } else {
         syntax_trees_to_symbol_resolved_trees::resolve_to_side_table_with_imported_interfaces(
             request.resolution,
             &request.imported_interfaces,
-        );
+        )
+    };
+    let resolved_symbols = crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
+        &resolved_program.side_table,
+    )
+    .symbol_count;
     if let Some(stage_stats) = stats.as_deref_mut() {
         stage_stats.record_resolved_side_table(&resolved_program.side_table);
     }
@@ -828,8 +859,28 @@ fn lower_syntax_to_psi_via_side_tables_inner(
     }
 
     // Stage 03: ResolvedSyntaxProgram -> TypedSyntaxProgram (zero-copy move).
-    let typed_program =
-        symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_program);
+    let typed_program = if let Some(timings) = timings.as_deref_mut() {
+        timings.record_scope_counted(
+            artifacts::compile_timings::source::TYPE,
+            |_| {
+                symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_program)
+            },
+            |typed| {
+                artifacts::compile_timings::BoundaryCounts::new(
+                    resolved_symbols,
+                    "symbols",
+                    crate::driver::frontend_stats::TypedStageCounts::from_side_table(&typed.typed)
+                        .total_node_count,
+                    "typed_nodes",
+                )
+            },
+        )
+    } else {
+        symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_program)
+    };
+    let typed_nodes =
+        crate::driver::frontend_stats::TypedStageCounts::from_side_table(&typed_program.typed)
+            .total_node_count;
     if let Some(stage_stats) = stats.as_deref_mut() {
         stage_stats.record_typed_side_table(&typed_program.typed);
     }
@@ -838,16 +889,44 @@ fn lower_syntax_to_psi_via_side_tables_inner(
     }
 
     // Stage 04: (&SyntaxTrees, &DenseSyntaxIndex, &ResolvedSideTable, &TypedSideTable) -> PreparedSideTable.
-    let mut prepared = prepare_syntax_side_table_with_options(
-        &typed_program.ast,
-        &typed_program.dense_index,
-        &typed_program.resolved,
-        &typed_program.typed,
-        typed_trees_to_prepared_typed_trees::PreparationOptions {
-            specialization_requests: &request.specialization_requests,
-            explicit_provider_bindings: policies.map_or(&[], |bindings| &bindings.providers),
-        },
-    );
+    let mut prepared = if let Some(timings) = timings.as_deref_mut() {
+        timings.record_scope_counted(
+            artifacts::compile_timings::source::PREPARE,
+            |_| {
+                prepare_syntax_side_table_with_options(
+                    &typed_program.ast,
+                    &typed_program.dense_index,
+                    &typed_program.resolved,
+                    &typed_program.typed,
+                    typed_trees_to_prepared_typed_trees::PreparationOptions {
+                        specialization_requests: &request.specialization_requests,
+                        explicit_provider_bindings: policies
+                            .map_or(&[], |bindings| &bindings.providers),
+                    },
+                )
+            },
+            |prepared| {
+                artifacts::compile_timings::BoundaryCounts::new(
+                    typed_nodes,
+                    "typed_nodes",
+                    crate::driver::frontend_stats::PreparedStageCounts::from_side_table(prepared)
+                        .machine_count,
+                    "prepared_bodies",
+                )
+            },
+        )
+    } else {
+        prepare_syntax_side_table_with_options(
+            &typed_program.ast,
+            &typed_program.dense_index,
+            &typed_program.resolved,
+            &typed_program.typed,
+            typed_trees_to_prepared_typed_trees::PreparationOptions {
+                specialization_requests: &request.specialization_requests,
+                explicit_provider_bindings: policies.map_or(&[], |bindings| &bindings.providers),
+            },
+        )
+    };
     if let Err(diagnostics) =
         crate::driver::prepare_typed_source::settle_stage04_side_table_constants(
             &typed_program,
@@ -983,13 +1062,65 @@ fn lower_syntax_to_psi_via_side_tables_inner(
             },
             ..input
         };
-        let (elaboration, mathematics, ..) =
-            prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
-                input, files, &[], &symbols, &[], &providers, Default::default(),
-            ).map_err(lowering_diagnostics)?;
-        (elaboration, mathematics)
+        let prepared_bodies =
+            crate::driver::frontend_stats::PreparedStageCounts::from_side_table(&prepared)
+                .machine_count;
+        if let Some(timings) = timings.as_deref_mut() {
+            timings.record_result_counted(
+                artifacts::compile_timings::source::LOWER,
+                || {
+                    let (elaboration, mathematics, ..) =
+                        prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
+                            input, files, &[], &symbols, &[], &providers, Default::default(),
+                        ).map_err(lowering_diagnostics)?;
+                    Ok((elaboration, mathematics))
+                },
+                |result: &Result<(Elaboration, MathematicalSignature), Vec<Diagnostic>>| match result {
+                    Ok((elaboration, _)) => artifacts::compile_timings::BoundaryCounts::new(
+                        prepared_bodies,
+                        "prepared_bodies",
+                        elaboration.lowered_instruction_count(),
+                        "lowered_instructions",
+                    ),
+                    Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                        prepared_bodies,
+                        "prepared_bodies",
+                    ),
+                },
+            )?
+        } else {
+            let (elaboration, mathematics, ..) =
+                prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
+                    input, files, &[], &symbols, &[], &providers, Default::default(),
+                ).map_err(lowering_diagnostics)?;
+            (elaboration, mathematics)
+        }
     } else {
-        lower_with_mathematics_and_sources(input, None).map_err(lowering_diagnostics)?
+        let prepared_bodies =
+            crate::driver::frontend_stats::PreparedStageCounts::from_side_table(&prepared)
+                .machine_count;
+        if let Some(timings) = timings {
+            timings.record_result_counted(
+                artifacts::compile_timings::source::LOWER,
+                || lower_with_mathematics_and_sources(input, None).map_err(lowering_diagnostics),
+                |result: &Result<(Elaboration, MathematicalSignature), Vec<Diagnostic>>| {
+                    match result {
+                        Ok((elaboration, _)) => artifacts::compile_timings::BoundaryCounts::new(
+                            prepared_bodies,
+                            "prepared_bodies",
+                            elaboration.lowered_instruction_count(),
+                            "lowered_instructions",
+                        ),
+                        Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                            prepared_bodies,
+                            "prepared_bodies",
+                        ),
+                    }
+                },
+            )?
+        } else {
+            lower_with_mathematics_and_sources(input, None).map_err(lowering_diagnostics)?
+        }
     };
     let declaration_forms =
         prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms(
@@ -1016,9 +1147,10 @@ fn lower_syntax_to_psi_via_side_tables_inner(
             &typed_program.resolved,
             &prepared,
             sources,
-            crate::driver::declaration_usage::AdvisoryRoots::Product(
-                entry_name_for_usage.as_deref(),
-            ),
+            crate::driver::declaration_usage::AdvisoryRoots::Product {
+                entry: entry_name_for_usage.as_deref(),
+                subject: None,
+            },
         );
     }
 
@@ -1049,8 +1181,13 @@ pub fn check_syntax_via_side_tables_with_policies(
     let proof_policy = request.proof_policy;
     let mut stats = FrontendStageStats::default();
 
-    let (elaboration, mathematics, declaration_forms) =
-        lower_syntax_to_psi_via_side_tables_inner(request, Some(&mut stats), None, Some(policies))?;
+    let (elaboration, mathematics, declaration_forms) = lower_syntax_to_psi_via_side_tables_inner(
+        request,
+        Some(&mut stats),
+        None,
+        Some(policies),
+        None,
+    )?;
     let compilation = SideTableLoweredCompilation::with_mathematics_and_forms(
         elaboration,
         mathematics,
@@ -1323,21 +1460,38 @@ pub(crate) fn check_standalone_stage_via_side_tables(
     let mut stats = FrontendStageStats::default();
 
     let (elaboration, mathematics, declaration_forms) =
-        timings.record_scope(stages::RESOLVE_SOURCE, |_| {
+        timings.record_scope(stages::RESOLVE_SOURCE, |timings| {
             lower_syntax_to_psi_via_side_tables_inner(
                 request,
                 Some(&mut stats),
                 declaration_usage,
                 None,
+                Some(timings),
             )
         })?;
+    let lowered_instructions = elaboration.lowered_instruction_count();
     let compilation = SideTableLoweredCompilation::with_mathematics_and_forms(
         elaboration,
         mathematics,
         declaration_forms,
     );
-    let (checked, advisories) = timings.record_scope(stages::JUDGE_SOURCE, |_| {
-        judge_publication(compilation, optimization, proof_policy)
+    let (checked, advisories) = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
+        timings.record_result_counted(
+            stages::CHECK,
+            || judge_publication(compilation, optimization, proof_policy),
+            |result| match result {
+                Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
+                    lowered_instructions,
+                    "lowered_instructions",
+                    lowered_instructions,
+                    "checked_instructions",
+                ),
+                Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                    lowered_instructions,
+                    "lowered_instructions",
+                ),
+            },
+        )
     })?;
     let summary = checked_program_to_psi::AcceptedTerminalSummary::from_checked_program(
         std::sync::Arc::clone(checked.program()),
