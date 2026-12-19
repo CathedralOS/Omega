@@ -1,3 +1,10 @@
+// Address-mode folding entry point (`address_mode_fold`).
+//
+// Directory map:
+// - `address_mode_fold.omg`: ISA offset admission, frame-slot bounds, and folding policies
+// - `common_base.omg`: AArch64 common-base address factoring
+// - `x86_memory_alu_fold.omg`: x86-64 memory-operand ALU fusion
+//
 // Addressing-mode folding and x86-64 memory-operand fusion policies:
 // ISA offset admission, frame slot bounds, AArch64 pair-mate detection,
 // scaled indexed shift admission, x86-64 displacement accumulation, CopyI64

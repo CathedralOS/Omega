@@ -1,7 +1,6 @@
 use address_mode_fold.omg as amf;
 use common_base.omg as cb;
 use x86_memory_alu_fold.omg as xma;
-use address_mode_fold_entrypoints.omg as entry;
 
 public trait AddressModeFoldTests {
     machine run()
@@ -1090,7 +1089,7 @@ public machine test_wired_all_address_mode_fold_entrypoints()
     satisfies AddressModeFoldTests::run
     crashes? Trap
 {
-    require_true(|entry|::address_mode_fold_offset_admitted(|amf|::ARCH_AARCH64, 16u32, 8u32, false));
+    require_true(|amf|::offset_admitted(|amf|::ARCH_AARCH64, 16u32, 8u32, false));
 
     let no_rows: [|cb|::Instruction; 0] = [];
     let no_facts: [|cb|::RegisterFacts; 0] = [];
@@ -1099,7 +1098,7 @@ public machine test_wired_all_address_mode_fold_entrypoints()
     mutable no_order: [u64; 0] = [];
     mutable no_uses: [u64; 0] = [];
     mutable no_out: [|cb|::Instruction; 0] = [];
-    let cb_res: |cb|::Result = |entry|::address_mode_fold_aarch64_common_base(
+    let cb_res: |cb|::Result = |cb|::fold_aarch64_common_base(
         @no_rows[..],
         @no_facts[..],
         false,
@@ -1120,7 +1119,7 @@ public machine test_wired_all_address_mode_fold_entrypoints()
     let no_uc: [u8; 0] = [];
     let no_md: [bool; 0] = [];
     mutable caps: |xma|::X86MemAluCapabilities;
-    let x_res: |xma|::X86MemAluFoldSummary = |entry|::address_mode_fold_x86_memory_alu_block(
+    let x_res: |xma|::X86MemAluFoldSummary = |xma|::fold_x86_memory_alu_block(
         @mutable no_xinsts[..],
         @mutable no_rem[..],
         @no_uc[..],

@@ -1,3 +1,10 @@
+// Body object pools entry point (`body_object_pools`).
+//
+// Directory map:
+// - `body_object_pools.omg`: byte-literal packing, image-address relocations, residence checks, and code layout metadata
+// - `descriptors_and_imports.omg`: object function lookup and descriptor ID deduplication
+// - `private_and_fixed_activations.omg`: fixed activation field layout validation
+//
 // Body-object byte-literal packing, image-address relocation emission, image
 // residence profile checks, and native code layout metadata encoding.
 // 1:1 port of encoding-and-layout/src/body_object/{byte_literals,image_addresses,image_residence,native_code_layouts}.rs.
