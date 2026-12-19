@@ -299,19 +299,19 @@ pub(crate) enum ENode {
     VecSubF32x4(EClassId, EClassId),
     /// 128-bit `f32x4` lane multiplication with ordered NaN operands.
     VecMulF32x4(EClassId, EClassId),
-    /// 128-bit `f32x4` fused multiply-add: `acc + (lhs * rhs)` (`fmla.4s` / `vfmadd231ps`).
+    /// 128-bit `f32x4` fused multiply-add with ordered NaN operands: `acc + (lhs * rhs)` (`fmla.4s` / `vfmadd231ps`).
     VecFmaF32x4 {
         lhs: EClassId,
         rhs: EClassId,
         acc: EClassId,
     },
-    /// 128-bit `f64x2` lane addition (commutative).
+    /// 128-bit `f64x2` lane addition with ordered NaN operands.
     VecAddF64x2(EClassId, EClassId),
     /// 128-bit `f64x2` lane subtraction (`lhs - rhs`).
     VecSubF64x2(EClassId, EClassId),
-    /// 128-bit `f64x2` lane multiplication (commutative).
+    /// 128-bit `f64x2` lane multiplication with ordered NaN operands.
     VecMulF64x2(EClassId, EClassId),
-    /// 128-bit `f64x2` fused multiply-add: `acc + (lhs * rhs)` (`fmla.2d` / `vfmadd231pd`).
+    /// 128-bit `f64x2` fused multiply-add with ordered NaN operands: `acc + (lhs * rhs)` (`fmla.2d` / `vfmadd231pd`).
     VecFmaF64x2 {
         lhs: EClassId,
         rhs: EClassId,
@@ -687,31 +687,19 @@ impl ENode {
             Self::VecAddF32x4(left, right) => Self::VecAddF32x4(find(left), find(right)),
             Self::VecSubF32x4(left, right) => Self::VecSubF32x4(find(left), find(right)),
             Self::VecMulF32x4(left, right) => Self::VecMulF32x4(find(left), find(right)),
-            Self::VecFmaF32x4 { lhs, rhs, acc } => {
-                let (x, y) = ord_pair(lhs, rhs);
-                Self::VecFmaF32x4 {
-                    lhs: x,
-                    rhs: y,
-                    acc: find(acc),
-                }
-            }
-            Self::VecAddF64x2(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::VecAddF64x2(x, y)
-            }
-            Self::VecSubF64x2(a, b) => Self::VecSubF64x2(find(a), find(b)),
-            Self::VecMulF64x2(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::VecMulF64x2(x, y)
-            }
-            Self::VecFmaF64x2 { lhs, rhs, acc } => {
-                let (x, y) = ord_pair(lhs, rhs);
-                Self::VecFmaF64x2 {
-                    lhs: x,
-                    rhs: y,
-                    acc: find(acc),
-                }
-            }
+            Self::VecFmaF32x4 { lhs, rhs, acc } => Self::VecFmaF32x4 {
+                lhs: find(lhs),
+                rhs: find(rhs),
+                acc: find(acc),
+            },
+            Self::VecAddF64x2(left, right) => Self::VecAddF64x2(find(left), find(right)),
+            Self::VecSubF64x2(left, right) => Self::VecSubF64x2(find(left), find(right)),
+            Self::VecMulF64x2(left, right) => Self::VecMulF64x2(find(left), find(right)),
+            Self::VecFmaF64x2 { lhs, rhs, acc } => Self::VecFmaF64x2 {
+                lhs: find(lhs),
+                rhs: find(rhs),
+                acc: find(acc),
+            },
             Self::VecXorU64x2(a, b) => {
                 let (x, y) = ord_pair(a, b);
                 Self::VecXorU64x2(x, y)
@@ -2463,6 +2451,67 @@ mod tests {
         assert_eq!(
             graph.value_range_for_lane(sra_matched, VectorLaneWidth::Lane32),
             ValueRange::new(i128::from(i32::MIN >> 1), i128::from(i32::MAX >> 1))
+        );
+    }
+
+    #[test]
+    fn packed_fp_f64_and_fma_preserve_operand_order_for_nan_payloads() {
+        let mut graph = AeGraph::with_capacity(16);
+        let left = graph.add(ENode::ExternalVec(VirtualRegisterId(0)));
+        let right = graph.add(ENode::ExternalVec(VirtualRegisterId(1)));
+        let acc = graph.add(ENode::ExternalVec(VirtualRegisterId(2)));
+
+        for operation in [ENode::VecAddF64x2, ENode::VecSubF64x2, ENode::VecMulF64x2] {
+            let forward = graph.add(operation(left, right));
+            let reverse = graph.add(operation(right, left));
+            assert_ne!(forward, reverse, "f64 op must keep NaN operand order");
+            assert_eq!(reverse, graph.add(operation(right, left)));
+        }
+
+        let fma32_fwd = graph.add(ENode::VecFmaF32x4 {
+            lhs: left,
+            rhs: right,
+            acc,
+        });
+        let fma32_rev = graph.add(ENode::VecFmaF32x4 {
+            lhs: right,
+            rhs: left,
+            acc,
+        });
+        assert_ne!(
+            fma32_fwd, fma32_rev,
+            "f32x4 FMA must keep NaN operand order"
+        );
+        assert_eq!(
+            fma32_rev,
+            graph.add(ENode::VecFmaF32x4 {
+                lhs: right,
+                rhs: left,
+                acc,
+            })
+        );
+
+        let fma64_fwd = graph.add(ENode::VecFmaF64x2 {
+            lhs: left,
+            rhs: right,
+            acc,
+        });
+        let fma64_rev = graph.add(ENode::VecFmaF64x2 {
+            lhs: right,
+            rhs: left,
+            acc,
+        });
+        assert_ne!(
+            fma64_fwd, fma64_rev,
+            "f64x2 FMA must keep NaN operand order"
+        );
+        assert_eq!(
+            fma64_rev,
+            graph.add(ENode::VecFmaF64x2 {
+                lhs: right,
+                rhs: left,
+                acc,
+            })
         );
     }
 }

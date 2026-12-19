@@ -490,11 +490,15 @@ pub(super) fn optimize_graph_body(
                 region_slice,
                 &mut scratch.region_live_units,
             );
-            let known_flags = if region_has_select && start > 0 {
+            let known_flags = if region_has_select
+                && start > 0
+                && let Some((_, select_row)) = emit_rows.select_key
+            {
                 known_flag_outcome_from_compare(
                     &function.blocks[block_idx].instructions[start - 1],
                     &known_consts,
                     &def_count,
+                    &select_row.implicit_uses,
                 )
             } else {
                 None
@@ -711,7 +715,7 @@ pub(super) fn optimize_graph_body(
         // their anchor instruction was folded away, re-anchor them to the entry
         // block's first surviving instruction.
         let total_vregs = next_vreg_id as usize;
-        let mut defining_inst: Vec<Option<SelectedInstructionId>> = vec![None; total_vregs];
+        let mut defining_inst: Vec<Option<(SelectedInstructionId, u16)>> = vec![None; total_vregs];
         let mut surviving_insts = vec![false; next_inst_id as usize];
         for block in &function.blocks {
             for inst in &block.instructions {
@@ -722,7 +726,7 @@ pub(super) fn optimize_graph_body(
                     if op.access.writes() {
                         let idx = op.virtual_register.0 as usize;
                         if idx < total_vregs {
-                            defining_inst[idx] = Some(inst.id);
+                            defining_inst[idx] = Some((inst.id, op.operand));
                         }
                     }
                 }
@@ -745,23 +749,32 @@ pub(super) fn optimize_graph_body(
             });
         for vr in &mut contracts.virtual_registers {
             let idx = vr.id.0 as usize;
-            let replacement = if let Some(def_id) = defining_inst.get(idx).copied().flatten() {
-                Some(def_id)
-            } else if vr.entry_fixed_view.is_some()
-                && let Some(old_anchor) = vr.origin.origin_instruction()
-                && !surviving_insts
-                    .get(old_anchor.0 as usize)
-                    .copied()
-                    .unwrap_or(false)
-            {
-                entry_anchor_inst
-            } else {
-                None
-            };
-            if let Some(new_inst_id) = replacement {
+            let replacement =
+                if let Some((def_id, def_operand)) = defining_inst.get(idx).copied().flatten() {
+                    Some((def_id, Some(def_operand)))
+                } else if vr.entry_fixed_view.is_some()
+                    && let Some(old_anchor) = vr.origin.origin_instruction()
+                    && !surviving_insts
+                        .get(old_anchor.0 as usize)
+                        .copied()
+                        .unwrap_or(false)
+                {
+                    entry_anchor_inst.map(|id| (id, None))
+                } else {
+                    None
+                };
+            if let Some((new_inst_id, new_operand)) = replacement {
                 match &mut vr.origin {
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction,
+                        operand,
+                    } => {
+                        *instruction = new_inst_id;
+                        if let Some(op_index) = new_operand {
+                            *operand = op_index;
+                        }
+                    }
                     VirtualRegisterOrigin::InstructionResult { instruction, .. }
-                    | VirtualRegisterOrigin::InstructionScratch { instruction, .. }
                     | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
                     | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
                     | VirtualRegisterOrigin::SpillAddress { instruction, .. }
@@ -925,5 +938,175 @@ mod tests {
             "dead pure region carrying work/operation provenance must not be silently dropped"
         );
         assert_eq!(with_work.blocks[0].instructions.len(), 1);
+    }
+
+    #[test]
+    fn optimize_graph_body_syncs_instruction_scratch_operand_index_after_rewrite() {
+        let target = NativeTarget::linux_arm64();
+        let env = baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let add_row = env.constraint(keys.add_i64).unwrap();
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+        let gpr_class = mat_row.operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let model = TargetCostModel::for_architecture(target.architecture);
+
+        // v1 = MaterializeI64(7), v2 = WrappingAddI64(v0, v1) -> folds to WrappingAddI64Immediate(v0, 7 -> v2).
+        // v2 starts with InstructionScratch { instruction: 2, operand: 2 } and must sync to operand: 1.
+        let mut func = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        class: gpr_class,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(1),
+                        class: gpr_class,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(2),
+                        class: gpr_class,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(2),
+                            operand: 2,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(7),
+                        },
+                        constraint: keys.materialize_i64,
+                        operands: vec![SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(1),
+                            access: RegisterOperandAccess::Def,
+                            class: gpr_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        }],
+                        implicit_uses: mat_row.implicit_uses.clone(),
+                        implicit_defs: mat_row.implicit_defs.clone(),
+                        clobbers: mat_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::WrappingAddI64,
+                        constraint: keys.add_i64,
+                        operands: vec![
+                            SelectedOperand {
+                                operand: 0,
+                                virtual_register: VirtualRegisterId(0),
+                                access: RegisterOperandAccess::Use,
+                                class: gpr_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 1,
+                                virtual_register: VirtualRegisterId(1),
+                                access: RegisterOperandAccess::Use,
+                                class: gpr_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 2,
+                                virtual_register: VirtualRegisterId(2),
+                                access: RegisterOperandAccess::Def,
+                                class: gpr_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                        ],
+                        implicit_uses: add_row.implicit_uses.clone(),
+                        implicit_defs: add_row.implicit_defs.clone(),
+                        clobbers: add_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::ReturnScalar,
+                        constraint: keys.return_i64,
+                        operands: vec![SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(2),
+                            access: RegisterOperandAccess::Use,
+                            class: gpr_class,
+                            fixed_view: ret_row.operands[0].fixed_view,
+                            tied_to: None,
+                            early_clobber: false,
+                        }],
+                        implicit_uses: ret_row.implicit_uses.clone(),
+                        implicit_defs: ret_row.implicit_defs.clone(),
+                        clobbers: ret_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]),
+        };
+
+        assert!(optimize_graph_body(
+            &mut func, &env, &keys, gpr_class, None, &model
+        ));
+        assert_eq!(func.blocks[0].instructions.len(), 1);
+        let rewritten = &func.blocks[0].instructions[0];
+        assert!(matches!(
+            rewritten.kind,
+            SelectedInstructionKind::WrappingAddI64Immediate { offset: 7 }
+        ));
+        assert_eq!(
+            func.virtual_registers[2].origin,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: rewritten.id,
+                operand: 1,
+            },
+            "InstructionScratch operand index must track the rewritten instruction's Def operand"
+        );
     }
 }

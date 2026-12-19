@@ -22,7 +22,12 @@ pub(super) fn is_pure_aegraph_inst(
         return false;
     }
     let is_select = matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. });
+    let select_uses_match = is_select
+        && emit_rows
+            .select_key
+            .is_some_and(|(_, row)| inst.implicit_uses == row.implicit_uses);
     if (!is_select && !inst.implicit_uses.is_empty())
+        || (is_select && !select_uses_match)
         || !inst.implicit_defs.is_empty()
         || !inst.provenance.edges.is_empty()
     {
@@ -120,7 +125,10 @@ fn admits_instruction_kind(
             SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
                 count,
             } => {
-                n_ops == 2 && (1..=8).contains(&count) && emit_rows.vec.narrow_i16x8_u8x8.is_some()
+                n_ops == 2
+                    && emit_rows.arch == target::Architecture::Aarch64
+                    && (1..=8).contains(&count)
+                    && emit_rows.vec.narrow_i16x8_u8x8.is_some()
             }
             SelectedInstructionKind::PackedAddU32x4Reg => {
                 n_ops == 3 && emit_rows.vec.add_u32x4.is_some()
@@ -132,7 +140,9 @@ fn admits_instruction_kind(
                 n_ops == 3 && emit_rows.vec.mul_i32x4.is_some()
             }
             SelectedInstructionKind::PackedMulAddI32x4Reg => {
-                n_ops == 4 && emit_rows.vec.fma_f32x4.is_some()
+                n_ops == 4
+                    && emit_rows.arch == target::Architecture::Aarch64
+                    && emit_rows.vec.fma_f32x4.is_some()
             }
             SelectedInstructionKind::PackedAddF32x4Reg => {
                 n_ops == 3 && emit_rows.vec.add_f32x4.is_some()
@@ -222,7 +232,15 @@ fn admits_instruction_kind(
             n_ops == 2 && emit_rows.supports_unsigned_field(shift, width)
         }
         SelectedInstructionKind::BitwiseAndI64Mask { width } => {
-            n_ops == 2 && (1..=63).contains(&width)
+            let max_width = match emit_rows.arch {
+                target::Architecture::Aarch64 => 63,
+                target::Architecture::X86_64 => 31,
+                target::Architecture::Alpha
+                | target::Architecture::Riscv64
+                | target::Architecture::Wasm32
+                | target::Architecture::Wasm64 => 0,
+            };
+            n_ops == 2 && (1..=max_width).contains(&width)
         }
         SelectedInstructionKind::WrappingAddI64Immediate { offset } => {
             n_ops == 2
@@ -257,12 +275,22 @@ fn admits_instruction_kind(
         | SelectedInstructionKind::BitwiseOrI64
         | SelectedInstructionKind::BitwiseXorI64 => n_ops == 3,
         SelectedInstructionKind::AddShiftedLeftI64 { shift } => {
-            n_ops == 3 && (1..=63).contains(&shift)
+            let max_shift = match emit_rows.arch {
+                target::Architecture::Aarch64 => 63,
+                target::Architecture::X86_64 => 3,
+                target::Architecture::Alpha
+                | target::Architecture::Riscv64
+                | target::Architecture::Wasm32
+                | target::Architecture::Wasm64 => 0,
+            };
+            n_ops == 3 && (1..=max_shift).contains(&shift)
         }
         SelectedInstructionKind::ShiftedAluI64 { shift, .. } => {
-            n_ops == 3 && (1..=63).contains(&shift)
+            n_ops == 3
+                && emit_rows.arch == target::Architecture::Aarch64
+                && (1..=63).contains(&shift)
         }
-        SelectedInstructionKind::MultiplyAddI64 => n_ops == 4,
+        SelectedInstructionKind::MultiplyAddI64 => n_ops == 4 && emit_rows.madd_key.is_some(),
         SelectedInstructionKind::SelectI64 { .. } => {
             n_ops == 3 && emit_rows.select_key.is_some() && inst.clobbers.is_empty()
         }
@@ -414,6 +442,150 @@ mod tests {
             &[],
             &[],
             &emit_rows,
+        ));
+
+        // SelectI64 must match select_row.implicit_uses exactly.
+        let select_key = keys.select_i64.unwrap();
+        let select_row = environment.constraint(select_key).unwrap();
+        let mut select_inst = SelectedInstruction {
+            id: SelectedInstructionId(9),
+            kind: SelectedInstructionKind::SelectI64 {
+                condition: selected_instructions::SelectI64Condition::Equal,
+            },
+            constraint: select_key,
+            operands: vec![
+                op(0, 0, RegisterOperandAccess::Use),
+                op(1, 1, RegisterOperandAccess::Use),
+                op(2, 2, RegisterOperandAccess::Def),
+            ],
+            implicit_uses: select_row.implicit_uses.clone(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        assert!(is_pure_aegraph_inst(
+            &select_inst,
+            &def_count,
+            &is_gpr64,
+            &is_vec128,
+            &edge_arg,
+            &[],
+            &[],
+            &emit_rows,
+        ));
+        select_inst.implicit_uses.clear();
+        assert!(
+            !is_pure_aegraph_inst(
+                &select_inst,
+                &def_count,
+                &is_gpr64,
+                &is_vec128,
+                &edge_arg,
+                &[],
+                &[],
+                &emit_rows,
+            ),
+            "SelectI64 with mismatched implicit_uses must be rejected"
+        );
+
+        // x86-64 admission must match EmitRows::can_emit_node immediate/target bounds.
+        let x64_target = NativeTarget::linux_x64();
+        let x64_env = baseline_target_register_environment(x64_target).unwrap();
+        let x64_keys = x64_env.selected_keys();
+        let x64_rows = EmitRows::resolve(&x64_env, &x64_keys, x64_target.architecture).unwrap();
+        let x64_gpr = x64_env
+            .constraint(x64_keys.materialize_i64)
+            .unwrap()
+            .operands[0]
+            .class;
+        let x64_op = |operand: u16, vreg: u32, access: RegisterOperandAccess| SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(vreg),
+            class: x64_gpr,
+            access,
+            early_clobber: false,
+            fixed_view: None,
+            tied_to: None,
+        };
+        let mk_x64 = |kind, ops| SelectedInstruction {
+            id: SelectedInstructionId(10),
+            kind,
+            constraint: RegisterConstraintKey::instruction(0),
+            operands: ops,
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let ok_lea = mk_x64(
+            SelectedInstructionKind::AddShiftedLeftI64 { shift: 3 },
+            vec![
+                x64_op(0, 0, RegisterOperandAccess::Use),
+                x64_op(1, 1, RegisterOperandAccess::Use),
+                x64_op(2, 2, RegisterOperandAccess::Def),
+            ],
+        );
+        let bad_lea = mk_x64(
+            SelectedInstructionKind::AddShiftedLeftI64 { shift: 4 },
+            vec![
+                x64_op(0, 0, RegisterOperandAccess::Use),
+                x64_op(1, 1, RegisterOperandAccess::Use),
+                x64_op(2, 2, RegisterOperandAccess::Def),
+            ],
+        );
+        let ok_mask = mk_x64(
+            SelectedInstructionKind::BitwiseAndI64Mask { width: 31 },
+            vec![
+                x64_op(0, 0, RegisterOperandAccess::Use),
+                x64_op(1, 2, RegisterOperandAccess::Def),
+            ],
+        );
+        let bad_mask = mk_x64(
+            SelectedInstructionKind::BitwiseAndI64Mask { width: 32 },
+            vec![
+                x64_op(0, 0, RegisterOperandAccess::Use),
+                x64_op(1, 2, RegisterOperandAccess::Def),
+            ],
+        );
+        assert!(is_pure_aegraph_inst(
+            &ok_lea,
+            &def_count,
+            &is_gpr64,
+            &is_vec128,
+            &edge_arg,
+            &[],
+            &[],
+            &x64_rows
+        ));
+        assert!(!is_pure_aegraph_inst(
+            &bad_lea,
+            &def_count,
+            &is_gpr64,
+            &is_vec128,
+            &edge_arg,
+            &[],
+            &[],
+            &x64_rows
+        ));
+        assert!(is_pure_aegraph_inst(
+            &ok_mask,
+            &def_count,
+            &is_gpr64,
+            &is_vec128,
+            &edge_arg,
+            &[],
+            &[],
+            &x64_rows
+        ));
+        assert!(!is_pure_aegraph_inst(
+            &bad_mask,
+            &def_count,
+            &is_gpr64,
+            &is_vec128,
+            &edge_arg,
+            &[],
+            &[],
+            &x64_rows
         ));
     }
 }

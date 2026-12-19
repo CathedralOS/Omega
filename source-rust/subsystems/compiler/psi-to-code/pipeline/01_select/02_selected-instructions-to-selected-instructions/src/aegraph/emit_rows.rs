@@ -211,7 +211,10 @@ impl<'env> EmitRows<'env> {
             has_madd: self
                 .madd_key
                 .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
-            has_select_transform: self.arch == Architecture::Aarch64 && self.select_key.is_some(),
+            has_select_transform: self.arch == Architecture::Aarch64
+                && self
+                    .select_key
+                    .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
             has_shifted_alu: self.arch == Architecture::Aarch64 && add_safe,
             has_mul_imm: self
                 .mul_imm_key
@@ -1075,11 +1078,16 @@ impl<'env> EmitRows<'env> {
 // extracted nodes can be freely scheduled without introducing physical-register
 // constraints before RA.
 fn is_untied(row: &RegisterInstructionConstraint, arity: usize) -> bool {
-    row.operands.len() == arity
+    arity >= 1
+        && row.operands.len() == arity
         && row
             .operands
             .iter()
             .all(|op| op.tied_to.is_none() && op.fixed_view.is_none() && !op.early_clobber)
+        && row.operands[..arity - 1]
+            .iter()
+            .all(|op| op.access == register_model::RegisterOperandAccess::Use)
+        && row.operands[arity - 1].access == register_model::RegisterOperandAccess::Def
 }
 
 pub(super) fn make_operands(

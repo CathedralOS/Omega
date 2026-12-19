@@ -340,7 +340,11 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
                 continue;
             }
             let last = &inst.operands[n_ops - 1];
-            if last.access != RegisterOperandAccess::Def {
+            if last.access != RegisterOperandAccess::Def
+                || !inst.operands[..n_ops - 1]
+                    .iter()
+                    .all(|op| op.access == RegisterOperandAccess::Use)
+            {
                 continue;
             }
             let dst_u32 = last.virtual_register.0;
@@ -349,6 +353,17 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
                 continue;
             }
             let arity = input_arity(&inst.kind);
+            if arity > 0 && n_ops != usize::from(arity) + 1 {
+                continue;
+            }
+            if matches!(
+                inst.kind,
+                SelectedInstructionKind::MaterializeI64 { .. }
+                    | SelectedInstructionKind::PackedMaterializeZero
+            ) && n_ops != 1
+            {
+                continue;
+            }
             if arity > 0 {
                 let src0 = inst
                     .operands
@@ -489,7 +504,20 @@ pub(in crate::aegraph) fn known_flag_outcome_from_compare(
     inst: &SelectedInstruction,
     known_consts: &[Option<u64>],
     def_count: &[u32],
+    required_flag_units: &[register_model::RegisterUnitId],
 ) -> Option<KnownFlagOutcome> {
+    if required_flag_units.is_empty()
+        || !inst.implicit_uses.is_empty()
+        || !required_flag_units
+            .iter()
+            .all(|unit| inst.implicit_defs.contains(unit) && !inst.clobbers.contains(unit))
+        || !inst
+            .operands
+            .iter()
+            .all(|op| op.access == RegisterOperandAccess::Use)
+    {
+        return None;
+    }
     #[allow(clippy::wildcard_enum_match_arm)]
     // Only scalar compare instructions define the architectural flags read by SelectI64.
     match inst.kind {
@@ -649,5 +677,102 @@ mod tests {
         assert_eq!(range_lanes[4], VectorLaneWidth::Lane32);
         assert_eq!(ranges[5], ValueRange::new(0, 255));
         assert_eq!(range_lanes[5], VectorLaneWidth::Lane16);
+    }
+
+    #[test]
+    fn known_flag_outcome_from_compare_requires_flag_defs_and_use_operands() {
+        let flag_unit = register_model::RegisterUnitId(99);
+        let gpr = RegisterClassId(0);
+        let make_cmp = |access0: RegisterOperandAccess,
+                        implicit_uses: Vec<register_model::RegisterUnitId>,
+                        implicit_defs: Vec<register_model::RegisterUnitId>,
+                        clobbers: Vec<register_model::RegisterUnitId>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::CompareI64,
+                constraint: RegisterConstraintKey::instruction(0),
+                operands: vec![
+                    SelectedOperand {
+                        operand: 0,
+                        virtual_register: VirtualRegisterId(0),
+                        class: gpr,
+                        access: access0,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    },
+                    SelectedOperand {
+                        operand: 1,
+                        virtual_register: VirtualRegisterId(1),
+                        class: gpr,
+                        access: RegisterOperandAccess::Use,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    },
+                ],
+                implicit_uses,
+                implicit_defs,
+                clobbers,
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+        let consts = [Some(10), Some(20)];
+        let defs = [1u32, 1];
+
+        let valid = make_cmp(
+            RegisterOperandAccess::Use,
+            Vec::new(),
+            vec![flag_unit],
+            Vec::new(),
+        );
+        assert_eq!(
+            known_flag_outcome_from_compare(&valid, &consts, &defs, &[flag_unit]),
+            Some(KnownFlagOutcome { lhs: 10, rhs: 20 })
+        );
+
+        let missing_flag_def = make_cmp(
+            RegisterOperandAccess::Use,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        assert_eq!(
+            known_flag_outcome_from_compare(&missing_flag_def, &consts, &defs, &[flag_unit]),
+            None
+        );
+
+        let clobbers_flag = make_cmp(
+            RegisterOperandAccess::Use,
+            Vec::new(),
+            vec![flag_unit],
+            vec![flag_unit],
+        );
+        assert_eq!(
+            known_flag_outcome_from_compare(&clobbers_flag, &consts, &defs, &[flag_unit]),
+            None
+        );
+
+        let non_empty_implicit_uses = make_cmp(
+            RegisterOperandAccess::Use,
+            vec![flag_unit],
+            vec![flag_unit],
+            Vec::new(),
+        );
+        assert_eq!(
+            known_flag_outcome_from_compare(&non_empty_implicit_uses, &consts, &defs, &[flag_unit]),
+            None
+        );
+
+        let def_operand = make_cmp(
+            RegisterOperandAccess::Def,
+            Vec::new(),
+            vec![flag_unit],
+            Vec::new(),
+        );
+        assert_eq!(
+            known_flag_outcome_from_compare(&def_operand, &consts, &defs, &[flag_unit]),
+            None
+        );
     }
 }
