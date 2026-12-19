@@ -6639,3 +6639,59 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
     ops[0].result_expression = linked;
     require_true(|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
 }
+
+public machine test_exact_equality_needs_one_lossless_source_carrier()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Rust inline_member_helper: (result as i64) == (a as i64) + (b as i64).
+    mutable wire: [u8; 97];
+    require_true(|bytes|::write_bytes(
+        @mutable wire[..],
+        0,
+        "\x01\0\0\0\x04\x02\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x20\0\x16\x01\x20\0\x01\x40\0\0\0\0\0\x05\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x20\0\x16\x01\x20\0\x01\x40\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\x20\0\x16\x01\x20\0\x01\x40\0\x02\0\0\0\x19\x01\x40\0\x01\0\0\0\x03\0\0\0"
+    ).ok);
+    let eq: |conditions|::Comparison = read(@wire[..]);
+    require_true(eq.relation == 4 && |body|::same_type(eq.ty, |body|::signed_type(32)));
+    require_true(|conditions|::value_id(eq.left) == 3 && |conditions|::same(eq.right, |conditions|::Term::Additive { left: 1, right: 2, subtract: false }));
+    wire[4] = 6;
+    require_true(read(@wire[..]).relation == 0);
+    wire[4] = 4;
+    wire[20] = 16;
+    wire[24] = 16;
+    require_true(read(@wire[..]).relation == 0);
+    wire[20] = 32;
+    wire[24] = 32;
+    wire[72] = 16;
+    wire[76] = 16;
+    require_true(read(@wire[..]).relation == 0);
+    wire[72] = 32;
+    wire[76] = 32;
+    // A signed target cannot silently change the source interpretation.
+    wire[19] = 2;
+    wire[23] = 2;
+    wire[47] = 2;
+    wire[51] = 2;
+    wire[71] = 2;
+    wire[75] = 2;
+    require_true(read(@wire[..]).relation == 0);
+    wire[19] = 1;
+    wire[23] = 1;
+    wire[47] = 1;
+    wire[51] = 1;
+    wire[71] = 1;
+    wire[75] = 1;
+    wire[27] = 16;
+    wire[55] = 16;
+    wire[79] = 16;
+    wire[87] = 16;
+    require_true(read(@wire[..]).relation == 0);
+
+    machine read(
+        bytes: @[u8]
+    ) -> |conditions|::Comparison {
+        mutable locals: |homes|::Locals;
+        mutable pos: |cursor|::Cursor;
+        |conditions|::read(bytes, @locals, 0, @mutable pos)
+    }
+}
