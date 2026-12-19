@@ -159,6 +159,7 @@ fn single_use_registers(blocks: &[Block], input: u32) -> Option<u32> {
             if row.internal_machine_fixup.is_some()
                 || row.image_address_fixup.is_some()
                 || row.normalized_foreign_call_fixup.is_some()
+                || row.alternative.family.is_external_effect_barrier()
             {
                 return None;
             }
@@ -196,4 +197,49 @@ fn single_use_registers(blocks: &[Block], input: u32) -> Option<u32> {
         }
     }
     Some(reads & writes & !repeated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::single_use_registers;
+    use crate::post_alloc_opt::tests::make_row;
+    use machine_code::{
+        FunctionFragmentBlockSpan as Block, FunctionFragmentControlProvenance as Control,
+    };
+    use selected_instructions::{MachineAlternativeFamily, MachineAlternativeKey, SelectedBlockId};
+
+    #[test]
+    fn single_use_registers_rejects_external_effect_barrier() {
+        let movz_x9 = 0xd280_0109u32.to_le_bytes().to_vec(); // movz x9, #8
+        let cmp_x0_x9 = 0xeb09_001fu32.to_le_bytes().to_vec(); // cmp x0, x9
+        let ret = 0xd65f_03c0u32.to_le_bytes().to_vec();
+        let make_blocks = |barrier_on_mov: bool| {
+            let mut mov_row = make_row(0, 0, movz_x9.clone(), Control::None);
+            if barrier_on_mov {
+                mov_row.alternative = MachineAlternativeKey {
+                    family: MachineAlternativeFamily::HostedWriteByteI32,
+                    variant: 0,
+                };
+            }
+            vec![Block {
+                block: SelectedBlockId(0),
+                offset: 0,
+                byte_count: 12,
+                instructions: vec![
+                    mov_row,
+                    make_row(1, 4, cmp_x0_x9.clone(), Control::None),
+                    make_row(
+                        2,
+                        8,
+                        ret.clone(),
+                        Control::Return {
+                            psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                        },
+                    ),
+                ],
+            }]
+        };
+        assert_eq!(single_use_registers(&make_blocks(false), 0), Some(1 << 9));
+        assert_eq!(single_use_registers(&make_blocks(true), 0), None);
+    }
 }
