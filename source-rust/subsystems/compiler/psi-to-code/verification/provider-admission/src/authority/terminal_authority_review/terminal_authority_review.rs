@@ -211,7 +211,23 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
                 terminal_psi::RegisterAccessEvent::PortWrite { port, .. }
                 | terminal_psi::RegisterAccessEvent::PortWrite16 { port, .. }
                 | terminal_psi::RegisterAccessEvent::PortWrite32 { port, .. } => Some(*port),
-                _ => None,
+                terminal_psi::RegisterAccessEvent::CpuPause
+                | terminal_psi::RegisterAccessEvent::PrefetchRead { .. }
+                | terminal_psi::RegisterAccessEvent::ProcessorHalt
+                | terminal_psi::RegisterAccessEvent::SwapGsBase
+                | terminal_psi::RegisterAccessEvent::SoftwareInterrupt { .. }
+                | terminal_psi::RegisterAccessEvent::MemoryFence { .. }
+                | terminal_psi::RegisterAccessEvent::InterruptControl { .. }
+                | terminal_psi::RegisterAccessEvent::Read { .. }
+                | terminal_psi::RegisterAccessEvent::Write { .. }
+                | terminal_psi::RegisterAccessEvent::PortRead { .. }
+                | terminal_psi::RegisterAccessEvent::PortRead16 { .. }
+                | terminal_psi::RegisterAccessEvent::PortRead32 { .. }
+                | terminal_psi::RegisterAccessEvent::ModelSpecificRead { .. }
+                | terminal_psi::RegisterAccessEvent::ModelSpecificWrite { .. }
+                | terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite { .. }
+                | terminal_psi::RegisterAccessEvent::CpuFeatureProbe(_)
+                | terminal_psi::RegisterAccessEvent::TimeStampCounterRead => None,
             },
             operation: *psi_operation,
         },

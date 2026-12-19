@@ -40,31 +40,8 @@ fn selected_call(
     operation: &abstract_operations::AbstractOperation,
     required: BoundaryMachineId,
 ) -> Option<(InvocationSite, &[ValueId])> {
-    use abstract_operations::AbstractOperation;
-    let (boundary, site, arguments) = match operation {
-        AbstractOperation::BoundaryCall {
-            boundary,
-            psi_operation,
-            arguments,
-            ..
-        } => (
-            *boundary,
-            InvocationSite::Operation(*psi_operation),
-            arguments,
-        ),
-        AbstractOperation::ExternalCompletion {
-            boundary,
-            psi_edge,
-            arguments,
-            ..
-        } => (
-            *boundary,
-            InvocationSite::ExternalCompletion(*psi_edge),
-            arguments,
-        ),
-        _ => return None,
-    };
-    (boundary == required).then_some((site, arguments.as_slice()))
+    let (boundary, site, arguments) = crate::abstract_boundary_invocation(operation)?;
+    (boundary == required).then_some((site, arguments))
 }
 
 fn verify_calls(

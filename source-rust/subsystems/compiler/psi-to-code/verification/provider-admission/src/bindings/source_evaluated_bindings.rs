@@ -296,7 +296,9 @@ fn collect_demanded_bindings<'plan>(
                         number: *number,
                     });
                 }
-                _ => {}
+                ProviderBinding::FunctionField { .. }
+                | ProviderBinding::CompilerIntrinsic { .. }
+                | ProviderBinding::CheckedAdapter { .. } => {}
             }
         }
     }

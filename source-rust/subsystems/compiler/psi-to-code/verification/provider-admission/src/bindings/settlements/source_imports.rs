@@ -262,7 +262,9 @@ pub(super) fn derive_source_evaluated_mechanisms(
                     )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
                 })?
             }
-            _ => continue,
+            ProviderBinding::FunctionField { .. }
+            | ProviderBinding::CompilerIntrinsic { .. }
+            | ProviderBinding::CheckedAdapter { .. } => continue,
         };
         let cohort_row = selected_darwin_clock_row(provider_plan, row, mechanism);
         if let Some(row) = cohort_row.filter(|row| !cohort_rows.contains(row)) {
@@ -352,27 +354,11 @@ fn join_import_coverage_rows<'input>(
             .operations()
             .map(move |operation| (function.machine, operation))
     }) {
-        let (boundary, site) = match operation {
-            abstract_operations::AbstractOperation::BoundaryCall {
-                boundary,
-                psi_operation,
-                ..
-            } => (
-                boundary,
-                semantic_vocabulary::InvocationSite::Operation(*psi_operation),
-            ),
-            abstract_operations::AbstractOperation::ExternalCompletion {
-                boundary,
-                psi_edge,
-                ..
-            } => (
-                boundary,
-                semantic_vocabulary::InvocationSite::ExternalCompletion(*psi_edge),
-            ),
-            _ => continue,
+        let Some((boundary, site, _)) = crate::abstract_boundary_invocation(operation) else {
+            continue;
         };
-        if seen_boundaries.insert(*boundary) {
-            let Some(requirement) = boundary_identities.get(*boundary) else {
+        if seen_boundaries.insert(boundary) {
+            let Some(requirement) = boundary_identities.get(boundary) else {
                 return Err(vec![
                     Diagnostic::error(format!(
                         "external-binding demand cites absent boundary {boundary:?}"
@@ -381,7 +367,7 @@ fn join_import_coverage_rows<'input>(
                 ]);
             };
             demanded.push(ImportCoverageRows {
-                boundary: *boundary,
+                boundary,
                 requirement,
                 selected_count: 0,
                 selected_external: None,
@@ -400,7 +386,7 @@ fn join_import_coverage_rows<'input>(
         {
             let (count, _) = callback_boundaries[cb_idx]
                 .1
-                .get_or_insert((0usize, *boundary));
+                .get_or_insert((0usize, boundary));
             *count += 1;
         }
     }

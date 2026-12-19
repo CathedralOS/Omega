@@ -113,25 +113,30 @@ impl IsolatedExecutionGrant {
 
     fn check(&self, leaf: &TerminalAuthorityClosureLeaf, subject: &str) -> Result<(), Diagnostic> {
         let scoped: Option<u16> = match leaf.mechanism() {
-            TerminalMechanismIdentity::Syscall(call)
-                if call.target() == self.target && !call.checked_argument_contract().is_zero() =>
-            {
-                if self.private_filesystem {
-                    private_linux_syscall_classes(call).map(class_mask)
+            TerminalMechanismIdentity::Syscall(call) => {
+                if call.target() == self.target && !call.checked_argument_contract().is_zero() {
+                    if self.private_filesystem {
+                        private_linux_syscall_classes(call).map(class_mask)
+                    } else {
+                        // The bounded child inherits only fd 0, 1 and 2. Its admitted closure
+                        // has no means to open another descriptor. Psi installs that same table.
+                        descriptor_system_call(call.target(), i64::from(call.number()))
+                            .map(|(_, operation)| descriptor_mask(operation))
+                    }
                 } else {
-                    // The bounded child inherits only fd 0, 1 and 2. Its admitted closure
-                    // has no means to open another descriptor. Psi installs that same table.
-                    descriptor_system_call(call.target(), i64::from(call.number()))
-                        .map(|(_, operation)| descriptor_mask(operation))
+                    None
                 }
             }
-            TerminalMechanismIdentity::NormalizedForeign(foreign)
-                if foreign.target() == self.target
-                    && !foreign.implementation_contract().is_zero() =>
-            {
-                scoped_foreign_authority(foreign, self.private_filesystem)
+            TerminalMechanismIdentity::NormalizedForeign(foreign) => {
+                if foreign.target() == self.target && !foreign.implementation_contract().is_zero() {
+                    scoped_foreign_authority(foreign, self.private_filesystem)
+                } else {
+                    None
+                }
             }
-            _ => None,
+            TerminalMechanismIdentity::CompilerIntrinsic(_)
+            | TerminalMechanismIdentity::CheckedPhysical(_)
+            | TerminalMechanismIdentity::Table { .. } => None,
         };
         if leaf.exercised().is_none() && scoped.is_none() {
             return Err(Diagnostic::error(format!(

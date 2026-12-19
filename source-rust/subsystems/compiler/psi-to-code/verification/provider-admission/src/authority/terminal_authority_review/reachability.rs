@@ -337,21 +337,122 @@ impl<'a> AuthorityGraph<'a> {
                                 })?;
                             pending.push(selected.machine);
                         }
-                        AbstractOperation::BoundaryCall { psi_operation, .. }
-                            if !self.callback_targets.is_empty() =>
-                        {
-                            let key = (machine, *psi_operation);
-                            let start = self
-                                .callback_targets
-                                .partition_point(|(site, _)| *site < key);
-                            for &(site, target) in &self.callback_targets[start..] {
-                                if site != key {
-                                    break;
+                        AbstractOperation::BoundaryCall { psi_operation, .. } => {
+                            if !self.callback_targets.is_empty() {
+                                let key = (machine, *psi_operation);
+                                let start = self
+                                    .callback_targets
+                                    .partition_point(|(site, _)| *site < key);
+                                for &(site, target) in &self.callback_targets[start..] {
+                                    if site != key {
+                                        break;
+                                    }
+                                    pending.push(target);
                                 }
-                                pending.push(target);
                             }
                         }
-                        _ => {}
+                        AbstractOperation::EstablishActivationClaim { .. }
+                        | AbstractOperation::ReleaseActivationClaim { .. }
+                        | AbstractOperation::SplitActivationClaim { .. }
+                        | AbstractOperation::MergeActivationClaim { .. }
+                        | AbstractOperation::EstablishNativeCodeLayout { .. }
+                        | AbstractOperation::MachineAddress { .. }
+                        | AbstractOperation::ActivateTaskRegister { .. }
+                        | AbstractOperation::ReloadSegmentDescriptors { .. }
+                        | AbstractOperation::ReadSegmentSelector { .. }
+                        | AbstractOperation::ReadTaskRegister { .. }
+                        | AbstractOperation::GlobalDescriptorTable { .. }
+                        | AbstractOperation::FxState { .. }
+                        | AbstractOperation::ObserveStorageLocation { .. }
+                        | AbstractOperation::EstablishScalarArray { .. }
+                        | AbstractOperation::EstablishStructuralArray { .. }
+                        | AbstractOperation::EstablishPrimitiveLocal { .. }
+                        | AbstractOperation::PrimitiveLocalStore { .. }
+                        | AbstractOperation::PrimitiveScalarRead { .. }
+                        | AbstractOperation::StructuralCaseMembership { .. }
+                        | AbstractOperation::ByteSequenceSubslice { .. }
+                        | AbstractOperation::ByteSequenceRead { .. }
+                        | AbstractOperation::ByteSequencePredicate { .. }
+                        | AbstractOperation::ByteSequenceEqual { .. }
+                        | AbstractOperation::ByteSequenceWrite { .. }
+                        | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
+                        | AbstractOperation::ByteSequenceStore { .. }
+                        | AbstractOperation::StructuralByteSequenceFieldStore { .. }
+                        | AbstractOperation::StructuralByteViewFieldStore { .. }
+                        | AbstractOperation::StructuralByteSequenceFieldRead { .. }
+                        | AbstractOperation::StructuralByteSequenceFieldLength { .. }
+                        | AbstractOperation::ByteSequenceLength { .. }
+                        | AbstractOperation::EstablishElementView { .. }
+                        | AbstractOperation::ElementViewLength { .. }
+                        | AbstractOperation::ElementViewRead { .. }
+                        | AbstractOperation::ElementViewWrite { .. }
+                        | AbstractOperation::ElementViewSubslice { .. }
+                        | AbstractOperation::ElementViewFixedArray { .. }
+                        | AbstractOperation::WriteOnlyPrimitiveStore { .. }
+                        | AbstractOperation::StructuralScalarFieldStore { .. }
+                        | AbstractOperation::MoveStructuralField { .. }
+                        | AbstractOperation::MoveStructuralValue { .. }
+                        | AbstractOperation::DecomposeStructuralValue { .. }
+                        | AbstractOperation::TransformContent { .. }
+                        | AbstractOperation::PackedIntegerUnary { .. }
+                        | AbstractOperation::PackedIntegerBinary { .. }
+                        | AbstractOperation::PackedFloatUnary { .. }
+                        | AbstractOperation::PackedFloatBinary { .. }
+                        | AbstractOperation::PackedIntegerTernary { .. }
+                        | AbstractOperation::PackedFloatTernary { .. }
+                        | AbstractOperation::StructuralLeafCopy { .. }
+                        | AbstractOperation::StoreStructuralField { .. }
+                        | AbstractOperation::AtomicEvent { .. }
+                        | AbstractOperation::EstablishCase { .. }
+                        | AbstractOperation::EstablishByteSequenceConcatenation { .. }
+                        | AbstractOperation::EstablishByteSequenceLiteral { .. }
+                        | AbstractOperation::EstablishTrivialAffineLocal { .. }
+                        | AbstractOperation::EstablishZeroedStructural { .. }
+                        | AbstractOperation::EstablishStructuralLocal { .. }
+                        | AbstractOperation::EstablishRecord { .. }
+                        | AbstractOperation::CallStructural { .. }
+                        | AbstractOperation::PortWrite { .. }
+                        | AbstractOperation::RegisterAccess { .. }
+                        | AbstractOperation::Call { .. }
+                        | AbstractOperation::IntegerConstant { .. }
+                        | AbstractOperation::IeeeFloatConstant { .. }
+                        | AbstractOperation::FloatResultPolicy { .. }
+                        | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
+                        | AbstractOperation::IeeeFloatCompare { .. }
+                        | AbstractOperation::BooleanConstant { .. }
+                        | AbstractOperation::StructuralScalarFieldRead { .. }
+                        | AbstractOperation::BooleanNot { .. }
+                        | AbstractOperation::BooleanEqual { .. }
+                        | AbstractOperation::IntegerEqual { .. }
+                        | AbstractOperation::IntegerLessThan { .. }
+                        | AbstractOperation::IntegerLessOrEqual { .. }
+                        | AbstractOperation::IntegerBitwiseNot { .. }
+                        | AbstractOperation::IntegerBitOp { .. }
+                        | AbstractOperation::IntegerWiden { .. }
+                        | AbstractOperation::IntegerExactCast { .. }
+                        | AbstractOperation::ScalarRepresentationView { .. }
+                        | AbstractOperation::IntegerBitwiseAnd { .. }
+                        | AbstractOperation::IntegerBitwiseOr { .. }
+                        | AbstractOperation::IntegerBitwiseXor { .. }
+                        | AbstractOperation::IntegerShift { .. }
+                        | AbstractOperation::IntegerArithmetic { .. }
+                        | AbstractOperation::TrappingInteger { .. }
+                        | AbstractOperation::Jump { .. }
+                        | AbstractOperation::Conditional { .. }
+                        | AbstractOperation::StructuralCase { .. }
+                        | AbstractOperation::Return { .. }
+                        | AbstractOperation::ReturnUnit { .. }
+                        | AbstractOperation::ReturnStructural { .. }
+                        | AbstractOperation::EstablishAccessReference { .. }
+                        | AbstractOperation::BorrowAt { .. }
+                        | AbstractOperation::UpgradeMutability { .. }
+                        | AbstractOperation::EstablishReference { .. }
+                        | AbstractOperation::ReleaseReference { .. }
+                        | AbstractOperation::EliminateEmpty { .. }
+                        | AbstractOperation::InvokeNoNormal { .. }
+                        | AbstractOperation::ExternalCompletion { .. }
+                        | AbstractOperation::Crash { .. }
+                        | AbstractOperation::PrivilegeExit { .. } => {}
                     }
                     match physical_authority_use(operation) {
                         PhysicalAuthorityUse::None => {}

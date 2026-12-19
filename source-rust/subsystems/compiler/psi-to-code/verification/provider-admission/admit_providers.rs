@@ -385,7 +385,21 @@ pub fn admit_native_providers<'request>(
                     WasmAtomicNotify => true, // notify never waits for a participant
                     WasmAtomicWait32 => module.wait_is_immediate(root, settlement.boundary, 32),
                     WasmAtomicWait64 => module.wait_is_immediate(root, settlement.boundary, 64),
-                    _ => false,
+                    EmptyRunRelease
+                    | RunPartition(_)
+                    | RunSlice(_)
+                    | ByteRun(_)
+                    | ZeroedRun
+                    | AccessLifecycle { .. }
+                    | AccessorScalarAccess { .. }
+                    | HostedExitProcessI32
+                    | ProgramImageRetainedSuffixStart
+                    | ProgramStorageEntry
+                    | HostedWriteByteI32
+                    | WasmMemoryGrow
+                    | AlphaConsoleReadByte
+                    | AlphaConsoleWriteByte
+                    | NearestIeeeFloatArithmetic { .. } => false,
                 }
             }
         {

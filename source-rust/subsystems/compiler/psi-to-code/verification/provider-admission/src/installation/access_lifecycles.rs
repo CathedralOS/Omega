@@ -778,10 +778,19 @@ fn require_runtime_value(
                 require_fields(module, &case.fields, active, verified_types)?;
             }
         }
-        StructuralTypeShape::FixedArray { element, length } if length.literal() != Some(0) => {
-            require_runtime_value(module, *element, active, verified_types)?
+        StructuralTypeShape::FixedArray { element, length } => {
+            if length.literal() != Some(0) {
+                require_runtime_value(module, *element, active, verified_types)?;
+            }
         }
-        _ => {}
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => {}
     }
     active.pop();
     verified_types.insert(root);
@@ -1127,23 +1136,27 @@ fn resolve_unchanged_profile_producer(
                         .operations
                         .iter()
                         .enumerate()
-                        .filter_map(move |(ordinal, op)| match &op.kind {
-                            OperationKind::StoreStructuralField {
+                        .filter_map(move |(ordinal, op)| {
+                            let OperationKind::StoreStructuralField {
                                 disposition: terminal_psi::StructuralStoreDisposition::Vacant,
                                 destination,
                                 path,
                                 field: None,
                                 value,
                                 ..
-                            } if *destination == location.root
-                                && path.is_empty()
-                                && value.access == StructuralAccess::Owned
-                                && value.path.is_empty() =>
+                            } = &op.kind
+                            else {
+                                return None;
+                            };
+                            if *destination != location.root
+                                || !path.is_empty()
+                                || value.access != StructuralAccess::Owned
+                                || !value.path.is_empty()
                             {
-                                let ordinal = u32::try_from(ordinal).ok()?;
-                                Some(((block.id, ordinal), value))
+                                return None;
                             }
-                            _ => None,
+                            let ordinal = u32::try_from(ordinal).ok()?;
+                            Some(((block.id, ordinal), value))
                         })
                 });
                 let Some((store_pos, value)) = initializers.next() else {
