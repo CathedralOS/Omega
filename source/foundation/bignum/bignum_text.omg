@@ -173,6 +173,25 @@ machine parse_decimal_range(
 }
 
 // Parse an exact signed decimal integer; returns `bi_overflow()` on invalid syntax or >1024-bit overflow.
+machine skip_decimal_zeros_in_range(
+    text: @[u8],
+    pos: u64,
+    end_pos: u64
+) -> u64
+    requires pos <= end_pos && end_pos <= text.length
+    ensures result >= pos && result <= end_pos
+    terminates by end_pos - pos
+{
+    transition pos < end_pos {
+        true ->
+            match text[pos] == 48u8 {
+                true -> skip_decimal_zeros_in_range(text, pos + 1u64, end_pos),
+                _ -> pos
+            },
+        _ -> pos
+    }
+}
+
 public machine bi_from_decimal(
     text: @[u8]
 ) -> |bn|::BigInt {
@@ -195,14 +214,22 @@ public machine bi_from_decimal(
         transition digit_len == 0 {
             true -> |bn|::bi_overflow(),
             _ -> {
-                let magnitude: |bn|::BigInt = parse_decimal_range(text, start, digit_len, |bn|::bi_zero());
-                match magnitude.overflow != 0 {
-                    true -> |bn|::bi_overflow(),
-                    _ ->
-                        match is_negative {
-                            true -> |bn|::bi_negate(magnitude),
-                            _ -> magnitude
+                // #21502: skip leading '0' padding before chunked accumulation so
+                // padded decimals like "-000...00042" parse in one chunk.
+                let first_nz: u64 = skip_decimal_zeros_in_range(text, start, text.length);
+                transition first_nz == text.length {
+                    true -> |bn|::bi_zero(),
+                    _ -> {
+                        let magnitude: |bn|::BigInt = parse_decimal_range(text, first_nz, text.length - first_nz, |bn|::bi_zero());
+                        match magnitude.overflow != 0 {
+                            true -> |bn|::bi_overflow(),
+                            _ ->
+                                match is_negative {
+                                    true -> |bn|::bi_negate(magnitude),
+                                    _ -> magnitude
+                                }
                         }
+                    }
                 }
             }
         }
@@ -1065,21 +1092,38 @@ public machine br_from_decimal(
             true -> places_after_frac - cancel_whole,
             _ -> 0u64
         };
-        let whole_value: |bn|::BigInt = parse_decimal_range(text, parts.whole_start, eff_whole_len, |bn|::bi_zero());
-        let mantissa_value: |bn|::BigInt = parse_decimal_range(text, parts.frac_start, eff_frac_len, whole_value);
-        let eff_parts: DecimalParts = DecimalParts {
-            ok: parts.ok,
-            negative: parts.negative,
-            whole_start: parts.whole_start,
-            whole_len: eff_whole_len,
-            frac_start: parts.frac_start,
-            frac_len: eff_frac_len,
-            fractional_scale: parts.fractional_scale,
-            places: eff_places
+        // #21502: skip leading '0' padding in whole (and in frac when whole is
+        // all zeros) while retaining `eff_places` for the fractional denominator.
+        let whole_end: u64 = parts.whole_start + eff_whole_len;
+        let trimmed_whole_start: u64 = skip_decimal_zeros_in_range(text, parts.whole_start, whole_end);
+        let trimmed_whole_len: u64 = whole_end - trimmed_whole_start;
+        let frac_end: u64 = parts.frac_start + eff_frac_len;
+        let trimmed_frac_start: u64 = match trimmed_whole_len == 0u64 {
+            true -> skip_decimal_zeros_in_range(text, parts.frac_start, frac_end),
+            _ -> parts.frac_start
         };
-        transition mantissa_value.overflow != 0 {
-            true -> |bn|::br_invalid(),
-            _ -> scale_rational(mantissa_value, eff_parts)
+        let trimmed_frac_len: u64 = frac_end - trimmed_frac_start;
+        transition trimmed_whole_start <= text.length && trimmed_whole_len <= text.length - trimmed_whole_start && trimmed_frac_start <= text.length
+                && trimmed_frac_len <= text.length - trimmed_frac_start {
+            false -> |bn|::br_invalid(),
+            true -> {
+                let whole_value: |bn|::BigInt = parse_decimal_range(text, trimmed_whole_start, trimmed_whole_len, |bn|::bi_zero());
+                let mantissa_value: |bn|::BigInt = parse_decimal_range(text, trimmed_frac_start, trimmed_frac_len, whole_value);
+                let eff_parts: DecimalParts = DecimalParts {
+                    ok: parts.ok,
+                    negative: parts.negative,
+                    whole_start: parts.whole_start,
+                    whole_len: eff_whole_len,
+                    frac_start: parts.frac_start,
+                    frac_len: eff_frac_len,
+                    fractional_scale: parts.fractional_scale,
+                    places: eff_places
+                };
+                transition mantissa_value.overflow != 0 {
+                    true -> |bn|::br_invalid(),
+                    _ -> scale_rational(mantissa_value, eff_parts)
+                }
+            }
         }
     }
 

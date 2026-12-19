@@ -1316,6 +1316,209 @@ public machine bi_mul(
     }
 }
 
+/// Symmetric multi-limb squaring (`value * value`) mirroring `#23248`
+/// `square_magnitudes`: computes upper-triangular cross products once, doubles
+/// via a single 1-bit shift, and adds diagonal squares (nearly halving
+/// `u64 x u64` wide multiplications vs `bi_mul(value, value)`).
+public machine bi_square(
+    value: BigInt
+) -> BigInt {
+    transition value.overflow != 0 {
+        true -> bi_overflow(),
+        _ -> check_len(value)
+    }
+
+    machine check_len(
+        value: BigInt
+    ) -> BigInt {
+        transition value.len == 0 {
+            true -> bi_zero(),
+            _ -> {
+                let limb_len: u64 = value.len as u64;
+                transition limb_len > 8u64 {
+                    true -> bi_overflow(),
+                    _ ->
+                        match limb_len == 1u64 {
+                            true -> {
+                                let sq: Mul64Pair = u64_mul_wide(value.limbs[0], value.limbs[0]);
+                                bi_from_u128_parts(sq.lo, sq.hi)
+                            },
+                            _ -> square_multi_limb(value, limb_len)
+                        }
+                }
+            }
+        }
+    }
+
+    machine square_multi_limb(
+        value: BigInt,
+        limb_len: u64
+    ) -> BigInt
+        requires limb_len >= 2u64 && limb_len <= 8u64
+    {
+        mutable acc: BigInt = bi_zero();
+        let out_len: u64 = limb_len * 2u64;
+        cross_outer(value, @mutable acc, 0u64, limb_len);
+        double_acc(@mutable acc, 0u64, out_len, 0u64);
+        add_diagonals(value, @mutable acc, 0u64, limb_len, 0u64);
+        acc.len = out_len as u16;
+        bi_normalize(@mutable acc);
+        acc
+    }
+
+    machine cross_outer(
+        value: BigInt,
+        acc: @mutable BigInt,
+        i: u64,
+        limb_len: u64
+    )
+        requires limb_len <= 8u64 && i <= limb_len
+        terminates by limb_len - i
+    {
+        transition i < limb_len {
+            false -> {},
+            true -> {
+                let ai: u64 = value.limbs[i];
+                transition ai == 0u64 {
+                    true -> cross_outer(value, acc, i + 1u64, limb_len),
+                    _ -> {
+                        cross_inner(ai, value, acc, i, i + 1u64, limb_len, 0u64);
+                        cross_outer(value, acc, i + 1u64, limb_len)
+                    }
+                }
+            }
+        }
+    }
+
+    machine cross_inner(
+        ai: u64,
+        value: BigInt,
+        acc: @mutable BigInt,
+        i: u64,
+        j: u64,
+        limb_len: u64,
+        carry: u64
+    )
+        requires limb_len <= 8u64 && i < limb_len && j <= limb_len
+        terminates by limb_len - j
+    {
+        transition j < limb_len {
+            false -> {
+                let end_pos: u64 = i + limb_len;
+                propagate_sq_carry(acc, end_pos, carry)
+            },
+            true -> {
+                let prod: Mul64Pair = u64_mul_wide(ai, value.limbs[j]);
+                let dest: u64 = i + j;
+                let cur: u64 = acc.limbs[dest];
+                let s0: u64 = u64_wrap_add(cur, prod.lo);
+                let c0: u64 = match s0 < cur {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                let s1: u64 = u64_wrap_add(s0, carry);
+                let c1: u64 = match s1 < s0 {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                acc.limbs[dest] = s1;
+                let next_carry: u64 = u64_wrap_add(prod.hi, c0 + c1);
+                cross_inner(ai, value, acc, i, j + 1u64, limb_len, next_carry)
+            }
+        }
+    }
+
+    machine propagate_sq_carry(
+        acc: @mutable BigInt,
+        pos: u64,
+        carry: u64
+    )
+        requires pos <= 16u64
+        terminates by 16u64 - pos
+    {
+        transition carry == 0u64 || pos >= 16u64 {
+            true -> {},
+            _ -> {
+                let cur: u64 = acc.limbs[pos];
+                let sum: u64 = u64_wrap_add(cur, carry);
+                acc.limbs[pos] = sum;
+                transition sum < cur {
+                    true -> propagate_sq_carry(acc, pos + 1u64, 1u64),
+                    _ -> {}
+                }
+            }
+        }
+    }
+
+    machine double_acc(
+        acc: @mutable BigInt,
+        k: u64,
+        out_len: u64,
+        bit_carry: u64
+    )
+        requires out_len <= 16u64 && k <= out_len
+        terminates by out_len - k
+    {
+        transition k < out_len {
+            false -> {},
+            true -> {
+                let w: u64 = acc.limbs[k];
+                acc.limbs[k] = u64_wrap_add(w, w) | bit_carry;
+                double_acc(acc, k + 1u64, out_len, w >> 63u64)
+            }
+        }
+    }
+
+    machine add_diagonals(
+        value: BigInt,
+        acc: @mutable BigInt,
+        i: u64,
+        limb_len: u64,
+        carry: u64
+    )
+        requires limb_len <= 8u64 && i <= limb_len
+        terminates by limb_len - i
+    {
+        transition i < limb_len {
+            false -> {},
+            true -> {
+                let ai: u64 = value.limbs[i];
+                let sq: Mul64Pair = u64_mul_wide(ai, ai);
+                let lo_pos: u64 = i * 2u64;
+                let hi_pos: u64 = lo_pos + 1u64;
+
+                let cur_lo: u64 = acc.limbs[lo_pos];
+                let lo0: u64 = u64_wrap_add(cur_lo, sq.lo);
+                let c0: u64 = match lo0 < cur_lo {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                let lo1: u64 = u64_wrap_add(lo0, carry);
+                let c1: u64 = match lo1 < lo0 {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                acc.limbs[lo_pos] = lo1;
+                let mid_carry: u64 = c0 + c1;
+
+                let cur_hi: u64 = acc.limbs[hi_pos];
+                let hi0: u64 = u64_wrap_add(cur_hi, sq.hi);
+                let d0: u64 = match hi0 < cur_hi {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                let hi1: u64 = u64_wrap_add(hi0, mid_carry);
+                let d1: u64 = match hi1 < hi0 {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                acc.limbs[hi_pos] = hi1;
+                add_diagonals(value, acc, i + 1u64, limb_len, d0 + d1)
+            }
+        }
+    }
+}
+
 // --- BigInt bit shifts ---
 
 public machine bi_shl_bits(

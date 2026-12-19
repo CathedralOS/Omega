@@ -649,7 +649,7 @@ public machine bi_pow10(
                 };
                 let next_exponent: u64 = exponent / 2u64;
                 let next_base: |bn|::BigInt = match next_exponent != 0 {
-                    true -> |bn|::bi_mul(base, base),
+                    true -> |bn|::bi_square(base),
                     _ -> base
                 };
                 loop_pow(next_result, next_base, next_exponent)
