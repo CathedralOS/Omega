@@ -1690,3 +1690,86 @@ public machine test_encoded_ranked_scc_and_structural_body_roundtrip_and_refusal
     buffer[return_structural_tag_offset] = |tw|::TAG_RETURN_STRUCTURAL;
     require_true(|catalog|::decode_machine_body_prefix(@buffer[0u64..encoded_len], 0u64).status == |codec|::CODEC_OK);
 }
+
+public machine test_element_view_read_and_subslice_bind_obligations()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 512];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    write_minimal_machine_header(@mutable writer, @mutable buffer[..], 9u64, 0u8, 1u64);
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 1u64)); // 1 block
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64)); // block_id
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 2u64)); // 2 operations
+
+    // Op 21: OP_ELEMENT_VIEW_READ (81u8) with place=1, index=3, length=4, obligation=201.
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 21u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8)); // Scalar
+    write_u32_value_declaration(@mutable writer, @mutable buffer[..], 5u64, 0u64);
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 81u8));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 1u64)); // direct view place_id
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 3u64)); // index
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 4u64)); // length
+    let read_obligation_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 201u64)); // obligation
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+
+    // Op 22: OP_ELEMENT_VIEW_SUBSLICE (114u8) with source=(1, SharedBorrow), start=6, end=7, length=4, obligation=202.
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 22u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8)); // Unit (catalog tests binding regardless of result tag)
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 114u8));
+    write_structural_argument(@mutable writer, @mutable buffer[..], 1u64, 2u8);
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 6u64)); // start
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 7u64)); // end
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 4u64)); // length
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 202u64)); // obligation
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+
+    // ReturnUnit terminator
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 13u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+
+    let encoded_len: u64 = writer.offset;
+    require_true(encoded_len <= buffer.length && read_obligation_offset < encoded_len);
+
+    mutable sites: |evidence|::SiteMatches;
+    sites.work.limit = 128;
+    mutable keys: [|prefix|::IdentitySlot; 2];
+    keys[0] = |prefix|::IdentitySlot { start: 9u64, end: 201u64 };
+    keys[1] = |prefix|::IdentitySlot { start: 9u64, end: 202u64 };
+    mutable reader: |wire|::WireReader;
+    mutable row: |catalog|::MachineBodyRow;
+    mutable goals: [|evidence|::GoalLink; 2];
+    mutable values: [|evidence|::ValueSlot; 16];
+    mutable formals: [|contracts|::CallableContractRow; 1];
+    mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
+    require_ok(|catalog|::decode_body_with_sites(
+        @mutable reader,
+        @buffer[..encoded_len],
+        @mutable row,
+        |catalog|::CallableScope::Detached,
+        @formals[..0],
+        @descriptors[..0],
+        @keys[..],
+        @mutable sites,
+        @mutable goals[..],
+        @mutable values[..]
+    ));
+    require_true(reader.offset == encoded_len && !sites.exhausted && !sites.ambiguous && sites.matched == 2);
+    require_true(goals[0].psi_operation == 21u64 && goals[0].projection_index == 3u64 && goals[0].site.operation == 0u8);
+    require_true(goals[1].psi_operation == 22u64 && goals[1].projection_index == 6u64 && goals[1].site.operation == 0u8);
+
+    // Negative twin: zero obligation ID fails closed.
+    buffer[read_obligation_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[..encoded_len], 0u64), |codec|::CODEC_ERR_ZERO_IDENTITY, 0u64);
+}

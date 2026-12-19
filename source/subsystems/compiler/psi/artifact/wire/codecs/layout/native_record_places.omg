@@ -50,6 +50,22 @@ machine shared_bytes(
     }
 }
 
+machine shared_scalar_view(
+    bytes: @[u8],
+    records: @[|catalog|::StructuralRow],
+    row: @|catalog|::StructuralRow,
+    limit: u64
+) -> |places|::ScalarTypeWire {
+    let absent: |places|::ScalarTypeWire = |places|::ScalarTypeWire { .. };
+    let element: u64 = storage_index(records, row.target_type, 0);
+    transition {
+        !plain_storage(row, |types|::TAG_ELEMENT_VIEW, row.header.declaration_identity == 0) -> absent,
+        row.target_access != 0 && row.target_access != |fields|::TAG_ACCESS_SHARED_BORROW -> absent,
+        element >= limit || element >= records.length -> absent,
+        _ -> scalar_type(bytes, @records[element], records[element].header.declaration_identity == 0)
+    }
+}
+
 // Preserve exact scalar identity, including signedness, before any native
 // register widening. Address carriers and restricted storage stay excluded.
 machine local_scalar(
@@ -163,6 +179,12 @@ machine inventory_rows(
                 false -> false
             }
         },
+        !selected && records[index].header.shape.shape_tag == |types|::TAG_ELEMENT_VIEW -> {
+            transition shared_scalar_view(bytes, records, @records[index], index).tag != 0 {
+                true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
+                false -> false
+            }
+        },
         !selected && records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let row: |catalog|::StructuralRow = records[index];
             let element: u64 = storage_index(records, row.target_type, 0);
@@ -259,6 +281,7 @@ public data Place [copy] {
     count: u64;
     primitive: bool;
     byte_view: bool;
+    view_element: |places|::ScalarTypeWire;
     // A reference has its own affine identity. Its scalar layout describes
     // the referent, with access fixed by the storage declaration.
     referent: u64;
@@ -540,7 +563,19 @@ machine read_parameter_layout(
         row >= records.length -> false,
         records[row].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE -> {
             home.element_storage = byte_storage(bytes, records, 0);
+            home.view_element = |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_UNSIGNED,
+                width_bits: 8,
+                ..
+            };
             parameter.access == |tags|::ACCESS_SHARED_BORROW && shared_bytes(bytes, @records[row]) && describe_view(locals, home)
+        },
+        records[row].header.shape.shape_tag == |types|::TAG_ELEMENT_VIEW -> {
+            let element: |places|::ScalarTypeWire = shared_scalar_view(bytes, records, @records[row], records.length);
+            home.element_storage = records[row].target_type;
+            home.view_element = element;
+            parameter.access == |tags|::ACCESS_SHARED_BORROW && element.tag != 0 && describe_view(locals, home)
         },
         sum_storage(@records[row]) ->
             (parameter.access == |tags|::ACCESS_OWNED || (parameter.access == |tags|::ACCESS_MUTABLE_BORROW && plain_sum(@records[row]) && records[row].header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED))
@@ -912,7 +947,22 @@ machine read_storage(
                 }
             }
         },
-        records[index].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE -> shared_bytes(bytes, @records[index]) && describe_view(locals, place),
+        records[index].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE -> {
+            place.element_storage = byte_storage(bytes, records, 0);
+            place.view_element = |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_UNSIGNED,
+                width_bits: 8,
+                ..
+            };
+            shared_bytes(bytes, @records[index]) && describe_view(locals, place)
+        },
+        records[index].header.shape.shape_tag == |types|::TAG_ELEMENT_VIEW -> {
+            let element: |places|::ScalarTypeWire = shared_scalar_view(bytes, records, @records[index], records.length);
+            place.element_storage = records[index].target_type;
+            place.view_element = element;
+            element.tag != 0 && describe_view(locals, place)
+        },
         records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let element: u64 = records[index].target_type;
             let anonymous: bool = records[index].header.declaration_identity == 0;
