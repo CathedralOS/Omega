@@ -197,10 +197,48 @@ fn inst_redefines(inst: &SelectedInstruction, vreg: VirtualRegisterId) -> bool {
     })
 }
 
+pub(super) fn is_obligation_memory_role(role: &SelectedMemoryAccessRole) -> bool {
+    match role {
+        SelectedMemoryAccessRole::ReadByteSpan { .. }
+        | SelectedMemoryAccessRole::WriteByteSpan { .. }
+        | SelectedMemoryAccessRole::WriteByteSequence { .. }
+        | SelectedMemoryAccessRole::ReadByteSequence { .. }
+        | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+        | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+        | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+        | SelectedMemoryAccessRole::ReadElementView { .. }
+        | SelectedMemoryAccessRole::WriteElementView { .. } => true,
+        SelectedMemoryAccessRole::ReadReturnedView { .. }
+        | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+        | SelectedMemoryAccessRole::ReadPlace
+        | SelectedMemoryAccessRole::WritePlace
+        | SelectedMemoryAccessRole::ReadBacking
+        | SelectedMemoryAccessRole::WriteBacking
+        | SelectedMemoryAccessRole::ReadBackingSpan
+        | SelectedMemoryAccessRole::WriteBackingSpan
+        | SelectedMemoryAccessRole::ReadLocal { .. }
+        | SelectedMemoryAccessRole::WriteLocal { .. }
+        | SelectedMemoryAccessRole::AddressLocal { .. }
+        | SelectedMemoryAccessRole::WriteOutgoing { .. }
+        | SelectedMemoryAccessRole::AddressOutgoing { .. } => false,
+    }
+}
+
+fn is_unconstrained_coalesce_inst(inst: &SelectedInstruction) -> bool {
+    !inst.provenance.has_any_obligations()
+        && inst.implicit_uses.is_empty()
+        && inst.implicit_defs.is_empty()
+        && inst.clobbers.is_empty()
+        && inst
+            .operands
+            .iter()
+            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+}
+
 fn inst_is_work_motion_barrier(inst: &SelectedInstruction) -> bool {
-    !inst.provenance.obligations.is_empty()
+    inst.provenance.has_any_obligations()
         || inst.kind.is_call_or_barrier()
-        || matches!(inst.kind, SelectedInstructionKind::Crash)
+        || inst.kind.effect().may_trap
 }
 
 fn can_coalesce_store_provenances(
@@ -248,7 +286,7 @@ pub(super) fn coalesce_external_stores(
     let mut ext8_count = 0usize;
     let mut ext4_count = 0usize;
     for inst in insts.iter() {
-        if !inst.provenance.obligations.is_empty() {
+        if !is_unconstrained_coalesce_inst(inst) {
             continue;
         }
         if let Some(info) = get_ext_store_info(inst.id) {
@@ -292,7 +330,7 @@ pub(super) fn coalesce_external_stores(
                 i += 1;
                 continue;
             };
-            if info1.width != 8 || !insts[i].provenance.obligations.is_empty() {
+            if info1.width != 8 || !is_unconstrained_coalesce_inst(&insts[i]) {
                 i += 1;
                 continue;
             }
@@ -345,7 +383,7 @@ pub(super) fn coalesce_external_stores(
                     };
                     let low_off = info1.offset.min(info2.offset);
                     if let Some(vec_src) = compatible
-                        && mid.provenance.obligations.is_empty()
+                        && is_unconstrained_coalesce_inst(mid)
                         && packed_mem_offset_supported(
                             environment.physical().model().architecture,
                             low_off,
@@ -452,7 +490,7 @@ pub(super) fn coalesce_external_stores(
                 if let Some(mid_info) = get_ext_store_info(mid.id)
                     && mid_info.width == 4
                     && mid_info.base == info0.base
-                    && mid.provenance.obligations.is_empty()
+                    && is_unconstrained_coalesce_inst(mid)
                     && let Some(rel) = mid_info.offset.checked_sub(low_off)
                     && matches!(rel, 0 | 4 | 8 | 12)
                 {
@@ -503,7 +541,7 @@ pub(super) fn coalesce_external_stores(
                 continue;
             };
             if info0.width != 4
-                || !insts[i].provenance.obligations.is_empty()
+                || !is_unconstrained_coalesce_inst(&insts[i])
                 || is_multi_def(info0.base)
             {
                 i += 1;
@@ -929,6 +967,7 @@ pub(super) fn coalesce_packed_dest_copies(
     block_idx: usize,
     all_blocks: &SelectedBlocks,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    is_obligation_mem: impl Fn(SelectedInstructionId) -> bool,
     mut on_remap_write: impl FnMut(SelectedInstructionId, SelectedInstructionId, bool),
     mut on_delete_mem: impl FnMut(SelectedInstructionId),
 ) {
@@ -990,7 +1029,10 @@ pub(super) fn coalesce_packed_dest_copies(
                 continue;
             }
         };
-        if insts[i].operands.len() <= dest_op {
+        if insts[i].operands.len() <= dest_op
+            || insts[i].operands[dest_op].fixed_view.is_some()
+            || insts[i].operands[dest_op].tied_to.is_some()
+        {
             i += 1;
             continue;
         }
@@ -1022,6 +1064,16 @@ pub(super) fn coalesce_packed_dest_copies(
         if let Some(copy_idx) = bulk_copy_idx
             && insts[copy_idx].operands.len() >= 3
             && is_pure_provenance(&insts[copy_idx].provenance)
+            && !is_obligation_mem(insts[copy_idx].id)
+            && insts[copy_idx].implicit_defs.is_empty()
+            && matches!(
+                insts[copy_idx].operands[1].access,
+                RegisterOperandAccess::Use
+            )
+            && matches!(
+                insts[copy_idx].operands[2].access,
+                RegisterOperandAccess::Use
+            )
         {
             let src_reg = insts[copy_idx].operands[0].virtual_register;
             let dst_reg = insts[copy_idx].operands[1].virtual_register;
@@ -1088,6 +1140,20 @@ pub(super) fn coalesce_packed_dest_copies(
             let expected_off = (w * chunk_bytes) as u32;
             if !is_pure_provenance(&load_inst.provenance)
                 || !is_pure_provenance(&store_inst.provenance)
+                || is_obligation_mem(load_inst.id)
+                || is_obligation_mem(store_inst.id)
+                || !load_inst.implicit_uses.is_empty()
+                || !load_inst.implicit_defs.is_empty()
+                || !store_inst.implicit_uses.is_empty()
+                || !store_inst.implicit_defs.is_empty()
+                || load_inst
+                    .operands
+                    .iter()
+                    .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+                || store_inst
+                    .operands
+                    .iter()
+                    .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
             {
                 matched = false;
                 break;
@@ -1469,39 +1535,27 @@ pub(super) fn coalesce_16byte_vector_copies(
                 | SelectedInstructionKind::PackedStore128 { byte_offset } => {
                     if let Some(op0) = inst.operands.first()
                         && let Some(&(slot, base_off)) = all_frame_ptrs.get(op0.virtual_register.0)
+                        && let Some(off) = base_off.checked_add(byte_offset)
                     {
-                        add_vec_range(
-                            &mut vector_ranges,
-                            slot,
-                            base_off.saturating_add(byte_offset),
-                            16,
-                        );
+                        add_vec_range(&mut vector_ranges, slot, off, 16);
                     }
                 }
                 SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset }
                 | SelectedInstructionKind::PackedStore64 { byte_offset } => {
                     if let Some(op0) = inst.operands.first()
                         && let Some(&(slot, base_off)) = all_frame_ptrs.get(op0.virtual_register.0)
+                        && let Some(off) = base_off.checked_add(byte_offset)
                     {
-                        add_vec_range(
-                            &mut vector_ranges,
-                            slot,
-                            base_off.saturating_add(byte_offset),
-                            8,
-                        );
+                        add_vec_range(&mut vector_ranges, slot, off, 8);
                     }
                 }
                 SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset }
                 | SelectedInstructionKind::PackedStore32 { byte_offset } => {
                     if let Some(op0) = inst.operands.first()
                         && let Some(&(slot, base_off)) = all_frame_ptrs.get(op0.virtual_register.0)
+                        && let Some(off) = base_off.checked_add(byte_offset)
                     {
-                        add_vec_range(
-                            &mut vector_ranges,
-                            slot,
-                            base_off.saturating_add(byte_offset),
-                            4,
-                        );
+                        add_vec_range(&mut vector_ranges, slot, off, 4);
                     }
                 }
                 SelectedInstructionKind::PackedLoad128Frame { slot, byte_offset }
@@ -1553,6 +1607,12 @@ pub(super) fn coalesce_16byte_vector_copies(
     // 3. Count uses of every vreg across the entire function (including spill references).
     let vreg_use_count = cleanup::collect_vreg_use_counts(function);
     let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
+    let mut obligation_mem_insts = StampSet::new();
+    for access in &function.memory_accesses {
+        if is_obligation_memory_role(&access.role) {
+            obligation_mem_insts.insert(access.instruction.0);
+        }
+    }
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum CopyAddr {
@@ -1663,12 +1723,6 @@ pub(super) fn coalesce_16byte_vector_copies(
             )
     };
 
-    let has_fixed_or_tied = |inst: &SelectedInstruction| -> bool {
-        inst.operands
-            .iter()
-            .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
-    };
-
     #[derive(Clone, Copy)]
     struct CopyHalf {
         load_idx: usize,
@@ -1708,8 +1762,8 @@ pub(super) fn coalesce_16byte_vector_copies(
                 continue;
             };
             if store.operands.len() != 2
-                || !store.provenance.obligations.is_empty()
-                || has_fixed_or_tied(store)
+                || !is_unconstrained_coalesce_inst(store)
+                || obligation_mem_insts.contains(store.id.0)
             {
                 continue;
             }
@@ -1734,8 +1788,8 @@ pub(super) fn coalesce_16byte_vector_copies(
                 {
                     let load_ptr = cand.operands[0].virtual_register;
                     if load_ptr != val
-                        && cand.provenance.obligations.is_empty()
-                        && !has_fixed_or_tied(cand)
+                        && is_unconstrained_coalesce_inst(cand)
+                        && !obligation_mem_insts.contains(cand.id.0)
                         && let Some(src_addr) = resolve_addr(load_ptr, load_off)
                     {
                         found_load = Some((l_idx, load_ptr, load_off, src_addr));
@@ -2871,6 +2925,7 @@ mod ptr_and_slot_bfs_tests {
                 0,
                 &blocks,
                 |_| false,
+                |_| false,
                 |old, new, _| remapped.push((old, new)),
                 |_| {},
             );
@@ -2880,6 +2935,63 @@ mod ptr_and_slot_bfs_tests {
             );
             assert_eq!(insts.len(), 3);
             assert_eq!(insts[2].operands[1].virtual_register, VirtualRegisterId(2));
+        }
+
+        // Negative twin 6: obligation-bearing CopyBytes must block folding.
+        {
+            let mut insts = base_insts();
+            let blocks = SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: b0,
+                    origin: SelectedBlockOrigin::Source(sb0),
+                    instructions: insts.clone(),
+                    terminator: jump_term(90, None),
+                },
+                ret_block(Vec::new()),
+            ]);
+            let mut remapped = Vec::new();
+            coalesce_packed_dest_copies(
+                &mut insts,
+                0,
+                &blocks,
+                |_| false,
+                |id| id == SelectedInstructionId(4),
+                |old, new, _| remapped.push((old, new)),
+                |_| {},
+            );
+            assert!(
+                remapped.is_empty(),
+                "obligation-bearing CopyBytes must block folding"
+            );
+        }
+
+        // Negative twin 7: CopyBytes with UseDef on destination pointer must block folding.
+        {
+            let mut insts = base_insts();
+            insts[3].operands[1].access = RegisterOperandAccess::UseDef;
+            let blocks = SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: b0,
+                    origin: SelectedBlockOrigin::Source(sb0),
+                    instructions: insts.clone(),
+                    terminator: jump_term(90, None),
+                },
+                ret_block(Vec::new()),
+            ]);
+            let mut remapped = Vec::new();
+            coalesce_packed_dest_copies(
+                &mut insts,
+                0,
+                &blocks,
+                |_| false,
+                |_| false,
+                |old, new, _| remapped.push((old, new)),
+                |_| {},
+            );
+            assert!(
+                remapped.is_empty(),
+                "UseDef destination operand on CopyBytes must block folding"
+            );
         }
 
         // Negative twin 1: same-block alias FrameAddress(Local(slot), 0) read after CopyBytes.
@@ -2916,6 +3028,7 @@ mod ptr_and_slot_bfs_tests {
                 0,
                 &blocks,
                 |_| false,
+                |_| false,
                 |old, new, _| remapped.push((old, new)),
                 |_| {},
             );
@@ -2946,6 +3059,7 @@ mod ptr_and_slot_bfs_tests {
                 &mut insts,
                 0,
                 &blocks,
+                |_| false,
                 |_| false,
                 |old, new, _| remapped.push((old, new)),
                 |_| {},
@@ -2980,6 +3094,7 @@ mod ptr_and_slot_bfs_tests {
                 &mut insts,
                 0,
                 &blocks,
+                |_| false,
                 |_| false,
                 |old, new, _| remapped.push((old, new)),
                 |_| {},
@@ -3018,6 +3133,7 @@ mod ptr_and_slot_bfs_tests {
                 &mut insts,
                 0,
                 &blocks,
+                |_| false,
                 |_| false,
                 |old, new, _| remapped.push((old, new)),
                 |_| {},
@@ -3072,6 +3188,7 @@ mod ptr_and_slot_bfs_tests {
                 &mut insts,
                 0,
                 &blocks,
+                |_| false,
                 |_| false,
                 |old, new, _| remapped.push((old, new)),
                 |_| {},
@@ -3264,7 +3381,7 @@ mod ptr_and_slot_bfs_tests {
                 provenance: oblig_prov,
             };
             let insts = vec![
-                mk_store8(10, 1, 3, 0, work_prov),
+                mk_store8(10, 1, 3, 0, work_prov.clone()),
                 barrier_mid,
                 mk_store8(12, 1, 4, 8, SelectedInstructionProvenance::default()),
             ];
@@ -3272,6 +3389,46 @@ mod ptr_and_slot_bfs_tests {
             assert!(
                 coalesced.is_empty(),
                 "moving store provenance.work across obligation barrier must block coalescing"
+            );
+
+            // Negative twin 4: store with inlined_obligations must block coalescing.
+            let mut inlined_obl_prov = SelectedInstructionProvenance::default();
+            inlined_obl_prov.push_inlined_obligation(
+                semantic_vocabulary::MachineId::new(2).unwrap(),
+                semantic_vocabulary::ObligationId::new(1).unwrap(),
+            );
+            let insts = vec![
+                mk_store8(10, 1, 3, 0, inlined_obl_prov.clone()),
+                mk_store8(12, 1, 4, 8, SelectedInstructionProvenance::default()),
+            ];
+            let (_, coalesced) = run_case(insts, false);
+            assert!(
+                coalesced.is_empty(),
+                "store carrying inlined_obligations must block coalescing"
+            );
+
+            // Negative twin 5: work moving across an intervening inlined_obligations barrier.
+            let inlined_barrier_mid = SelectedInstruction {
+                id: SelectedInstructionId(11),
+                kind: SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(7),
+                },
+                constraint: keys.materialize_i64,
+                operands: vec![mk_op(0, 9, gpr_class, RegisterOperandAccess::Def)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: inlined_obl_prov,
+            };
+            let insts = vec![
+                mk_store8(10, 1, 3, 0, work_prov),
+                inlined_barrier_mid,
+                mk_store8(12, 1, 4, 8, SelectedInstructionProvenance::default()),
+            ];
+            let (_, coalesced) = run_case(insts, false);
+            assert!(
+                coalesced.is_empty(),
+                "moving store provenance.work across inlined_obligations barrier must block coalescing"
             );
         }
     }
@@ -3562,6 +3719,109 @@ mod ptr_and_slot_bfs_tests {
             assert!(
                 changed,
                 "loads-before-stores copy from escaping 32-byte slot must still coalesce"
+            );
+        }
+
+        // Case 2b (Negative twins): inlined_obligations or obligation-bearing SelectedMemoryAccess
+        // on a Load64 half must block 16-byte vector copy coalescing.
+        for use_mem_access_obligation in [false, true] {
+            let mut load_hi = mk_load64(5, 10, 12, 8);
+            if !use_mem_access_obligation {
+                load_hi.provenance.push_inlined_obligation(
+                    semantic_vocabulary::MachineId::new(2).unwrap(),
+                    semantic_vocabulary::ObligationId::new(1).unwrap(),
+                );
+            }
+            let insts = vec![
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_a),
+                        byte_offset: 0,
+                    },
+                    frame_addr_key,
+                    vec![mk_op(0, 10, gpr_class, RegisterOperandAccess::Def)],
+                ),
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                    packed_keys.store_128,
+                    vec![
+                        mk_op(0, 10, gpr_class, RegisterOperandAccess::Use),
+                        mk_op(1, 20, vec128_class, RegisterOperandAccess::Use),
+                    ],
+                ),
+                mk_load64(3, 10, 11, 0),
+                load_hi,
+                mk_store8(4, 1, 11, 0),
+                mk_store8(6, 1, 12, 8),
+            ];
+            let mut func = build_func(
+                insts,
+                vec![
+                    entry_vreg(1, gpr_class),
+                    entry_vreg(20, vec128_class),
+                    mk_vreg(
+                        10,
+                        gpr_class,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 0,
+                        },
+                    ),
+                    mk_vreg(
+                        11,
+                        gpr_class,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(3),
+                            operand: 1,
+                        },
+                    ),
+                    mk_vreg(
+                        12,
+                        gpr_class,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(5),
+                            operand: 1,
+                        },
+                    ),
+                ],
+            );
+            if use_mem_access_obligation {
+                std::sync::Arc::make_mut(&mut func.contracts)
+                    .memory_accesses
+                    .push(selected_instructions::SelectedMemoryAccess {
+                        instruction: SelectedInstructionId(5),
+                        origin: selected_instructions::SelectedMemoryAccessOrigin::Operation(
+                            semantic_vocabulary::OperationId::new(1).unwrap(),
+                        ),
+                        place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                        byte_offset: 8,
+                        byte_count: 8,
+                        role: SelectedMemoryAccessRole::ReadByteSpan {
+                            length: semantic_vocabulary::ValueId::new(1).unwrap(),
+                            obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                            accepted_fact:
+                                optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                                    [1; 32],
+                                ),
+                        },
+                    });
+            }
+            let changed = coalesce_16byte_vector_copies(
+                &mut func,
+                &env,
+                &packed_keys,
+                vec256_keys,
+                vec128_class,
+                |_| Some(32),
+                |_| true,
+                |_| false,
+            )
+            .unwrap();
+            assert!(
+                !changed,
+                "inlined or memory_access obligations on Load64 must block 16-byte copy coalescing"
             );
         }
 
