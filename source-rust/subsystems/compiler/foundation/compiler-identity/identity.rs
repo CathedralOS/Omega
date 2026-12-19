@@ -17,6 +17,7 @@
 // `cargo_outputs.rs`, and unmarked-target coverage in `tests/unmarked_target.rs`.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 /// Fingerprint of this compiler's sources, toolchain, target, and build profile.
 pub const fn compiler_identity() -> [u8; 32] {

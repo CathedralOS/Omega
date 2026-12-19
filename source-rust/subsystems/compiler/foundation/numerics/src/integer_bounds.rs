@@ -85,7 +85,14 @@ pub fn evaluate<Observation>(
                 let value = observe(observation)?;
                 Ok((value.clone(), value))
             }
-            _ => Err("missing right integer bounds".to_owned()),
+            IntegerBoundStep::Add
+            | IntegerBoundStep::Subtract
+            | IntegerBoundStep::Multiply
+            | IntegerBoundStep::Union
+            | IntegerBoundStep::Interval
+            | IntegerBoundStep::Intersect
+            | IntegerBoundStep::Equal
+            | IntegerBoundStep::LessThan => Err("missing right integer bounds".to_owned()),
         };
     }
     let mut values = InlineBoundStack::new();
@@ -102,7 +109,14 @@ pub fn evaluate<Observation>(
                 let value = observe(observation)?;
                 values.push((value.clone(), value));
             }
-            operation => {
+            operation @ (IntegerBoundStep::Add
+            | IntegerBoundStep::Subtract
+            | IntegerBoundStep::Multiply
+            | IntegerBoundStep::Union
+            | IntegerBoundStep::Interval
+            | IntegerBoundStep::Intersect
+            | IntegerBoundStep::Equal
+            | IntegerBoundStep::LessThan) => {
                 let (right_low, right_high) = values
                     .pop()
                     .ok_or_else(|| "missing right integer bounds".to_owned())?;
@@ -175,7 +189,11 @@ pub fn evaluate<Observation>(
                         }
                     }
                     IntegerBoundStep::Union => (left_low.min(right_low), left_high.max(right_high)),
-                    _ => return Err("invalid integer range operation".to_owned()),
+                    IntegerBoundStep::Missing
+                    | IntegerBoundStep::Bounds { .. }
+                    | IntegerBoundStep::Observation(_) => {
+                        return Err("invalid integer range operation".to_owned());
+                    }
                 });
             }
         }

@@ -728,7 +728,9 @@ fn signature_operands(row: &FloatSemanticOperation) -> Vec<FloatSemanticOperand>
             FloatSemanticValueKind::Integer(_) => {
                 FloatSemanticOperand::Integer(BigInt::from_u64(1))
             }
-            other => unreachable!("{other:?} is not a declared parameter kind"),
+            other @ (FloatSemanticValueKind::Class | FloatSemanticValueKind::Bool) => {
+                unreachable!("{other:?} is not a declared parameter kind")
+            }
         })
         .collect()
 }

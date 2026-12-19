@@ -21,6 +21,7 @@
 // `fnv_table`, `primitive`, and `symbol::name` carry inline unit tests.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 mod builtin;
 pub mod fnv_table;
 mod primitive;

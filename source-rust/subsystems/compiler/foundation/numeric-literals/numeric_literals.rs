@@ -20,6 +20,8 @@
 // floating-point arithmetic; those live in the frontend lexer/typer and
 // `numerics::float_semantics`.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 mod evaluated_constant;
 pub use evaluated_constant::EvaluatedConstant;
 
@@ -657,13 +659,15 @@ impl IntegerLiteral {
     }
 
     pub fn value_u64(&self) -> Option<u64> {
-        match self.representation {
-            IntegerRepresentation::Small {
-                magnitude,
-                negative: false,
-                ..
-            } => Some(magnitude),
-            _ => None,
+        if let IntegerRepresentation::Small {
+            magnitude,
+            negative: false,
+            ..
+        } = self.representation
+        {
+            Some(magnitude)
+        } else {
+            None
         }
     }
 

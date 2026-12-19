@@ -197,7 +197,10 @@ impl BuildOperation {
             Self::ServiceExclusion | Self::ServiceAudit | Self::BoundaryAcceptance => count == 1,
             Self::TestGroupRegistration => matches!(count, 1 | 2),
             Self::WireCompatibilityRequest => count >= 5,
-            _ => false,
+            Self::ProviderReadiness
+            | Self::OptimizationSelection
+            | Self::OptimizationReportRequest
+            | Self::LogWriteLine => false,
         }
     }
 
@@ -216,8 +219,18 @@ impl BuildOperation {
             Self::FieldDescription => Some((Protocol::DescribeField, 0)),
             Self::CaseDescription => Some((Protocol::DescribeCase, 0)),
             Self::ProviderSelection => Some((Protocol::SelectProvider, 3)),
-            operation if operation.selects_product_declarations() => Some((Protocol::Select, 1)),
-            _ => None,
+            Self::ProviderExport
+            | Self::ServiceExclusion
+            | Self::ServiceAudit
+            | Self::BoundaryAcceptance
+            | Self::WireCompatibilityRequest
+            | Self::RepresentationSelection => Some((Protocol::Select, 1)),
+            Self::ProviderReadiness
+            | Self::OptimizationSelection
+            | Self::OptimizationReportRequest
+            | Self::LogWriteLine
+            | Self::ServiceDescription
+            | Self::EnableUnsafe => None,
         }
     }
 }

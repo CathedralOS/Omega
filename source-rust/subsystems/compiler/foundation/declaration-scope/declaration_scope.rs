@@ -18,6 +18,7 @@
 // labeling, and closed-contract custody.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 mod custody;
 pub use custody::require_declaration_selection;

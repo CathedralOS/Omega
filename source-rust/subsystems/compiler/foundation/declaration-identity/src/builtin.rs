@@ -163,9 +163,10 @@ impl BuiltinTypeAtom {
 
     /* The carrier of a fixed-width integer atom. */
     pub const fn fixed_integer(self) -> Option<FixedInteger> {
-        match self {
-            Self::Integer(carrier) => Some(carrier),
-            _ => None,
+        if let Self::Integer(carrier) = self {
+            Some(carrier)
+        } else {
+            None
         }
     }
 
@@ -211,7 +212,18 @@ impl BuiltinTypeAtom {
             Self::AtomicU32 => Self::Integer(FixedInteger::unsigned(32)),
             Self::AtomicU64 => Self::Integer(FixedInteger::unsigned(64)),
             Self::AtomicU128 => Self::Integer(FixedInteger::unsigned(128)),
-            _ => return None,
+            Self::Bool
+            | Self::Integer(_)
+            | Self::Address
+            | Self::F32
+            | Self::F64
+            | Self::Slice
+            | Self::SyscallResult
+            | Self::Terminal
+            | Self::UInt
+            | Self::Int
+            | Self::Atomic
+            | Self::UnboundedInteger(_) => return None,
         })
     }
 

@@ -1381,7 +1381,49 @@ impl CoreVocabularyCatalog {
             BundledFile::CoreLayout => CoreSource::Layout,
             BundledFile::CoreRun => CoreSource::Run,
             BundledFile::CoreCodeLayout => CoreSource::CodeLayout,
-            _ => return None,
+            BundledFile::CoreAccess
+            | BundledFile::CoreAarch64
+            | BundledFile::CoreAlphaPrimitives
+            | BundledFile::CoreAssembly
+            | BundledFile::CoreAssemblyModel
+            | BundledFile::CoreAssemblyPackedInteger
+            | BundledFile::CoreByteObservation
+            | BundledFile::CoreCacheMemory
+            | BundledFile::CoreCodeSegment
+            | BundledFile::CoreDataSegment
+            | BundledFile::CoreEquality
+            | BundledFile::CoreExtent
+            | BundledFile::CoreExternalBinding
+            | BundledFile::CoreFilesystemAuthority
+            | BundledFile::CoreFixedVec
+            | BundledFile::CoreIndexing
+            | BundledFile::CoreInteger
+            | BundledFile::CoreInterrupt
+            | BundledFile::CoreNat
+            | BundledFile::CoreNaturalProjection
+            | BundledFile::CoreNativeExecutionAuthority
+            | BundledFile::CoreNetworkAuthority
+            | BundledFile::CoreNever
+            | BundledFile::CoreNumericPolicy
+            | BundledFile::CorePresentationAuthority
+            | BundledFile::CoreProcessAuthority
+            | BundledFile::CoreProcessExit
+            | BundledFile::CoreProcessExitNative
+            | BundledFile::CoreProgramImage
+            | BundledFile::CoreProgramLaunch
+            | BundledFile::CoreProvider
+            | BundledFile::CoreReflect
+            | BundledFile::CoreReply
+            | BundledFile::CoreRepresentation
+            | BundledFile::CoreStaticInterrupt
+            | BundledFile::CoreTask
+            | BundledFile::CoreTaskRegister
+            | BundledFile::CoreTimeAuthority
+            | BundledFile::CoreUefiHandoffTermination
+            | BundledFile::CoreUnsafe
+            | BundledFile::CoreWaitWake
+            | BundledFile::CoreWasmPrimitives
+            | BundledFile::CoreX86_64 => return None,
         })
     }
 }

@@ -309,7 +309,22 @@ impl AsmRegisterOperation {
                 Some(AsmRegisterCarrier::U16)
             }
             Self::PortRead32 => Some(AsmRegisterCarrier::U32),
-            _ => None,
+            Self::CpuPause
+            | Self::PrefetchRead { .. }
+            | Self::ProcessorHalt
+            | Self::SwapGsBase
+            | Self::InterruptControl(_)
+            | Self::MemoryFence(_)
+            | Self::SystemWrite(_)
+            | Self::PortWrite
+            | Self::PortWrite16
+            | Self::PortWrite32
+            | Self::ModelSpecificWrite
+            | Self::ModelSpecificEntryWrite
+            | Self::GlobalDescriptorTable(_)
+            | Self::PrivilegeExit(_)
+            | Self::FxState(_)
+            | Self::SoftwareInterrupt(_) => None,
         }
     }
 
@@ -323,7 +338,28 @@ impl AsmRegisterOperation {
                 AsmTargetApplicability::Aarch64
             }
             Self::CpuPause | Self::PrefetchRead { .. } => AsmTargetApplicability::Any,
-            _ => AsmTargetApplicability::X86_64,
+            Self::ProcessorHalt
+            | Self::SwapGsBase
+            | Self::InterruptControl(_)
+            | Self::PortRead
+            | Self::PortWrite
+            | Self::PortRead16
+            | Self::PortWrite16
+            | Self::PortRead32
+            | Self::PortWrite32
+            | Self::ModelSpecificRead
+            | Self::ModelSpecificWrite
+            | Self::ModelSpecificEntryWrite
+            | Self::TimeStampCounterRead
+            | Self::CpuFeatureProbe(crate::cpu_features::CpuFeature::X86_64(_))
+            | Self::GlobalDescriptorTable(_)
+            | Self::TaskRegisterActivate
+            | Self::TaskRegisterRead
+            | Self::SegmentReload(_)
+            | Self::SegmentRead(_)
+            | Self::PrivilegeExit(_)
+            | Self::FxState(_)
+            | Self::SoftwareInterrupt(_) => AsmTargetApplicability::X86_64,
         }
     }
 
