@@ -168,7 +168,17 @@ impl<'a> Analysis<'a> {
                 at_entry,
                 |at, _: &DescriptorLocation| dispositions.binary_search(&at).is_ok(),
             );
-            residences.push((raw, Residence { path, live }));
+            // Machine parameters already exist at entry. Every other
+            // entry birth is a structural successor parameter.
+            let bound_by = (at_entry && birth.0 != body.entry).then_some(birth.0);
+            residences.push((
+                raw,
+                Residence {
+                    bound_by,
+                    path,
+                    live,
+                },
+            ));
         }
         if residences.len() > 1 && !residences.is_sorted_by_key(|(raw, _)| *raw) {
             residences.sort_by_key(|(raw, _)| *raw);
@@ -985,7 +995,7 @@ impl<'a> Analysis<'a> {
             }
             if let (Some(there), Some(target)) = (owned_there, target) {
                 for (raw, capture) in &self.residences {
-                    if capture.live.binary_search(&(target, 0)).is_err() {
+                    if !capture.carried_into(target) {
                         continue;
                     }
                     let held = outgoing.regions[*raw]
@@ -1030,7 +1040,7 @@ impl<'a> Analysis<'a> {
                     let pinned = target.is_some_and(|target| {
                         self.residences_at(raw)
                             .iter()
-                            .any(|(_, region)| region.live.binary_search(&(target, 0)).is_ok())
+                            .any(|(_, region)| region.carried_into(target))
                     });
                     if explicit && pinned {
                         return Err(Error::Violation {

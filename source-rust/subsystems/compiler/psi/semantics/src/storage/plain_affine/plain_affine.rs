@@ -481,9 +481,19 @@ struct Arrival {
 }
 
 struct Residence {
+    /// Block whose parameter establishes this home after predecessor cleanup.
+    bound_by: Option<semantic_vocabulary::BlockId>,
     path: Vec<Segment>,
     /// Sorted unique descriptor positions where this residence is live.
     live: Vec<crate::descriptor_lifetimes::DescriptorPosition>,
+}
+
+impl Residence {
+    /// Entry positions describe the state after the block parameters are bound.
+    /// Only a residence carried across the edge pins its predecessor home.
+    fn carried_into(&self, target: semantic_vocabulary::BlockId) -> bool {
+        self.bound_by != Some(target) && self.live.binary_search(&(target, 0)).is_ok()
+    }
 }
 
 struct Components<'a> {
