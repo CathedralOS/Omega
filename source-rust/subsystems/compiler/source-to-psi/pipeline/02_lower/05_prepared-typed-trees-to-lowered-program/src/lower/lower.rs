@@ -1154,6 +1154,28 @@ impl<'a> Lowering<'a> {
         })
     }
 
+    /// A loop can forward a view length without reading it in the current
+    /// state. Borrowed scalars also occupy structural parameter slots, but
+    /// their storage homes can be allocated after the source record table.
+    fn name_view_extents(&mut self, parameters: &[StructuralParameterDeclaration]) -> Checked<()> {
+        for formal in parameters {
+            let ty = formal.structural_type;
+            if self.records.primitive_value_type(ty).is_some() {
+                continue;
+            }
+            if self
+                .record_type(ty)?
+                .shape
+                .descriptor_length_operation()
+                .is_some()
+            {
+                let actual = self.exact_root(formal.place)?;
+                self.name_contents(actual, ValueType::record(ty))?;
+            }
+        }
+        Ok(())
+    }
+
     fn component(
         &mut self,
         id: MachineId,
@@ -1220,19 +1242,7 @@ impl<'a> Lowering<'a> {
             for clause in &signature.requires {
                 self.name_clause_contents(clause, &bindings, None)?;
             }
-            // Name view extents on loop-head parameters so forwarded slice-length
-            // invariants carry through intermediate states that do not read `.length`.
-            for formal in &parameters.records {
-                if self
-                    .record_type(formal.structural_type)?
-                    .shape
-                    .descriptor_length_operation()
-                    .is_some()
-                {
-                    let actual = self.exact_root(formal.place)?;
-                    self.name_contents(actual, ValueType::record(formal.structural_type))?;
-                }
-            }
+            self.name_view_extents(&parameters.records)?;
             // Reuse the entry SSA value for forwarded constant inputs across the loop.
             for (&slot, &entry_slot) in forwarded_consts
                 .slots(*member)
@@ -1253,17 +1263,7 @@ impl<'a> Lowering<'a> {
         self.slots = entered_bindings;
         if separate_entry {
             // Separate entry keeps incoming permissions before entering the loop heads.
-            for formal in &formals.records {
-                if self
-                    .record_type(formal.structural_type)?
-                    .shape
-                    .descriptor_length_operation()
-                    .is_some()
-                {
-                    let actual = self.exact_root(formal.place)?;
-                    self.name_contents(actual, ValueType::record(formal.structural_type))?;
-                }
-            }
+            self.name_view_extents(&formals.records)?;
             let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
             self.slot_types = std::borrow::Cow::Borrowed(&body.slots);
             self.begin_ranking(id)?;
