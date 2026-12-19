@@ -59,11 +59,13 @@ pub enum BuiltinTypeAtom {
 }
 
 impl BuiltinTypeAtom {
-    /// The whole decimal family is reserved, including zero and overflowing
+    /// The integer and Boolean decimal families are reserved, including zero and overflowing
     /// widths. Only valid carrier widths can be used to form a type.
     pub fn is_builtin_type_spelling(name: &str) -> bool {
         match name.as_bytes() {
-            [b'i' | b'u', digits @ ..] if digits.iter().all(u8::is_ascii_digit) => true,
+            [b'i' | b'u', digits @ ..] | [b'b', b'o', b'o', b'l', digits @ ..] => {
+                digits.iter().all(u8::is_ascii_digit)
+            }
             _ => Self::SPELLINGS
                 .iter()
                 .any(|&(_, _, spelling)| spelling == name),
