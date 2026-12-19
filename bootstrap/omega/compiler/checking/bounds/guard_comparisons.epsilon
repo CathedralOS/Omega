@@ -3,6 +3,7 @@
 data OmegaGuardGoal {
     case Interval(root: i32, offset: i32, minimum: i32, maximum: i32);
     case IndexedCeiling(expression: i32, maximum: i32);
+    case IndexedWordCeiling(expression: i32, low: i32, high: i32);
     case IndexedFloor(expression: i32, minimum: i32);
     case WordCeiling(root: i32, offset: i32, low: i32, high: i32);
     case WordFloor(root: i32, offset: i32, low: i32, high: i32);
@@ -625,11 +626,15 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
         OmegaGuardGoal::IndexedCeiling{expression, maximum} ->
             ((self.same_index_read(expression, subject) == 1) || (self.same_unsigned_value(expression, subject) == 1)) &&
                 (self.literal_below_ceiling(other, maximum, 0, strict) == 1)
+        OmegaGuardGoal::IndexedWordCeiling{expression, low, high} ->
+            ((self.same_index_read(expression, subject) == 1) || (self.same_unsigned_value(expression, subject) == 1)) &&
+                (self.literal_below_ceiling(other, low, high, strict) == 1)
         OmegaGuardGoal::IndexedFloor{expression, minimum} ->
             ((self.same_index_read(expression, other) == 1) || (self.same_unsigned_value(expression, other) == 1)) &&
                 (self.literal_above_floor(subject, minimum, strict) == 1)
         OmegaGuardGoal::WordCeiling{root, offset, low, high} ->
-            (self.guard_place(subject, root, offset) == 1) &&
+            ((self.guard_place(subject, root, offset) == 1) ||
+             (self.guard_unsigned_sum_has_place(subject, root, offset) == 1)) &&
                 ((self.literal_below_ceiling(other, low, high, strict) == 1) ||
                     ((depth > 0) && (self.transitive_guard_word_ceiling(other, low, high, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
                     (self.guard_sub_word_ceiling(other, low, high, strict, scope, scope_truth, depth, use_active, stable_only) == 1))
@@ -5277,6 +5282,32 @@ machine OmegaScalarCompiler::call_bool_implies_goal(
             ((b.field >= 0) || (self.stable_predicate(self.value_states[expression], arg) == 1)) {
             true -> 1
             _ -> scan(root, offset, minimum, maximum, callee, call, idx + 1, count)
+        }
+    }
+}
+
+// For a checked unsigned sum `a + b`, non-negativity and no overflow imply
+// `a <= a + b` and `b <= a + b`, so `a + b <= cap` implies both `a <= cap`
+// and `b <= cap`.
+machine OmegaScalarCompiler::guard_unsigned_sum_has_place(
+    @mutable self, subject: i32, root: i32, offset: i32
+) -> i32 {
+    transition omega_unsigned_width(self.cell_types[98304 + subject]) > 0 {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.parser.expressions[subject].kind {
+            OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[self.parser.expressions[subject].payload0])
+            _ -> 0
+        }
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add ->
+                (self.guard_place(row.left, root, offset) == 1) ||
+                (self.guard_place(row.right, root, offset) == 1)
+            _ -> 0
         }
     }
 }

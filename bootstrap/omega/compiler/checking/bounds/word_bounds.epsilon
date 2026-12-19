@@ -168,6 +168,8 @@ machine OmegaScalarCompiler::prove_word_ceiling(
                 self.parser.expressions[expression], OmegaMatchBound::Word(maximum, cap_high))
             OmegaCheckedValueKind::JoinedMatchValue -> self.joined_match_meets_bound(source, state_index,
                 self.value_payloads[expression], OmegaMatchBound::Word(maximum, cap_high))
+            OmegaCheckedValueKind::IndexedRead -> indexed_ceiling()
+            OmegaCheckedValueKind::SliceRead -> indexed_ceiling()
             OmegaCheckedValueKind::Place -> place()
             OmegaCheckedValueKind::RepresentationCast -> cast(self.value_payloads[expression])
             OmegaCheckedValueKind::Literal -> self.literal_below_ceiling(expression, maximum, cap_high, 0)
@@ -475,6 +477,16 @@ machine OmegaScalarCompiler::prove_word_ceiling(
             _ -> small_bound()
         }
     }
+    machine indexed_ceiling() {
+        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+            (((guard >= 0) &&
+              (self.guard_implies(OmegaGuardGoal::IndexedWordCeiling(expression, maximum, cap_high), guard, truth) == 1)) ||
+             (self.statement_arm_indexed_goal(state_index, before, expression,
+                OmegaGuardGoal::IndexedWordCeiling(expression, maximum, cap_high)) == 1)) {
+            true -> 1
+            _ -> small()
+        }
+    }
     machine small_bound() {
         return self.prove_bound(source, state_index, before, expression, 0,
             omega_small_ceiling(maximum, cap_high), guard, truth);
@@ -558,7 +570,23 @@ machine OmegaScalarCompiler::prove_word_ceiling(
     }
     machine place_upper() {
         transition self.expr_u64_upper(source, state_index, before, expression, guard, truth, 16) {
-            OmegaWordUpper::AtMost{low, high} -> omega_word_at_most(low, high, maximum, cap_high)
+            OmegaWordUpper::AtMost{low, high} -> check_place_upper(low, high)
+            _ -> indexed_place_ceiling()
+        }
+    }
+    machine check_place_upper(low: i32, high: i32) {
+        transition omega_word_at_most(low, high, maximum, cap_high) {
+            1 -> 1
+            _ -> indexed_place_ceiling()
+        }
+    }
+    machine indexed_place_ceiling() {
+        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+            (((guard >= 0) &&
+              (self.guard_implies(OmegaGuardGoal::IndexedWordCeiling(expression, maximum, cap_high), guard, truth) == 1)) ||
+             (self.statement_arm_indexed_goal(state_index, before, expression,
+                OmegaGuardGoal::IndexedWordCeiling(expression, maximum, cap_high)) == 1)) {
+            true -> 1
             _ -> 0
         }
     }
