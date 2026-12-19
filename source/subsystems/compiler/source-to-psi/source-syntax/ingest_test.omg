@@ -14,6 +14,8 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {source_lexer_literals}/quoted_bytes.omg as quoted;
 use {source_parser_token_input}/token_input.omg as input;
+use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_statements_and_transitions}/sequence.omg as body;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {stage01_declarations}/item_dispatch.omg as items;
 use {stage01_contracts}/effects_and_clauses.omg as clauses;
@@ -845,11 +847,15 @@ machine parse_signature_at_cursor(
 ) -> |machines|::MachineResult
     crashes? Trap
 {
+    mutable reference_stack: |refs|::Stack;
+    mutable sequence_stack: |body|::SequenceStack;
     |machines|::parse_machine_prefix(
         source,
         @mutable file.roots.clauses,
         @mutable file.roots.parameters,
         @mutable file.roots.tables,
+        @mutable reference_stack,
+        @mutable sequence_stack,
         @file.tokens,
         |input|::cursor_advance(@file.tokens, cursor),
         false,
