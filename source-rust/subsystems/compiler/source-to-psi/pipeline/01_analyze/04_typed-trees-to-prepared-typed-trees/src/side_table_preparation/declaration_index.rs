@@ -210,7 +210,16 @@ impl DeclarationIndex {
                         index.fixed_array_extent_calls.push(*expression);
                     }
                 }
-                _ => {}
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => {}
             }
         }
         index
@@ -458,7 +467,13 @@ impl DeclarationIndex {
                     });
                 }
             }
-            _ => {}
+            Item::Capability(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::TypeAlias(_) => {}
         }
     }
 

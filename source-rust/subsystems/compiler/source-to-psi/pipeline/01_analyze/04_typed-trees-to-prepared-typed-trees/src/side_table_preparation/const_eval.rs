@@ -228,10 +228,20 @@ pub(super) fn extent_result(
             {
                 match syntax.statements.transition_target(transition.target) {
                     syntax_trees::statement::TransitionTargetNode::Value(value) => *value,
-                    _ => return None,
+                    syntax_trees::statement::TransitionTargetNode::Named(_)
+                    | syntax_trees::statement::TransitionTargetNode::Terminal => return None,
                 }
             }
-            _ => return None,
+            StatementNode::Assembly(_)
+            | StatementNode::RootBinding(_)
+            | StatementNode::AssemblyFact(_)
+            | StatementNode::Assignment(_)
+            | StatementNode::Call(_)
+            | StatementNode::ProofOutputBindingStatement(_)
+            | StatementNode::LocalData(_)
+            | StatementNode::Transition(_)
+            | StatementNode::Dispatch(_)
+            | StatementNode::AuthoredAssembly(_) => return None,
         };
     }
 }
@@ -585,7 +595,10 @@ pub(super) fn evaluate_const_expression_inner(
             let index_val = match prepared.const_value(index_id)? {
                 PreparedConstValue::Uint(value) => usize::try_from(value).ok(),
                 PreparedConstValue::Int(value) => usize::try_from(value).ok(),
-                _ => None,
+                PreparedConstValue::Bool(_)
+                | PreparedConstValue::FloatBits(_)
+                | PreparedConstValue::NullaryCase { .. }
+                | PreparedConstValue::EvaluatedRef { .. } => None,
             };
             let Some(element_index) = index_val else {
                 if require_const {
@@ -610,10 +623,53 @@ pub(super) fn evaluate_const_expression_inner(
                         .and_then(|const_decl| {
                             match syntax.expressions.expression(const_decl.initializer) {
                                 ExpressionNode::ArrayLiteral(elements) => Some(*elements),
-                                _ => None,
+                                ExpressionNode::Match(_)
+                                | ExpressionNode::Block(_)
+                                | ExpressionNode::SavedSubject(_)
+                                | ExpressionNode::Atomic(_)
+                                | ExpressionNode::Binary(_)
+                                | ExpressionNode::Boolean(_)
+                                | ExpressionNode::Cast(_)
+                                | ExpressionNode::Call(_)
+                                | ExpressionNode::Float(_)
+                                | ExpressionNode::UndeterminedNaN(_)
+                                | ExpressionNode::Indexed(_)
+                                | ExpressionNode::Integer(_)
+                                | ExpressionNode::Membership(_)
+                                | ExpressionNode::Member(_)
+                                | ExpressionNode::Borrow(_)
+                                | ExpressionNode::Name { .. }
+                                | ExpressionNode::Range(_)
+                                | ExpressionNode::RequirementBinding(_)
+                                | ExpressionNode::StructLiteral(_)
+                                | ExpressionNode::String(_)
+                                | ExpressionNode::Unary(_)
+                                | ExpressionNode::TypeExpression(_)
+                                | ExpressionNode::ZeroValue(_) => None,
                             }
                         }),
-                    _ => None,
+                    ExpressionNode::Match(_)
+                    | ExpressionNode::Block(_)
+                    | ExpressionNode::SavedSubject(_)
+                    | ExpressionNode::Atomic(_)
+                    | ExpressionNode::Binary(_)
+                    | ExpressionNode::Boolean(_)
+                    | ExpressionNode::Cast(_)
+                    | ExpressionNode::Call(_)
+                    | ExpressionNode::Float(_)
+                    | ExpressionNode::UndeterminedNaN(_)
+                    | ExpressionNode::Indexed(_)
+                    | ExpressionNode::Integer(_)
+                    | ExpressionNode::Membership(_)
+                    | ExpressionNode::Member(_)
+                    | ExpressionNode::Borrow(_)
+                    | ExpressionNode::Range(_)
+                    | ExpressionNode::RequirementBinding(_)
+                    | ExpressionNode::StructLiteral(_)
+                    | ExpressionNode::String(_)
+                    | ExpressionNode::Unary(_)
+                    | ExpressionNode::TypeExpression(_)
+                    | ExpressionNode::ZeroValue(_) => None,
                 }
             } else {
                 None
@@ -689,10 +745,53 @@ pub(super) fn evaluate_const_expression_inner(
                         .and_then(|const_decl| {
                             match syntax.expressions.expression(const_decl.initializer) {
                                 ExpressionNode::StructLiteral(literal) => Some(literal.fields),
-                                _ => None,
+                                ExpressionNode::Match(_)
+                                | ExpressionNode::Block(_)
+                                | ExpressionNode::SavedSubject(_)
+                                | ExpressionNode::ArrayLiteral(_)
+                                | ExpressionNode::Atomic(_)
+                                | ExpressionNode::Binary(_)
+                                | ExpressionNode::Boolean(_)
+                                | ExpressionNode::Cast(_)
+                                | ExpressionNode::Call(_)
+                                | ExpressionNode::Float(_)
+                                | ExpressionNode::UndeterminedNaN(_)
+                                | ExpressionNode::Indexed(_)
+                                | ExpressionNode::Integer(_)
+                                | ExpressionNode::Membership(_)
+                                | ExpressionNode::Member(_)
+                                | ExpressionNode::Borrow(_)
+                                | ExpressionNode::Name { .. }
+                                | ExpressionNode::Range(_)
+                                | ExpressionNode::RequirementBinding(_)
+                                | ExpressionNode::String(_)
+                                | ExpressionNode::Unary(_)
+                                | ExpressionNode::TypeExpression(_)
+                                | ExpressionNode::ZeroValue(_) => None,
                             }
                         }),
-                    _ => None,
+                    ExpressionNode::Match(_)
+                    | ExpressionNode::Block(_)
+                    | ExpressionNode::SavedSubject(_)
+                    | ExpressionNode::ArrayLiteral(_)
+                    | ExpressionNode::Atomic(_)
+                    | ExpressionNode::Binary(_)
+                    | ExpressionNode::Boolean(_)
+                    | ExpressionNode::Cast(_)
+                    | ExpressionNode::Call(_)
+                    | ExpressionNode::Float(_)
+                    | ExpressionNode::UndeterminedNaN(_)
+                    | ExpressionNode::Indexed(_)
+                    | ExpressionNode::Integer(_)
+                    | ExpressionNode::Membership(_)
+                    | ExpressionNode::Member(_)
+                    | ExpressionNode::Borrow(_)
+                    | ExpressionNode::Range(_)
+                    | ExpressionNode::RequirementBinding(_)
+                    | ExpressionNode::String(_)
+                    | ExpressionNode::Unary(_)
+                    | ExpressionNode::TypeExpression(_)
+                    | ExpressionNode::ZeroValue(_) => None,
                 }
             } else {
                 None
@@ -1026,7 +1125,14 @@ pub(super) fn evaluate_const_expression_inner(
             });
             None
         }
-        _ => {
+        ExpressionNode::Match(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::TypeExpression(_) => {
             if require_const {
                 let (span_start, span_end) = expression_span_bounds(syntax, expression);
                 prepared.record_refusal(PrepareRefusal {

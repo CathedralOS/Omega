@@ -138,10 +138,46 @@ pub(super) fn anonymous_float_value(
                 BinaryOperator::Divide if !matches!(&right, ExactFloat::Finite(r) if r.is_zero()) => {
                     Some(left.div(&right))
                 }
-                _ => None,
+                BinaryOperator::And
+                | BinaryOperator::BitwiseAnd
+                | BinaryOperator::BitwiseOr
+                | BinaryOperator::BitwiseXor
+                | BinaryOperator::Divide
+                | BinaryOperator::Equal
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterOrEqual
+                | BinaryOperator::Less
+                | BinaryOperator::LessOrEqual
+                | BinaryOperator::Modulo
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Or
+                | BinaryOperator::ShiftLeft
+                | BinaryOperator::ShiftRight => None,
             }
         }
-        _ => None,
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => None,
     }
 }
 
@@ -234,10 +270,45 @@ pub(super) fn evaluate_exact_rational_const(
                     *fractional |= reduced.1 != 1;
                     Some(reduced)
                 }
-                _ => None,
+                BinaryOperator::And
+                | BinaryOperator::BitwiseAnd
+                | BinaryOperator::BitwiseOr
+                | BinaryOperator::BitwiseXor
+                | BinaryOperator::Equal
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterOrEqual
+                | BinaryOperator::Less
+                | BinaryOperator::LessOrEqual
+                | BinaryOperator::Modulo
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Or
+                | BinaryOperator::ShiftLeft
+                | BinaryOperator::ShiftRight => None,
             }
         }
-        _ => None,
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => None,
     }
 }
 
@@ -339,7 +410,24 @@ pub(super) fn unwrap_carrier_type_row(
         TypeKind::PolicyInteger | TypeKind::ConstInteger => {
             TypeId::new(row.data_first).and_then(|carrier| typed.type_pool.row(carrier))
         }
-        _ => Some(row),
+        TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Never
+        | TypeKind::Str
+        | TypeKind::Int
+        | TypeKind::Float
+        | TypeKind::UntypedInt
+        | TypeKind::UntypedFloat
+        | TypeKind::Data
+        | TypeKind::GenericParam
+        | TypeKind::Reference
+        | TypeKind::Slice
+        | TypeKind::Array
+        | TypeKind::Tuple
+        | TypeKind::GenericInstance
+        | TypeKind::Machine
+        | TypeKind::MathematicalSort
+        | TypeKind::MathematicalInteger => Some(row),
     }
 }
 
@@ -414,7 +502,23 @@ pub(super) fn zero_value_const(
             }
         }
         TypeKind::Float => Some(PreparedConstValue::FloatBits(0.0_f64.to_bits())),
-        _ => None,
+        TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Str
+        | TypeKind::UntypedInt
+        | TypeKind::UntypedFloat
+        | TypeKind::Data
+        | TypeKind::GenericParam
+        | TypeKind::Reference
+        | TypeKind::Slice
+        | TypeKind::Array
+        | TypeKind::Tuple
+        | TypeKind::GenericInstance
+        | TypeKind::Machine
+        | TypeKind::MathematicalSort
+        | TypeKind::MathematicalInteger
+        | TypeKind::PolicyInteger
+        | TypeKind::ConstInteger => None,
     }
 }
 
@@ -468,7 +572,27 @@ pub(super) fn is_untyped_numeric_const_expr(syntax: &SyntaxTrees, expr: Expressi
             is_untyped_numeric_const_expr(syntax, binary.left)
                 && is_untyped_numeric_const_expr(syntax, binary.right)
         }
-        _ => false,
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => false,
     }
 }
 
@@ -923,7 +1047,13 @@ pub(super) fn evaluate_binary_const(
                 BinaryOperator::LessOrEqual => Some(PreparedConstValue::Bool(lhs <= rhs)),
                 BinaryOperator::Greater => Some(PreparedConstValue::Bool(lhs > rhs)),
                 BinaryOperator::GreaterOrEqual => Some(PreparedConstValue::Bool(lhs >= rhs)),
-                _ => None,
+                BinaryOperator::And
+                | BinaryOperator::BitwiseAnd
+                | BinaryOperator::BitwiseOr
+                | BinaryOperator::BitwiseXor
+                | BinaryOperator::Or
+                | BinaryOperator::ShiftLeft
+                | BinaryOperator::ShiftRight => None,
             }
         }
         (PreparedConstValue::Bool(lhs), PreparedConstValue::Bool(rhs)) => match operator {
@@ -931,7 +1061,20 @@ pub(super) fn evaluate_binary_const(
             BinaryOperator::Or => Some(PreparedConstValue::Bool(lhs || rhs)),
             BinaryOperator::Equal => Some(PreparedConstValue::Bool(lhs == rhs)),
             BinaryOperator::NotEqual => Some(PreparedConstValue::Bool(lhs != rhs)),
-            _ => None,
+            BinaryOperator::Add
+            | BinaryOperator::BitwiseAnd
+            | BinaryOperator::BitwiseOr
+            | BinaryOperator::BitwiseXor
+            | BinaryOperator::Divide
+            | BinaryOperator::Greater
+            | BinaryOperator::GreaterOrEqual
+            | BinaryOperator::Less
+            | BinaryOperator::LessOrEqual
+            | BinaryOperator::Modulo
+            | BinaryOperator::Multiply
+            | BinaryOperator::ShiftLeft
+            | BinaryOperator::ShiftRight
+            | BinaryOperator::Subtract => None,
         },
         _ => None,
     };

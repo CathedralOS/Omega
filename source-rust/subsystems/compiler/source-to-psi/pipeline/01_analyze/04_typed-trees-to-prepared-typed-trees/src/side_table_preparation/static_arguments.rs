@@ -172,7 +172,16 @@ pub(super) fn validate_applied_conformance_const_arguments(
                         .unwrap_or_default();
                     (trait_name, refs)
                 }
-                _ => continue,
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Named(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => continue,
             };
         if required_trait_arg_refs.is_empty() {
             continue;
@@ -216,7 +225,16 @@ pub(super) fn validate_applied_conformance_const_arguments(
                         spec_const_env,
                     },
                 ),
-                _ => None,
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => None,
             };
             // Resolve supplied conformance's trait arg (e.g. `Setting` -> `application.arguments[0]`).
             let supplied_const_id = match syntax.type_references.type_reference(conf_trait_arg_ref)
@@ -247,7 +265,16 @@ pub(super) fn validate_applied_conformance_const_arguments(
                         spec_const_env,
                     },
                 ),
-                _ => None,
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => None,
             };
             if let (Some(req_id), Some(sup_id)) = (required_const_id, supplied_const_id)
                 && !prepared.const_values_equal(req_id, sup_id)
@@ -599,7 +626,21 @@ pub(super) fn substitute_type_id(
             }
             type_id.raw()
         }
-        _ => type_id.raw(),
+        TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Never
+        | TypeKind::Str
+        | TypeKind::Int
+        | TypeKind::Float
+        | TypeKind::UntypedInt
+        | TypeKind::UntypedFloat
+        | TypeKind::Data
+        | TypeKind::Tuple
+        | TypeKind::GenericInstance
+        | TypeKind::Machine
+        | TypeKind::MathematicalSort
+        | TypeKind::MathematicalInteger
+        | TypeKind::ConstInteger => type_id.raw(),
     }
 }
 
@@ -874,10 +915,20 @@ pub(super) fn unify_type_param_from_reference(
                 FixedArrayLength::Expression(len_ref) => {
                     match syntax.type_references.type_reference(*len_ref) {
                         TypeReferenceNode::Named(ident) => Some(ident.as_str(syntax)),
-                        _ => None,
+                        TypeReferenceNode::Reference { .. }
+                        | TypeReferenceNode::Constrained { .. }
+                        | TypeReferenceNode::FixedArray { .. }
+                        | TypeReferenceNode::Slice { .. }
+                        | TypeReferenceNode::Generic { .. }
+                        | TypeReferenceNode::StaticSelection(_)
+                        | TypeReferenceNode::ConstructorCarrier(_)
+                        | TypeReferenceNode::Callable { .. }
+                        | TypeReferenceNode::ConstExpression(_)
+                        | TypeReferenceNode::SomeOpening(_)
+                        | TypeReferenceNode::Unit => None,
                     }
                 }
-                _ => None,
+                FixedArrayLength::Literal(_) | FixedArrayLength::ConstCall(_) => None,
             };
             if length_param_name == Some(target_param_name)
                 && let Some(actual_tid) = TypeId::new(actual_type_id)
@@ -957,7 +1008,10 @@ pub(super) fn unify_type_param_from_reference(
                 depth + 1,
             )
         }
-        _ => None,
+        TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => None,
     }
 }
 
@@ -1046,6 +1100,21 @@ pub(super) fn specialized_type_guard(
     match binary.operator {
         BinaryOperator::Equal => Some(left == right),
         BinaryOperator::NotEqual => Some(left != right),
-        _ => None,
+        BinaryOperator::Add
+        | BinaryOperator::And
+        | BinaryOperator::BitwiseAnd
+        | BinaryOperator::BitwiseOr
+        | BinaryOperator::BitwiseXor
+        | BinaryOperator::Divide
+        | BinaryOperator::Greater
+        | BinaryOperator::GreaterOrEqual
+        | BinaryOperator::Less
+        | BinaryOperator::LessOrEqual
+        | BinaryOperator::Modulo
+        | BinaryOperator::Multiply
+        | BinaryOperator::Or
+        | BinaryOperator::ShiftLeft
+        | BinaryOperator::ShiftRight
+        | BinaryOperator::Subtract => None,
     }
 }

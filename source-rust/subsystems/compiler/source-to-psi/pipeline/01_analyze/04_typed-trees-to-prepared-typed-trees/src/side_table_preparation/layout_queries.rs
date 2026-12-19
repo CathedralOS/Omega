@@ -100,7 +100,7 @@ fn field_geometry(
             count
         }
         FixedArrayExtent::Literal(count) => count,
-        _ => return None,
+        FixedArrayExtent::Missing | FixedArrayExtent::ConstParameter { .. } => return None,
     };
     let element = primitive(
         typed,
@@ -125,7 +125,23 @@ fn primitive(
         TypeKind::Float if matches!(row.data_first, 32 | 64) => {
             Some(word(u64::from(row.data_first) / 8))
         }
-        _ => None,
+        TypeKind::Never
+        | TypeKind::Str
+        | TypeKind::Float
+        | TypeKind::UntypedInt
+        | TypeKind::UntypedFloat
+        | TypeKind::Data
+        | TypeKind::GenericParam
+        | TypeKind::Reference
+        | TypeKind::Slice
+        | TypeKind::Array
+        | TypeKind::Tuple
+        | TypeKind::GenericInstance
+        | TypeKind::Machine
+        | TypeKind::MathematicalSort
+        | TypeKind::MathematicalInteger
+        | TypeKind::PolicyInteger
+        | TypeKind::ConstInteger => None,
     }
 }
 

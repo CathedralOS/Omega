@@ -251,7 +251,13 @@ impl<'source> PullTokenCursor<'source> {
                 {
                     break;
                 }
-                _ => {}
+                TokenKind::Identifier
+                | TokenKind::NumericLiteral(_)
+                | TokenKind::StringLiteral
+                | TokenKind::Keyword(_)
+                | TokenKind::Punctuation(_)
+                | TokenKind::Whitespace
+                | TokenKind::Comment(_) => {}
             }
         }
 
