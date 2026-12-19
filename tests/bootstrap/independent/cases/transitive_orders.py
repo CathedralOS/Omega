@@ -42245,6 +42245,367 @@ public machine main() -> u8 {
     return positives, negatives
 
 
+def reversed_const_shifted_tail_stepped_eq_field_lower_and_guarded_sum_pr188_cases():
+    pos_rev_const = rb"""
+const ROWS: u64 = 4u64;
+const COLS: u64 = 8u64;
+
+machine fill_row(row: u64, col: u64, limit: u64, table: @mutable [u8])
+    requires row < ROWS
+    requires limit <= COLS
+    requires ROWS * COLS <= table.length
+    requires col <= limit
+    terminates by limit - col
+{
+    transition col < limit {
+        true -> {
+            let slot: u64 = row * COLS + col;
+            table[slot] = (slot as u8) + 1u8;
+            fill_row(row, col + 1u64, limit, table)
+        },
+        _ -> {}
+    }
+}
+
+machine check_cap(cap: u64) -> u64
+    requires ROWS * COLS <= cap
+{
+    cap - 32u64
+}
+
+public machine main() -> u8 {
+    mutable table: [u8; 32];
+    fill_row(3u64, 0u64, 8u64, @mutable table[..]);
+    let extra: u64 = check_cap(42u64);
+    transition table[31u64] == 32u8 && extra == 10u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_rev_const = rb"""
+const ROWS: u64 = 4u64;
+const COLS: u64 = 8u64;
+
+machine fill_bad(row: u64, col: u64, limit: u64, table: @mutable [u8])
+    requires row < ROWS
+    requires limit <= COLS
+    requires ROWS * COLS - 1u64 <= table.length
+    requires col <= limit
+    terminates by limit - col
+{
+    transition col < limit {
+        true -> {
+            let slot: u64 = row * COLS + col;
+            table[slot] = 1u8;
+            fill_bad(row, col + 1u64, limit, table)
+        },
+        _ -> {}
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_shifted_tail = rb"""
+machine bytes_eq(data: @[u8], off: u64, lit: @[u8], idx: u64) -> bool
+    requires off <= data.length
+    requires lit.length <= data.length - off
+    requires idx <= lit.length
+    terminates by lit.length - idx
+{
+    transition idx < lit.length {
+        true -> match data[off + idx] == lit[idx] {
+            true -> bytes_eq(data, off, lit, idx + 1u64),
+            _ -> false
+        },
+        _ -> true
+    }
+}
+
+machine has_mod_suffix(path: @[u8]) -> bool {
+    let suffix: [u8; 8] = [47u8, 109u8, 111u8, 100u8, 46u8, 111u8, 109u8, 103u8];
+    match path.length < 16u64 {
+        true -> false,
+        false -> {
+            let ns_end: u64 = path.length - 8u64;
+            path[ns_end] == 47u8 && bytes_eq(path, ns_end + 1u64, @suffix[1u64..8u64], 0u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let ok1: bool = has_mod_suffix("pkg/sub/a/mod.omg");
+    let ok2: bool = !has_mod_suffix("pkg/sub/a/bad.omg");
+    transition ok1 && ok2 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_shifted_tail = rb"""
+machine bytes_eq(data: @[u8], off: u64, lit: @[u8], idx: u64) -> bool
+    requires off <= data.length
+    requires lit.length <= data.length - off
+    requires idx <= lit.length
+    terminates by lit.length - idx
+{
+    transition idx < lit.length {
+        true -> match data[off + idx] == lit[idx] {
+            true -> bytes_eq(data, off, lit, idx + 1u64),
+            _ -> false
+        },
+        _ -> true
+    }
+}
+
+machine bad_suffix(path: @[u8]) -> bool {
+    let suffix: [u8; 8] = [47u8, 109u8, 111u8, 100u8, 46u8, 111u8, 109u8, 103u8];
+    match path.length < 16u64 {
+        true -> false,
+        false -> {
+            let ns_end: u64 = path.length - 8u64;
+            bytes_eq(path, ns_end + 1u64, @suffix[0u64..8u64], 0u64)
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_stepped_eq = rb"""
+machine merge_count(a: @[u8], b: @[u8], i: u64, j: u64, acc: u64, rem: u64) -> u64
+    requires a.length <= 1000u64
+    requires b.length <= 1000u64
+    requires i <= a.length
+    requires j <= b.length
+    requires acc <= 10000u64
+    requires rem == (a.length - i) + (b.length - j)
+    terminates by rem
+{
+    match i < a.length && j < b.length {
+        true -> match rem >= 2u64 && acc < 10000u64 {
+            false -> acc,
+            true -> match a[i] < b[j] {
+                true -> merge_count(a, b, i + 1u64, j, acc + 1u64, rem - 1u64),
+                false -> match a[i] > b[j] {
+                    true -> merge_count(a, b, i, j + 1u64, acc + 1u64, rem - 1u64),
+                    false -> merge_count(a, b, i + 1u64, j + 1u64, acc + 1u64, rem - 2u64)
+                }
+            }
+        },
+        false -> match i < a.length {
+            true -> match rem >= 1u64 && acc < 10000u64 {
+                false -> acc,
+                true -> merge_count(a, b, i + 1u64, j, acc + 1u64, rem - 1u64)
+            },
+            false -> match j < b.length {
+                true -> match rem >= 1u64 && acc < 10000u64 {
+                    false -> acc,
+                    true -> merge_count(a, b, i, j + 1u64, acc + 1u64, rem - 1u64)
+                },
+                false -> acc
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u8; 3] = [1u8, 3u8, 5u8];
+    let b: [u8; 3] = [2u8, 3u8, 6u8];
+    let n: u64 = merge_count(@a[..], @b[..], 0u64, 0u64, 0u64, 6u64);
+    transition n == 5u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_stepped_eq = rb"""
+machine merge_bad(a: @[u8], b: @[u8], i: u64, j: u64, rem: u64) -> u64
+    requires i <= a.length
+    requires j <= b.length
+    requires rem == (a.length - i) + (b.length - j)
+    terminates by rem
+{
+    match i < a.length && rem >= 2u64 {
+        true -> merge_bad(a, b, i + 1u64, j, rem - 2u64),
+        false -> rem
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_field_lower_subj = rb"""
+data Reduced [copy] {
+    size: u32;
+    val: u64;
+}
+
+machine reduce_elem(size: u32, val: u64) -> Reduced
+    requires size == 2u32 || size == 4u32 || size == 8u32 || size == 16u32
+    ensures result.size >= 2u32 && result.size <= 16u32
+    terminates by size
+{
+    transition size > 2u32 {
+        true -> {
+            let half: u32 = match size {
+                16u32 -> 8u32,
+                8u32 -> 4u32,
+                _ -> 2u32
+            };
+            let mask: u64 = (1u64 <<% (half as u64)) -% 1u64;
+            match (val & mask) == ((val >> (half as u64)) & mask) {
+                true -> reduce_elem(half, val & mask),
+                _ -> Reduced { size: size, val: val }
+            }
+        },
+        _ -> Reduced { size: size, val: val }
+    }
+}
+
+public machine main() -> u8 {
+    let r1: Reduced = reduce_elem(16u32, 0xAAAAu64);
+    let r2: Reduced = reduce_elem(16u32, 0x0F0Fu64);
+    let d1: u32 = r1.size - 2u32;
+    let d2: u32 = r2.size - 2u32;
+    transition r1.size == 2u32 && r2.size == 8u32 && d1 == 0u32 && d2 == 6u32 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_subj_order = rb"""
+machine bad_rank(size: u32) -> u32
+    requires size == 2u32 || size == 4u32 || size == 8u32
+    terminates by size
+{
+    transition size > 2u32 {
+        true -> {
+            let half: u32 = match size {
+                8u32 -> 4u32,
+                4u32 -> 4u32,
+                _ -> 2u32
+            };
+            bad_rank(half)
+        },
+        _ -> size
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    neg_field_lower = rb"""
+data Reduced [copy] {
+    size: u32;
+    val: u64;
+}
+
+machine bad_lower(size: u32, val: u64) -> Reduced
+    requires size == 2u32 || size == 4u32
+    ensures result.size >= 4u32
+{
+    Reduced { size: size, val: val }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_guarded_sum = rb"""
+machine copy_buf(buf: @mutable [u8; 64], dst_off: u64, src: @[u8], src_off: u64, count: u64, i: u64)
+    requires dst_off + count <= 64u64
+    requires src_off + count <= src.length
+    requires i <= count
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            buf[dst_off + i] = src[src_off + i];
+            copy_buf(buf, dst_off, src, src_off, count, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine feed(buf: @mutable [u8; 64], blen: u64, data: @[u8]) -> u64
+    requires blen < 64u64
+{
+    let need: u64 = 64u64 - blen;
+    let take: u64 = match data.length < need {
+        true -> data.length,
+        _ -> need
+    };
+    copy_buf(buf, blen, data, 0u64, take, 0u64);
+    let next_blen: u64 = blen + take;
+    next_blen
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 64];
+    let d1: [u8; 10] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8];
+    let n1: u64 = feed(@mutable buf, 30u64, @d1[..]);
+    let n2: u64 = feed(@mutable buf, 60u64, @d1[..]);
+    transition n1 == 40u64 && n2 == 64u64 && buf[39u64] == 10u8 && buf[63u64] == 4u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_guarded_sum = rb"""
+machine copy_buf(buf: @mutable [u8; 64], dst_off: u64, src: @[u8], src_off: u64, count: u64)
+    requires dst_off + count <= 64u64
+    requires src_off + count <= src.length
+{
+    let _: u64 = dst_off + count;
+}
+
+machine feed_bad(buf: @mutable [u8; 64], blen: u64, data: @[u8])
+    requires blen < 64u64
+{
+    let need: u64 = 64u64 - blen;
+    let take: u64 = match data.length > need {
+        true -> data.length,
+        _ -> need
+    };
+    copy_buf(buf, blen, data, 0u64, take);
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    p1 = encode([("app", 0)], [], [(0, pos_rev_const)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_shifted_tail)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_stepped_eq)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_field_lower_subj)], 0, b"main", paths=["main.omg"])[0]
+    p5 = encode([("app", 0)], [], [(0, pos_guarded_sum)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_rev_const)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_shifted_tail)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_stepped_eq)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_subj_order)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_field_lower)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_guarded_sum)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("reversed-binary-const-entry-bound-pr188", p1, 42),
+            ("shifted-slice-tail-extent-pr188", p2, 42),
+            ("stepped-difference-sum-equation-pr188", p3, 42),
+            ("result-field-const-lower-and-subject-match-order-pr188", p4, 42),
+            ("guarded-match-expr-monotone-sum-ceiling-pr188", p5, 42),
+        ],
+        [
+            ("reversed-binary-const-short-slice-refused-pr188", n1, (2, n1r[0][1] + neg_rev_const.index(b"table[slot] = 1u8"))),
+            ("shifted-slice-tail-oversized-lit-refused-pr188", n2, (2, n2r[0][1] + neg_shifted_tail.index(b"bytes_eq(path, ns_end + 1u64"))),
+            ("stepped-difference-sum-wrong-delta-refused-pr188", n3, (2, n3r[0][1] + neg_stepped_eq.index(b"merge_bad(a, b, i + 1u64"))),
+            ("subject-match-nondecreasing-arm-refused-pr188", n4, (2, n4r[0][1] + neg_subj_order.index(b"bad_rank(half)"))),
+            ("result-field-const-lower-violated-refused-pr188", n5, (2, n5r[0][1] + neg_field_lower.index(b"ensures result.size >= 4u32"))),
+            ("guarded-match-expr-flipped-guard-refused-pr188", n6, (2, n6r[0][1] + neg_guarded_sum.index(b"copy_buf(buf, blen, data, 0u64, take)"))),
+        ],
+    )
+
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -42818,6 +43179,9 @@ if __name__ == "__main__":
     ms_pr182_pos, ms_pr182_neg = modulo_shr_wide_lit_wide128_cast_slice_cond_and_preserved_ensures_pr182_cases()
     programs.extend(ms_pr182_pos)
     refusals.extend(ms_pr182_neg)
+    rc_pr188_pos, rc_pr188_neg = reversed_const_shifted_tail_stepped_eq_field_lower_and_guarded_sum_pr188_cases()
+    programs.extend(rc_pr188_pos)
+    refusals.extend(rc_pr188_neg)
     run_cases(__doc__, programs, refusals)
 
 
