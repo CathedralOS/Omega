@@ -21,9 +21,16 @@ fn supplier_export_survives_without_a_static_provider_selection() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/spec/build/provider_export");
     let build = fs::read_to_string(fixture.join("build.omg")).unwrap();
     let source = fs::read_to_string(fixture.join("main.omg")).unwrap();
+    let interface_build = fs::read_to_string(fixture.join("interface/build.omg")).unwrap();
+    let interface_source = fs::read_to_string(fixture.join("interface/main.omg")).unwrap();
     let scratch = project::stage(
         "provider-export-publication",
-        &[("build.omg", &build), ("main.omg", &source)],
+        &[
+            ("build.omg", &build),
+            ("main.omg", &source),
+            ("interface/build.omg", &interface_build),
+            ("interface/main.omg", &interface_source),
+        ],
     );
     let output = project::omega(
         scratch.path(),
@@ -65,13 +72,9 @@ fn supplier_export_survives_without_a_static_provider_selection() {
     assert_eq!(member.machine, candidate.candidate);
 }
 
-fn supplier_artifact(source: &str, label: &str) -> CanonicalTerminalArtifact {
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/spec/build/provider_export");
-    let build = fs::read_to_string(fixture.join("build.omg")).unwrap();
-    let scratch = project::stage(label, &[("build.omg", &build), ("main.omg", source)]);
+fn supplier_artifact(project_root: &Path) -> CanonicalTerminalArtifact {
     let output = project::omega(
-        scratch.path(),
+        project_root,
         &[
             "--emit-psi",
             "supplier.psi",
@@ -82,7 +85,7 @@ fn supplier_artifact(source: &str, label: &str) -> CanonicalTerminalArtifact {
     );
     let (ok, diagnostic) = project::status(&output);
     assert!(ok, "{diagnostic}");
-    CanonicalTerminalArtifact::from_bytes(&fs::read(scratch.path().join("supplier.psi")).unwrap())
+    CanonicalTerminalArtifact::from_bytes(&fs::read(project_root.join("supplier.psi")).unwrap())
         .unwrap()
 }
 
@@ -149,8 +152,21 @@ fn independent_supplier_replacement_preserves_the_old_provider_on_refusal() {
     let first_source = fs::read_to_string(fixture.join("main.omg")).unwrap();
     let second_source = first_source.replace("1u8", "2u8");
     assert_ne!(first_source, second_source);
-    let first_artifact = supplier_artifact(&first_source, "owned-provider-first");
-    let second_artifact = supplier_artifact(&second_source, "owned-provider-second");
+    let build = fs::read_to_string(fixture.join("build.omg")).unwrap();
+    let interface_build = fs::read_to_string(fixture.join("interface/build.omg")).unwrap();
+    let interface_source = fs::read_to_string(fixture.join("interface/main.omg")).unwrap();
+    let scratch = project::stage(
+        "owned-provider-replacement",
+        &[
+            ("build.omg", &build),
+            ("main.omg", &first_source),
+            ("interface/build.omg", &interface_build),
+            ("interface/main.omg", &interface_source),
+        ],
+    );
+    let first_artifact = supplier_artifact(scratch.path());
+    project::write(scratch.path(), &[("main.omg", &second_source)]);
+    let second_artifact = supplier_artifact(scratch.path());
     let first_description = supplier_description(&first_artifact);
     let second_description = supplier_description(&second_artifact);
     let trust = HostProducerTrust::accept("owned provider source test");
@@ -164,6 +180,24 @@ fn independent_supplier_replacement_preserves_the_old_provider_on_refusal() {
     let declaration = export.schema_declaration;
     let application = export.schema_application;
     let requirement = export.members[0].boundary;
+    let first_schema = first
+        .artifact()
+        .semantic_module()
+        .service_schema(declaration, application)
+        .unwrap();
+    let second_export = &second.artifact().semantic_module().interfaces.provider_exports[0];
+    let second_schema = second
+        .artifact()
+        .semantic_module()
+        .service_schema(
+            second_export.schema_declaration,
+            second_export.schema_application,
+        )
+        .unwrap();
+    assert_eq!(
+        first_schema.surface, second_schema.surface,
+        "first: {:#?}\nsecond: {:#?}", first_schema.surface, second_schema.surface
+    );
 
     let installed = OwnedPsiProvider::load(
         &first,
