@@ -164,9 +164,12 @@ impl<'a> BlockCtx<'a> {
         let match_pair = |and_v: VirtualRegisterId, andn_v: VirtualRegisterId| {
             let &(a, b) = self.bit_and_origin.get(&and_v)?;
             let &(mask, if_false) = self.bit_andnot_origin.get(&andn_v)?;
-            if a == mask {
+            if self.multi_def_vregs.contains(&mask) || self.multi_def_vregs.contains(&if_false) {
+                return None;
+            }
+            if a == mask && !self.multi_def_vregs.contains(&b) {
                 Some((bsl_key, mask, b, if_false))
-            } else if b == mask {
+            } else if b == mask && !self.multi_def_vregs.contains(&a) {
                 Some((bsl_key, mask, a, if_false))
             } else {
                 None
@@ -1459,6 +1462,10 @@ impl<'a> BlockCtx<'a> {
                                     .get(&inputs[1])
                                     .map(|&(a, b)| (a, b, inputs[0]))
                             })
+                            .filter(|&(ca, cb, _)| {
+                                !self.multi_def_vregs.contains(&ca)
+                                    && !self.multi_def_vregs.contains(&cb)
+                            })
                     {
                         self.emit_def_inst(
                             out,
@@ -1477,21 +1484,25 @@ impl<'a> BlockCtx<'a> {
                             true,
                             inst.provenance.clone(),
                         )?;
-                        if matches!(inst.kind, SelectedInstructionKind::PackedClmulStepU64x2) {
-                            self.clmul_origin.insert(v, (inputs[0], inputs[1]));
-                        } else if matches!(
-                            inst.kind,
-                            SelectedInstructionKind::PackedBitAndI16x8
-                                | SelectedInstructionKind::PackedBitAndU32x4
-                                | SelectedInstructionKind::PackedBitAndU8x16
-                        ) {
-                            self.bit_and_origin.insert(v, (inputs[0], inputs[1]));
-                        } else if matches!(
-                            inst.kind,
-                            SelectedInstructionKind::PackedBitAndNotI16x8
-                                | SelectedInstructionKind::PackedBitAndNotU32x4
-                        ) {
-                            self.bit_andnot_origin.insert(v, (inputs[0], inputs[1]));
+                        let inputs_single_def = !self.multi_def_vregs.contains(&inputs[0])
+                            && !self.multi_def_vregs.contains(&inputs[1]);
+                        if inputs_single_def {
+                            if matches!(inst.kind, SelectedInstructionKind::PackedClmulStepU64x2) {
+                                self.clmul_origin.insert(v, (inputs[0], inputs[1]));
+                            } else if matches!(
+                                inst.kind,
+                                SelectedInstructionKind::PackedBitAndI16x8
+                                    | SelectedInstructionKind::PackedBitAndU32x4
+                                    | SelectedInstructionKind::PackedBitAndU8x16
+                            ) {
+                                self.bit_and_origin.insert(v, (inputs[0], inputs[1]));
+                            } else if matches!(
+                                inst.kind,
+                                SelectedInstructionKind::PackedBitAndNotI16x8
+                                    | SelectedInstructionKind::PackedBitAndNotU32x4
+                            ) {
+                                self.bit_andnot_origin.insert(v, (inputs[0], inputs[1]));
+                            }
                         }
                         (id, v)
                     };

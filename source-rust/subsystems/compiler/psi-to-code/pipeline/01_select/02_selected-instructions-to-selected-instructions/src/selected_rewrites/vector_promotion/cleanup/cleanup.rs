@@ -235,7 +235,8 @@ pub(super) fn fold_boolean_branches(
                     && not_mem
                     && has_unpinned_operands(inst)
                     && inst.provenance.edges.is_empty()
-                    && inst.provenance.obligations.is_empty()
+                    && !inst.provenance.has_any_obligations()
+                    && inst.provenance.work_settles_only_claimed_sites()
                     && (can_transfer_to_term || inst.provenance.work.is_empty())
                 {
                     remove_indices.push(idx);
@@ -248,7 +249,8 @@ pub(super) fn fold_boolean_branches(
                     && not_mem
                     && has_unpinned_operands(inst)
                     && inst.provenance.edges.is_empty()
-                    && inst.provenance.obligations.is_empty()
+                    && !inst.provenance.has_any_obligations()
+                    && inst.provenance.work_settles_only_claimed_sites()
                     && (can_transfer_to_term || inst.provenance.work.is_empty())
                 {
                     remove_indices.push(idx);
@@ -438,7 +440,8 @@ pub(super) fn fold_boolean_branches(
                             _ => break,
                         };
                         if !cmp_final.provenance.edges.is_empty()
-                            || !cmp_final.provenance.obligations.is_empty()
+                            || cmp_final.provenance.has_any_obligations()
+                            || !cmp_final.provenance.work_settles_only_claimed_sites()
                             || origin_index.has_any(cmp_final.id)
                             || (has_mem_accesses && mem_access_insts.contains(cmp_final.id.0))
                             || !has_unpinned_operands(cmp_final)
@@ -485,9 +488,11 @@ pub(super) fn fold_boolean_branches(
                     || use_counts.get(v_out.0).copied().unwrap_or(0) != 1
                     || is_multi_def(v_out)
                     || !cset_not.provenance.edges.is_empty()
-                    || !cset_not.provenance.obligations.is_empty()
+                    || cset_not.provenance.has_any_obligations()
+                    || !cset_not.provenance.work_settles_only_claimed_sites()
                     || !cmp_not.provenance.edges.is_empty()
-                    || !cmp_not.provenance.obligations.is_empty()
+                    || cmp_not.provenance.has_any_obligations()
+                    || !cmp_not.provenance.work_settles_only_claimed_sites()
                     || origin_index.has_any(cmp_not.id)
                     || origin_index.has_other(cset_not.id, v_out)
                     || (has_mem_accesses
@@ -507,7 +512,8 @@ pub(super) fn fold_boolean_branches(
                     || use_counts.get(v_in.0).copied().unwrap_or(0) != 1
                     || is_multi_def(v_in)
                     || !prev_cset.provenance.edges.is_empty()
-                    || !prev_cset.provenance.obligations.is_empty()
+                    || prev_cset.provenance.has_any_obligations()
+                    || !prev_cset.provenance.work_settles_only_claimed_sites()
                     || (has_mem_accesses && mem_access_insts.contains(prev_cset.id.0))
                     || !has_unpinned_operands(prev_cset)
                 {
@@ -530,7 +536,9 @@ pub(super) fn fold_boolean_branches(
                 || use_counts.get(cur_vreg.0).copied().unwrap_or(0) != 1
                 || is_multi_def(cur_vreg)
                 || !cset_base.provenance.edges.is_empty()
-                || !cset_base.provenance.obligations.is_empty()
+                || cset_base.provenance.has_any_obligations()
+                || !cset_base.provenance.work_settles_only_claimed_sites()
+                || !cmp_base.provenance.work_settles_only_claimed_sites()
                 || origin_index.has_other(cset_base.id, cur_vreg)
                 || (has_mem_accesses && mem_access_insts.contains(cset_base.id.0))
                 || !has_unpinned_operands(cset_base)
@@ -1158,7 +1166,7 @@ pub(super) fn eliminate_dead_local_stores_cfg(
                 {
                     let prov_ok = is_pure_provenance(&inst.provenance)
                         || (can_transfer_work
-                            && inst.provenance.obligations.is_empty()
+                            && !inst.provenance.has_any_obligations()
                             && (inst.provenance.edges.is_empty() || can_transfer_edges_to_term));
                     if !bitset_any_in_range(&cur, base + off, base + end)
                         && prov_ok
@@ -1442,7 +1450,7 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
                             .is_some_and(|ranges| intervals_cover_range(ranges, start, end));
                         let prov_ok = is_pure_provenance(&inst.provenance)
                             || (can_transfer_work
-                                && inst.provenance.obligations.is_empty()
+                                && !inst.provenance.has_any_obligations()
                                 && inst.provenance.edges.is_empty());
                         if covered
                             && prov_ok
@@ -1484,7 +1492,7 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
                             .is_some_and(|ranges| intervals_cover_range(ranges, start, end));
                         let prov_ok = is_pure_provenance(&inst.provenance)
                             || (can_transfer_work
-                                && inst.provenance.obligations.is_empty()
+                                && !inst.provenance.has_any_obligations()
                                 && inst.provenance.edges.is_empty());
                         if covered
                             && prov_ok
@@ -1521,7 +1529,7 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
                         .is_some_and(|ranges| intervals_cover_range(ranges, start, end));
                     let prov_ok = is_pure_provenance(&inst.provenance)
                         || (can_transfer_work
-                            && inst.provenance.obligations.is_empty()
+                            && !inst.provenance.has_any_obligations()
                             && inst.provenance.edges.is_empty());
                     if covered
                         && prov_ok
@@ -2419,7 +2427,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     && inst.operands[0].fixed_view.is_none()
                     && inst.operands[1].fixed_view.is_none()
                     && inst.operands[1].tied_to.is_none()
-                    && inst.provenance.obligations.is_empty()
+                    && !inst.provenance.has_any_obligations()
                     && ((matches!(inst.kind, SelectedInstructionKind::CopyI64)
                         && !matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. }))
                         || (matches!(
@@ -2538,7 +2546,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         && inst.operands[1].tied_to.is_none()
                         && (is_pure_provenance(&inst.provenance)
                             || (plain_reads.get(inst.id.0) == Some(&true)
-                                && inst.provenance.obligations.is_empty()
+                                && !inst.provenance.has_any_obligations()
                                 && inst.provenance.edges.is_empty()
                                 && inst.operands[0].access == RegisterOperandAccess::Use
                                 && inst.operands[1].access == RegisterOperandAccess::Def
@@ -3274,7 +3282,7 @@ pub(super) fn make_operands(
 }
 
 pub(super) fn is_pure_provenance(p: &SelectedInstructionProvenance) -> bool {
-    p.work.is_empty() && p.obligations.is_empty() && p.edges.is_empty()
+    p.work.is_empty() && !p.has_any_obligations() && p.edges.is_empty()
 }
 
 pub(super) fn is_pure_scalar_provenance(p: &SelectedInstructionProvenance) -> bool {

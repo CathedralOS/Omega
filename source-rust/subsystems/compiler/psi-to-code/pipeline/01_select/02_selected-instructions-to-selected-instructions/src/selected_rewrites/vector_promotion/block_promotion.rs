@@ -698,10 +698,14 @@ impl<'a> BlockCtx<'a> {
                         bytes[..(width as usize)].copy_from_slice(src_slice);
                         let can_forward_base = (width == 8 || width == 4)
                             && !self.multi_def_vregs.contains(&dst)
-                            && inst.provenance.obligations.is_empty()
+                            && !inst.provenance.has_any_obligations()
                             && !self.obligation_read_insts.contains(&inst.id)
-                            && inst.operands[1].fixed_view.is_none()
-                            && inst.operands[1].tied_to.is_none();
+                            && inst.implicit_uses.is_empty()
+                            && inst.implicit_defs.is_empty()
+                            && inst
+                                .operands
+                                .iter()
+                                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none());
                         let forward_gpr = can_forward_base
                             .then(|| {
                                 if width == 8 {
@@ -854,6 +858,7 @@ impl<'a> BlockCtx<'a> {
                             | SelectedInstructionKind::Load16 { .. }
                     ) && inst.operands.len() == 2
                         && is_pure_provenance(&inst.provenance)
+                        && !self.obligation_read_insts.contains(&inst.id)
                         && let Some(PtrOrigin::External { base, offset }) =
                             self.resolve_ptr(inst.operands[0].virtual_register)
                     {
@@ -932,9 +937,13 @@ impl<'a> BlockCtx<'a> {
                 }
                 SelectedInstructionKind::PackedFromGpr64Pair => {
                     if inst.operands.len() == 3
-                        && inst.operands[2].fixed_view.is_none()
-                        && inst.operands[2].tied_to.is_none()
-                        && inst.provenance.obligations.is_empty()
+                        && inst.implicit_uses.is_empty()
+                        && inst.implicit_defs.is_empty()
+                        && inst
+                            .operands
+                            .iter()
+                            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                        && !inst.provenance.has_any_obligations()
                         && inst.provenance.edges.is_empty()
                     {
                         let lo = inst.operands[0].virtual_register;
@@ -984,7 +993,9 @@ impl<'a> BlockCtx<'a> {
                                 clobbers: load_row.clobbers.clone(),
                                 provenance: inst.provenance.clone(),
                             });
-                            self.vec_high8_zero.insert(dst, false);
+                            if !self.multi_def_vregs.contains(&dst) {
+                                self.vec_high8_zero.insert(dst, false);
+                            }
                             self.folded_ext_load_groups
                                 .push(FoldedExtLoadGroup::from_pair(
                                     orig_lo.inst_id,
@@ -1024,9 +1035,13 @@ impl<'a> BlockCtx<'a> {
                             });
                         if let Some(total_off) = total_off_opt
                             && all_known
-                            && inst.operands[1].fixed_view.is_none()
-                            && inst.operands[1].tied_to.is_none()
-                            && inst.provenance.obligations.is_empty()
+                            && inst.implicit_uses.is_empty()
+                            && inst.implicit_defs.is_empty()
+                            && inst
+                                .operands
+                                .iter()
+                                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                            && !inst.provenance.has_any_obligations()
                             && !self.obligation_read_insts.contains(&inst.id)
                             && let Some(copy_key) = self.packed_keys.copy_128_reg
                         {
@@ -1040,15 +1055,17 @@ impl<'a> BlockCtx<'a> {
                                 need_zero_ext_to_16,
                                 None,
                             )?;
-                            if width <= 8 && need_zero_ext_to_16 {
-                                self.vec_high8_zero.insert(dst, true);
-                            } else if width == 8 {
-                                let high_zero = self
-                                    .vec_high8_zero
-                                    .get(&resolved_v)
-                                    .copied()
-                                    .unwrap_or(false);
-                                self.vec_high8_zero.insert(dst, high_zero);
+                            if !self.multi_def_vregs.contains(&dst) {
+                                if width <= 8 && need_zero_ext_to_16 {
+                                    self.vec_high8_zero.insert(dst, true);
+                                } else if width == 8 {
+                                    let high_zero = self
+                                        .vec_high8_zero
+                                        .get(&resolved_v)
+                                        .copied()
+                                        .unwrap_or(false);
+                                    self.vec_high8_zero.insert(dst, high_zero);
+                                }
                             }
                             let copy_row = constraint_row(self.environment, copy_key)?;
                             out.push(SelectedInstruction {
@@ -1076,19 +1093,25 @@ impl<'a> BlockCtx<'a> {
                             self.resolve_ptr(inst.operands[0].virtual_register)
                         && let Some(total_off) = offset.checked_add(*byte_offset)
                         && let Some(&stored_vec) = self.ext_vec_store_origin.get(&(base, total_off))
-                        && inst.operands[1].fixed_view.is_none()
-                        && inst.operands[1].tied_to.is_none()
-                        && inst.provenance.obligations.is_empty()
+                        && inst.implicit_uses.is_empty()
+                        && inst.implicit_defs.is_empty()
+                        && inst
+                            .operands
+                            .iter()
+                            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                        && !inst.provenance.has_any_obligations()
                         && !self.obligation_read_insts.contains(&inst.id)
                         && let Some(copy_key) = self.packed_keys.copy_128_reg
                     {
                         let dst = inst.operands[1].virtual_register;
-                        let high_zero = self
-                            .vec_high8_zero
-                            .get(&stored_vec)
-                            .copied()
-                            .unwrap_or(false);
-                        self.vec_high8_zero.insert(dst, high_zero);
+                        if !self.multi_def_vregs.contains(&dst) {
+                            let high_zero = self
+                                .vec_high8_zero
+                                .get(&stored_vec)
+                                .copied()
+                                .unwrap_or(false);
+                            self.vec_high8_zero.insert(dst, high_zero);
+                        }
                         let copy_row = constraint_row(self.environment, copy_key)?;
                         out.push(SelectedInstruction {
                             id: inst.id,
@@ -1291,7 +1314,10 @@ impl<'a> BlockCtx<'a> {
                         let a = inst.operands[0].virtual_register;
                         let b = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
-                        if !self.multi_def_vregs.contains(&dst) {
+                        if !self.multi_def_vregs.contains(&dst)
+                            && !self.multi_def_vregs.contains(&a)
+                            && !self.multi_def_vregs.contains(&b)
+                        {
                             self.bit_and_origin.insert(dst, (a, b));
                         }
                     }
@@ -1303,7 +1329,10 @@ impl<'a> BlockCtx<'a> {
                         let mask = inst.operands[0].virtual_register;
                         let val = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
-                        if !self.multi_def_vregs.contains(&dst) {
+                        if !self.multi_def_vregs.contains(&dst)
+                            && !self.multi_def_vregs.contains(&mask)
+                            && !self.multi_def_vregs.contains(&val)
+                        {
                             self.bit_andnot_origin.insert(dst, (mask, val));
                         }
                     }
@@ -1312,9 +1341,20 @@ impl<'a> BlockCtx<'a> {
                 SelectedInstructionKind::PackedBitOrU32x4Reg
                 | SelectedInstructionKind::PackedBitOrU8x16Reg => {
                     if inst.operands.len() == 3
-                        && inst.operands[2].fixed_view.is_none()
-                        && inst.operands[2].tied_to.is_none()
+                        && inst.implicit_uses.is_empty()
+                        && inst.implicit_defs.is_empty()
+                        && inst
+                            .operands
+                            .iter()
+                            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
                         && let Some((bsl_key, bsl_row)) = bsl_target
+                        && bsl_row.operands.len() == 4
+                        && bsl_row.implicit_uses.is_empty()
+                        && bsl_row.implicit_defs.is_empty()
+                        && bsl_row
+                            .clobbers
+                            .iter()
+                            .all(|u| inst.clobbers.contains(u) || !self.flag_units.contains(u))
                     {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
@@ -1356,10 +1396,11 @@ impl<'a> BlockCtx<'a> {
                     byte_offset,
                 } if self.local_slots.contains(slot) => {
                     let val = inst.operands[0].virtual_register;
-                    self.flush_pending_overlap(&mut out, *slot, *byte_offset, 8, true)?;
-                    if let Some(target) = self.slot_bytes.get_mut(slot)
-                        && (*byte_offset as usize) + 8 <= target.len()
+                    if let Some(end) = (*byte_offset as usize).checked_add(8)
+                        && self.slot_bytes.get(slot).is_some_and(|b| end <= b.len())
                     {
+                        self.flush_pending_overlap(&mut out, *slot, *byte_offset, 8, true)?;
+                        let target = self.slot_bytes.get_mut(slot).unwrap();
                         let root_fpr = self.fpr_copy_origin.get(&val).copied().unwrap_or(val);
                         if !self.multi_def_vregs.contains(&root_fpr) {
                             for i in 0..8usize {
@@ -1369,8 +1410,12 @@ impl<'a> BlockCtx<'a> {
                                 };
                             }
                         } else {
-                            target[(*byte_offset as usize)..(*byte_offset as usize + 8)]
-                                .fill(SymByte::Unknown);
+                            target[(*byte_offset as usize)..end].fill(SymByte::Unknown);
+                        }
+                    } else if let Some(len) = self.slot_bytes.get(slot).map(|b| b.len() as u32) {
+                        self.flush_pending_overlap(&mut out, *slot, 0, len, false)?;
+                        if let Some(target) = self.slot_bytes.get_mut(slot) {
+                            target.fill(SymByte::Unknown);
                         }
                     }
                     out.push(inst.clone());
@@ -1410,14 +1455,14 @@ impl<'a> BlockCtx<'a> {
                     byte_offset,
                 } if self.local_slots.contains(slot) => {
                     let src_v = inst.operands[0].virtual_register;
-                    self.flush_pending_overlap(&mut out, *slot, *byte_offset, 16, true)?;
-                    if let Some(target) = self.slot_bytes.get_mut(slot)
-                        && (*byte_offset as usize) + 16 <= target.len()
+                    if let Some(end) = (*byte_offset as usize).checked_add(16)
+                        && self.slot_bytes.get(slot).is_some_and(|b| end <= b.len())
                     {
+                        self.flush_pending_overlap(&mut out, *slot, *byte_offset, 16, true)?;
+                        let target = self.slot_bytes.get_mut(slot).unwrap();
                         let is_zero = self.materialized_zero_xmm == Some(src_v);
                         if is_zero {
-                            target[(*byte_offset as usize)..(*byte_offset as usize + 16)]
-                                .fill(SymByte::Const(0));
+                            target[(*byte_offset as usize)..end].fill(SymByte::Const(0));
                             self.maybe_complete_local_vec_chunk(*slot, *byte_offset, 16);
                         } else if !self.multi_def_vregs.contains(&src_v) {
                             for i in 0..16 {
@@ -1428,8 +1473,12 @@ impl<'a> BlockCtx<'a> {
                             }
                             self.maybe_complete_local_vec_chunk(*slot, *byte_offset, 16);
                         } else {
-                            target[(*byte_offset as usize)..(*byte_offset as usize + 16)]
-                                .fill(SymByte::Unknown);
+                            target[(*byte_offset as usize)..end].fill(SymByte::Unknown);
+                        }
+                    } else if let Some(len) = self.slot_bytes.get(slot).map(|b| b.len() as u32) {
+                        self.flush_pending_overlap(&mut out, *slot, 0, len, false)?;
+                        if let Some(target) = self.slot_bytes.get_mut(slot) {
+                            target.fill(SymByte::Unknown);
                         }
                     }
                     out.push(inst.clone());
@@ -1498,11 +1547,11 @@ impl<'a> BlockCtx<'a> {
                         && inst.operands.len() == 1
                     {
                         let dst = inst.operands[0].virtual_register;
-                        self.vec_high8_zero.insert(dst, true);
-                        if !self.multi_def_vregs.contains(&dst)
-                            && self.materialized_zero_xmm.is_none()
-                        {
-                            self.materialized_zero_xmm = Some(dst);
+                        if !self.multi_def_vregs.contains(&dst) {
+                            self.vec_high8_zero.insert(dst, true);
+                            if self.materialized_zero_xmm.is_none() {
+                                self.materialized_zero_xmm = Some(dst);
+                            }
                         }
                         out.push(inst.clone());
                     } else if matches!(inst.kind, SelectedInstructionKind::ZeroBytes)
@@ -1575,6 +1624,8 @@ impl<'a> BlockCtx<'a> {
                         }
                     } else if matches!(inst.kind, SelectedInstructionKind::StoreEncodedScalar)
                         && inst.operands.len() == 6
+                        && inst.implicit_uses.is_empty()
+                        && inst.implicit_defs.is_empty()
                         && !inst
                             .operands
                             .iter()
@@ -1584,6 +1635,8 @@ impl<'a> BlockCtx<'a> {
                         && let Some(store_key) = self.keys.store
                         && let Some(store_row) = self.environment.constraint(store_key)
                         && store_row.operands.len() == 2
+                        && store_row.implicit_uses.is_empty()
+                        && store_row.implicit_defs.is_empty()
                         && store_row
                             .operands
                             .iter()
@@ -1647,6 +1700,8 @@ impl<'a> BlockCtx<'a> {
                         }
                     } else if matches!(inst.kind, SelectedInstructionKind::LoadEncodedScalar)
                         && inst.operands.len() == 6
+                        && inst.implicit_uses.is_empty()
+                        && inst.implicit_defs.is_empty()
                         && !inst
                             .operands
                             .iter()
@@ -1687,7 +1742,7 @@ impl<'a> BlockCtx<'a> {
                         let ptr = inst.operands[0].virtual_register;
                         let dst = inst.operands[5].virtual_register;
                         let loaded_slice = if !self.multi_def_vregs.contains(&dst)
-                            && inst.provenance.obligations.is_empty()
+                            && !inst.provenance.has_any_obligations()
                             && !self.obligation_read_insts.contains(&inst.id)
                             && let Some(PtrOrigin::Local { slot, offset }) = self.resolve_ptr(ptr)
                         {
@@ -1807,6 +1862,16 @@ impl<'a> BlockCtx<'a> {
                         // non-constant encoded scalar ops) must observe flushed
                         // pending vector writes and invalidate stale symbolic bytes.
                         if !self.slot_bytes.is_empty() {
+                            if let Some(access) = inst.kind.frame_slot_access()
+                                && let FrameStorageSlotId::Local(slot) = access.slot
+                                && let Some(len) =
+                                    self.slot_bytes.get(&slot).map(|b| b.len() as u32)
+                            {
+                                self.flush_pending_overlap(&mut out, slot, 0, len, false)?;
+                                if let Some(bytes) = self.slot_bytes.get_mut(&slot) {
+                                    bytes.fill(SymByte::Unknown);
+                                }
+                            }
                             for op in &inst.operands {
                                 if let Some(PtrOrigin::Local { slot, .. }) =
                                     self.resolve_ptr(op.virtual_register)
@@ -2126,10 +2191,19 @@ impl<'a> BlockCtx<'a> {
         val: VirtualRegisterId,
     ) -> Result<(), StructuralRewriteError> {
         let arch = self.environment.physical().model().architecture;
+        let inst_rewritable = inst.implicit_uses.is_empty()
+            && inst.implicit_defs.is_empty()
+            && inst
+                .operands
+                .iter()
+                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+            && !self.multi_def_vregs.contains(&base);
         let src_bytes = self.gpr_bytes_or_symbolic(val);
-        if byte_size == 4
+        if inst_rewritable
+            && byte_size == 4
             && packed_mem_offset_supported(arch, eff_off, 4)
             && let Some(v) = match_vec_lanes(&src_bytes[0..4], 0)
+            && !self.multi_def_vregs.contains(&v)
         {
             let store_inst = self.make_inst(
                 SelectedInstructionKind::PackedStore32 {
@@ -2155,9 +2229,11 @@ impl<'a> BlockCtx<'a> {
             out.push(store_inst);
             return Ok(());
         }
-        if byte_size == 8
+        if inst_rewritable
+            && byte_size == 8
             && packed_mem_offset_supported(arch, eff_off, 8)
             && let Some(v) = match_vec_lanes(&src_bytes[0..8], 0)
+            && !self.multi_def_vregs.contains(&v)
         {
             let store_inst = self.make_inst(
                 SelectedInstructionKind::PackedStore64 {
