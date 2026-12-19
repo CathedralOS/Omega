@@ -225,7 +225,8 @@ impl Projection {
                         15
                     }
                     Row::CatalogCall => 10,
-                    Row::Other(_) => 255,
+                    Row::Other(_) | Row::AddressBorrow => 255,
+                    Row::MutabilityUpgrade => 16,
                     Row::BoundaryCall(boundary_id) | Row::ProcessExit(boundary_id) => {
                         let key = row.boundary_slot().expect("boundary row");
                         let Ok(binding_index) = self
