@@ -302,8 +302,18 @@ machine copy_leaves(
         source == 0 || source > locals.arrays.length || source > locals.homes.length || source > locals.layout.array_elements.length -> false,
         target == 0 || target == source || target > locals.layout.array_elements.length -> false,
         op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY ->
-            target <= locals.homes.length && op.constant > 0 && op.constant == locals.homes[target -1].count && op.constant == locals.homes[source - 1].count
-                && copy_record(locals, operations, cursor, target, source, 0, 0, op.constant, 0),
+            target <= locals.homes.length && op.constant > 0 && op.constant == locals.homes[source - 1].count && op.constant_high <= locals.homes[target -1].count
+                && op.constant <= locals.homes[target -1].count - op.constant_high && copy_record(
+                locals,
+                operations,
+                cursor,
+                target,
+                source,
+                op.constant_high,
+                0,
+                op.constant,
+                0
+            ),
         !locals.arrays[source - 1].live ->
             establish(locals, target, op.constant) && copy_record(locals, operations, cursor, target, source, 0, op.constant_high, op.constant, 0)
                 && materialize(locals, target, op.constant, operations, cursor),

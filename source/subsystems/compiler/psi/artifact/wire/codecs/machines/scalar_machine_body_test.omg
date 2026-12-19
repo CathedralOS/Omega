@@ -8742,3 +8742,80 @@ public machine test_zeroed_scalar_array_record_field_initializer()
     require_true(op.record_arguments.count == 1 && op.record_arguments.fields == 4 && records.count == 1);
     require_true(records.rows[0].place == 1 && records.rows[0].destination_field == 1 && records.rows[0].count == 4);
 }
+
+public machine test_replace_record_array_element_and_affine_copy_member()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 3;
+    // Place 1: [Item; 3] record array (fields_per_element = 2, record_element = 20).
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 21,
+        record_element: 20,
+        extent: 3,
+        fields_per_element: 2,
+        count: 2,
+        first: 0,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    // Place 2: owned Item { key: u32, val: u32 } (storage = 20, count = 2).
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        storage: 20,
+        count: 2,
+        first: 6,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    // Place 3: affine record with embedded [u8; 4] member (storage = 30, count = 4).
+    locals.slots[2] = |homes|::Place {
+        live: true,
+        storage: 30,
+        count: 4,
+        first: 8,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.roots = |sets|::set(locals.roots, 3, true);
+    locals.members[0] = |homes|::Member {
+        id: 1,
+        identity: 1,
+        first: 8,
+        width: 4,
+        storage: 10,
+        next: 1,
+        nested: false,
+        ..
+    };
+    locals.member_count = 1;
+    locals.first_member[8] = 0;
+
+    let arg: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_OWNED, .. };
+
+    // Negative twin 1: out-of-range element index (3 >= extent 3) must fail closed.
+    require_true(!|homes|::replace_record_element(@mutable locals, 1, 3, @arg));
+    // Negative twin 2: mismatched source storage (99 != 20) must fail closed.
+    locals.slots[1].storage = 99;
+    require_true(!|homes|::replace_record_element(@mutable locals, 1, 2, @arg));
+    locals.slots[1].storage = 20;
+
+    // Positive: replacing element 2 of [Item; 3] with matching Item succeeds and retires source.
+    require_true(|homes|::replace_record_element(@mutable locals, 1, 2, @arg));
+    require_true(|sets|::contains (locals.retire, 2));
+
+    // Positive: entry-block live owned affine root resolves embedded array member via copy_member.
+    mutable path: |places|::StructuralPathList;
+    path.len = 1;
+    path.segments[0].tag = |places|::SEG_FIELD;
+    path.segments[0].field_index = 1;
+    let member: |homes|::Member = |homes|::copy_member(@locals, 3, @path);
+    require_true(member.storage == 10 && member.width == 4 && member.first == 0);
+
+    // Negative twin 3: after closing the entry block without ordered flag, copy_member refuses affine root.
+    locals.closed = true;
+    let closed_member: |homes|::Member = |homes|::copy_member(@locals, 3, @path);
+    require_true(closed_member.storage == 0);
+}
