@@ -1,3 +1,9 @@
+// Package entry point for `package-manager/review/evidence/encoding/framing_and_permission_acceptance`.
+//
+// Directory map:
+// - `bounded_reader_and_escaped_atoms.omg`   — bounded reader and escaped-atom codecs
+// - `permission_acceptance_and_locators.omg` — permission acceptance and locator encoding
+
 use bounded_reader_and_escaped_atoms.omg as bre;
 use permission_acceptance_and_locators.omg as pal;
 

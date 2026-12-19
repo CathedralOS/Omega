@@ -1,6 +1,6 @@
 use order.omg as ord;
 use session.omg as ses;
-use build_session_entrypoints.omg as ep;
+use build_session.omg as ep;
 
 public data ReviewBuildSessionBufs {
     graph: |ord|::PackageClosureGraph;

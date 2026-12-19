@@ -1,6 +1,6 @@
 use comparison_fingerprints.omg as fp;
 use review_rendering.omg as rend;
-use review_fingerprints_and_rendering_entrypoints.omg as ep;
+use review_fingerprints_and_rendering.omg as ep;
 
 public trait ReviewFingerprintsAndRenderingTests {
     machine run()

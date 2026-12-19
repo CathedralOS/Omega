@@ -1,6 +1,6 @@
 use text_framing_scanner.omg as tfs;
 use external_lifetime_partition.omg as elp;
-use text_recovery_and_external_validation_entrypoints.omg as ep;
+use text_recovery_and_external_validation.omg as ep;
 
 public trait TextRecoveryAndExternalValidationTests {
     machine run()

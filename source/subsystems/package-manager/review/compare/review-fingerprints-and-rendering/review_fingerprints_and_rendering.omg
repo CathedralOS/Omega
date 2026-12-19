@@ -1,3 +1,9 @@
+// Package entry point for `package-manager/review/compare/review-fingerprints-and-rendering`.
+//
+// Directory map:
+// - `comparison_fingerprints.omg` — review comparison commitment fingerprints
+// - `review_rendering.omg`        — review diff and summary rendering
+
 use comparison_fingerprints.omg as fp;
 use review_rendering.omg as rend;
 
