@@ -34,7 +34,8 @@ fn materialize_coalesced_vec(
             // Keep the zero in a vector register only across a store run that
             // the selector can cross. An intervening call can clobber every lane.
             let reusable = last_zero_store.filter(|&(last, _)| {
-                last < slot_idx && insts[last + 1..slot_idx].iter().all(is_barrier_free)
+                last < slot_idx
+                    && (last + 1..slot_idx).all(|k| removed[k] || is_barrier_free(&insts[k]))
             });
             let zero = if let Some((_, zero)) = reusable {
                 zero
@@ -77,7 +78,10 @@ fn materialize_coalesced_vec(
                 last < slot_idx
                     && last_g == gpr
                     && last_lb == lane_bytes
-                    && insts[last + 1..slot_idx].iter().all(is_barrier_free)
+                    && (last + 1..slot_idx).all(|k| {
+                        removed[k]
+                            || (is_barrier_free(&insts[k]) && !inst_redefines(&insts[k], gpr))
+                    })
             });
             let vec_reg = if let Some((_, _, _, v)) = reusable {
                 v
@@ -193,6 +197,32 @@ fn inst_redefines(inst: &SelectedInstruction, vreg: VirtualRegisterId) -> bool {
     })
 }
 
+fn inst_is_work_motion_barrier(inst: &SelectedInstruction) -> bool {
+    !inst.provenance.obligations.is_empty()
+        || inst.kind.is_call_or_barrier()
+        || matches!(inst.kind, SelectedInstructionKind::Crash)
+}
+
+fn can_coalesce_store_provenances(
+    insts: &[SelectedInstruction],
+    removed: &[bool],
+    drop_indices: &[usize],
+    last_idx: usize,
+) -> bool {
+    let mut merged = insts[last_idx].provenance.clone();
+    for &drop_idx in drop_indices {
+        if !insts[drop_idx].provenance.work.is_empty()
+            && (drop_idx + 1..last_idx).any(|k| {
+                !removed[k] && !drop_indices.contains(&k) && inst_is_work_motion_barrier(&insts[k])
+            })
+        {
+            return false;
+        }
+        merge_provenance_into(&mut merged, insts[drop_idx].provenance.clone());
+    }
+    merged.work_settles_only_claimed_sites()
+}
+
 fn can_skip_external_store_coalescing(ext8_count: usize, ext4_count: usize) -> bool {
     ext8_count < 2 && ext4_count < 4
 }
@@ -266,8 +296,13 @@ pub(super) fn coalesce_external_stores(
                 i += 1;
                 continue;
             }
+            let src_vreg_opt = match info1.source {
+                ExtStoreSource::VecSlice(v, _) | ExtStoreSource::GprSplat(v, _) => Some(v),
+                ExtStoreSource::Zero => None,
+            };
 
-            // Scan forward over instructions that do not touch memory or redefine `info1.base`.
+            // Scan forward over instructions that do not touch memory or redefine `info1.base`
+            // or the source register carried by `info1`.
             let mut match_idx = None;
             let limit = (i + 1 + MAX_EXTERNAL_COALESCE_WINDOW).min(insts.len());
             for (j, mid) in insts.iter().enumerate().take(limit).skip(i + 1) {
@@ -285,12 +320,16 @@ pub(super) fn coalesce_external_stores(
                             Some(CoalescedVecSource::Zero)
                         }
                         (ExtStoreSource::VecSlice(v1, 0), ExtStoreSource::VecSlice(v2, 8))
-                            if v1 == v2 && info1.offset.checked_add(8) == Some(info2.offset) =>
+                            if v1 == v2
+                                && !is_multi_def(v1)
+                                && info1.offset.checked_add(8) == Some(info2.offset) =>
                         {
                             Some(CoalescedVecSource::Existing(v1))
                         }
                         (ExtStoreSource::VecSlice(v1, 8), ExtStoreSource::VecSlice(v2, 0))
-                            if v1 == v2 && info2.offset.checked_add(8) == Some(info1.offset) =>
+                            if v1 == v2
+                                && !is_multi_def(v1)
+                                && info2.offset.checked_add(8) == Some(info1.offset) =>
                         {
                             Some(CoalescedVecSource::Existing(v1))
                         }
@@ -312,6 +351,7 @@ pub(super) fn coalesce_external_stores(
                             low_off,
                             16,
                         )
+                        && can_coalesce_store_provenances(insts, &removed, &[i], j)
                     {
                         match_idx = Some((j, low_off, vec_src));
                         break;
@@ -320,6 +360,7 @@ pub(super) fn coalesce_external_stores(
                 if !is_barrier_free(mid)
                     || inst_redefines(mid, info1.base)
                     || is_multi_def(info1.base)
+                    || src_vreg_opt.is_some_and(|v| inst_redefines(mid, v))
                 {
                     break;
                 }
@@ -384,6 +425,8 @@ pub(super) fn coalesce_external_stores(
     // Coalesce 4 x 4-byte external stores (offsets `low_off + {0, 4, 8, 12}` in any order)
     // from the same vec128 register, all-zero constants, or splatted GPR into `PackedStore128`.
     if ext4_count >= 4 {
+        last_zero_store = None;
+        last_broadcast = None;
         let arch = environment.physical().model().architecture;
         let find_4x4_group = |insts: &[SelectedInstruction],
                               removed: &[bool],
@@ -506,6 +549,10 @@ pub(super) fn coalesce_external_stores(
                 group.sort_unstable();
                 let [s0, s1, s2, s3] = group;
                 debug_assert_eq!(s0, i);
+                if !can_coalesce_store_provenances(insts, &removed, &[s0, s1, s2], s3) {
+                    i += 1;
+                    continue;
+                }
                 let old0_id = insts[s0].id;
                 let old0_prov = insts[s0].provenance.clone();
                 removed[s0] = true;
@@ -704,6 +751,46 @@ fn inst_escapes_slot_ptr(inst: &SelectedInstruction, slot_ptrs: &[VirtualRegiste
     true
 }
 
+fn block_can_reach_self(block_idx: usize, all_blocks: &SelectedBlocks) -> bool {
+    let find_block_idx = |target: SelectedBlockId| -> Option<usize> {
+        let direct = target.0 as usize;
+        if all_blocks
+            .get(direct)
+            .is_some_and(|block| block.id == target)
+        {
+            return Some(direct);
+        }
+        all_blocks.iter().position(|block| block.id == target)
+    };
+    let mut visited = vec![false; all_blocks.len()];
+    let mut stack = Vec::new();
+    for succ in terminator_successors(&all_blocks[block_idx].terminator) {
+        if let Some(succ_idx) = find_block_idx(succ.block) {
+            if succ_idx == block_idx {
+                return true;
+            }
+            if !visited[succ_idx] {
+                visited[succ_idx] = true;
+                stack.push(succ_idx);
+            }
+        }
+    }
+    while let Some(curr) = stack.pop() {
+        for succ in terminator_successors(&all_blocks[curr].terminator) {
+            if let Some(succ_idx) = find_block_idx(succ.block) {
+                if succ_idx == block_idx {
+                    return true;
+                }
+                if !visited[succ_idx] {
+                    visited[succ_idx] = true;
+                    stack.push(succ_idx);
+                }
+            }
+        }
+    }
+    false
+}
+
 fn packed_dest_slot_or_regs_live_outside(
     insts: &[SelectedInstruction],
     packed_idx: usize,
@@ -723,6 +810,26 @@ fn packed_dest_slot_or_regs_live_outside(
     if insts[..packed_idx]
         .iter()
         .any(|inst| inst_escapes_slot_ptr(inst, slot_ptrs))
+    {
+        return true;
+    }
+    // If `block_idx` lies on a CFG cycle, instructions before `packed_idx` execute again
+    // on the next iteration and can observe `slot` or `dead_copy_regs` from this iteration.
+    if block_can_reach_self(block_idx, all_blocks)
+        && insts[..packed_idx].iter().any(|inst| {
+            (inst.kind.local_slot() == Some(slot)
+                && !matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. }))
+                || inst.operands.iter().any(|op| {
+                    !matches!(op.access, RegisterOperandAccess::Def)
+                        && (dead_copy_regs.contains(&op.virtual_register)
+                            || (slot_ptrs.contains(&op.virtual_register)
+                                && !matches!(
+                                    inst.kind,
+                                    SelectedInstructionKind::CopyI64
+                                        | SelectedInstructionKind::AddressOffset { .. }
+                                )))
+                })
+        })
     {
         return true;
     }
@@ -1459,6 +1566,75 @@ pub(super) fn coalesce_16byte_vector_copies(
         },
     }
 
+    let copy_addrs_disjoint = |a: CopyAddr, len_a: u32, b: CopyAddr, len_b: u32| -> bool {
+        match (a, b) {
+            (
+                CopyAddr::Frame {
+                    slot: s1,
+                    offset: o1,
+                },
+                CopyAddr::Frame {
+                    slot: s2,
+                    offset: o2,
+                },
+            ) => {
+                s1 != s2
+                    || u64::from(o1) + u64::from(len_a) <= u64::from(o2)
+                    || u64::from(o2) + u64::from(len_b) <= u64::from(o1)
+            }
+            (
+                CopyAddr::Frame {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                },
+                CopyAddr::External { .. },
+            )
+            | (
+                CopyAddr::External { .. },
+                CopyAddr::Frame {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                },
+            ) => is_non_escaping_slot(s),
+            (
+                CopyAddr::External {
+                    base: b1,
+                    offset: o1,
+                },
+                CopyAddr::External {
+                    base: b2,
+                    offset: o2,
+                },
+            ) => {
+                b1 == b2
+                    && (u64::from(o1) + u64::from(len_a) <= u64::from(o2)
+                        || u64::from(o2) + u64::from(len_b) <= u64::from(o1))
+            }
+            _ => false,
+        }
+    };
+
+    let can_merge_copy_provenances =
+        |insts: &[SelectedInstruction], keep_idx: usize, group_idxs: &[usize]| -> bool {
+            let mut merged = insts[keep_idx].provenance.clone();
+            for &idx in group_idxs {
+                if idx == keep_idx {
+                    continue;
+                }
+                if !insts[idx].provenance.work.is_empty() {
+                    let lo_k = idx.min(keep_idx);
+                    let hi_k = idx.max(keep_idx);
+                    if (lo_k + 1..hi_k)
+                        .any(|k| !group_idxs.contains(&k) && inst_is_work_motion_barrier(&insts[k]))
+                    {
+                        return false;
+                    }
+                }
+                merge_provenance_into(&mut merged, insts[idx].provenance.clone());
+            }
+            merged.work_settles_only_claimed_sites()
+        };
+
     let resolve_addr = |ptr: VirtualRegisterId, byte_offset: u32| -> Option<CopyAddr> {
         if let Some(&(slot, base_off)) = all_frame_ptrs.get(ptr.0) {
             Some(CopyAddr::Frame {
@@ -1566,15 +1742,13 @@ pub(super) fn coalesce_16byte_vector_copies(
                     }
                     break;
                 }
-                // Allow pure ops, other Load64s, and (when coalescing 32-byte
-                // vec256 copies) prior CopyHalf Store(8)s in the same batch.
-                let is_prior_copy_store = vec256_rows.is_some()
-                    && !vec256_slots.is_empty()
-                    && matches!(
-                        cand.kind,
-                        SelectedInstructionKind::Store { byte_size: 8, .. }
-                    )
-                    && half_inst_ids.contains(cand.id.0);
+                // Allow pure ops, other Load64s, and prior CopyHalf Store(8)s (so
+                // loads-before-stores `L0, L1, S0, S1` and batched 256-bit copies
+                // can pair; `span_ok` enforces disjointness for any non-quad store).
+                let is_prior_copy_store = matches!(
+                    cand.kind,
+                    SelectedInstructionKind::Store { byte_size: 8, .. }
+                ) && half_inst_ids.contains(cand.id.0);
                 if !is_pure_intervening(cand)
                     && !matches!(cand.kind, SelectedInstructionKind::Load64 { .. })
                     && !is_prior_copy_store
@@ -1691,10 +1865,12 @@ pub(super) fn coalesce_16byte_vector_copies(
                         // partially overlap an external 16-byte access by 8 bytes
                         // (it is either disjoint or the exact same 16 bytes, both
                         // of which preserve exact semantics under Load128+Store128).
+                        // An escaping 32-byte local slot CAN partially overlap an
+                        // external 16-byte access at offset +8 (`bytes 8..24`), so
+                        // it must NOT be exempted unless `loads_before_stores` holds.
                         is_non_escaping_slot(s)
                             || loads_before_stores
                             || (o1 == 0 && slot_size_of(s) == Some(16))
-                            || (o1.is_multiple_of(16) && slot_size_of(s) == Some(32))
                     }
                     (
                         CopyAddr::External {
@@ -1722,6 +1898,7 @@ pub(super) fn coalesce_16byte_vector_copies(
                 let store_max = lo.store_idx.max(hi.store_idx);
                 let min_i = load_min.min(store_min);
                 let max_i = load_max.max(store_max);
+                let allow_batched_256 = vec256_rows.is_some() && !vec256_slots.is_empty();
                 let mut span_ok = true;
                 for (k, mid) in insts.iter().enumerate().take(max_i + 1).skip(min_i) {
                     if k == lo.load_idx
@@ -1731,37 +1908,67 @@ pub(super) fn coalesce_16byte_vector_copies(
                     {
                         continue;
                     }
-                    let allow_batched_256 = vec256_rows.is_some() && !vec256_slots.is_empty();
-                    let mid_is_allowed_copy_part = allow_batched_256
-                        && matches!(
-                            mid.kind,
-                            SelectedInstructionKind::Load64 { .. }
-                                | SelectedInstructionKind::Store { byte_size: 8, .. }
-                        )
-                        && half_inst_ids.contains(mid.id.0);
-                    let mid_is_load_before_stores = allow_batched_256
-                        && matches!(mid.kind, SelectedInstructionKind::Load64 { .. })
-                        && k < store_min;
-                    if (!is_pure_intervening(mid)
-                        && !mid_is_allowed_copy_part
-                        && !mid_is_load_before_stores)
+                    let in_load_span = k >= load_min && k <= load_max;
+                    let in_store_span = k >= store_min && k <= store_max;
+                    let mid_allowed = if is_pure_intervening(mid) {
+                        true
+                    } else if allow_batched_256 {
+                        #[allow(clippy::wildcard_enum_match_arm)]
+                        // Only Load64 and 8-byte Store copy halves may interleave in batched 256-bit copies.
+                        match mid.kind {
+                            SelectedInstructionKind::Load64 { byte_offset }
+                                if !mid.operands.is_empty() =>
+                            {
+                                !in_store_span
+                                    || (half_inst_ids.contains(mid.id.0)
+                                        && resolve_addr(
+                                            mid.operands[0].virtual_register,
+                                            byte_offset,
+                                        )
+                                        .is_some_and(
+                                            |addr| copy_addrs_disjoint(addr, 8, lo.dst_addr, 16),
+                                        ))
+                            }
+                            SelectedInstructionKind::Store {
+                                byte_offset,
+                                byte_size: 8,
+                            } if !mid.operands.is_empty() && half_inst_ids.contains(mid.id.0) => {
+                                (!in_load_span && !in_store_span)
+                                    || resolve_addr(mid.operands[0].virtual_register, byte_offset)
+                                        .is_some_and(|addr| {
+                                            (!in_load_span
+                                                || copy_addrs_disjoint(addr, 8, lo.src_addr, 16))
+                                                && (!in_store_span
+                                                    || copy_addrs_disjoint(
+                                                        addr,
+                                                        8,
+                                                        lo.dst_addr,
+                                                        16,
+                                                    ))
+                                        })
+                            }
+                            _ => false,
+                        }
+                    } else {
+                        false
+                    };
+                    if !mid_allowed
                         || mid.operands.iter().any(|o| {
                             matches!(
                                 o.access,
                                 RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                            ) && ((o.virtual_register == lo.load_ptr
-                                && k >= load_min
-                                && k <= load_max)
-                                || (o.virtual_register == lo.store_ptr
-                                    && k >= store_min
-                                    && k <= store_max))
+                            ) && ((o.virtual_register == lo.load_ptr && in_load_span)
+                                || (o.virtual_register == lo.store_ptr && in_store_span))
                         })
                     {
                         span_ok = false;
                         break;
                     }
                 }
-                if span_ok {
+                if span_ok
+                    && can_merge_copy_provenances(insts, lo.load_idx, &[lo.load_idx, hi.load_idx])
+                    && can_merge_copy_provenances(insts, store_max, &[lo.store_idx, hi.store_idx])
+                {
                     used_half[a] = true;
                     used_half[b] = true;
                     all_quads.push(CopyQuad { block_idx, lo, hi });
@@ -1998,8 +2205,8 @@ pub(super) fn coalesce_16byte_vector_copies(
                 } else {
                     continue;
                 };
-                if !packed_mem_offset_supported(arch, q0.lo.load_off, 16)
-                    || !packed_mem_offset_supported(arch, q0.lo.store_off, 16)
+                if !packed_mem_offset_supported(arch, q0.lo.load_off, 32)
+                    || !packed_mem_offset_supported(arch, q0.lo.store_off, 32)
                 {
                     continue;
                 }
@@ -2019,6 +2226,28 @@ pub(super) fn coalesce_16byte_vector_copies(
                 let load_max = load_idxs.iter().copied().max().unwrap_or(0);
                 let store_min = store_idxs.iter().copied().min().unwrap_or(0);
                 let store_max = store_idxs.iter().copied().max().unwrap_or(0);
+                let loads_before_stores_32 = load_max < store_min;
+                let non_overlapping_32 = loads_before_stores_32
+                    || copy_addrs_disjoint(q0.lo.src_addr, 32, q0.lo.dst_addr, 32)
+                    || matches!(
+                        (q0.lo.src_addr, q0.lo.dst_addr),
+                        (
+                            CopyAddr::Frame {
+                                slot: FrameStorageSlotId::Local(s),
+                                offset: 0,
+                            },
+                            CopyAddr::External { .. },
+                        ) | (
+                            CopyAddr::External { .. },
+                            CopyAddr::Frame {
+                                slot: FrameStorageSlotId::Local(s),
+                                offset: 0,
+                            },
+                        ) if slot_size_of(s) == Some(32)
+                    );
+                if !non_overlapping_32 {
+                    continue;
+                }
                 let min_i = load_min.min(store_min);
                 let max_i = load_max.max(store_max);
                 if max_i.saturating_sub(min_i) > MAX_EXTERNAL_COALESCE_WINDOW * 2 {
@@ -2048,7 +2277,10 @@ pub(super) fn coalesce_16byte_vector_copies(
                         break;
                     }
                 }
-                if span_ok {
+                if span_ok
+                    && can_merge_copy_provenances(insts, q0.lo.load_idx, &load_idxs)
+                    && can_merge_copy_provenances(insts, store_max, &store_idxs)
+                {
                     used_q[a] = true;
                     used_q[b] = true;
                     octs.push((q0, q1));
@@ -2082,6 +2314,7 @@ pub(super) fn coalesce_16byte_vector_copies(
         .saturating_add(1);
 
     let mut added_vregs: Vec<VirtualRegister> = Vec::new();
+    let mut origin_remaps: Vec<(SelectedInstructionId, SelectedInstructionId)> = Vec::new();
     let mut mem_remap: StampMap<Vec<(bool, SelectedInstructionId)>> = StampMap::new();
     let mut mem_delete: StampSet = StampSet::new();
     let mut widened_128_ids: StampSet = StampSet::new();
@@ -2211,6 +2444,12 @@ pub(super) fn coalesce_16byte_vector_copies(
                 mem_delete.insert(s_ids[1].0);
                 mem_delete.insert(s_ids[2].0);
                 mem_delete.insert(s_ids[3].0);
+                for old_l in l_ids {
+                    origin_remaps.push((old_l, load256_id));
+                }
+                for old_s in s_ids {
+                    origin_remaps.push((old_s, store256_id));
+                }
                 widened_256_ids.insert(load256_id.0);
                 widened_256_ids.insert(store256_id.0);
                 has_widened_256 = true;
@@ -2295,6 +2534,10 @@ pub(super) fn coalesce_16byte_vector_copies(
                 .get_or_insert_with(s_lo_id.0, Vec::new)
                 .push((false, store128_id));
             mem_delete.insert(s_hi_id.0);
+            origin_remaps.push((l_lo_id, load128_id));
+            origin_remaps.push((l_hi_id, load128_id));
+            origin_remaps.push((s_lo_id, store128_id));
+            origin_remaps.push((s_hi_id, store128_id));
             widened_128_ids.insert(load128_id.0);
             widened_128_ids.insert(store128_id.0);
         }
@@ -2307,6 +2550,10 @@ pub(super) fn coalesce_16byte_vector_copies(
         });
     }
 
+    selected_instructions::compaction::rebind_origin_instructions(
+        &mut function.virtual_registers,
+        &origin_remaps,
+    );
     function.virtual_registers.extend(added_vregs);
     reconcile_memory_accesses_with(
         function,
@@ -2779,6 +3026,893 @@ mod ptr_and_slot_bfs_tests {
                 remapped.is_empty(),
                 "escaping tmp_reg store before packed op must block folding"
             );
+        }
+
+        // Negative twin 5: self-loop / 2-block cycle where `insts[..packed_idx]` loads
+        // `slot` written by the previous iteration's PackedInterleave.
+        {
+            let mut insts = base_insts();
+            insts.insert(
+                1,
+                mk_inst(
+                    50,
+                    SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    vec![op_use(0, 10), op_def(1, 15)],
+                ),
+            );
+            let backedge_block = SelectedBlock {
+                id: b1,
+                origin: SelectedBlockOrigin::Source(sb1),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Jump {
+                    instruction: mk_inst(91, SelectedInstructionKind::Jump, Vec::new()),
+                    successor: selected_instructions::SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: None,
+                        block: b0,
+                        source_target: sb0,
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            };
+            let blocks = SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: b0,
+                    origin: SelectedBlockOrigin::Source(sb0),
+                    instructions: insts.clone(),
+                    terminator: jump_term(90, None),
+                },
+                backedge_block,
+            ]);
+            let mut remapped = Vec::new();
+            coalesce_packed_dest_copies(
+                &mut insts,
+                0,
+                &blocks,
+                |_| false,
+                |old, new, _| remapped.push((old, new)),
+                |_| {},
+            );
+            assert!(
+                remapped.is_empty(),
+                "loop-carried read of tmp_reg before packed op must block folding"
+            );
+        }
+    }
+
+    #[test]
+    fn coalesce_external_stores_guards_source_redefs_edges_and_work_barriers() {
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let packed_keys = PackedRegKeys::from_keys(&keys, &env).unwrap();
+        let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+        let vec_class = env.constraint(packed_keys.store_128).unwrap().operands[1].class;
+
+        let mk_op = |ordinal, vreg, class, access| SelectedOperand {
+            operand: ordinal,
+            virtual_register: VirtualRegisterId(vreg),
+            class,
+            access,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_store8 = |id, base, val, off, provenance| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind: SelectedInstructionKind::Store {
+                byte_offset: off,
+                byte_size: 8,
+            },
+            constraint: keys.copy_i64,
+            operands: vec![
+                mk_op(0, base, gpr_class, RegisterOperandAccess::Use),
+                mk_op(1, val, gpr_class, RegisterOperandAccess::Use),
+            ],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance,
+        };
+
+        let base = VirtualRegisterId(1);
+        let vec_src = VirtualRegisterId(2);
+        let store_info = |id: SelectedInstructionId| match id.0 {
+            10 => Some(ExtStoreInfo {
+                base,
+                offset: 0,
+                width: 8,
+                source: ExtStoreSource::VecSlice(vec_src, 0),
+            }),
+            12 => Some(ExtStoreInfo {
+                base,
+                offset: 8,
+                width: 8,
+                source: ExtStoreSource::VecSlice(vec_src, 8),
+            }),
+            _ => None,
+        };
+
+        let run_case = |mut insts: Vec<SelectedInstruction>, multi_vec: bool| {
+            let mut next_inst = 100u32;
+            let mut next_vreg = 100u32;
+            let mut added_vregs = Vec::new();
+            let mut coalesced = Vec::new();
+            coalesce_external_stores(
+                &mut insts,
+                store_info,
+                &env,
+                &packed_keys,
+                vec_class,
+                |_| false,
+                std::iter::empty(),
+                |v| multi_vec && v == vec_src,
+                &mut next_inst,
+                &mut next_vreg,
+                &mut added_vregs,
+                |deleted, old_last, new_id| {
+                    coalesced.push((deleted.to_vec(), old_last, new_id));
+                },
+            )
+            .unwrap();
+            (insts, coalesced)
+        };
+
+        // Positive twin: clean intervening pure op coalesces 2x8 VecSlice stores into PackedStore128.
+        {
+            let pure_mid = SelectedInstruction {
+                id: SelectedInstructionId(11),
+                kind: SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(7),
+                },
+                constraint: keys.materialize_i64,
+                operands: vec![mk_op(0, 9, gpr_class, RegisterOperandAccess::Def)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            };
+            let insts = vec![
+                mk_store8(10, 1, 3, 0, SelectedInstructionProvenance::default()),
+                pure_mid,
+                mk_store8(12, 1, 4, 8, SelectedInstructionProvenance::default()),
+            ];
+            let (out, coalesced) = run_case(insts, false);
+            assert_eq!(coalesced.len(), 1);
+            assert!(out.iter().any(|inst| matches!(
+                inst.kind,
+                SelectedInstructionKind::PackedStore128 { byte_offset: 0 }
+            )));
+        }
+
+        // Negative twin 1: intervening instruction redefines `vec_src` -> must not coalesce.
+        {
+            let redef_mid = SelectedInstruction {
+                id: SelectedInstructionId(11),
+                kind: SelectedInstructionKind::PackedMaterializeZero,
+                constraint: packed_keys.materialize_zero,
+                operands: vec![mk_op(0, 2, vec_class, RegisterOperandAccess::Def)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            };
+            let insts = vec![
+                mk_store8(10, 1, 3, 0, SelectedInstructionProvenance::default()),
+                redef_mid,
+                mk_store8(12, 1, 4, 8, SelectedInstructionProvenance::default()),
+            ];
+            let (_, coalesced) = run_case(insts, false);
+            assert!(
+                coalesced.is_empty(),
+                "redefining VecSlice source between stores must block 2x8 coalescing"
+            );
+        }
+
+        // Negative twin 2: unclaimed work settlement on a store must block coalescing.
+        {
+            let mut bad_work_prov = SelectedInstructionProvenance::default();
+            bad_work_prov
+                .work
+                .push(operation_evidence::provenance::WorkSettlement {
+                    site: operation_evidence::provenance::PsiProvenance::Operation(
+                        semantic_vocabulary::OperationId::new(1).unwrap(),
+                    ),
+                    units: 1,
+                });
+            let insts = vec![
+                mk_store8(10, 1, 3, 0, bad_work_prov),
+                mk_store8(12, 1, 4, 8, SelectedInstructionProvenance::default()),
+            ];
+            let (_, coalesced) = run_case(insts, false);
+            assert!(
+                coalesced.is_empty(),
+                "unclaimed work settlement on store must block coalescing"
+            );
+        }
+
+        // Negative twin 3: work settlement on first store moving across an obligation barrier.
+        {
+            let op_id = semantic_vocabulary::OperationId::new(1).unwrap();
+            let mut work_prov = SelectedInstructionProvenance::default();
+            work_prov.operations.push(op_id);
+            work_prov
+                .work
+                .push(operation_evidence::provenance::WorkSettlement {
+                    site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
+                    units: 1,
+                });
+            let mut oblig_prov = SelectedInstructionProvenance::default();
+            oblig_prov
+                .obligations
+                .push(semantic_vocabulary::ObligationId::new(1).unwrap());
+            let barrier_mid = SelectedInstruction {
+                id: SelectedInstructionId(11),
+                kind: SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(7),
+                },
+                constraint: keys.materialize_i64,
+                operands: vec![mk_op(0, 9, gpr_class, RegisterOperandAccess::Def)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: oblig_prov,
+            };
+            let insts = vec![
+                mk_store8(10, 1, 3, 0, work_prov),
+                barrier_mid,
+                mk_store8(12, 1, 4, 8, SelectedInstructionProvenance::default()),
+            ];
+            let (_, coalesced) = run_case(insts, false);
+            assert!(
+                coalesced.is_empty(),
+                "moving store provenance.work across obligation barrier must block coalescing"
+            );
+        }
+    }
+
+    #[test]
+    fn coalesce_16byte_vector_copies_guards_escaping_32byte_overlap_and_batched_aliasing() {
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let packed_keys = PackedRegKeys::from_keys(&keys, &env).unwrap();
+        let vec256_keys = keys.packed_load_256.zip(keys.packed_store_256);
+        let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+        let vec128_class = env.constraint(packed_keys.load_128).unwrap().operands[1].class;
+        let vec256_class = vec256_keys
+            .and_then(|(load256, _)| env.constraint(load256))
+            .map(|row| row.operands[1].class);
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let slot_a = LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+        };
+        let slot_b = LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(2).unwrap(),
+        };
+        let slot_256 = LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(3).unwrap(),
+        };
+
+        let mk_op = |ordinal, vreg, class, access| SelectedOperand {
+            operand: ordinal,
+            virtual_register: VirtualRegisterId(vreg),
+            class,
+            access,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst = |id, kind, constraint, operands| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint,
+            operands,
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let mk_load64 = |id, ptr, dst, off| {
+            mk_inst(
+                id,
+                SelectedInstructionKind::Load64 { byte_offset: off },
+                keys.load64.unwrap(),
+                vec![
+                    mk_op(0, ptr, gpr_class, RegisterOperandAccess::Use),
+                    mk_op(1, dst, gpr_class, RegisterOperandAccess::Def),
+                ],
+            )
+        };
+        let mk_store8 = |id, ptr, val, off| {
+            mk_inst(
+                id,
+                SelectedInstructionKind::Store {
+                    byte_offset: off,
+                    byte_size: 8,
+                },
+                keys.copy_i64,
+                vec![
+                    mk_op(0, ptr, gpr_class, RegisterOperandAccess::Use),
+                    mk_op(1, val, gpr_class, RegisterOperandAccess::Use),
+                ],
+            )
+        };
+        let build_func =
+            |insts: Vec<SelectedInstruction>, extra_vregs: Vec<VirtualRegister>| SelectedFunction {
+                contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                    machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: vec![
+                        selected_instructions::SelectedLocalStorageSlot {
+                            id: slot_a,
+                            byte_size: 32,
+                            alignment: 16,
+                        },
+                        selected_instructions::SelectedLocalStorageSlot {
+                            id: slot_b,
+                            byte_size: 32,
+                            alignment: 16,
+                        },
+                        selected_instructions::SelectedLocalStorageSlot {
+                            id: slot_256,
+                            byte_size: 64,
+                            alignment: 32,
+                        },
+                    ],
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![],
+                    boundary_settlements: vec![],
+                    structural_block_parameters: vec![],
+                    virtual_registers: extra_vregs,
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(
+                        semantic_vocabulary::BlockId::new(1).unwrap(),
+                    ),
+                    instructions: insts,
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(
+                            99,
+                            SelectedInstructionKind::ReturnUnit,
+                            keys.return_unit,
+                            vec![],
+                        ),
+                        psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                    },
+                }]),
+            };
+        let mk_vreg = |id, class, origin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: u64_ty,
+            class,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let entry_vreg = |id: u32, class| {
+            mk_vreg(
+                id,
+                class,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: id as usize,
+                    source_value: semantic_vocabulary::ValueId::new(u64::from(id.max(1))).unwrap(),
+                },
+            )
+        };
+        let frame_addr_key = keys.frame_address.unwrap();
+
+        // Case 1 (Negative twin): escaping 32-byte local slot copied to external pointer
+        // via interleaved Load64/Store(8) can partially overlap (`ext == &slot_a + 8`) -> MUST NOT coalesce.
+        {
+            let insts = vec![
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_a),
+                        byte_offset: 0,
+                    },
+                    frame_addr_key,
+                    vec![mk_op(0, 10, gpr_class, RegisterOperandAccess::Def)],
+                ),
+                // Seed slot_a as vector-typed.
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                    packed_keys.store_128,
+                    vec![
+                        mk_op(0, 10, gpr_class, RegisterOperandAccess::Use),
+                        mk_op(1, 20, vec128_class, RegisterOperandAccess::Use),
+                    ],
+                ),
+                mk_load64(3, 10, 11, 0),
+                mk_store8(4, 1, 11, 0),
+                mk_load64(5, 10, 12, 8),
+                mk_store8(6, 1, 12, 8),
+            ];
+            let mut func = build_func(
+                insts,
+                vec![
+                    entry_vreg(1, gpr_class),
+                    entry_vreg(20, vec128_class),
+                    mk_vreg(
+                        10,
+                        gpr_class,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 0,
+                        },
+                    ),
+                    mk_vreg(
+                        11,
+                        gpr_class,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(3),
+                            operand: 1,
+                        },
+                    ),
+                    mk_vreg(
+                        12,
+                        gpr_class,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(5),
+                            operand: 1,
+                        },
+                    ),
+                ],
+            );
+            let changed = coalesce_16byte_vector_copies(
+                &mut func,
+                &env,
+                &packed_keys,
+                vec256_keys,
+                vec128_class,
+                |_| Some(32),
+                |_| false, // escaping!
+                |_| false,
+            )
+            .unwrap();
+            assert!(
+                !changed,
+                "interleaved copy from escaping 32-byte local slot to external ptr must not coalesce"
+            );
+        }
+
+        // Case 2 (Positive twin): same escaping 32-byte local slot with loads_before_stores DOES coalesce.
+        {
+            let insts = vec![
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_a),
+                        byte_offset: 0,
+                    },
+                    frame_addr_key,
+                    vec![mk_op(0, 10, gpr_class, RegisterOperandAccess::Def)],
+                ),
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                    packed_keys.store_128,
+                    vec![
+                        mk_op(0, 10, gpr_class, RegisterOperandAccess::Use),
+                        mk_op(1, 20, vec128_class, RegisterOperandAccess::Use),
+                    ],
+                ),
+                mk_load64(3, 10, 11, 0),
+                mk_load64(5, 10, 12, 8),
+                mk_store8(4, 1, 11, 0),
+                mk_store8(6, 1, 12, 8),
+            ];
+            let mut func = build_func(
+                insts,
+                vec![
+                    entry_vreg(1, gpr_class),
+                    entry_vreg(20, vec128_class),
+                    mk_vreg(
+                        10,
+                        gpr_class,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 0,
+                        },
+                    ),
+                    mk_vreg(
+                        11,
+                        gpr_class,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(3),
+                            operand: 1,
+                        },
+                    ),
+                    mk_vreg(
+                        12,
+                        gpr_class,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(5),
+                            operand: 1,
+                        },
+                    ),
+                ],
+            );
+            let changed = coalesce_16byte_vector_copies(
+                &mut func,
+                &env,
+                &packed_keys,
+                vec256_keys,
+                vec128_class,
+                |_| Some(32),
+                |_| false,
+                |_| false,
+            )
+            .unwrap();
+            assert!(
+                changed,
+                "loads-before-stores copy from escaping 32-byte slot must still coalesce"
+            );
+        }
+
+        if let (Some((load256_key, store256_key)), Some(v256_class)) = (vec256_keys, vec256_class) {
+            // Case 3 (Negative twin): `allow_batched_256` active due to an unrelated vec256 slot,
+            // with an aliasing CopyHalf Store(slot_b, 0) sitting between Q_A.lo.store and Q_A.hi.store.
+            {
+                let insts = vec![
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot_a),
+                            byte_offset: 0,
+                        },
+                        frame_addr_key,
+                        vec![mk_op(0, 10, gpr_class, RegisterOperandAccess::Def)],
+                    ),
+                    mk_inst(
+                        2,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot_b),
+                            byte_offset: 0,
+                        },
+                        frame_addr_key,
+                        vec![mk_op(0, 11, gpr_class, RegisterOperandAccess::Def)],
+                    ),
+                    mk_inst(
+                        3,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot_256),
+                            byte_offset: 0,
+                        },
+                        frame_addr_key,
+                        vec![mk_op(0, 12, gpr_class, RegisterOperandAccess::Def)],
+                    ),
+                    // Seed slot_256 as vec256 and slot_a as vec128.
+                    mk_inst(
+                        4,
+                        SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                        store256_key,
+                        vec![
+                            mk_op(0, 12, gpr_class, RegisterOperandAccess::Use),
+                            mk_op(1, 21, v256_class, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                    mk_inst(
+                        5,
+                        SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                        packed_keys.store_128,
+                        vec![
+                            mk_op(0, 10, gpr_class, RegisterOperandAccess::Use),
+                            mk_op(1, 20, vec128_class, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                    // Q_A.lo: slot_a[0..8] -> slot_b[0..8]
+                    mk_load64(10, 10, 30, 0),
+                    mk_store8(11, 11, 30, 0),
+                    // Intervening CopyHalf overwriting slot_b[0..8]!
+                    mk_load64(12, 1, 31, 0),
+                    mk_store8(13, 11, 31, 0),
+                    // Q_A.hi: slot_a[8..16] -> slot_b[8..16]
+                    mk_load64(14, 10, 32, 8),
+                    mk_store8(15, 11, 32, 8),
+                ];
+                let mut func = build_func(
+                    insts,
+                    vec![
+                        entry_vreg(1, gpr_class),
+                        entry_vreg(20, vec128_class),
+                        entry_vreg(21, v256_class),
+                        mk_vreg(
+                            10,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(1),
+                                operand: 0,
+                            },
+                        ),
+                        mk_vreg(
+                            11,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(2),
+                                operand: 0,
+                            },
+                        ),
+                        mk_vreg(
+                            12,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(3),
+                                operand: 0,
+                            },
+                        ),
+                        mk_vreg(
+                            30,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(10),
+                                operand: 1,
+                            },
+                        ),
+                        mk_vreg(
+                            31,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(12),
+                                operand: 1,
+                            },
+                        ),
+                        mk_vreg(
+                            32,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(14),
+                                operand: 1,
+                            },
+                        ),
+                    ],
+                );
+                let changed = coalesce_16byte_vector_copies(
+                    &mut func,
+                    &env,
+                    &packed_keys,
+                    Some((load256_key, store256_key)),
+                    vec128_class,
+                    |_| Some(32),
+                    |_| true,
+                    |_| false,
+                )
+                .unwrap();
+                assert!(
+                    !changed,
+                    "intervening aliasing CopyHalf store must block quad coalescing under batched 256 mode"
+                );
+            }
+
+            // Case 4 (Negative twin): 32-byte self-overlapping copy slot_256[0..32] -> slot_256[16..48]
+            // executed as two sequential 16-byte copies MUST NOT fuse into PackedLoad256 + PackedStore256.
+            {
+                let insts = vec![
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot_256),
+                            byte_offset: 0,
+                        },
+                        frame_addr_key,
+                        vec![mk_op(0, 12, gpr_class, RegisterOperandAccess::Def)],
+                    ),
+                    mk_inst(
+                        2,
+                        SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                        store256_key,
+                        vec![
+                            mk_op(0, 12, gpr_class, RegisterOperandAccess::Use),
+                            mk_op(1, 21, v256_class, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                    // q0: [0..16] -> [16..32]
+                    mk_load64(10, 12, 30, 0),
+                    mk_load64(11, 12, 31, 8),
+                    mk_store8(12, 12, 30, 16),
+                    mk_store8(13, 12, 31, 24),
+                    // q1: [16..32] -> [32..48] (reads bytes written by q0!)
+                    mk_load64(14, 12, 32, 16),
+                    mk_load64(15, 12, 33, 24),
+                    mk_store8(16, 12, 32, 32),
+                    mk_store8(17, 12, 33, 40),
+                ];
+                let mut func = build_func(
+                    insts,
+                    vec![
+                        entry_vreg(21, v256_class),
+                        mk_vreg(
+                            12,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(1),
+                                operand: 0,
+                            },
+                        ),
+                        mk_vreg(
+                            30,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(10),
+                                operand: 1,
+                            },
+                        ),
+                        mk_vreg(
+                            31,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(11),
+                                operand: 1,
+                            },
+                        ),
+                        mk_vreg(
+                            32,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(14),
+                                operand: 1,
+                            },
+                        ),
+                        mk_vreg(
+                            33,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(15),
+                                operand: 1,
+                            },
+                        ),
+                    ],
+                );
+                let changed = coalesce_16byte_vector_copies(
+                    &mut func,
+                    &env,
+                    &packed_keys,
+                    Some((load256_key, store256_key)),
+                    vec128_class,
+                    |s| Some(if s == slot_256 { 64 } else { 32 }),
+                    |_| true,
+                    |_| false,
+                )
+                .unwrap();
+                assert!(
+                    !changed,
+                    "overlapping 32-byte copy [0..32] -> [16..48] must not fuse into PackedLoad256 + PackedStore256"
+                );
+            }
+
+            // Case 5 (Positive twin): disjoint 32-byte copy slot_256[0..32] -> slot_a[0..32]
+            // executed as batched Load64s + Store(8)s DOES fuse into PackedLoad256 + PackedStore256.
+            {
+                let insts = vec![
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot_256),
+                            byte_offset: 0,
+                        },
+                        frame_addr_key,
+                        vec![mk_op(0, 12, gpr_class, RegisterOperandAccess::Def)],
+                    ),
+                    mk_inst(
+                        2,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot_a),
+                            byte_offset: 0,
+                        },
+                        frame_addr_key,
+                        vec![mk_op(0, 10, gpr_class, RegisterOperandAccess::Def)],
+                    ),
+                    mk_inst(
+                        3,
+                        SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                        store256_key,
+                        vec![
+                            mk_op(0, 12, gpr_class, RegisterOperandAccess::Use),
+                            mk_op(1, 21, v256_class, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                    mk_load64(10, 12, 30, 0),
+                    mk_load64(11, 12, 31, 8),
+                    mk_load64(12, 12, 32, 16),
+                    mk_load64(13, 12, 33, 24),
+                    mk_store8(14, 10, 30, 0),
+                    mk_store8(15, 10, 31, 8),
+                    mk_store8(16, 10, 32, 16),
+                    mk_store8(17, 10, 33, 24),
+                ];
+                let mut func = build_func(
+                    insts,
+                    vec![
+                        entry_vreg(21, v256_class),
+                        mk_vreg(
+                            12,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(1),
+                                operand: 0,
+                            },
+                        ),
+                        mk_vreg(
+                            10,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(2),
+                                operand: 0,
+                            },
+                        ),
+                        mk_vreg(
+                            30,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(10),
+                                operand: 1,
+                            },
+                        ),
+                        mk_vreg(
+                            31,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(11),
+                                operand: 1,
+                            },
+                        ),
+                        mk_vreg(
+                            32,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(12),
+                                operand: 1,
+                            },
+                        ),
+                        mk_vreg(
+                            33,
+                            gpr_class,
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(13),
+                                operand: 1,
+                            },
+                        ),
+                    ],
+                );
+                let changed = coalesce_16byte_vector_copies(
+                    &mut func,
+                    &env,
+                    &packed_keys,
+                    Some((load256_key, store256_key)),
+                    vec128_class,
+                    |s| Some(if s == slot_256 { 64 } else { 32 }),
+                    |_| true,
+                    |_| false,
+                )
+                .unwrap();
+                assert!(
+                    changed,
+                    "disjoint batched 32-byte copy must fuse into PackedLoad256 + PackedStore256"
+                );
+                assert!(func.blocks[0].instructions.iter().any(|inst| matches!(
+                    inst.kind,
+                    SelectedInstructionKind::PackedLoad256 { byte_offset: 0 }
+                )));
+                assert!(func.blocks[0].instructions.iter().any(|inst| matches!(
+                    inst.kind,
+                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 }
+                )));
+            }
         }
     }
 
