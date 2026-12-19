@@ -3356,8 +3356,9 @@ machine OmegaScalarCompiler::guard_slice_term_monotone(
 }
 
 machine OmegaScalarCompiler::same_scalar_place(@mutable self, left: i32, right: i32) -> i32 {
-    transition self.value_kinds[left] {
-        OmegaCheckedValueKind::Place -> self.guard_place(right, self.place_roots[left], self.place_offsets[left])
+    let base: i32 = self.unwrap_unsigned_widening(left);
+    transition self.value_kinds[base] {
+        OmegaCheckedValueKind::Place -> self.guard_place(right, self.place_roots[base], self.place_offsets[base])
         _ -> 0
     }
 }
@@ -3919,6 +3920,22 @@ machine OmegaScalarCompiler::active_scope_goal(
             (self.stable_predicate(self.arm_query_state, expr) == 1) &&
             (self.statement_arm_direct_stable_goal(self.arm_query_state, self.arm_query_before, goal) == 1) {
             true -> 1
+            _ -> try_arm_preserved_bool()
+        }
+    }
+    machine try_arm_preserved_bool() {
+        transition (stable_only == 0) && (self.arm_query_state >= 0) && (self.arm_query_before >= 0) &&
+            (self.arm_query_test >= 0) && (self.value_states[expr] == self.arm_query_state) {
+            true -> try_arm_preserved_bool_goal()
+            _ -> 0
+        }
+    }
+    machine try_arm_preserved_bool_goal() {
+        transition goal {
+            OmegaGuardGoal::PlaceBool{root, offset, want} ->
+                self.statement_arm_direct_preserved_bool_goal(
+                    self.arm_query_state, self.arm_query_before, self.arm_query_test, self.arm_query_truth,
+                    root, offset, want)
             _ -> 0
         }
     }

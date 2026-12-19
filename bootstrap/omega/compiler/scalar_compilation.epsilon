@@ -386,6 +386,8 @@ data OmegaScalarCompiler {
     derived_order_depth: i32;
     arm_query_state: i32;
     arm_query_before: i32;
+    arm_query_test: i32;
+    arm_query_truth: i32;
     active_stmt_state: i32;
     active_stmt_before: i32;
     // Compound identities are canonical within this single-source adapter:
@@ -5790,6 +5792,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.derived_order_depth = 0;
     self.arm_query_state = -1;
     self.arm_query_before = -1;
+    self.arm_query_test = -1;
+    self.arm_query_truth = 0;
     self.active_stmt_state = -1;
     self.active_stmt_before = -1;
     self.pattern_scope = 0;

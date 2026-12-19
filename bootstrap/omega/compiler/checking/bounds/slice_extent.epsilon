@@ -1012,7 +1012,18 @@ machine OmegaScalarCompiler::slice_length_operand(@mutable self, expression: i32
             ((origin == expression) ||
              (self.immutable_slice_length_cell(self.value_states[origin], slot, 8, -1) == 1) ||
              ((slot >= 65536) && (slot < 81920) && (self.parser.local_data_statements[slot - 65536].is_mutable == 0)))
+        OmegaCheckedValueKind::RepresentationCast -> cast_slice_len(origin, self.value_payloads[origin])
         _ -> 0
+    }
+    machine cast_slice_len(cast_expr: i32, inner: i32) {
+        transition (inner >= 0) && (omega_unsigned_width(self.cell_types[98304 + cast_expr]) > 0) &&
+            (self.slice_length_operand(inner, slot) == 1) &&
+            ((cast_expr == expression) ||
+             (self.immutable_slice_length_cell(self.value_states[cast_expr], slot, 8, -1) == 1) ||
+             ((slot >= 65536) && (slot < 81920) && (self.parser.local_data_statements[slot - 65536].is_mutable == 0))) {
+            true -> 1
+            _ -> 0
+        }
     }
 }
 

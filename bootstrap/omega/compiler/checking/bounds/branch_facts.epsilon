@@ -1498,16 +1498,23 @@ machine OmegaScalarCompiler::statement_arm_walk(
         }
     }
     machine inspect(test: i32, truth: i32, prev_state: i32, prev_before: i32) {
+        let prev_test: i32 = self.arm_query_test;
+        let prev_truth: i32 = self.arm_query_truth;
+        self.arm_query_test = test;
+        self.arm_query_truth = truth;
         let condition: i32 = self.parser.statements[test].item_index;
         let pure: i32 = self.pure_value(condition);
-        transition (((immutable == 1) &&
+        let ok: i32 = (((immutable == 1) &&
              (self.predicate_implies_in_scope(goal, condition, truth, condition, truth,
                  self.guard_goal_depth(goal), 1, 1 - pure) == 1)) ||
             ((immutable == 0) &&
              (self.preserve_statement_arm_place(state, first_statement, test,
                  test - first_statement, truth, before, root, offset) == 1) &&
-             (self.impure_condition_implies(goal, condition, truth, 16) == 1))) {
-            true -> finish(1, prev_state, prev_before)
+             (self.impure_condition_implies(goal, condition, truth, 16) == 1)));
+        self.arm_query_test = prev_test;
+        self.arm_query_truth = prev_truth;
+        transition ok {
+            1 -> finish(1, prev_state, prev_before)
             _ -> outer(test, prev_state, prev_before)
         }
     }
@@ -1629,6 +1636,42 @@ machine OmegaScalarCompiler::statement_arm_direct_stable_goal(
         transition self.predicate_implies_in_scope(goal, condition, truth, -1, 0, 0, 0, 1) {
             1 -> 1
             _ -> next(self.enclosing_match_edges[test])
+        }
+    }
+}
+
+// Non-recursive preserved PlaceBool check across enclosing statement-match arms
+// for modus tollens when the outer arm condition mentions a mutable boolean place
+// that has not been modified between the outer arm test and `before`.
+machine OmegaScalarCompiler::statement_arm_direct_preserved_bool_goal(
+    @mutable self, state: i32, before: i32, outer_test: i32, outer_truth: i32,
+    root: i32, offset: i32, want: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    let first: i32 = body.first_statement;
+    transition (before >= 0) && (before < body.statement_count) &&
+        (outer_test >= first) && (outer_test - first < before) &&
+        (self.preserve_statement_arm_place(state, first, outer_test, outer_test - first, outer_truth, before, root, offset) == 1) {
+        true -> next(first, self.enclosing_match_edges[first + before])
+        _ -> 0
+    }
+    machine next(first: i32, edge: i32) {
+        transition edge > 0 { true -> inspect(first, edge - 1, 1) _ -> fallback(first, edge) }
+    }
+    machine fallback(first: i32, edge: i32) {
+        transition edge < 0 { true -> inspect(first, -1 - edge, 0) _ -> 0 }
+    }
+    machine inspect(first: i32, test: i32, truth: i32) {
+        let condition: i32 = self.parser.statements[test].item_index;
+        let goal: OmegaGuardGoal = OmegaGuardGoal::PlaceBool(root, offset, want);
+        transition (test != outer_test) &&
+            (self.pure_value(condition) == 1) &&
+            ((test > outer_test) ||
+             ((test >= first) && (test - first < before) &&
+              (self.preserve_statement_arm_place(state, first, test, test - first, truth, before, root, offset) == 1))) &&
+            (self.predicate_implies_in_scope(goal, condition, truth, -1, 0, 0, 0, 0) == 1) {
+            1 -> 1
+            _ -> next(first, self.enclosing_match_edges[test])
         }
     }
 }
