@@ -36,6 +36,67 @@ public trait ImportedDomainTests {
         crashes? Trap;
 }
 
+public machine test_private_scalar_domain_in_header_cast()
+    satisfies ImportedDomainTests::run
+    crashes? Trap
+{
+    check_private_cast(true);
+    check_private_cast(false);
+}
+
+machine check_private_cast(
+    local: bool
+)
+    crashes? Trap
+{
+    let bytes: @[u8] = "use guard.omg as guard; public boundary trait Ops { machine read(handle: i64 in |guard|::Private) requires (handle as - |guard|::Private) != 0 reaches none; }domain i64::Private requires self != -1;";
+    let split: u64 = 158;
+    mutable declaring: |custody|::SourceFile = file(1, split, bytes.length -| split);
+    match !local {
+        true -> {
+            declaring.package_root = |custody|::TextSpan { start: 4, len: 5 };
+        },
+        false -> {}
+    };
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, split), declaring];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    transition split <= bytes.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_headers(
+                @bytes[..split],
+                files[0],
+                @pages[0].parsed.roots,
+                bytes,
+                @pages[1..],
+                |sources|::SourceRoots { .. },
+                @imports[..],
+                @mutable first,
+                @mutable bindings[..],
+                @mutable symbols
+            );
+            match local {
+                true -> check(result in |resolve_batch|::ModuleResult::Complete),
+                false ->
+                    match result {
+                        |resolve_batch|::ModuleResult::Refused { refusal,.. } -> check(refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE),
+                        _ -> {
+                            crash Trap;
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine check_domain(
     bytes: @[u8],
     split: u64,
