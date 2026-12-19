@@ -23,6 +23,10 @@ pub struct FunctionFrameDemands {
     pub machine: semantic_vocabulary::MachineId,
     pub contains_call: bool,
     pub writes_link_register: bool,
+    /// True when any instruction writes below or modifies the stack pointer while
+    /// the function body is live (e.g. temporary stack bytes or stack-modifying
+    /// privilege exits), forbidding red-zone-resident storage below `rsp`.
+    pub uses_uncommitted_stack: bool,
     pub stable_address_loans: Vec<selected_instructions::LocalStorageSlotId>,
     /// Storage row backing each proven disjoint home, in logical slot order,
     /// or `NO_LOCAL_OVERLAY` when the slot owns its own physical home.

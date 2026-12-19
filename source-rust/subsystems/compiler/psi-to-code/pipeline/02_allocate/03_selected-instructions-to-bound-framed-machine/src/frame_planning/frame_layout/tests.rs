@@ -47,6 +47,7 @@ fn frame_with_saves(
         semantic_vocabulary::MachineId::new(1).unwrap(),
         contains_call,
         writes_link_register,
+        false,
         outgoing_arguments,
         local_storage,
         &[],
@@ -334,6 +335,7 @@ fn compiler_spill_slots_expand_final_frame_without_aliasing_outgoing_or_other_lo
             semantic_vocabulary::MachineId::new(1).unwrap(),
             true,
             false,
+            false,
             &[],
             &slots,
             &[],
@@ -360,6 +362,7 @@ fn compiler_spill_slots_expand_final_frame_without_aliasing_outgoing_or_other_lo
                 TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
                 semantic_vocabulary::MachineId::new(1).unwrap(),
                 true,
+                false,
                 false,
                 &[],
                 &[slots[0].clone(), slots[0].clone()],
@@ -863,6 +866,79 @@ fn red_zone_residency_requires_leaf_spill_only_sysv_storage() {
     .unwrap();
     assert_eq!(empty.frame_size_bytes, 0);
     assert_eq!(empty.red_zone_resident_bytes, 0);
+
+    // Leaf functions whose body writes below `rsp` (e.g. `TemporaryBytesV1` for
+    // directed-rounding floats or `pushfq`) must commit their frame so those
+    // temporary bytes cannot overwrite live red-zone spill slots.
+    let committed_temp = function_layout(
+        &sysv,
+        FrameAbiPreservationConvention::SystemVAMD64,
+        TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
+        semantic_vocabulary::MachineId::new(1).unwrap(),
+        false,
+        false,
+        true,
+        &[],
+        &[spill(0), spill(1)],
+        &[],
+        Vec::new(),
+        0,
+        Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(committed_temp.frame_size_bytes, 16);
+    assert_eq!(committed_temp.red_zone_resident_bytes, 0);
+    assert_eq!(
+        committed_temp.return_address,
+        ReturnAddressFrameCustody::CallerActivationStack {
+            post_prologue_offset_bytes: 16,
+            size_bytes: 8,
+        }
+    );
+
+    // 16-byte ABI-aligned spills stay red-zone resident (24 bytes keeps
+    // `entry_rsp - 24` 16-byte aligned), while >16-byte over-aligned spills
+    // commit their frame to match `encoding-admission`'s over-aligned slot rule.
+    let aligned_16_spill = selected_instructions::SelectedLocalStorageSlot {
+        id: selected_instructions::LocalStorageSlotId::Spill {
+            register: selected_instructions::VirtualRegisterId(0),
+        },
+        byte_size: 16,
+        alignment: 16,
+    };
+    let layout_16 = frame(
+        &sysv,
+        FrameAbiPreservationConvention::SystemVAMD64,
+        CaseShape::Bare,
+        (&[], &[aligned_16_spill]),
+    )
+    .unwrap();
+    assert_eq!(layout_16.frame_size_bytes, 24);
+    assert_eq!(layout_16.red_zone_resident_bytes, 24);
+
+    let over_aligned_spill = selected_instructions::SelectedLocalStorageSlot {
+        id: selected_instructions::LocalStorageSlotId::Spill {
+            register: selected_instructions::VirtualRegisterId(0),
+        },
+        byte_size: 32,
+        alignment: 32,
+    };
+    let layout_32 = frame(
+        &sysv,
+        FrameAbiPreservationConvention::SystemVAMD64,
+        CaseShape::Bare,
+        (&[], &[over_aligned_spill]),
+    )
+    .unwrap();
+    assert_eq!(layout_32.frame_size_bytes, 56);
+    assert_eq!(layout_32.red_zone_resident_bytes, 0);
+    assert_eq!(
+        layout_32.return_address,
+        ReturnAddressFrameCustody::CallerActivationStack {
+            post_prologue_offset_bytes: 56,
+            size_bytes: 8,
+        }
+    );
 }
 
 #[test]
@@ -1078,6 +1154,7 @@ fn aligned_local_padding_is_consumed_once_and_skips_overlays() {
             semantic_vocabulary::MachineId::new(1).unwrap(),
             false,
             false,
+            false,
             &[],
             &slots,
             &[
@@ -1148,6 +1225,7 @@ fn arm64_disjoint_arrays_use_one_reservation() {
             abi,
             TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
             semantic_vocabulary::MachineId::new(1).unwrap(),
+            false,
             false,
             false,
             &[],
