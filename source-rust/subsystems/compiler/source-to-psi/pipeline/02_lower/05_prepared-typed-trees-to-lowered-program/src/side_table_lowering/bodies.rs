@@ -204,6 +204,7 @@ pub(crate) fn lower_const_initializer_body(
         assembly_target_requirement: Default::default(),
         skip_top_level_const_fold: true,
         erased_context: false,
+        allow_mutable_omission: false,
         block_floor: None,
         open_generic_layout_slots: Vec::new(),
     };
@@ -287,6 +288,7 @@ pub(crate) fn lower_open_generic_layout_body(
         assembly_target_requirement: state.assembly_target_requirement,
         skip_top_level_const_fold: false,
         erased_context: false,
+        allow_mutable_omission: false,
         block_floor: None,
         open_generic_layout_slots,
     };
@@ -893,6 +895,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     pub(super) assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
     skip_top_level_const_fold: bool, // True once for `const` initializers so Stage 06 checks `data requires`.
     erased_context: bool, // Permits reading `erased_slots` inside witness/erased-argument lowering.
+    allow_mutable_omission: bool, // True only for direct RHS of mutable binding or assignment.
     block_floor: Option<usize>, // Slot count on entry to an expression block; assignments below it use `Store`.
     open_generic_layout_slots: Vec<(
         symbol_resolved_trees::side_table::SymbolId,
@@ -1101,6 +1104,7 @@ fn lower_single_machine(
         assembly_target_requirement,
         skip_top_level_const_fold: false,
         erased_context: false,
+        allow_mutable_omission: false,
         block_floor: None,
         open_generic_layout_slots: Vec::new(),
     };

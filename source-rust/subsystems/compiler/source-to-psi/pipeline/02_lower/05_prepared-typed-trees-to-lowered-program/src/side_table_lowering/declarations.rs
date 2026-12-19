@@ -754,6 +754,65 @@ pub(crate) fn lower_declarations_and_signatures(
     // (or fall back to monomorphic machines if no specializations were pre-registered).
     let mut signatures: IdTable<MachineId, Signature> = IdTable::default();
 
+    let is_quotient_proof_machine = |context: &SideTableContext<'_>, decl: &Machine| -> bool {
+        let syntax = context.syntax;
+        let has_math_fact = |contracts_span| {
+            syntax
+                .items
+                .capability_contracts(contracts_span)
+                .iter()
+                .any(|contract| {
+                    syntax.items.proof_facts(contract.facts).iter().any(|fact| {
+                        let syntax_trees::item::ProofFact::Expression(expr) = fact else {
+                            return false;
+                        };
+                        let syntax_trees::expression::ExpressionNode::Call(call) =
+                            syntax.expressions.expression(*expr)
+                        else {
+                            return false;
+                        };
+                        let is_math_def = |h| {
+                            context
+                                .resolved
+                                .expression_symbol(context.dense_index, h)
+                                .is_some_and(|sym| {
+                                    context
+                                        .resolved
+                                        .mathematical_definitions
+                                        .iter()
+                                        .any(|(known, _)| *known == sym)
+                                })
+                        };
+                        is_math_def(*expr)
+                            || is_math_def(call.callee)
+                            || matches!(
+                                syntax.expressions.expression(call.callee),
+                                syntax_trees::expression::ExpressionNode::Name { members, .. }
+                                    if syntax
+                                        .expressions
+                                        .identifier_path_members(*members)
+                                        .last()
+                                        .is_some_and(|seg| {
+                                            matches!(seg.as_str(syntax), "Identity" | "IsMere")
+                                        })
+                            )
+                    })
+                })
+        };
+        let returns_unit = syntax
+            .items
+            .state_handles(decl.states)
+            .first()
+            .is_some_and(|&sh| !syntax.items.state(sh).return_type.is_valid());
+        returns_unit
+            && (has_math_fact(decl.contracts)
+                || syntax
+                    .items
+                    .state_handles(decl.states)
+                    .iter()
+                    .any(|&sh| has_math_fact(syntax.items.state(sh).contracts)))
+    };
+
     let is_imported_proof_machine = |context: &SideTableContext<'_>, decl: &Machine| -> bool {
         !skipped_data_symbols.is_empty()
             && has_multiple_sources
@@ -812,7 +871,10 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             }
             if let Some(decl) = context.machine_decl(source) {
-                if is_imported_proof_machine(context, decl) {
+                if is_imported_proof_machine(context, decl)
+                    || (entry_specialization != Some(spec_id)
+                        && is_quotient_proof_machine(context, decl))
+                {
                     if !context
                         .erased_private_machines
                         .contains(&entry.declaration_symbol_id)
@@ -948,7 +1010,20 @@ pub(crate) fn lower_declarations_and_signatures(
             let is_callable_proof =
                 super::structural_laws::is_callable_generic_proof_machine(context, decl);
             let is_proof_law = super::structural_laws::law_carrier(context, decl).is_some();
-            if (!is_operator && !is_pending_cleanup && !is_callable_proof && !is_proof_law)
+            let is_primary_monomorphic = seed_primary_file
+                && !declaration_roots
+                && matches!(source, MachineSource::Item(handle) if !proof_steps.contains(&handle))
+                && primary_source_id == Some(decl.name.source_span().source_id)
+                && !decl.bodyless
+                && !decl.boundary
+                && !is_mathematical_proof_only_machine(context, decl)
+                && !is_quotient_proof_machine(context, decl)
+                && !needs_static_arguments(context, decl);
+            if (!is_operator
+                && !is_pending_cleanup
+                && !is_callable_proof
+                && !is_proof_law
+                && !is_primary_monomorphic)
                 || (!is_callable_proof && !decl.type_parameters.is_empty())
                 || context.enclosing_machine_parameters(source).is_some()
                 || (!is_callable_proof

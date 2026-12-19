@@ -53,6 +53,235 @@ pub(super) fn can_narrow_generic_callback_crash(
     true
 }
 
+fn record_inline_machine_requires(
+    context: &SideTableContext<'_>,
+    caller_scope: &ClauseScope<'_>,
+    inlined_scope: &ClauseScope<'_>,
+    machine: &Machine,
+    state: &State,
+    call_expr: ExpressionHandle,
+    out: &mut Vec<terminal_check_tables::program::ClauseCall>,
+) -> Checked<()> {
+    let source = crate::SourceOrigin::of(context.syntax.expressions.source_span(call_expr)).span();
+    for contract in context
+        .syntax
+        .items
+        .capability_contracts(machine.contracts)
+        .iter()
+        .chain(context.syntax.items.capability_contracts(state.contracts))
+    {
+        if contract.kind != CapabilityContractKind::Requires {
+            continue;
+        }
+        for fact in context.syntax.items.proof_facts(contract.facts) {
+            let mut req_clauses = Vec::new();
+            lower_proof_fact(context, inlined_scope, fact.clone(), &mut req_clauses)?;
+            for requirement in req_clauses {
+                out.push(terminal_check_tables::program::ClauseCall {
+                    premises: caller_scope.premises.clone(),
+                    requirement,
+                    at_completion: caller_scope.at_completion,
+                    source,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn collect_clause_calls_in_fact(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    fact: &ProofFact,
+    out: &mut Vec<terminal_check_tables::program::ClauseCall>,
+) -> Checked<()> {
+    let ProofFact::Expression(expr) = fact else {
+        return Ok(());
+    };
+    collect_clause_calls_in_expr(context, scope, *expr, out)
+}
+
+fn collect_clause_calls_in_expr(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expr: ExpressionHandle,
+    out: &mut Vec<terminal_check_tables::program::ClauseCall>,
+) -> Checked<()> {
+    match context.syntax.expressions.expression(expr).clone() {
+        ExpressionNode::Binary(bin) => match bin.operator {
+            BinaryOperator::And => {
+                collect_clause_calls_in_expr(context, scope, bin.left, out)?;
+                let left = lower_proposition(context, scope, bin.left)?;
+                if !matches!(left, Proposition::Falsehood) {
+                    let mut right_scope = if let Some(case_id) = active_case_from_proposition(&left)
+                    {
+                        scope.with_active_case(case_id)
+                    } else {
+                        scope.clone()
+                    };
+                    let mut left_premises = left;
+                    push_flattened_proposition(&mut left_premises, &mut right_scope.premises);
+                    collect_clause_calls_in_expr(context, &right_scope, bin.right, out)?;
+                }
+            }
+            BinaryOperator::Or => {
+                collect_clause_calls_in_expr(context, scope, bin.left, out)?;
+                let left = lower_proposition(context, scope, bin.left)?;
+                let mut right_scope = scope.clone();
+                let mut negated_left = negate_proposition_for_premise(&left);
+                push_flattened_proposition(&mut negated_left, &mut right_scope.premises);
+                collect_clause_calls_in_expr(context, &right_scope, bin.right, out)?;
+            }
+            _ => {
+                collect_clause_calls_in_expr(context, scope, bin.left, out)?;
+                collect_clause_calls_in_expr(context, scope, bin.right, out)?;
+            }
+        },
+        ExpressionNode::Unary(unary) => {
+            collect_clause_calls_in_expr(context, scope, unary.operand, out)?;
+        }
+        ExpressionNode::Cast(cast) => {
+            collect_clause_calls_in_expr(context, scope, cast.value, out)?;
+        }
+        ExpressionNode::Call(call) => {
+            let args = context
+                .syntax
+                .expressions
+                .expression_handles(call.arguments)
+                .to_vec();
+            for arg in &args {
+                collect_clause_calls_in_expr(context, scope, *arg, out)?;
+            }
+            if let Some(machine) = resolved_inline_machine(
+                context,
+                scope.conformance,
+                scope.spec_type_args,
+                expr,
+                &call,
+            ) && let [entry] = context.syntax.items.state_handles(machine.states)
+            {
+                let state = context.syntax.items.state(*entry);
+                let params = inline_parameter_names(context, state);
+                if params.len() == args.len() {
+                    let bindings = params.into_iter().zip(args.iter().copied()).collect();
+                    if let Some(inlined_scope) = scope.push_arg_substitutions(bindings) {
+                        record_inline_machine_requires(
+                            context,
+                            scope,
+                            &inlined_scope,
+                            machine,
+                            state,
+                            expr,
+                            out,
+                        )?;
+                    }
+                }
+            }
+        }
+        ExpressionNode::Member(member) => {
+            let mut member_chain = vec![member.member.as_str(context.syntax)];
+            let mut root_expr = member.receiver;
+            while let ExpressionNode::Member(inner) =
+                context.syntax.expressions.expression(root_expr)
+            {
+                member_chain.push(inner.member.as_str(context.syntax));
+                root_expr = inner.receiver;
+            }
+            member_chain.reverse();
+            if resolve_inline_struct_field_chain(
+                context,
+                scope,
+                root_expr,
+                &member_chain,
+                Some(out),
+            )?
+            .is_none()
+            {
+                collect_clause_calls_in_expr(context, scope, member.receiver, out)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn resolve_inline_struct_field_chain<'a>(
+    context: &'a SideTableContext<'a>,
+    scope: &ClauseScope<'a>,
+    receiver_expr: ExpressionHandle,
+    member_names: &[&str],
+    mut clause_calls_out: Option<&mut Vec<terminal_check_tables::program::ClauseCall>>,
+) -> Checked<Option<(ClauseScope<'a>, ExpressionHandle)>> {
+    let mut current_scope = scope.clone();
+    let mut current_expr = receiver_expr;
+    for &field_name in member_names {
+        let ExpressionNode::Call(call) = context.syntax.expressions.expression(current_expr) else {
+            return Ok(None);
+        };
+        let Some(InlineBody {
+            parameters: params,
+            expression: body_expr,
+            generics,
+        }) = resolve_inline_callable_body(context, &current_scope, current_expr, call)
+        else {
+            return Ok(None);
+        };
+        let ExpressionNode::StructLiteral(struct_lit) =
+            context.syntax.expressions.expression(body_expr)
+        else {
+            return Ok(None);
+        };
+        let field_expr = context
+            .syntax
+            .expressions
+            .struct_fields(struct_lit.fields)
+            .iter()
+            .find_map(|field| {
+                (field.name.as_str(context.syntax) == field_name).then_some(field.value)
+            });
+        let Some(field_expr) = field_expr else {
+            return Ok(None);
+        };
+        let args = context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        if params.len() != args.len() {
+            return Ok(None);
+        }
+        let bindings: Vec<(String, ExpressionHandle)> =
+            params.into_iter().zip(args.iter().copied()).collect();
+        let Some(mut inlined_scope) = current_scope.push_arg_substitutions(bindings) else {
+            return Ok(None);
+        };
+        bind_definition_constants(context, &current_scope, &mut inlined_scope, generics, call)?;
+        if let Some(out) = clause_calls_out.as_deref_mut()
+            && let Some(machine) = resolved_inline_machine(
+                context,
+                current_scope.conformance,
+                current_scope.spec_type_args,
+                current_expr,
+                call,
+            )
+            && let [entry] = context.syntax.items.state_handles(machine.states)
+        {
+            let state = context.syntax.items.state(*entry);
+            record_inline_machine_requires(
+                context,
+                &current_scope,
+                &inlined_scope,
+                machine,
+                state,
+                current_expr,
+                out,
+            )?;
+        }
+        current_scope = inlined_scope;
+        current_expr = field_expr;
+    }
+    Ok(Some((current_scope, current_expr)))
+}
+
 pub(super) fn try_lower_inline_call_struct_member(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -60,46 +289,18 @@ pub(super) fn try_lower_inline_call_struct_member(
     member_name: &str,
     expected_scalar: Option<ScalarType>,
 ) -> Checked<Option<(ScalarTerm, ScalarType)>> {
-    let ExpressionNode::Call(call) = context.syntax.expressions.expression(receiver_expr) else {
-        return Ok(None);
-    };
-    let Some(InlineBody {
-        parameters: params,
-        expression: body_expr,
-        generics,
-    }) = resolve_inline_callable_body(context, scope, receiver_expr, call)
-    else {
-        return Ok(None);
-    };
-    let ExpressionNode::StructLiteral(struct_lit) =
-        context.syntax.expressions.expression(body_expr)
-    else {
-        return Ok(None);
-    };
-    let field_expr = context
-        .syntax
-        .expressions
-        .struct_fields(struct_lit.fields)
-        .iter()
-        .find_map(|field| {
-            (field.name.as_str(context.syntax) == member_name).then_some(field.value)
-        });
-    let Some(field_expr) = field_expr else {
-        return Ok(None);
-    };
-    let args = context
-        .syntax
-        .expressions
-        .expression_handles(call.arguments);
-    if params.len() != args.len() {
-        return Ok(None);
+    let mut member_chain = vec![member_name];
+    let mut root_expr = receiver_expr;
+    while let ExpressionNode::Member(inner) = context.syntax.expressions.expression(root_expr) {
+        member_chain.push(inner.member.as_str(context.syntax));
+        root_expr = inner.receiver;
     }
-    let bindings: Vec<(String, ExpressionHandle)> =
-        params.into_iter().zip(args.iter().copied()).collect();
-    let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) else {
+    member_chain.reverse();
+    let Some((inlined_scope, field_expr)) =
+        resolve_inline_struct_field_chain(context, scope, root_expr, &member_chain, None)?
+    else {
         return Ok(None);
     };
-    bind_definition_constants(context, scope, &mut inlined_scope, generics, call)?;
     lower_scalar_term(context, &inlined_scope, field_expr, expected_scalar).map(Some)
 }
 

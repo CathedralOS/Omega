@@ -819,7 +819,16 @@ impl<'a> SideTableContext<'a> {
         }
         for domain in qualification.domains.members() {
             identity.push_str(" in ");
-            identity.push_str(&self.scalar_applications[domain.identity.0 as usize - 1].label());
+            if let Some(application) = self
+                .scalar_applications
+                .iter()
+                .find(|application| application.instance == domain)
+            {
+                identity.push_str(&application.label());
+            } else {
+                let (first, second, third) = domain.coordinates();
+                identity.push_str(&format!("#dom({first},{second},{third})"));
+            }
         }
         identity
     }

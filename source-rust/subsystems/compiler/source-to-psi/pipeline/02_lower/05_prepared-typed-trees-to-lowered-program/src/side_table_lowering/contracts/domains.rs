@@ -257,6 +257,8 @@ pub(crate) fn lower_generic_width_requires(
         parent_substitutions: SubstitutionFrames::default(),
         inline_depth: 0,
         layout_queries: Vec::new(),
+        premises: Vec::new(),
+        at_completion: false,
     };
 
     fn collect_conjuncts(
@@ -342,6 +344,8 @@ pub(crate) fn lower_open_generic_layout_requires(
         parent_substitutions: SubstitutionFrames::default(),
         inline_depth: 0,
         layout_queries: Vec::new(),
+        premises: Vec::new(),
+        at_completion: false,
     };
 
     fn bind_open_layout_queries(

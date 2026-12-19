@@ -306,6 +306,11 @@ pub(crate) fn lower_machine_contracts(
     let mut requires_texts: Vec<Option<crate::ClauseText>> = vec![None; requires_clauses.len()];
     ensures_texts.resize(ensures_clauses.len(), None);
 
+    let mut clause_calls = Vec::new();
+    requires_scope.premises = requires_clauses.clone();
+    requires_scope.at_completion = false;
+    ensures_scope.at_completion = true;
+
     let direct_citation =
         super::super::structural_laws::is_direct_proof_citation(context, machine_decl);
     for contract in contracts {
@@ -347,6 +352,15 @@ pub(crate) fn lower_machine_contracts(
                         false,
                         &mut requires_clauses,
                     )?;
+                    collect_clause_calls_in_fact(
+                        context,
+                        &requires_scope,
+                        &fact,
+                        &mut clause_calls,
+                    )?;
+                    requires_scope
+                        .premises
+                        .extend_from_slice(&requires_clauses[before..]);
                     if requires_clauses[before..].contains(&Proposition::Falsehood)
                         && let Some(expression) = expression
                         && conflicting_constructor_constants(context, &requires_scope, expression)
@@ -368,6 +382,9 @@ pub(crate) fn lower_machine_contracts(
                 }
             }
             CapabilityContractKind::Ensures => {
+                ensures_scope.premises.clear();
+                ensures_scope.premises.extend_from_slice(&requires_clauses);
+                ensures_scope.premises.extend_from_slice(&ensures_clauses);
                 for fact in facts {
                     if let ProofFact::Expression(expression_handle) = fact {
                         super::collect_contract_layout_queries(
@@ -391,11 +408,20 @@ pub(crate) fn lower_machine_contracts(
                     lower_signature_fact(
                         context,
                         &ensures_scope,
-                        fact,
+                        fact.clone(),
                         signature,
                         true,
                         &mut ensures_clauses,
                     )?;
+                    collect_clause_calls_in_fact(
+                        context,
+                        &ensures_scope,
+                        &fact,
+                        &mut clause_calls,
+                    )?;
+                    ensures_scope
+                        .premises
+                        .extend_from_slice(&ensures_clauses[before..]);
                     ensures_texts.resize(ensures_clauses.len(), None);
                     for slot in &mut ensures_texts[before..] {
                         *slot = Some(rendered.clone());
@@ -540,6 +566,9 @@ pub(crate) fn lower_machine_contracts(
             state,
             signature,
         )?;
+    }
+    if !clause_calls.is_empty() {
+        context.clause_calls.push((machine_id, clause_calls));
     }
     if !aligned_requires_texts.is_empty() || !aligned_ensures_texts.is_empty() {
         context.set_machine_contract_texts(
