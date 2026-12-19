@@ -1111,7 +1111,9 @@ fn lower_arm_shared_defs(
                     && inst.operands.len() == 2
                     && inst.operands[0].access == RegisterOperandAccess::Use
                     && inst.operands[0].virtual_register != def_vreg
+                    && !shared_mdefs.contains(&inst.operands[0].virtual_register)
                     && !other_origin_depends
+                    && inst.provenance.work_settles_only_claimed_sites()
                 {
                     let src = inst.operands[0].virtual_register;
                     elided_inst_ids.push(inst.id);
@@ -1195,7 +1197,9 @@ pub(super) fn merge_provenance_data(
         }
     }
     for work in src.work {
-        if !dst_data.work.iter().any(|w| w.site == work.site) {
+        if let Some(existing) = dst_data.work.iter_mut().find(|w| w.site == work.site) {
+            existing.units = existing.units.saturating_add(work.units);
+        } else {
             dst_data.work.push(work);
         }
     }
@@ -1799,6 +1803,24 @@ pub(super) fn if_convert_diamonds_with_ranges(
         .collect();
     let multi_def_vregs: DenseIdSet<VirtualRegisterId> =
         collect_multi_def_vregs(function).into_iter().collect();
+    let mut spill_referenced_vregs: DenseIdSet<VirtualRegisterId> =
+        DenseIdSet::with_capacity(function.virtual_registers.len());
+    for reg in &function.virtual_registers {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
+            spill_referenced_vregs.insert(register);
+        }
+    }
+    for slot in &function.local_storage_slots {
+        if let LocalStorageSlotId::Spill { register } = slot.id {
+            spill_referenced_vregs.insert(register);
+        }
+    }
+    for access in &function.memory_accesses {
+        if let Some(register) = super::strength_reduce::spill_register_of_memory_access(access.role)
+        {
+            spill_referenced_vregs.insert(register);
+        }
+    }
 
     let mut next_inst_id = function
         .blocks
@@ -2156,6 +2178,9 @@ pub(super) fn if_convert_diamonds_with_ranges(
             }
             merge_provenance_data(&mut merged_prov, ret_e_prov);
             merge_provenance_data(&mut ret_inst.provenance, merged_prov);
+            if !ret_inst.provenance.work_settles_only_claimed_sites() {
+                continue;
+            }
 
             let true_path = taken.block;
             let false_path = fallthrough.block;
@@ -2310,6 +2335,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                     && compare.implicit_uses.is_empty()
                     && compare.provenance.edges.is_empty()
                     && compare.provenance.obligations.is_empty()
+                    && compare.provenance.work_settles_only_claimed_sites()
                     && !origin_vregs_by_inst.contains_key(&compare.id)
                     && !mem_access_insts.contains(&compare.id)
                 {
@@ -2677,9 +2703,13 @@ pub(super) fn if_convert_diamonds_with_ranges(
             let mut units = work_units(&branch_edge.work);
             let mut has_any = !branch_edge.work.is_empty();
             for &idx in arm_blocks {
-                if let SelectedTerminator::Jump { successor, .. } = &function.blocks[idx].terminator
+                if let SelectedTerminator::Jump {
+                    instruction,
+                    successor,
+                } = &function.blocks[idx].terminator
                 {
                     units += work_units(&successor.work);
+                    units += work_units(&instruction.provenance.work);
                     has_any |= !successor.work.is_empty();
                 }
             }
@@ -2693,6 +2723,29 @@ pub(super) fn if_convert_diamonds_with_ranges(
                 SelectedSuccessorRole::OperationContinuation { .. }
             ) && then_has_work)
         {
+            continue;
+        }
+
+        let branch_id = branch_inst.id;
+        let mut merged_prov = branch_inst.provenance.clone();
+        let select_provenance = inlined_context_provenance(&branch_inst.provenance);
+        for &idx in &then_blocks {
+            let SelectedTerminator::Jump { instruction, .. } = &function.blocks[idx].terminator
+            else {
+                unreachable!()
+            };
+            merge_provenance_data(&mut merged_prov, instruction.provenance.clone());
+        }
+        for &idx in &else_blocks {
+            let SelectedTerminator::Jump { instruction, .. } = &function.blocks[idx].terminator
+            else {
+                unreachable!()
+            };
+            let mut else_prov = instruction.provenance.clone();
+            else_prov.clear_work();
+            merge_provenance_data(&mut merged_prov, else_prov);
+        }
+        if !merged_prov.work_settles_only_claimed_sites() {
             continue;
         }
 
@@ -2716,17 +2769,6 @@ pub(super) fn if_convert_diamonds_with_ranges(
         let mut new_bindings = then_join_succ.bindings.clone();
         let join_source_target = then_join_succ.source_target;
         let join_structural_bindings = then_join_succ.structural_bindings.clone();
-
-        let branch_id = branch_inst.id;
-        let mut merged_prov = branch_inst.provenance.clone();
-        let select_provenance = inlined_context_provenance(&branch_inst.provenance);
-        for &idx in then_blocks.iter().chain(else_blocks.iter()) {
-            let SelectedTerminator::Jump { instruction, .. } = &function.blocks[idx].terminator
-            else {
-                unreachable!()
-            };
-            merge_provenance_data(&mut merged_prov, instruction.provenance.clone());
-        }
 
         let mut raw_then = Vec::new();
         for &idx in &then_blocks {
@@ -3072,6 +3114,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                                     && inst.implicit_defs.is_empty()
                                     && inst.clobbers.is_empty()
                                     && inst.provenance.obligations.is_empty()
+                                    && inst.provenance.work_settles_only_claimed_sites()
                                     && !origin_vregs_by_inst
                                         .get(&inst.id)
                                         .is_some_and(|regs| regs.has_other_than(remapped_vreg))
@@ -3210,7 +3253,12 @@ pub(super) fn if_convert_diamonds_with_ranges(
                 SelectedValueTransport::Registers {
                     argument,
                     parameter,
-                } => !multi_def_vregs.contains(&parameter) && can_supply_edge_sv(argument),
+                } => {
+                    !multi_def_vregs.contains(&parameter)
+                        && !multi_def_vregs.contains(&argument)
+                        && !spill_referenced_vregs.contains(&parameter)
+                        && can_supply_edge_sv(argument)
+                }
             });
             if all_subst_safe {
                 for b in &mut new_bindings {
@@ -3265,6 +3313,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                                 .is_some_and(|regs| regs.has_other_than(dst));
                             if dst != stored_vreg
                                 && !multi_def_vregs.contains(&dst)
+                                && !spill_referenced_vregs.contains(&dst)
                                 && !other_origin
                                 && vreg_info.get(&dst) == Some(&(gpr64_class, scalar_type))
                             {
@@ -4431,6 +4480,683 @@ mod subst_target_set_tests {
         assert!(
             !if_convert_diamonds(&mut in_trailing_group, &env, &keys, gpr),
             "must refuse triangle when single-arm mdef is only defined inside trailing flag group"
+        );
+    }
+
+    #[test]
+    fn shared_mdef_copy_elision_preserves_pre_branch_value_across_war_overwrite() {
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_arm64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+        let cmp_row = env.constraint(keys.compare_i64_zero).unwrap();
+        let br_row = env.constraint(keys.conditional_branch).unwrap();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let copy_row = env.constraint(keys.copy_i64).unwrap();
+        let jump_row = env.constraint(keys.jump).unwrap();
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+
+        let op = |idx: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
+            operand: idx,
+            virtual_register: VirtualRegisterId(reg),
+            access,
+            class: gpr,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_mat = |id: u32, dst: u32, val: u128| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind: SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(val),
+            },
+            constraint: keys.materialize_i64,
+            operands: vec![op(0, dst, RegisterOperandAccess::Def)],
+            implicit_uses: mat_row.implicit_uses.clone(),
+            implicit_defs: mat_row.implicit_defs.clone(),
+            clobbers: mat_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let mk_jump_term =
+            |id: u32, target: u32, src_blk: u64, edge: u64| SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(id),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: keys.jump,
+                    operands: Vec::new(),
+                    implicit_uses: jump_row.implicit_uses.clone(),
+                    implicit_defs: jump_row.implicit_defs.clone(),
+                    clobbers: jump_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                successor: selected_instructions::SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(semantic_vocabulary::EdgeId::new(edge).unwrap()),
+                    block: SelectedBlockId(target),
+                    source_target: semantic_vocabulary::BlockId::new(src_blk).unwrap(),
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            };
+
+        // Header defines d1 = 5, d2 = 99, then branches on v0.
+        let header = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
+            instructions: vec![
+                mk_mat(1, 1, 5),
+                mk_mat(2, 2, 99),
+                SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::CompareI64Zero,
+                    constraint: keys.compare_i64_zero,
+                    operands: vec![op(0, 0, RegisterOperandAccess::Use)],
+                    implicit_uses: cmp_row.implicit_uses.clone(),
+                    implicit_defs: cmp_row.implicit_defs.clone(),
+                    clobbers: cmp_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            ],
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(4),
+                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                    constraint: keys.conditional_branch,
+                    operands: Vec::new(),
+                    implicit_uses: br_row.implicit_uses.clone(),
+                    implicit_defs: br_row.implicit_defs.clone(),
+                    clobbers: br_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                when_nonzero: selected_instructions::SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
+                    block: SelectedBlockId(1),
+                    source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+                when_zero: selected_instructions::SelectedSuccessor {
+                    role: SelectedSuccessorRole::Semantic,
+                    psi_edge: Some(semantic_vocabulary::EdgeId::new(2).unwrap()),
+                    block: SelectedBlockId(2),
+                    source_target: semantic_vocabulary::BlockId::new(3).unwrap(),
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        };
+        // Then arm: d2 = CopyI64(d1) (reads pre-branch d1 = 5), then d1 = 10.
+        let then_block = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
+            instructions: vec![
+                SelectedInstruction {
+                    id: SelectedInstructionId(5),
+                    kind: SelectedInstructionKind::CopyI64,
+                    constraint: keys.copy_i64,
+                    operands: vec![
+                        op(0, 1, RegisterOperandAccess::Use),
+                        op(1, 2, RegisterOperandAccess::Def),
+                    ],
+                    implicit_uses: copy_row.implicit_uses.clone(),
+                    implicit_defs: copy_row.implicit_defs.clone(),
+                    clobbers: copy_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                mk_mat(6, 1, 10),
+            ],
+            terminator: mk_jump_term(7, 3, 4, 3),
+        };
+        // Else arm: d1 = 20 (d2 remains 99).
+        let else_block = SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(3).unwrap()),
+            instructions: vec![mk_mat(8, 1, 20)],
+            terminator: mk_jump_term(9, 3, 4, 4),
+        };
+        let join_block = SelectedBlock {
+            id: SelectedBlockId(3),
+            origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(4).unwrap()),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(10),
+                    kind: SelectedInstructionKind::ReturnScalar,
+                    constraint: keys.return_i64,
+                    operands: vec![SelectedOperand {
+                        operand: 0,
+                        virtual_register: VirtualRegisterId(2),
+                        access: RegisterOperandAccess::Use,
+                        class: gpr,
+                        fixed_view: ret_row.operands[0].fixed_view,
+                        tied_to: None,
+                        early_clobber: false,
+                    }],
+                    implicit_uses: ret_row.implicit_uses.clone(),
+                    implicit_defs: ret_row.implicit_defs.clone(),
+                    clobbers: ret_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
+            },
+        };
+
+        let mut func = test_function(
+            vec![
+                test_vreg(
+                    0,
+                    gpr,
+                    VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                ),
+                test_vreg(
+                    1,
+                    gpr,
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(1),
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                ),
+                test_vreg(
+                    2,
+                    gpr,
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(2),
+                        source_value: ValueId::new(3).unwrap(),
+                    },
+                ),
+            ],
+            Vec::new(),
+            vec![header, then_block, else_block, join_block],
+        );
+
+        assert!(if_convert_diamonds(&mut func, &env, &keys, gpr));
+        let insts = &func.blocks[0].instructions;
+        let sel_d1_idx = insts
+            .iter()
+            .position(|inst| {
+                matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. })
+                    && inst.operands[2].virtual_register == VirtualRegisterId(1)
+            })
+            .expect("expected SelectI64 defining d1");
+        let sel_d2_idx = insts
+            .iter()
+            .position(|inst| {
+                matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. })
+                    && inst.operands[2].virtual_register == VirtualRegisterId(2)
+            })
+            .expect("expected SelectI64 defining d2");
+        assert!(sel_d1_idx < sel_d2_idx);
+        let d2_true_src = insts[sel_d2_idx].operands[0].virtual_register;
+        assert_ne!(
+            d2_true_src,
+            VirtualRegisterId(1),
+            "SelectI64 for d2 must read a saved pre-branch copy, not d1 after SelectI64 overwrote d1"
+        );
+        assert!(
+            insts[..sel_d1_idx].iter().any(|inst| {
+                inst.kind == SelectedInstructionKind::CopyI64
+                    && inst.operands[0].virtual_register == VirtualRegisterId(1)
+                    && inst.operands[1].virtual_register == d2_true_src
+            }),
+            "pre-branch CopyI64(d1 -> fresh) must execute before SelectI64 overwrites d1"
+        );
+    }
+
+    #[test]
+    fn diamond_refuses_substituting_multidef_or_spilled_join_parameter() {
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_arm64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+        let cmp_row = env.constraint(keys.compare_i64_zero).unwrap();
+        let br_row = env.constraint(keys.conditional_branch).unwrap();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let jump_row = env.constraint(keys.jump).unwrap();
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+
+        let op = |idx: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
+            operand: idx,
+            virtual_register: VirtualRegisterId(reg),
+            access,
+            class: gpr,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_mat = |id: u32, dst: u32, val: u128| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind: SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(val),
+            },
+            constraint: keys.materialize_i64,
+            operands: vec![op(0, dst, RegisterOperandAccess::Def)],
+            implicit_uses: mat_row.implicit_uses.clone(),
+            implicit_defs: mat_row.implicit_defs.clone(),
+            clobbers: mat_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let build_case = |redef_arg_in_join: bool, spill_param: bool| {
+            let arg_v = VirtualRegisterId(1);
+            let param_v = VirtualRegisterId(2);
+            let mk_binding = || {
+                vec![SelectedValueBinding {
+                    semantic: operation_operands::values::ValueBinding {
+                        argument: ValueId::new(2).unwrap(),
+                        parameter: ValueId::new(3).unwrap(),
+                        scalar_type: test_i64_scalar(),
+                    },
+                    transport: SelectedValueTransport::Registers {
+                        argument: arg_v,
+                        parameter: param_v,
+                    },
+                }]
+            };
+            let header = SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
+                instructions: vec![
+                    mk_mat(1, 1, 5),
+                    SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::CompareI64Zero,
+                        constraint: keys.compare_i64_zero,
+                        operands: vec![op(0, 0, RegisterOperandAccess::Use)],
+                        implicit_uses: cmp_row.implicit_uses.clone(),
+                        implicit_defs: cmp_row.implicit_defs.clone(),
+                        clobbers: cmp_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ],
+                terminator: SelectedTerminator::ConditionalBranch {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                        constraint: keys.conditional_branch,
+                        operands: Vec::new(),
+                        implicit_uses: br_row.implicit_uses.clone(),
+                        implicit_defs: br_row.implicit_defs.clone(),
+                        clobbers: br_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    when_nonzero: selected_instructions::SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
+                        block: SelectedBlockId(1),
+                        source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                    when_zero: selected_instructions::SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(semantic_vocabulary::EdgeId::new(2).unwrap()),
+                        block: SelectedBlockId(2),
+                        source_target: semantic_vocabulary::BlockId::new(3).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            };
+            let then_block = SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(4),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: keys.jump,
+                        operands: Vec::new(),
+                        implicit_uses: jump_row.implicit_uses.clone(),
+                        implicit_defs: jump_row.implicit_defs.clone(),
+                        clobbers: jump_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    successor: selected_instructions::SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(semantic_vocabulary::EdgeId::new(3).unwrap()),
+                        block: SelectedBlockId(3),
+                        source_target: semantic_vocabulary::BlockId::new(4).unwrap(),
+                        bindings: mk_binding(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            };
+            let else_block = SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(3).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(5),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: keys.jump,
+                        operands: Vec::new(),
+                        implicit_uses: jump_row.implicit_uses.clone(),
+                        implicit_defs: jump_row.implicit_defs.clone(),
+                        clobbers: jump_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    successor: selected_instructions::SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(semantic_vocabulary::EdgeId::new(4).unwrap()),
+                        block: SelectedBlockId(3),
+                        source_target: semantic_vocabulary::BlockId::new(4).unwrap(),
+                        bindings: mk_binding(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            };
+            let join_insts = if redef_arg_in_join {
+                vec![mk_mat(6, 1, 999)]
+            } else {
+                Vec::new()
+            };
+            let join_block = SelectedBlock {
+                id: SelectedBlockId(3),
+                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(4).unwrap()),
+                instructions: join_insts,
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(7),
+                        kind: SelectedInstructionKind::ReturnScalar,
+                        constraint: keys.return_i64,
+                        operands: vec![SelectedOperand {
+                            operand: 0,
+                            virtual_register: param_v,
+                            access: RegisterOperandAccess::Use,
+                            class: gpr,
+                            fixed_view: ret_row.operands[0].fixed_view,
+                            tied_to: None,
+                            early_clobber: false,
+                        }],
+                        implicit_uses: ret_row.implicit_uses.clone(),
+                        implicit_defs: ret_row.implicit_defs.clone(),
+                        clobbers: ret_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
+                },
+            };
+            let mut func = test_function(
+                vec![
+                    test_vreg(
+                        0,
+                        gpr,
+                        VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                    ),
+                    test_vreg(
+                        1,
+                        gpr,
+                        VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(1),
+                            source_value: ValueId::new(2).unwrap(),
+                        },
+                    ),
+                    test_vreg(
+                        2,
+                        gpr,
+                        VirtualRegisterOrigin::BlockParameter {
+                            block: SelectedBlockId(3),
+                            source_value: ValueId::new(3).unwrap(),
+                            parameter_index: 0,
+                        },
+                    ),
+                ],
+                Vec::new(),
+                vec![header, then_block, else_block, join_block],
+            );
+            if spill_param {
+                std::sync::Arc::make_mut(&mut func.contracts)
+                    .local_storage_slots
+                    .push(selected_instructions::SelectedLocalStorageSlot {
+                        id: LocalStorageSlotId::Spill { register: param_v },
+                        byte_size: 8,
+                        alignment: 8,
+                    });
+            }
+            func
+        };
+
+        // Positive twin: single-def non-spilled argument substitutes into join param.
+        let mut clean = build_case(false, false);
+        assert!(if_convert_diamonds(&mut clean, &env, &keys, gpr));
+        assert!(
+            !clean
+                .virtual_registers
+                .iter()
+                .any(|r| r.id == VirtualRegisterId(2)),
+            "clean single-def join param should substitute and be removed"
+        );
+
+        // Negative twin 1: multi-def argument redefined in join must NOT be substituted.
+        let mut multidef = build_case(true, false);
+        assert!(if_convert_diamonds(&mut multidef, &env, &keys, gpr));
+        assert_eq!(
+            terminator_instruction(&multidef.blocks[1].terminator).operands[0].virtual_register,
+            VirtualRegisterId(2),
+            "join return must keep BlockParameter v2 instead of reading post-redef multi-def v1"
+        );
+
+        // Negative twin 2: spill-referenced join param must NOT be substituted/deleted.
+        let mut spilled = build_case(false, true);
+        assert!(if_convert_diamonds(&mut spilled, &env, &keys, gpr));
+        assert!(
+            spilled
+                .virtual_registers
+                .iter()
+                .any(|r| r.id == VirtualRegisterId(2)),
+            "spill-referenced join param must remain in virtual_registers"
+        );
+    }
+
+    #[test]
+    fn diamond_preserves_jump_work_without_doubling_and_rejects_mismatched_jump_work() {
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_arm64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+        let cmp_row = env.constraint(keys.compare_i64_zero).unwrap();
+        let br_row = env.constraint(keys.conditional_branch).unwrap();
+        let jump_row = env.constraint(keys.jump).unwrap();
+        let ret_row = env.constraint(keys.return_unit).unwrap();
+
+        let mk_work_prov = |op_raw: u64, units: u64| {
+            let op_id = semantic_vocabulary::OperationId::new(op_raw).unwrap();
+            let mut prov = SelectedInstructionProvenance::default();
+            prov.operations.push(op_id);
+            prov.work
+                .push(operation_evidence::provenance::WorkSettlement {
+                    site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
+                    units,
+                });
+            prov
+        };
+
+        let build_case = |else_units: u64| {
+            let header = SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
+                instructions: vec![SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::CompareI64Zero,
+                    constraint: keys.compare_i64_zero,
+                    operands: vec![SelectedOperand {
+                        operand: 0,
+                        virtual_register: VirtualRegisterId(0),
+                        access: RegisterOperandAccess::Use,
+                        class: gpr,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    }],
+                    implicit_uses: cmp_row.implicit_uses.clone(),
+                    implicit_defs: cmp_row.implicit_defs.clone(),
+                    clobbers: cmp_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                }],
+                terminator: SelectedTerminator::ConditionalBranch {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                        constraint: keys.conditional_branch,
+                        operands: Vec::new(),
+                        implicit_uses: br_row.implicit_uses.clone(),
+                        implicit_defs: br_row.implicit_defs.clone(),
+                        clobbers: br_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    when_nonzero: selected_instructions::SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
+                        block: SelectedBlockId(1),
+                        source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                    when_zero: selected_instructions::SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(semantic_vocabulary::EdgeId::new(2).unwrap()),
+                        block: SelectedBlockId(2),
+                        source_target: semantic_vocabulary::BlockId::new(3).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            };
+            let then_block = SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: keys.jump,
+                        operands: Vec::new(),
+                        implicit_uses: jump_row.implicit_uses.clone(),
+                        implicit_defs: jump_row.implicit_defs.clone(),
+                        clobbers: jump_row.clobbers.clone(),
+                        provenance: mk_work_prov(10, 1),
+                    },
+                    successor: selected_instructions::SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(semantic_vocabulary::EdgeId::new(3).unwrap()),
+                        block: SelectedBlockId(3),
+                        source_target: semantic_vocabulary::BlockId::new(4).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            };
+            let else_block = SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(3).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(4),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: keys.jump,
+                        operands: Vec::new(),
+                        implicit_uses: jump_row.implicit_uses.clone(),
+                        implicit_defs: jump_row.implicit_defs.clone(),
+                        clobbers: jump_row.clobbers.clone(),
+                        provenance: mk_work_prov(20, else_units),
+                    },
+                    successor: selected_instructions::SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(semantic_vocabulary::EdgeId::new(4).unwrap()),
+                        block: SelectedBlockId(3),
+                        source_target: semantic_vocabulary::BlockId::new(4).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            };
+            let join_block = SelectedBlock {
+                id: SelectedBlockId(3),
+                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(4).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(5),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: Vec::new(),
+                        implicit_uses: ret_row.implicit_uses.clone(),
+                        implicit_defs: ret_row.implicit_defs.clone(),
+                        clobbers: ret_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
+                },
+            };
+            test_function(
+                vec![test_vreg(
+                    0,
+                    gpr,
+                    VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                )],
+                Vec::new(),
+                vec![header, then_block, else_block, join_block],
+            )
+        };
+
+        // Positive twin: equal jump work (1 vs 1 on distinct sites) converts without doubling to 2.
+        let mut equal_work = build_case(1);
+        assert!(if_convert_diamonds(&mut equal_work, &env, &keys, gpr));
+        let jump_prov = &terminator_instruction(&equal_work.blocks[0].terminator).provenance;
+        assert!(jump_prov.work_settles_only_claimed_sites());
+        assert_eq!(
+            work_units(&jump_prov.work),
+            1,
+            "merging then and else jump work must not double total settled work units"
+        );
+
+        // Negative twin: mismatched jump work (1 vs 2) must refuse diamond conversion.
+        let mut mismatched_work = build_case(2);
+        assert!(
+            !if_convert_diamonds(&mut mismatched_work, &env, &keys, gpr),
+            "mismatched then vs else jump instruction work must block diamond conversion"
         );
     }
 }
