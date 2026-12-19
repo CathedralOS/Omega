@@ -365,6 +365,19 @@ pub(super) enum JudgmentSubject<'selection> {
     GenericFormOrWitness,
 }
 
+/// Generated releases have no authored operation. Diagnose the originating
+/// loan in that case, falling back to the enclosing machine declaration.
+fn conflict_diagnostic_site(
+    site: SourceOrigin,
+    loan: Option<SourceOrigin>,
+    declaration: Option<source_text::SourceSpan>,
+) -> SourceOrigin {
+    site.authored_span()
+        .or_else(|| loan.and_then(SourceOrigin::authored_span))
+        .or(declaration)
+        .map_or(site, SourceOrigin::Authored)
+}
+
 /// Builds the verdict for an examined closure. Returns `FallBack` on the
 /// first unsupported proof check and records later ones in `further`.
 pub(super) fn conclude(
@@ -604,7 +617,14 @@ pub(super) fn conclude(
                 machine,
                 loan: Some(conflict.loan),
                 conflict: conflict.conflict,
-                site,
+                site: conflict_diagnostic_site(
+                    site,
+                    sources.obligations.get(conflict.loan).copied(),
+                    elaboration
+                        .names
+                        .get(machine)
+                        .and_then(|names| names.declared),
+                ),
                 statement: conflict_statement(
                     &elaboration,
                     machine,
@@ -972,6 +992,32 @@ pub(super) fn conclude(
 #[cfg(test)]
 mod refusal_tests {
     use super::*;
+
+    #[test]
+    fn implicit_release_conflicts_use_the_loan_before_the_declaration() {
+        use source_text::{SourceId, SourceSpan, Span};
+        use terminal_check_tables::program::Unpositioned;
+
+        let span = |start| SourceSpan::new(SourceId(2), Span::new(start, start + 4));
+        let declaration = span(1);
+        let borrow = SourceOrigin::Authored(span(12));
+        let operation = SourceOrigin::Authored(span(24));
+        let release = SourceOrigin::Unpositioned(Unpositioned::ReferenceLastUse);
+
+        for (site, loan, declared, expected) in [
+            (operation, Some(borrow), Some(declaration), operation),
+            (release, Some(borrow), Some(declaration), borrow),
+            (
+                release,
+                Some(release),
+                Some(declaration),
+                SourceOrigin::Authored(declaration),
+            ),
+            (release, None, None, release),
+        ] {
+            assert_eq!(conflict_diagnostic_site(site, loan, declared), expected);
+        }
+    }
 
     fn minimal_elaboration() -> Elaboration {
         crate::test_pipeline::lower_entry_with_core("machine entry() {}")
