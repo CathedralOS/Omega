@@ -269,7 +269,7 @@ public machine test_unified_execution_entrypoints()
     assert_true(!|entry|::should_stream_run_output(true, false));
     assert_true(!|entry|::should_stream_run_output(false, true));
 
-    // observation_and_cases via unified entrypoint: termination TSV, work TSV, file stem, and retention.
+    // observation_and_cases via unified entrypoint: termination TSV, work TSV, and file stem.
     mutable tsv_buf: [u8; 64];
     let ret_tsv: |obs|::FormatResult = |entry|::format_termination_tsv(@mutable tsv_buf[..], |pol|::PsiTerminationKind::Returned, 0i32, "");
     assert_true(ret_tsv.status == |obs|::FMT_OK && ret_tsv.len == 11u64);
@@ -283,15 +283,29 @@ public machine test_unified_execution_entrypoints()
     assert_true(stem.start == 6u64 && stem.len == 5u64);
     let dot_stem: |obs|::TextSpan = |entry|::extract_file_stem("cases/..");
     assert_true(dot_stem.len == 0u64);
+}
 
-    let retainable: [|pol|::PsiTerminationKind; 2] = [
+public machine test_case_artifact_retention_requires_a_nonempty_eligible_batch()
+    satisfies RunAndSavedProgramTests::run
+    crashes? Trap
+{
+    let retainable: [|pol|::PsiTerminationKind; 4] = [
         |pol|::PsiTerminationKind::Returned,
-        |pol|::PsiTerminationKind::Exited
+        |pol|::PsiTerminationKind::Exited,
+        |pol|::PsiTerminationKind::Crashed,
+        |pol|::PsiTerminationKind::Incomplete
     ];
+    let failed: [|pol|::PsiTerminationKind; 2] = [
+        |pol|::PsiTerminationKind::Failed,
+        |pol|::PsiTerminationKind::Returned
+    ];
+    assert_true(!|entry|::should_retain_case_artifacts(true, @retainable[..0]));
+    assert_true(!|entry|::should_retain_case_artifacts(true, @failed[..]));
     let blocked: [|pol|::PsiTerminationKind; 2] = [
         |pol|::PsiTerminationKind::Returned,
         |pol|::PsiTerminationKind::Unavailable
     ];
+    assert_true(|entry|::should_retain_case_artifacts(true, @retainable[..2]));
     assert_true(|entry|::should_retain_case_artifacts(true, @retainable[..]));
     assert_true(!|entry|::should_retain_case_artifacts(true, @blocked[..]));
     assert_true(!|entry|::should_retain_case_artifacts(false, @retainable[..]));
