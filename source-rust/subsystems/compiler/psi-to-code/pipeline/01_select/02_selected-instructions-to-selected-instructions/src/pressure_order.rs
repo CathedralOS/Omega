@@ -320,6 +320,7 @@ fn movable(row: &SelectedInstruction, function: &SelectedFunction) -> bool {
             operand.operand as usize == index
                 && operand.fixed_view.is_none()
                 && operand.tied_to.is_none()
+                && !operand.early_clobber
                 && operand.class == result.class
                 && register.class == result.class
                 && register.scalar_type == word

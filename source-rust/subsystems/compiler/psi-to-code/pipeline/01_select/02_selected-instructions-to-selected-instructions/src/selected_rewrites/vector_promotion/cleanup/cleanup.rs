@@ -882,6 +882,45 @@ fn bitset_any_in_range(words: &[u64], start: usize, end: usize) -> bool {
     }
 }
 
+fn is_obligation_memory_role(role: &SelectedMemoryAccessRole) -> bool {
+    matches!(
+        role,
+        SelectedMemoryAccessRole::ReadByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadByteSequence { .. }
+            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+            | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::ReadElementView { .. }
+            | SelectedMemoryAccessRole::WriteElementView { .. }
+    )
+}
+
+fn can_transfer_work_between(
+    insts: &[SelectedInstruction],
+    src_pos: usize,
+    dst_pos: usize,
+) -> bool {
+    if src_pos == dst_pos {
+        return true;
+    }
+    let range = if src_pos < dst_pos {
+        (src_pos + 1)..dst_pos
+    } else {
+        dst_pos..src_pos
+    };
+    for mid in &insts[range] {
+        if mid.kind.is_call_or_barrier()
+            || mid.kind.effect().may_trap
+            || mid.provenance.has_any_obligations()
+        {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) fn eliminate_dead_local_stores_cfg(
     function: &mut SelectedFunction,
     slot_sizes: &SlotMap<usize>,
@@ -1128,6 +1167,17 @@ pub(super) fn eliminate_dead_local_stores_cfg(
     }
 
     let (has_settlements, settled_blocks) = collect_settled_blocks(function);
+    let mut obligation_mem_insts = StampSet::new();
+    for access in &function.memory_accesses {
+        if is_obligation_memory_role(&access.role) {
+            obligation_mem_insts.insert(access.instruction.0);
+        }
+    }
+    let protected_foreign_ops = if function.normalized_foreign_calls.is_empty() {
+        Vec::new()
+    } else {
+        collect_protected_foreign_ops(function)
+    };
     let mut any_removed = false;
     let mut removed: Vec<bool> = Vec::new();
     for b_idx in 0..n {
@@ -1150,17 +1200,40 @@ pub(super) fn eliminate_dead_local_stores_cfg(
                 function.blocks[b_idx].terminator,
                 SelectedTerminator::Jump { .. }
             );
-        let has_transfer_host = !can_transfer_to_term
-            && function.blocks[b_idx].instructions.iter().any(|inst| {
-                is_provenance_transfer_host(inst)
-                    && !matches!(
-                        direct_frame_access(&inst.kind),
-                        Some((FrameStorageSlotId::Local(_), true, ..))
-                    )
-                    && !pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
-            });
-        let can_transfer_work = can_transfer_to_term || has_transfer_host;
+        let host_pos = if can_transfer_to_term {
+            None
+        } else {
+            function.blocks[b_idx]
+                .instructions
+                .iter()
+                .rposition(|inst| {
+                    is_provenance_transfer_host(inst)
+                        && inst.kind != SelectedInstructionKind::ZeroBytes
+                        && !matches!(
+                            direct_frame_access(&inst.kind),
+                            Some((FrameStorageSlotId::Local(_), true, ..))
+                        )
+                        && !pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
+                })
+        };
+        let can_transfer_work = can_transfer_to_term || host_pos.is_some();
+        let target_work_claim_ok = if can_transfer_to_term {
+            terminator_instruction(&function.blocks[b_idx].terminator)
+                .provenance
+                .work_settles_only_claimed_sites()
+        } else if let Some(h_pos) = host_pos {
+            function.blocks[b_idx].instructions[h_pos]
+                .provenance
+                .work_settles_only_claimed_sites()
+        } else {
+            false
+        };
         let insts = &mut function.blocks[b_idx].instructions;
+        let dst_pos = if can_transfer_to_term {
+            insts.len()
+        } else {
+            host_pos.unwrap_or(insts.len())
+        };
         cur.copy_from_slice(&live_out[b_idx * words..(b_idx + 1) * words]);
         removed.clear();
         removed.resize(insts.len(), false);
@@ -1194,13 +1267,22 @@ pub(super) fn eliminate_dead_local_stores_cfg(
                 if let Some(end) = off.checked_add(width)
                     && end <= sz
                 {
+                    let work_ok = inst.provenance.work.is_empty()
+                        || (can_transfer_work
+                            && target_work_claim_ok
+                            && inst.provenance.work_settles_only_claimed_sites()
+                            && can_transfer_work_between(insts, idx, dst_pos));
                     let prov_ok = is_pure_provenance(&inst.provenance)
                         || (can_transfer_work
+                            && work_ok
                             && !inst.provenance.has_any_obligations()
                             && (inst.provenance.edges.is_empty() || can_transfer_edges_to_term));
                     if !bitset_any_in_range(&cur, base + off, base + end)
                         && prov_ok
+                        && inst.implicit_defs.is_empty()
                         && !is_protected(inst.id)
+                        && !obligation_mem_insts.contains(inst.id.0)
+                        && !has_protected_foreign_op(inst, &protected_foreign_ops)
                     {
                         removed[idx] = true;
                         continue;
@@ -1386,14 +1468,128 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
             && slot_sizes.get(&s).copied().unwrap_or(0) > 0
     };
 
+    let mut obligation_mem_insts = StampSet::new();
+    let mut entry_local_access_slots: FlatMap<SelectedInstructionId, Vec<LocalStorageSlotId>> =
+        FlatMap::new();
+    for access in &function.memory_accesses {
+        if is_obligation_memory_role(&access.role) {
+            obligation_mem_insts.insert(access.instruction.0);
+        }
+        if let SelectedMemoryAccessRole::ReadLocal { slot }
+        | SelectedMemoryAccessRole::WriteLocal { slot } = access.role
+        {
+            entry_local_access_slots
+                .entry(access.instruction)
+                .or_default()
+                .push(slot);
+        }
+    }
+    let protected_foreign_ops = if function.normalized_foreign_calls.is_empty() {
+        Vec::new()
+    } else {
+        collect_protected_foreign_ops(function)
+    };
+
     // Forward scan in the entry block to find each slot's earliest escape point.
     let mut first_escape: SlotMap<usize> = SlotMap::new();
     for (i_pos, inst) in entry_block.instructions.iter().enumerate() {
-        if let Some(s) = inst.kind.local_slot()
+        let mut is_recognized_entry_access = matches!(
+            inst.kind,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(_),
+                ..
+            }
+        );
+        if let Some((FrameStorageSlotId::Local(s), _, byte_offset, width)) =
+            direct_frame_access(&inst.kind)
+        {
+            let in_bounds = slot_sizes.get(&s).copied().is_some_and(|sz| {
+                (byte_offset as usize)
+                    .checked_add(width)
+                    .is_some_and(|end| end <= sz)
+            });
+            if in_bounds {
+                is_recognized_entry_access = true;
+            } else {
+                first_escape.entry(s).or_insert(i_pos);
+            }
+        } else if let Some(s) = inst.kind.local_slot()
             && !matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
-            && direct_frame_access(&inst.kind).is_none()
         {
             first_escape.entry(s).or_insert(i_pos);
+        }
+        let is_tracked_addr_copy = matches!(
+            inst.kind,
+            SelectedInstructionKind::CopyI64 | SelectedInstructionKind::AddressOffset { .. }
+        ) && inst.operands.len() == 2
+            && inst.operands[0].access == RegisterOperandAccess::Use
+            && inst.operands[1].access == RegisterOperandAccess::Def
+            && inst.operands[0].fixed_view.is_none()
+            && inst.operands[1].fixed_view.is_none()
+            && inst.operands[0].tied_to.is_none()
+            && inst.operands[1].tied_to.is_none()
+            && !inst.operands[0].early_clobber
+            && !inst.operands[1].early_clobber
+            && inst.clobbers.is_empty()
+            && inst.implicit_defs.is_empty()
+            && inst.implicit_uses.is_empty()
+            && slot_ptr(inst.operands[1].virtual_register).is_some();
+        let is_safe_copy_bytes = inst.kind == SelectedInstructionKind::CopyBytes
+            && inst.operands.len() == 5
+            && inst.operands[0].access == RegisterOperandAccess::Use
+            && inst.operands[1].access == RegisterOperandAccess::Use
+            && inst.operands[2].access == RegisterOperandAccess::Use;
+        let is_safe_zero_bytes = inst.kind == SelectedInstructionKind::ZeroBytes
+            && inst.operands.len() == 3
+            && inst.operands[0].access == RegisterOperandAccess::Use
+            && inst.operands[1].access == RegisterOperandAccess::Use
+            && inst.operands[2].access == RegisterOperandAccess::Def
+            && !inst.operands.iter().any(|op| op.early_clobber)
+            && inst.implicit_defs.is_empty()
+            && inst.implicit_uses.is_empty()
+            && slot_ptr(inst.operands[0].virtual_register).is_some_and(|(slot, off)| {
+                let FrameStorageSlotId::Local(s) = slot else {
+                    return false;
+                };
+                const_len(inst.operands[1].virtual_register).is_some_and(|len| {
+                    len > 0
+                        && (off as usize)
+                            .checked_add(len)
+                            .is_some_and(|end| end <= slot_sizes.get(&s).copied().unwrap_or(0))
+                })
+            });
+        let is_safe_ptr_access = pointer_access(&inst.kind).is_some_and(|(writes, off, width)| {
+            let expected_op1 = if writes {
+                RegisterOperandAccess::Use
+            } else {
+                RegisterOperandAccess::Def
+            };
+            inst.operands.len() == 2
+                && inst.operands[0].access == RegisterOperandAccess::Use
+                && inst.operands[1].access == expected_op1
+                && inst.operands[0].fixed_view.is_none()
+                && inst.operands[0].tied_to.is_none()
+                && !inst.operands[0].early_clobber
+                && !inst.operands[1].early_clobber
+                && inst.clobbers.is_empty()
+                && inst.implicit_defs.is_empty()
+                && slot_ptr(inst.operands[0].virtual_register).is_some_and(|(slot, base_off)| {
+                    let FrameStorageSlotId::Local(s) = slot else {
+                        return false;
+                    };
+                    (base_off as usize)
+                        .checked_add(off as usize)
+                        .and_then(|start| start.checked_add(width))
+                        .is_some_and(|end| end <= slot_sizes.get(&s).copied().unwrap_or(0))
+                })
+        });
+        if is_safe_copy_bytes || is_safe_zero_bytes || is_safe_ptr_access {
+            is_recognized_entry_access = true;
+        }
+        if !is_recognized_entry_access && let Some(slots) = entry_local_access_slots.get(&inst.id) {
+            for &s in slots {
+                first_escape.entry(s).or_insert(i_pos);
+            }
         }
         for (op_pos, op) in inst.operands.iter().enumerate() {
             if matches!(op.access, RegisterOperandAccess::Def) {
@@ -1402,15 +1598,13 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
             let Some((FrameStorageSlotId::Local(s), _)) = slot_ptr(op.virtual_register) else {
                 continue;
             };
-            let safe_pos = (op_pos == 0
-                && (matches!(
-                    inst.kind,
-                    SelectedInstructionKind::CopyI64
-                        | SelectedInstructionKind::AddressOffset { .. }
-                        | SelectedInstructionKind::CopyBytes
-                        | SelectedInstructionKind::ZeroBytes
-                ) || pointer_access(&inst.kind).is_some()))
-                || (op_pos == 1 && inst.kind == SelectedInstructionKind::CopyBytes);
+            let safe_pos = if is_tracked_addr_copy {
+                op_pos == 0
+            } else if is_safe_copy_bytes {
+                op_pos == 0 || op_pos == 1
+            } else {
+                (is_safe_zero_bytes || is_safe_ptr_access) && op_pos == 0
+            };
             if !safe_pos {
                 first_escape.entry(s).or_insert(i_pos);
             }
@@ -1424,12 +1618,31 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
     ) && !terminator_successors(&entry_block.terminator)
         .iter()
         .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
-    let has_transfer_host = !can_transfer_to_term
-        && entry_block.instructions.iter().any(|inst| {
+    let host_pos = if can_transfer_to_term {
+        None
+    } else {
+        entry_block.instructions.iter().position(|inst| {
             is_provenance_transfer_host(inst)
                 && matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
-        });
-    let can_transfer_work = can_transfer_to_term || has_transfer_host;
+        })
+    };
+    let can_transfer_work = can_transfer_to_term || host_pos.is_some();
+    let dst_pos = if can_transfer_to_term {
+        inst_count
+    } else {
+        host_pos.unwrap_or(inst_count)
+    };
+    let target_work_claim_ok = if can_transfer_to_term {
+        terminator_instruction(&entry_block.terminator)
+            .provenance
+            .work_settles_only_claimed_sites()
+    } else if let Some(h_pos) = host_pos {
+        entry_block.instructions[h_pos]
+            .provenance
+            .work_settles_only_claimed_sites()
+    } else {
+        false
+    };
 
     let mut overwritten: SlotMap<Vec<(usize, usize)>> = SlotMap::new();
     let mut removed = vec![false; inst_count];
@@ -1439,7 +1652,12 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
             overwritten.clear();
             continue;
         }
-        if inst.kind == SelectedInstructionKind::CopyBytes && inst.operands.len() == 5 {
+        if inst.kind == SelectedInstructionKind::CopyBytes
+            && inst.operands.len() == 5
+            && inst.operands[0].access == RegisterOperandAccess::Use
+            && inst.operands[1].access == RegisterOperandAccess::Use
+            && inst.operands[2].access == RegisterOperandAccess::Use
+        {
             let src_slot = slot_ptr(inst.operands[0].virtual_register);
             let dst_slot = slot_ptr(inst.operands[1].virtual_register);
             if let Some((FrameStorageSlotId::Local(s_src), _)) = src_slot {
@@ -1478,8 +1696,18 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
                         let covered = overwritten
                             .get(&s)
                             .is_some_and(|ranges| intervals_cover_range(ranges, start, end));
+                        let work_ok = inst.provenance.work.is_empty()
+                            || (can_transfer_work
+                                && target_work_claim_ok
+                                && inst.provenance.work_settles_only_claimed_sites()
+                                && can_transfer_work_between(
+                                    &entry_block.instructions,
+                                    i_pos,
+                                    dst_pos,
+                                ));
                         let prov_ok = is_pure_provenance(&inst.provenance)
                             || (can_transfer_work
+                                && work_ok
                                 && !inst.provenance.has_any_obligations()
                                 && inst.provenance.edges.is_empty());
                         if covered
@@ -1487,6 +1715,8 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
                             && inst.implicit_defs.is_empty()
                             && inst.implicit_uses.is_empty()
                             && !is_protected(inst.id)
+                            && !obligation_mem_insts.contains(inst.id.0)
+                            && !has_protected_foreign_op(inst, &protected_foreign_ops)
                         {
                             removed[i_pos] = true;
                             continue;
@@ -1520,8 +1750,18 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
                         let covered = overwritten
                             .get(&s)
                             .is_some_and(|ranges| intervals_cover_range(ranges, start, end));
+                        let work_ok = inst.provenance.work.is_empty()
+                            || (can_transfer_work
+                                && target_work_claim_ok
+                                && inst.provenance.work_settles_only_claimed_sites()
+                                && can_transfer_work_between(
+                                    &entry_block.instructions,
+                                    i_pos,
+                                    dst_pos,
+                                ));
                         let prov_ok = is_pure_provenance(&inst.provenance)
                             || (can_transfer_work
+                                && work_ok
                                 && !inst.provenance.has_any_obligations()
                                 && inst.provenance.edges.is_empty());
                         if covered
@@ -1529,6 +1769,8 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
                             && inst.implicit_defs.is_empty()
                             && inst.implicit_uses.is_empty()
                             && !is_protected(inst.id)
+                            && !obligation_mem_insts.contains(inst.id.0)
+                            && !has_protected_foreign_op(inst, &protected_foreign_ops)
                         {
                             removed[i_pos] = true;
                             continue;
@@ -1548,17 +1790,28 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
                 slot_ptr(inst.operands[0].virtual_register)
                 && is_candidate_slot(s)
                 && i_pos < first_escape.get(&s).copied().unwrap_or(inst_count)
-                && let Some(len) = const_len(inst.operands[1].virtual_register)
-                && len > 0
             {
-                let start = off as usize;
-                let end = start.saturating_add(len);
-                if end <= slot_sizes[&s] {
+                if let Some(len) = const_len(inst.operands[1].virtual_register)
+                    && len > 0
+                    && let Some(end) = (off as usize).checked_add(len)
+                    && end <= slot_sizes[&s]
+                {
+                    let start = off as usize;
                     let covered = overwritten
                         .get(&s)
                         .is_some_and(|ranges| intervals_cover_range(ranges, start, end));
+                    let work_ok = inst.provenance.work.is_empty()
+                        || (can_transfer_work
+                            && target_work_claim_ok
+                            && inst.provenance.work_settles_only_claimed_sites()
+                            && can_transfer_work_between(
+                                &entry_block.instructions,
+                                i_pos,
+                                dst_pos,
+                            ));
                     let prov_ok = is_pure_provenance(&inst.provenance)
                         || (can_transfer_work
+                            && work_ok
                             && !inst.provenance.has_any_obligations()
                             && inst.provenance.edges.is_empty());
                     if covered
@@ -1566,23 +1819,32 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
                         && inst.implicit_defs.is_empty()
                         && inst.implicit_uses.is_empty()
                         && !is_protected(inst.id)
+                        && !obligation_mem_insts.contains(inst.id.0)
+                        && !has_protected_foreign_op(inst, &protected_foreign_ops)
                     {
                         removed[i_pos] = true;
                         continue;
                     }
                     overwritten.entry(s).or_default().push((start, end));
+                } else {
+                    overwritten.remove(&s);
                 }
             }
             continue;
         }
 
-        // Any other instruction touching a local pointer conservatively clears that slot.
-        if !matches!(
+        // Any other instruction touching a local pointer conservatively clears that slot
+        // unless it is a tracked address copy or FrameAddress.
+        let is_tracked_addr_copy = matches!(
             inst.kind,
-            SelectedInstructionKind::CopyI64
-                | SelectedInstructionKind::AddressOffset { .. }
-                | SelectedInstructionKind::FrameAddress { .. }
-        ) {
+            SelectedInstructionKind::CopyI64 | SelectedInstructionKind::AddressOffset { .. }
+        ) && inst.operands.len() == 2
+            && inst.operands[0].access == RegisterOperandAccess::Use
+            && inst.operands[1].access == RegisterOperandAccess::Def
+            && slot_ptr(inst.operands[1].virtual_register).is_some();
+        if !is_tracked_addr_copy
+            && !matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
+        {
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def)
                     && let Some((FrameStorageSlotId::Local(s), _)) = slot_ptr(op.virtual_register)
@@ -2075,7 +2337,12 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     // Frame-pointer propagation tracks only FrameAddress, CopyI64, and AddressOffset.
                     match &inst.kind {
                         SelectedInstructionKind::FrameAddress { slot, byte_offset }
-                            if !inst.operands.is_empty() =>
+                            if inst.operands.len() == 1
+                                && inst.operands[0].access == RegisterOperandAccess::Def
+                                && inst.operands[0].fixed_view.is_none()
+                                && inst.operands[0].tied_to.is_none()
+                                && !inst.operands[0].early_clobber
+                                && inst.implicit_defs.is_empty() =>
                         {
                             let dst = inst.operands[0].virtual_register;
                             if !is_multi_def(dst) {
@@ -2085,7 +2352,20 @@ pub(super) fn dce_and_copy_prop_with_policy(
                                 frame_slot_ptr.insert(dst.0, (*slot, *byte_offset));
                             }
                         }
-                        SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                        SelectedInstructionKind::CopyI64
+                            if inst.operands.len() == 2
+                                && inst.operands[0].access == RegisterOperandAccess::Use
+                                && inst.operands[1].access == RegisterOperandAccess::Def
+                                && inst.operands[0].fixed_view.is_none()
+                                && inst.operands[1].fixed_view.is_none()
+                                && inst.operands[0].tied_to.is_none()
+                                && inst.operands[1].tied_to.is_none()
+                                && !inst.operands[0].early_clobber
+                                && !inst.operands[1].early_clobber
+                                && inst.clobbers.is_empty()
+                                && inst.implicit_defs.is_empty()
+                                && inst.implicit_uses.is_empty() =>
+                        {
                             let dst = inst.operands[1].virtual_register;
                             if !is_multi_def(dst)
                                 && let Some(&orig) =
@@ -2098,7 +2378,18 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             }
                         }
                         SelectedInstructionKind::AddressOffset { byte_offset }
-                            if inst.operands.len() == 2 =>
+                            if inst.operands.len() == 2
+                                && inst.operands[0].access == RegisterOperandAccess::Use
+                                && inst.operands[1].access == RegisterOperandAccess::Def
+                                && inst.operands[0].fixed_view.is_none()
+                                && inst.operands[1].fixed_view.is_none()
+                                && inst.operands[0].tied_to.is_none()
+                                && inst.operands[1].tied_to.is_none()
+                                && !inst.operands[0].early_clobber
+                                && !inst.operands[1].early_clobber
+                                && inst.clobbers.is_empty()
+                                && inst.implicit_defs.is_empty()
+                                && inst.implicit_uses.is_empty() =>
                         {
                             let dst = inst.operands[1].virtual_register;
                             if !is_multi_def(dst)
@@ -2153,14 +2444,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             ) || pointer_access(&inst.kind).is_some()))
                         || (pos == 1 && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
                         || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count);
-                    let is_call_arg = matches!(
-                        inst.kind,
-                        SelectedInstructionKind::CallUnit { .. }
-                            | SelectedInstructionKind::CallScalar { .. }
-                            | SelectedInstructionKind::CallAggregate { .. }
-                            | SelectedInstructionKind::NormalizedForeignCall { .. }
-                    );
-                    if !safe_use && !is_call_arg {
+                    if !safe_use {
                         escaped_slots.insert(slot);
                     }
                 }
@@ -2376,6 +2660,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     && inst.operands[0].fixed_view.is_none()
                     && inst.operands[1].fixed_view.is_none()
                     && inst.operands[1].tied_to.is_none()
+                    && !inst.operands[0].early_clobber
+                    && !inst.operands[1].early_clobber
                     && is_pure_scalar_provenance(&inst.provenance)
                 {
                     let src = inst.operands[0].virtual_register;
@@ -2398,6 +2684,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     && inst.operands[0].fixed_view.is_none()
                     && inst.operands[1].fixed_view.is_none()
                     && inst.operands[1].tied_to.is_none()
+                    && !inst.operands[0].early_clobber
+                    && !inst.operands[1].early_clobber
                 {
                     let is_f64 = matches!(inst.kind, SelectedInstructionKind::Float64ToBits);
                     let expected_ty = if is_f64 {
@@ -2422,6 +2710,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     && inst.operands[0].fixed_view.is_none()
                     && inst.operands[1].fixed_view.is_none()
                     && inst.operands[1].tied_to.is_none()
+                    && !inst.operands[0].early_clobber
+                    && !inst.operands[1].early_clobber
                     && is_pure_provenance(&inst.provenance)
                     && !has_protected_foreign_op(inst, &protected_foreign_ops)
                 {
@@ -2457,6 +2747,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     && inst.operands[0].fixed_view.is_none()
                     && inst.operands[1].fixed_view.is_none()
                     && inst.operands[1].tied_to.is_none()
+                    && !inst.operands[0].early_clobber
+                    && !inst.operands[1].early_clobber
                     && !inst.provenance.has_any_obligations()
                     && ((matches!(inst.kind, SelectedInstructionKind::CopyI64)
                         && !matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. }))
@@ -2499,6 +2791,9 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     && inst.operands[1].fixed_view.is_none()
                     && inst.operands[2].fixed_view.is_none()
                     && inst.operands[2].tied_to.is_none()
+                    && !inst.operands[0].early_clobber
+                    && !inst.operands[1].early_clobber
+                    && !inst.operands[2].early_clobber
                     && is_pure_scalar_provenance(&inst.provenance)
                     && !has_protected_foreign_op(inst, &protected_foreign_ops)
                 {
@@ -2533,6 +2828,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         && inst.operands[0].access == RegisterOperandAccess::Def
                         && inst.operands[0].fixed_view.is_none()
                         && inst.operands[0].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
                         && inst.operands[1..].iter().all(|o| {
                             !matches!(
                                 o.access,
@@ -2574,6 +2870,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         && inst.operands[0].fixed_view.is_none()
                         && inst.operands[1].fixed_view.is_none()
                         && inst.operands[1].tied_to.is_none()
+                        && !inst.operands[0].early_clobber
+                        && !inst.operands[1].early_clobber
                         && (is_pure_provenance(&inst.provenance)
                             || (plain_reads.get(inst.id.0) == Some(&true)
                                 && !inst.provenance.has_any_obligations()
@@ -2669,9 +2967,14 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             known_frame_loads.retain(|&(s, o, lw), _| {
                                 s != slot || disjoint_frame_range(o, lw, total_off, write_width)
                             });
-                            if inst.operands.len() == 2
+                            if allow_store_forwarding
+                                && inst.operands.len() == 2
+                                && inst.operands[0].access == RegisterOperandAccess::Use
+                                && inst.operands[1].access == RegisterOperandAccess::Use
                                 && inst.operands[0].fixed_view.is_none()
                                 && inst.operands[1].fixed_view.is_none()
+                                && !inst.operands[0].early_clobber
+                                && !inst.operands[1].early_clobber
                             {
                                 let src = inst.operands[1].virtual_register;
                                 let root = copy_map.get(src.0).copied().unwrap_or(src);
@@ -2719,6 +3022,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         && !inst.operands.is_empty()
                         && inst.operands[0].access == RegisterOperandAccess::Use
                         && inst.operands[0].fixed_view.is_none()
+                        && !inst.operands[0].early_clobber
                     {
                         let src = inst.operands[0].virtual_register;
                         let root = copy_map.get(src.0).copied().unwrap_or(src);
@@ -4739,8 +5043,8 @@ mod liveness_worklist_tests {
             "copy propagation must not strip field source_value from ExactAddI64"
         );
         assert_eq!(
-            exact_add.operands[1].virtual_register, v_entry_param,
-            "copy propagation should still forward source_value-bearing copies into ExactAddI64"
+            exact_add.operands[1].virtual_register, v_param_copy,
+            "copy propagation must not substitute a distinct source_value into ExactAddI64"
         );
         let wrap_add = function.blocks[0]
             .instructions
@@ -4750,6 +5054,31 @@ mod liveness_worklist_tests {
         assert_eq!(
             wrap_add.operands[0].virtual_register, v_abi_frag,
             "copy propagation should still forward AbiTransport copies into non-exact BitwiseXorI64"
+        );
+
+        // When the copy carries the same Stage-04 source_value, forwarding into ExactAddI64 succeeds.
+        std::sync::Arc::make_mut(&mut function.contracts).virtual_registers
+            [v_param_copy.0 as usize]
+            .origin = VirtualRegisterOrigin::InstructionResult {
+            instruction: SelectedInstructionId(2),
+            source_value: param_value,
+        };
+        dce_and_copy_prop(
+            &mut function,
+            &SlotMap::new(),
+            &FlatSet::new(),
+            &FlatMap::new(),
+            |_| false,
+            |_| false,
+        );
+        let exact_add = function.blocks[0]
+            .instructions
+            .iter()
+            .find(|inst| matches!(inst.kind, SelectedInstructionKind::ExactAddI64 { .. }))
+            .expect("ExactAddI64 must survive");
+        assert_eq!(
+            exact_add.operands[1].virtual_register, v_entry_param,
+            "copy propagation should forward same-source_value copies into ExactAddI64"
         );
     }
 
@@ -5135,6 +5464,322 @@ mod liveness_worklist_tests {
         assert!(
             !fold_boolean_branches(&mut early_clobber, &env, |_| false),
             "early_clobber on CompareI64 must block LessOrEqual operand-swap branch fold"
+        );
+    }
+
+    #[test]
+    fn entry_pre_escape_and_call_arg_escape_preserve_live_stores_and_reloads() {
+        use register_model::{RegisterClassId, RegisterConstraintKey, RegisterViewId};
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IntegerSign, IntegerType, MachineId, OperationId, PlaceId, ScalarType,
+            ValueId,
+        };
+
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let gpr = RegisterClassId(0);
+        let mk_op = |operand: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(reg),
+            access,
+            class: gpr,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: RegisterConstraintKey::instruction(1),
+                operands,
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+        let mk_vreg = |id: u32, inst_id: u32| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr,
+            scalar_type: u64_ty,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(inst_id),
+                source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+
+        // 1. Untracked fixed-view CopyI64 in entry block must clamp first_escape so
+        //    a live first store read through the copied pointer is NOT deleted.
+        let slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(1).unwrap(),
+            place: PlaceId::new(1).unwrap(),
+        };
+        let mut pinned_dst = mk_op(1, 3, RegisterOperandAccess::Def);
+        pinned_dst.fixed_view = Some(RegisterViewId(0));
+        let mut entry_func = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: vec![selected_instructions::SelectedLocalStorageSlot {
+                    id: slot,
+                    byte_size: 8,
+                    alignment: 8,
+                }],
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                structural_block_parameters: Vec::new(),
+                virtual_registers: vec![
+                    mk_vreg(0, 0),
+                    mk_vreg(1, 1),
+                    mk_vreg(2, 2),
+                    mk_vreg(3, 4),
+                    mk_vreg(4, 5),
+                    mk_vreg(5, 7),
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    mk_inst(
+                        0,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot),
+                            byte_offset: 0,
+                        },
+                        vec![mk_op(0, 0, RegisterOperandAccess::Def)],
+                    ),
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(11),
+                        },
+                        vec![mk_op(0, 1, RegisterOperandAccess::Def)],
+                    ),
+                    mk_inst(
+                        2,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(22),
+                        },
+                        vec![mk_op(0, 2, RegisterOperandAccess::Def)],
+                    ),
+                    mk_inst(
+                        3,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 0,
+                            byte_size: 8,
+                        },
+                        vec![
+                            mk_op(0, 0, RegisterOperandAccess::Use),
+                            mk_op(1, 1, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                    mk_inst(
+                        4,
+                        SelectedInstructionKind::CopyI64,
+                        vec![mk_op(0, 0, RegisterOperandAccess::Use), pinned_dst],
+                    ),
+                    mk_inst(
+                        5,
+                        SelectedInstructionKind::Load64 { byte_offset: 0 },
+                        vec![
+                            mk_op(0, 3, RegisterOperandAccess::Use),
+                            mk_op(1, 4, RegisterOperandAccess::Def),
+                        ],
+                    ),
+                    mk_inst(
+                        6,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 0,
+                            byte_size: 8,
+                        },
+                        vec![
+                            mk_op(0, 0, RegisterOperandAccess::Use),
+                            mk_op(1, 2, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                    mk_inst(
+                        7,
+                        SelectedInstructionKind::WrappingAddI64,
+                        vec![
+                            mk_op(0, 4, RegisterOperandAccess::Use),
+                            mk_op(1, 2, RegisterOperandAccess::Use),
+                            mk_op(2, 5, RegisterOperandAccess::Def),
+                        ],
+                    ),
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(
+                        8,
+                        SelectedInstructionKind::ReturnScalar,
+                        vec![mk_op(0, 5, RegisterOperandAccess::Use)],
+                    ),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+        let mut slot_sizes = SlotMap::new();
+        slot_sizes.insert(slot, 8);
+        let mut frame_slot_ptr = StampMap::new();
+        frame_slot_ptr.insert(0, (FrameStorageSlotId::Local(slot), 0));
+        let const_u64 = StampMap::new();
+        let protected = StampSet::new();
+        assert!(
+            !eliminate_entry_block_dead_zero_init(
+                &mut entry_func,
+                &slot_sizes,
+                &frame_slot_ptr,
+                |_| false,
+                &const_u64,
+                &protected,
+            ),
+            "untracked fixed-view CopyI64 must prevent pre-escape entry DSE from deleting live store"
+        );
+        assert_eq!(
+            entry_func.blocks[0]
+                .instructions
+                .iter()
+                .filter(|i| matches!(i.kind, SelectedInstructionKind::Store { .. }))
+                .count(),
+            2
+        );
+
+        // 2. Passing a local slot address to a call must mark the slot escaped so
+        //    a later store through an unknown returned pointer invalidates cached
+        //    frame loads of that slot.
+        let mut call_escape_func = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: MachineId::new(2).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: vec![selected_instructions::SelectedLocalStorageSlot {
+                    id: slot,
+                    byte_size: 8,
+                    alignment: 8,
+                }],
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                structural_block_parameters: Vec::new(),
+                virtual_registers: vec![
+                    mk_vreg(0, 0),
+                    mk_vreg(1, 1),
+                    mk_vreg(2, 2),
+                    mk_vreg(3, 3),
+                    mk_vreg(4, 5),
+                    mk_vreg(5, 6),
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    mk_inst(
+                        0,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot),
+                            byte_offset: 0,
+                        },
+                        vec![mk_op(0, 0, RegisterOperandAccess::Def)],
+                    ),
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::CallScalar {
+                            target: selected_instructions::SelectedCallTarget::Machine(
+                                MachineId::new(3).unwrap(),
+                            ),
+                        },
+                        vec![
+                            mk_op(0, 0, RegisterOperandAccess::Use),
+                            mk_op(1, 1, RegisterOperandAccess::Def),
+                        ],
+                    ),
+                    mk_inst(
+                        2,
+                        SelectedInstructionKind::Load64 { byte_offset: 0 },
+                        vec![
+                            mk_op(0, 0, RegisterOperandAccess::Use),
+                            mk_op(1, 2, RegisterOperandAccess::Def),
+                        ],
+                    ),
+                    mk_inst(
+                        3,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(99),
+                        },
+                        vec![mk_op(0, 3, RegisterOperandAccess::Def)],
+                    ),
+                    // Store through `v1` (returned by the call that received `&slot`).
+                    mk_inst(
+                        4,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 0,
+                            byte_size: 8,
+                        },
+                        vec![
+                            mk_op(0, 1, RegisterOperandAccess::Use),
+                            mk_op(1, 3, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                    // Reload from `v0` must NOT reuse `v2`!
+                    mk_inst(
+                        5,
+                        SelectedInstructionKind::Load64 { byte_offset: 0 },
+                        vec![
+                            mk_op(0, 0, RegisterOperandAccess::Use),
+                            mk_op(1, 4, RegisterOperandAccess::Def),
+                        ],
+                    ),
+                    mk_inst(
+                        6,
+                        SelectedInstructionKind::WrappingAddI64,
+                        vec![
+                            mk_op(0, 2, RegisterOperandAccess::Use),
+                            mk_op(1, 4, RegisterOperandAccess::Use),
+                            mk_op(2, 5, RegisterOperandAccess::Def),
+                        ],
+                    ),
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(
+                        7,
+                        SelectedInstructionKind::ReturnScalar,
+                        vec![mk_op(0, 5, RegisterOperandAccess::Use)],
+                    ),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+        dce_and_copy_prop(
+            &mut call_escape_func,
+            &slot_sizes,
+            &FlatSet::new(),
+            &FlatMap::new(),
+            |_| false,
+            |_| false,
+        );
+        let load_count = call_escape_func.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
+            .count();
+        assert_eq!(
+            load_count, 2,
+            "slot passed to a call must be marked escaped so a later pointer store invalidates cached frame loads"
         );
     }
 }

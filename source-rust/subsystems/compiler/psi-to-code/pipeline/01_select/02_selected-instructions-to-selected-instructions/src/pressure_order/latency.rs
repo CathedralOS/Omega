@@ -281,7 +281,11 @@ pub(crate) fn apply(
         {
             continue;
         }
-        if function.blocks.len() != 1 || function.blocks[0].instructions.len() > 1024 {
+        if function.blocks.len() != 1
+            || function.blocks[0].instructions.len() > 1024
+            || !function.boundary_settlements.is_empty()
+            || !function.ids_are_positions()
+        {
             continue;
         }
         let rows = &function.blocks[0].instructions;
@@ -488,6 +492,43 @@ mod tests {
         assert!(
             !pure(&inlined_row),
             "instruction carrying inlined_obligations must not be admitted as pure in latency scheduling"
+        );
+
+        let mut settled = example(NativeTarget::linux_x64(), [0, 1, 2, 3]);
+        let mut sched_rows = arithmetic();
+        sched_rows.push(sched_rows[0].clone());
+        for (position, row) in sched_rows.iter_mut().enumerate() {
+            row.id = selected_instructions::SelectedInstructionId(position as u32 + 5);
+        }
+        settled.blocks[0].instructions.splice(5.., sched_rows);
+        std::sync::Arc::make_mut(&mut settled.contracts)
+            .boundary_settlements
+            .push(selected_instructions::SelectedBoundarySettlement {
+                block: settled.blocks[0].id,
+                instruction_index: 6,
+                settlement:
+                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                        edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                        execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                            target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                        ),
+                        boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                        source: semantic_vocabulary::ValueId::new(1).unwrap(),
+                    },
+            });
+        let settled_before = settled.clone();
+        let budget = OptimizationWorkBudget::new(4096, 8, 4096, 8, 1).unwrap();
+        apply(
+            std::slice::from_mut(&mut settled),
+            budget,
+            Trial {
+                distance: 4,
+                machine: None,
+            },
+        );
+        assert_eq!(
+            settled, settled_before,
+            "latency scheduler must skip functions with boundary_settlements"
         );
     }
 }
