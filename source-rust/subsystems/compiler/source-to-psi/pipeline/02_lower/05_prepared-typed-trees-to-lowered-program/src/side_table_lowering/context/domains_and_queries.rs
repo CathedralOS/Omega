@@ -194,11 +194,48 @@ impl<'a> SideTableContext<'a> {
         {
             return Ok(None);
         }
+        if let Some(alias) = definition.alias.clone() {
+            let mut marker_target: Option<SymbolId> = None;
+            let mut all_predicated = !alias.constituents.is_empty();
+            for constituent in &alias.constituents {
+                let path = syntax.items.identifier_path_members(*constituent);
+                if path.is_empty() {
+                    return Err(invalid());
+                }
+                let name = path
+                    .iter()
+                    .map(|segment| segment.as_str(syntax))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                let target = self
+                    .domain_for_type(&name, self.type_reference_type(definition.target_type))
+                    .ok_or_else(invalid)?;
+                if target.facts.is_empty() {
+                    all_predicated = false;
+                    if alias.constituents.len() == 1 {
+                        marker_target = super::super::access::domain_symbol(self, target)
+                            .and_then(SymbolId::new);
+                    }
+                }
+            }
+            if all_predicated {
+                return Ok(None);
+            }
+            if let Some(target_symbol) = marker_target {
+                return self.nominal_instance(
+                    machine,
+                    carrier,
+                    target_symbol,
+                    arguments,
+                    specialization,
+                );
+            }
+            return Err(invalid());
+        }
         if definition.access_policy.is_some()
             || definition.classification.is_some()
             || definition.predicate_presence != language_core::DomainPredicatePresence::Absent
             || definition.cleanup_selection.is_some()
-            || definition.alias.is_some()
         {
             return Err(invalid());
         }
@@ -210,9 +247,21 @@ impl<'a> SideTableContext<'a> {
             Some(StorageShape::Reference { referent, .. }) => *referent,
             _ => carrier,
         };
-        if subject_row.kind != TypeKind::Data
-            || self.record_for_symbol(subject_row.data_first) != Some(effective_carrier)
-        {
+        let carrier_matches = match subject_row.kind {
+            TypeKind::Data | TypeKind::GenericInstance => {
+                self.record_for_symbol(subject_row.data_first) == Some(effective_carrier)
+                    || self
+                        .record_metadata_for(effective_carrier)
+                        .and_then(|meta| meta.owner)
+                        .map(SymbolId::raw)
+                        == Some(subject_row.data_first)
+            }
+            _ => matches!(
+                self.lower_type(machine, subject, specialization)?,
+                Some(ValueType::Record(lowered, _, _)) if lowered == effective_carrier
+            ),
+        };
+        if !carrier_matches {
             return Err(invalid());
         }
         let indices = syntax.type_references.type_reference_handles(arguments);
@@ -293,6 +342,75 @@ impl<'a> SideTableContext<'a> {
                 subject,
             });
         self.nominal_indices.push(arguments);
+        Ok(Some(instance))
+    }
+
+    pub(in super::super) fn scalar_nominal_instance(
+        &mut self,
+        machine: MachineId,
+        scalar: ScalarType,
+        domain: SymbolId,
+    ) -> Checked<Option<crate::body::DomainInstance>> {
+        let syntax = self.syntax;
+        let symbol = domain.raw();
+        let Some(handle) = self.item_for_symbol(symbol) else {
+            return Ok(None);
+        };
+        let Item::Domain(definition) = syntax.items.item(handle) else {
+            return Ok(None);
+        };
+        if super::super::access::needs_membership(self, definition)
+            || !definition.facts.is_empty()
+            || !definition.type_parameters.is_empty()
+            || !definition.index_arguments.is_empty()
+            || definition.access_policy.is_some()
+            || definition.classification.is_some()
+            || definition.predicate_presence != language_core::DomainPredicatePresence::Absent
+            || definition.cleanup_selection.is_some()
+            || definition.alias.is_some()
+        {
+            return Ok(None);
+        }
+        let target_scalar = self
+            .type_reference_type(definition.target_type)
+            .and_then(|ty| {
+                if ty == TypeId::BOOL {
+                    Some(ScalarType::Boolean)
+                } else {
+                    self.integer_type(ty).map(ScalarType::Integer)
+                }
+            });
+        if target_scalar != Some(scalar) {
+            return Ok(None);
+        }
+        let declaration = symbols::SymbolHandle::from_arena_index(symbol.saturating_sub(1));
+        if let Some(application) = self.scalar_applications.iter().find(|application| {
+            application.instance.declaration == declaration
+                && application.arguments.is_empty()
+                && application.carrier == scalar
+        }) {
+            return Ok(Some(application.instance));
+        }
+        let ordinal = u32::try_from(self.scalar_applications.len() + 1).map_err(|_| {
+            refuse(
+                machine,
+                Construct::Machine,
+                Unserved::Type("scalar nominal domain table overflow"),
+            )
+        })?;
+        let instance = crate::body::DomainInstance {
+            declaration,
+            identity: semantic_vocabulary::SemanticDomainId(ordinal),
+        };
+        let name = super::super::contracts::format_domain_qualified_name(syntax, definition);
+        self.scalar_applications
+            .push(crate::qualifications::ScalarApplication {
+                instance,
+                name,
+                arguments: Vec::new(),
+                carrier: scalar,
+                clauses: vec![semantic_vocabulary::Proposition::Truth],
+            });
         Ok(Some(instance))
     }
 

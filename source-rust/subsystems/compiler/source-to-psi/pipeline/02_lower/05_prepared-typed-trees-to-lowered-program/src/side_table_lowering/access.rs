@@ -198,8 +198,7 @@ fn policy_plan(
                 return None;
             };
             let values = expressions.expression_handles(*elements);
-            (count == values.len() as u64 && !values.is_empty())
-                .then(|| Issuance::Only(values.to_vec()))?
+            (count == values.len() as u64).then(|| Issuance::Only(values.to_vec()))?
         }
         _ => return None,
     };
@@ -474,7 +473,21 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
             } else {
                 RouteKind::Exact
             };
-            (declaration.name.as_str(syntax).to_owned(), None, route_kind)
+            let nominal_owner = context.sources.and_then(|sources| {
+                super::declarations::nominal_source(
+                    sources,
+                    declared_source,
+                    declaration.name.as_str(syntax),
+                    MachineId::new(1).expect("nonzero machine id"),
+                )
+                .ok()
+                .map(|nominal| nominal.identity(None))
+            });
+            (
+                declaration.name.as_str(syntax).to_owned(),
+                nominal_owner,
+                route_kind,
+            )
         };
     Some(Issuer {
         name,
@@ -641,7 +654,6 @@ pub(super) fn generic_type_domain_matches(
         .type_parameters(definition.type_parameters);
     !params.is_empty()
         && params.len() == argument_count
-        && definition.facts.is_empty()
         && params
             .iter()
             .all(|param| matches!(param.kind, syntax_trees::item::TypeParameterKind::Type))
@@ -657,7 +669,6 @@ pub(super) fn instance(
         .items
         .type_parameters(definition.type_parameters);
     let generic_type_only = !params.is_empty()
-        && definition.facts.is_empty()
         && params
             .iter()
             .all(|param| matches!(param.kind, syntax_trees::item::TypeParameterKind::Type));
@@ -687,7 +698,6 @@ pub(super) fn instance_with_arguments(
         .items
         .type_parameters(definition.type_parameters);
     let generic_type_only = !params.is_empty()
-        && definition.facts.is_empty()
         && params
             .iter()
             .all(|param| matches!(param.kind, syntax_trees::item::TypeParameterKind::Type));
@@ -706,11 +716,60 @@ pub(super) fn instance_with_arguments(
     if generic_type_only && arg_handles.len() == params.len() {
         let mut canonical_args = Vec::with_capacity(arg_handles.len());
         let mut labels = Vec::with_capacity(arg_handles.len());
+        let tparams_span = context
+            .active_type_parameters
+            .filter(|span| !span.is_empty())
+            .or_else(|| {
+                let plan = context
+                    .machine_plans
+                    .iter()
+                    .find(|plan| plan.machine_id == machine)?;
+                context
+                    .machine_decl(plan.source)
+                    .map(|decl| context.effective_machine_type_parameters(Some(plan.source), decl))
+                    .filter(|span| !span.is_empty())
+            });
         for &arg_ref in arg_handles {
-            let arg_ty = context
-                .type_reference_type(arg_ref)
-                .ok_or_else(|| unsupported(machine))?;
-            let (canonical, _) = context.canonicalize_generic_arg(arg_ty.raw(), spec_type_args, 0);
+            let raw_ty = if let Some(arg_ty) = context.type_reference_type(arg_ref) {
+                arg_ty.raw()
+            } else {
+                let sym = context.resolved.type_symbol(context.dense_index, arg_ref);
+                let named_str = match context.syntax.type_references.type_reference(arg_ref) {
+                    TypeReferenceNode::Named(ident) => Some(ident.as_str(context.syntax)),
+                    _ => None,
+                };
+                if let Some(pos) = tparams_span.and_then(|span| {
+                    context
+                        .syntax
+                        .items
+                        .type_parameters(span)
+                        .iter()
+                        .position(|param| {
+                            sym.is_some_and(|s| {
+                                context.resolved.parameter_symbol(param.name.source_span())
+                                    == Some(s)
+                            }) || named_str
+                                .is_some_and(|name| param.name.as_str(context.syntax) == name)
+                        })
+                }) && let Some(&concrete) = spec_type_args.get(pos)
+                {
+                    concrete
+                } else if let Some(sym) = sym {
+                    (1..=context.typed.type_pool.len() as u32)
+                        .find(|&id| {
+                            typed_trees::side_table::TypeId::new(id)
+                                .and_then(|ty| context.typed.type_pool.row(ty))
+                                .is_some_and(|row| {
+                                    row.kind == typed_trees::side_table::TypeKind::Data
+                                        && row.data_first == sym.raw()
+                                })
+                        })
+                        .ok_or_else(|| unsupported(machine))?
+                } else {
+                    return Err(unsupported(machine));
+                }
+            };
+            let (canonical, _) = context.canonicalize_generic_arg(raw_ty, spec_type_args, 0);
             let label = context
                 .nominal_index_label(&canonical)
                 .unwrap_or_else(|| format!("{canonical:?}"));
@@ -873,7 +932,7 @@ pub(super) fn declarations(
             }
             _ => None,
         };
-        if definition.type_parameters.is_empty() && !target_has_generic {
+        if !target_has_generic {
             let target_record = context
                 .type_reference_type(definition.target_type)
                 .and_then(|target| context.lower_type(machine, target, &[]).ok().flatten())
@@ -937,7 +996,27 @@ pub(super) fn declarations(
                 .lower_type(machine, target, &[])?
                 .ok_or_else(|| unsupported(machine))?
         };
-        let predicate = super::contracts::domain_predicate(context, machine, definition, carrier)?;
+        let mut predicate_carrier = carrier;
+        {
+            let mut ancestor = definition;
+            let mut ancestor_qual = predicate_carrier.qualification();
+            while let Some(parent) = refinement_parent(context, machine, ancestor)? {
+                for parent_domain in declared_domains(context, machine, parent)?.members() {
+                    if !ancestor_qual.domains.contains(parent_domain) {
+                        ancestor_qual.domains = ancestor_qual
+                            .domains
+                            .with(parent_domain)
+                            .ok_or_else(|| unsupported(machine))?;
+                    }
+                }
+                ancestor = parent;
+            }
+            if let Some(qualified_carrier) = predicate_carrier.qualified(ancestor_qual) {
+                predicate_carrier = qualified_carrier;
+            }
+        }
+        let predicate =
+            super::contracts::domain_predicate(context, machine, definition, predicate_carrier)?;
         let routes = operands
             .into_iter()
             .map(|route| issuer(context, route).ok_or_else(|| unsupported(machine)))

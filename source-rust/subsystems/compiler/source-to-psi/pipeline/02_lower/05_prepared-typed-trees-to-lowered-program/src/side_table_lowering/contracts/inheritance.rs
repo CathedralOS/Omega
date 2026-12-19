@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn inherit_satisfies_trait_contracts(
-    context: &SideTableContext<'_>,
+    context: &mut SideTableContext<'_>,
     machine_id: MachineId,
     machine_decl: &Machine,
     requires_scope: &ClauseScope<'_>,

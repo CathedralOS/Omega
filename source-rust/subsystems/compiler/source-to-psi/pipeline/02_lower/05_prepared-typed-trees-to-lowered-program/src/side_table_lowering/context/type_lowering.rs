@@ -1384,7 +1384,7 @@ impl<'a> SideTableContext<'a> {
             }
         }
         let base = self.lower_type(machine_id, type_id, spec_type_args)?;
-        let base = base
+        let mut base = base
             .map(|ty| {
                 super::super::access::qualify(self, machine_id, type_reference, ty, spec_type_args)
             })
@@ -1423,6 +1423,42 @@ impl<'a> SideTableContext<'a> {
                 }
             }
             return Ok(Some(ValueType::Record(carrier, qualification, regions)));
+        }
+        if let Some(ValueType::Scalar(scalar, mut qualification)) = base
+            && type_reference.is_valid()
+            && let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
+                self.syntax.type_references.type_reference(type_reference)
+        {
+            let mut changed = false;
+            for (ordinal, constraint) in self
+                .syntax
+                .type_references
+                .constraints(*constraints)
+                .iter()
+                .enumerate()
+            {
+                if constraint.arguments.is_empty()
+                    && let Some(definition) = self.constraint_definition(type_reference, ordinal)
+                    && let Some(domain) = super::super::access::domain_symbol(self, definition)
+                        .and_then(SymbolId::new)
+                    && let Some(instance) =
+                        self.scalar_nominal_instance(machine_id, scalar, domain)?
+                    && !qualification.domains.contains(instance)
+                {
+                    qualification.domains =
+                        qualification.domains.with(instance).ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type("invalid nominal domain set"),
+                            )
+                        })?;
+                    changed = true;
+                }
+            }
+            if changed {
+                base = Some(ValueType::Scalar(scalar, qualification));
+            }
         }
         if let (Some(ty), Some(policy)) = (base, self.policy_for_type_reference(type_reference)) {
             Ok(ty.qualified(Qualification::of_policy(policy)).or(Some(ty)))

@@ -595,7 +595,7 @@ pub(super) fn resolve_membership_domain<'a>(
 /// A routed membership promises a fact about the value itself. Keep it
 /// separate from the carrier predicates which Stage 06 must also prove.
 pub(super) fn lower_signature_fact(
-    context: &SideTableContext<'_>,
+    context: &mut SideTableContext<'_>,
     scope: &ClauseScope<'_>,
     fact: ProofFact,
     signature: &mut Signature,
@@ -641,15 +641,28 @@ pub(super) fn lower_signature_fact(
             _ => return lower_proof_fact(context, scope, fact, out),
         },
     };
-    let Some(definition) = resolve_membership_domain(context, members, value, expr_handle)
+    let Some(definition_handle) = resolve_membership_domain(context, members, value, expr_handle)
         .filter(|definition| super::super::access::needs_membership(context, definition))
+        .and_then(|definition| super::super::access::domain_symbol(context, definition))
+        .and_then(|symbol| context.item_for_symbol(symbol))
     else {
         return lower_proof_fact(context, scope, fact, out);
     };
-    if !arguments.is_empty() {
+    let syntax = context.syntax;
+    let syntax_trees::item::Item::Domain(definition) = syntax.items.item(definition_handle) else {
         return Err(super::super::access::unsupported(scope.machine_id));
-    }
-    let domain = super::super::access::instance(context, definition, scope.machine_id)?;
+    };
+    let domain = if !arguments.is_empty() {
+        super::super::access::instance_with_arguments(
+            context,
+            definition,
+            scope.machine_id,
+            arguments,
+            scope.spec_type_args,
+        )?
+    } else {
+        super::super::access::instance(context, definition, scope.machine_id)?
+    };
     let subject =
         if let Some((root, path, carrier)) = resolve_structural_place(context, scope, value) {
             RuntimeMembershipSubject::Structural {
@@ -974,6 +987,86 @@ pub(super) fn expand_domain_constraints_on_scope(
                 continue;
             }
         }
+        if let Some(alias) = &domain_def.alias {
+            let mut has_any_facts = false;
+            for constituent in &alias.constituents {
+                let path = context.syntax.items.identifier_path_members(*constituent);
+                let name = path
+                    .iter()
+                    .map(|segment| segment.as_str(context.syntax))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                let Some(target) = context
+                    .domain_for_type(&name, context.type_reference_type(domain_def.target_type))
+                else {
+                    return Err(refuse(
+                        base_scope.machine_id,
+                        Construct::Machine,
+                        Unserved::Contract("unresolved domain alias constituent"),
+                    ));
+                };
+                if !target.facts.is_empty() {
+                    has_any_facts = true;
+                    let mut domain_scope = if let Some((place_id, record_id)) = self_structural {
+                        base_scope.with_self_structural(place_id, Vec::new(), record_id)
+                    } else if let Some((term, scalar_ty)) = self_scalar.clone() {
+                        base_scope.with_self_scalar(term, scalar_ty)
+                    } else {
+                        continue;
+                    };
+                    bind_domain_constraint_arguments(
+                        context,
+                        base_scope,
+                        target,
+                        constraint.arguments,
+                        &mut domain_scope,
+                    );
+                    lower_qualified_facts(context, &domain_scope, target, qualified, out)?;
+                }
+            }
+            if has_any_facts {
+                continue;
+            }
+            // Marker alias: check if any constituent is declared on carrier or issued.
+            let issued =
+                super::super::access::declared_domains(context, base_scope.machine_id, domain_def)?;
+            if !issued.is_empty() {
+                continue;
+            }
+            let alias_declared_on_carrier = alias.constituents.iter().all(|constituent| {
+                let path = context.syntax.items.identifier_path_members(*constituent);
+                let name = path
+                    .iter()
+                    .map(|segment| segment.as_str(context.syntax))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                let Some(target) = context
+                    .domain_for_type(&name, context.type_reference_type(domain_def.target_type))
+                else {
+                    return false;
+                };
+                let target_sym = super::super::access::domain_symbol(context, target);
+                self_structural.is_some_and(|(_, carrier)| {
+                    context.nominal.iter().any(|application| {
+                        application.carrier == carrier
+                            && qualified.is_some_and(|ty| {
+                                ty.qualification().domains.contains(application.instance)
+                            })
+                            && Some(application.instance.declaration.arena_index()) == target_sym
+                    })
+                })
+            });
+            if !alias_declared_on_carrier {
+                return Err(refuse(
+                    base_scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Contract(
+                        "nominal domain qualification without lowered carrier facts",
+                    ),
+                ));
+            }
+            continue;
+        }
         let issued =
             super::super::access::declared_domains(context, base_scope.machine_id, domain_def)?;
         if domain_def.facts.is_empty() {
@@ -1036,6 +1129,14 @@ pub(super) fn expand_domain_constraints_on_scope(
                             ty.qualification().domains.contains(application.instance)
                         })
                         && Some(application.instance.declaration.arena_index()) == domain_symbol
+                })
+            }) || self_scalar.as_ref().is_some_and(|(_, carrier)| {
+                context.scalar_applications.iter().any(|application| {
+                    application.carrier == *carrier
+                        && qualified.is_some_and(|ty| {
+                            ty.qualification().domains.contains(application.instance)
+                        })
+                        && Some(application.instance.declaration.arena_index() + 1) == domain_symbol
                 })
             });
             // A fact-free domain is only valid here if it is already enforced via an issued
@@ -1275,7 +1376,7 @@ pub(super) fn expand_result_domain_predicates(
 }
 
 pub(super) fn lower_inherited_guarantee(
-    context: &SideTableContext<'_>,
+    context: &mut SideTableContext<'_>,
     scope: &ClauseScope<'_>,
     fact: ProofFact,
     signature: &mut Signature,

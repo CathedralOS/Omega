@@ -1005,7 +1005,7 @@ pub(super) fn write_clause_text_from_syntax(
 /// Returns each canonical requirement's zero-based authored clause, if any.
 /// A single requires clause can contribute multiple independent proof obligations.
 pub(crate) fn lower_state_signature_contracts(
-    context: &SideTableContext<'_>,
+    context: &mut SideTableContext<'_>,
     machine_id: MachineId,
     spec_type_args: &[u32],
     state_sig_handle: StateSignatureHandle,

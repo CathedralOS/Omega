@@ -4767,6 +4767,52 @@ impl PlannedDeclaration<'_> {
             identities.intern(&format!("machine {path}")),
         )
     }
+
+    /// Canonical `(owner, entry, semantic, callable)` strings and interned
+    /// `(owner_id, callable_id)` for access-policy caller binding.
+    pub(crate) fn caller_identities(
+        &self,
+        identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+    ) -> Option<(
+        String,
+        String,
+        String,
+        String,
+        terminal_psi::TerminalIdentityIndex,
+        terminal_psi::TerminalIdentityIndex,
+    )> {
+        if let Some(source) = &self.scalar {
+            let owner_str = source.machine_identity().to_owned();
+            let entry_str = source.state.clone();
+            let semantic_str = source.semantic_identity().to_owned();
+            let callable_str = source.callable.clone();
+            let owner_id = identities.intern(&owner_str);
+            let callable_id = identities.intern(&callable_str);
+            return Some((
+                owner_str,
+                entry_str,
+                semantic_str,
+                callable_str,
+                owner_id,
+                callable_id,
+            ));
+        }
+        let nominal = self.nominal.as_ref()?;
+        let owner_str = nominal.identity(None);
+        let entry_str = nominal.identity(Some(self.state));
+        let path = format!("side_table::{}#{}", self.name, self.machine.get());
+        let callable_str = format!("machine {path}");
+        let owner_id = identities.intern(&owner_str);
+        let callable_id = identities.intern(&callable_str);
+        Some((
+            owner_str,
+            entry_str,
+            path,
+            callable_str,
+            owner_id,
+            callable_id,
+        ))
+    }
 }
 
 pub(crate) fn publish_machine_declarations(
