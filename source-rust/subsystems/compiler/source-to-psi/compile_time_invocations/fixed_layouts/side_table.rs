@@ -19,8 +19,8 @@ use crate::compile_time_invocations::side_table::{
     SideTableContext, SideTableExecutionRequest, settle_side_table_demands,
 };
 use prepared_source::side_table::{
-    PreparedConstValue, PreparedFieldStorage, PreparedFixedLayoutEntry, PreparedSideTable, SpecId,
-    encode_spec_const_value,
+    PreparedConstValue, PreparedFieldStorage, PreparedFixedLayoutEntry, PreparedSideTable,
+    PreparedTaggedCase, PreparedTaggedLayout, SpecId, decode_spec_const_value,
 };
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
@@ -51,6 +51,7 @@ pub struct SideTableEvaluatedLayout {
     pub entries: Vec<SideTableFieldLayoutEntry>,
     pub is_overlay: bool,
     pub overlay_members: Vec<(u32, u64)>,
+    pub tagged: Option<PreparedTaggedLayout>,
 }
 
 /// Discovers and reflects closed top-level `data` declarations directly from
@@ -178,128 +179,7 @@ pub fn reflect_data_layout_schema_from_side_tables(
     data_item: ItemHandle,
     target: &LayoutTargetFacts,
 ) -> Result<(LayoutSchema, Vec<String>), String> {
-    let Item::Data(data) = context.syntax.items.item(data_item) else {
-        return Err("fixed-layout side-table reflection requires a data declaration".into());
-    };
-    if data.quotient.is_some() {
-        return Err("layout reflection needs the selected quotient representation".into());
-    }
-
-    let mut last_key = 0u64;
-    let mut next_key = || {
-        last_key = last_key
-            .checked_add(1)
-            .ok_or("layout schema exceeds u64 keys")?;
-        Ok::<_, String>(last_key)
-    };
-
-    let mut raw_retired = Vec::new();
-    let mut fields_with_names: Vec<(PlanLaidSchemaField, String)> = Vec::new();
-    let mut cases = Vec::new();
-
-    for (position, member) in context
-        .syntax
-        .items
-        .data_members(data.members)
-        .iter()
-        .enumerate()
-    {
-        match member {
-            DataMember::Retired(identity) => raw_retired.push(*identity),
-            DataMember::Field(field) if !field.relevance.is_erased() => {
-                let type_slot = context
-                    .dense_index
-                    .type_reference_slot(field.type_reference)
-                    .ok_or("layout field type reference is not indexed")?;
-                let field_type = context
-                    .typed
-                    .type_reference_type(type_slot)
-                    .ok_or("layout field has no resolved side-table type")?;
-                let (geometry, kind, layout_source) =
-                    side_table_type_geometry_and_source(context, field_type, target)?;
-                let schema_field = PlanLaidSchemaField {
-                    schema_field: SymbolHandle::invalid(),
-                    declaration_position: u32::try_from(position)
-                        .map_err(|_| "layout field position exceeds u32")?,
-                    key: next_key()?,
-                    identity: field.identity,
-                    byte_size: geometry.byte_size,
-                    byte_alignment: geometry.byte_alignment,
-                    kind,
-                    layout_source,
-                };
-                fields_with_names
-                    .push((schema_field, field.name.as_str(context.syntax).to_owned()));
-            }
-            DataMember::Variant(variant) => {
-                let key = next_key()?;
-                let mut payload_fields = Vec::new();
-                for (payload_pos, payload_field) in context
-                    .syntax
-                    .items
-                    .data_payload_fields(variant.payload)
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, candidate)| !candidate.relevance.is_erased())
-                {
-                    let type_slot = context
-                        .dense_index
-                        .type_reference_slot(payload_field.type_reference)
-                        .ok_or("layout variant payload type reference is not indexed")?;
-                    let field_type = context
-                        .typed
-                        .type_reference_type(type_slot)
-                        .ok_or("layout variant payload has no resolved side-table type")?;
-                    let (geometry, kind) = side_table_type_geometry(context, field_type, target)?;
-                    payload_fields.push(PlanLaidSchemaField {
-                        schema_field: SymbolHandle::invalid(),
-                        declaration_position: u32::try_from(payload_pos)
-                            .map_err(|_| "layout payload field position exceeds u32")?,
-                        key: next_key()?,
-                        identity: payload_field.identity,
-                        byte_size: geometry.byte_size,
-                        byte_alignment: geometry.byte_alignment,
-                        kind,
-                        layout_source: PlanLaidFieldLayoutSource::Default,
-                    });
-                }
-                let variant_retired = retirements(&variant.retired_payload_identities)?;
-                canonical_order(
-                    &mut payload_fields,
-                    |entry| entry.identity,
-                    &variant_retired,
-                )?;
-                cases.push(LayoutCase {
-                    symbol: SymbolHandle::invalid(),
-                    key,
-                    identity: variant.identity,
-                    ordinal: u32::try_from(cases.len())
-                        .map_err(|_| "layout case position exceeds u32")?,
-                    fields: payload_fields,
-                    retired: variant_retired,
-                });
-            }
-            DataMember::Field(_) => {}
-        }
-    }
-
-    let retired = retirements(&raw_retired)?;
-    canonical_order(
-        &mut fields_with_names,
-        |(entry, _)| entry.identity,
-        &retired,
-    )?;
-    canonical_order(&mut cases, |entry| entry.identity, &retired)?;
-
-    let (fields, field_names): (Vec<_>, Vec<_>) = fields_with_names.into_iter().unzip();
-    Ok((
-        LayoutSchema {
-            fields,
-            cases,
-            retired,
-        },
-        field_names,
-    ))
+    reflect_data_layout_schema_with_args(context, data_item, &[], target)
 }
 
 /// Builds the core `Schema` [`BuildTimeValue`] argument by reusing `schema::argument`.
@@ -332,6 +212,63 @@ pub fn validate_returned_layout_from_side_tables_with_endianness(
     little_endian: bool,
 ) -> Result<SideTableEvaluatedLayout, String> {
     let plan = validation::returned_plan(result)?;
+    if !layout_schema.cases.is_empty() {
+        let placed = super::tagged::placement(layout_schema, &plan)?;
+        let mut common_order: Vec<usize> = (0..layout_schema.fields.len()).collect();
+        common_order.sort_unstable_by_key(|&idx| layout_schema.fields[idx].declaration_position);
+        let mut entries = Vec::with_capacity(common_order.len());
+        for (decl_idx, &schema_idx) in common_order.iter().enumerate() {
+            let source_field = &layout_schema.fields[schema_idx];
+            let field_name = field_names
+                .get(schema_idx)
+                .cloned()
+                .unwrap_or_else(|| format!("field_{schema_idx}"));
+            entries.push(SideTableFieldLayoutEntry {
+                field_name,
+                key: source_field.key,
+                placement: LayoutPlacementReport::At {
+                    offset: placed.common[decl_idx].offset,
+                },
+            });
+        }
+        let mut tagged_cases = Vec::with_capacity(layout_schema.cases.len());
+        for case in &layout_schema.cases {
+            let placed_case = &placed.cases[case.ordinal as usize];
+            let mut payload_order: Vec<usize> = (0..case.fields.len()).collect();
+            payload_order.sort_unstable_by_key(|&idx| case.fields[idx].declaration_position);
+            let mut field_storages = Vec::with_capacity(payload_order.len());
+            for (decl_idx, &schema_idx) in payload_order.iter().enumerate() {
+                let payload_field = &case.fields[schema_idx];
+                field_storages.push(PreparedFieldStorage {
+                    declaration_position: payload_field.declaration_position,
+                    storage: semantic_vocabulary::AuthoredFieldStorage::Direct {
+                        byte_offset: placed_case.payload[decl_idx].offset,
+                    },
+                });
+            }
+            tagged_cases.push(PreparedTaggedCase {
+                key: case.key,
+                identity: case.identity,
+                ordinal: case.ordinal,
+                tag: placed_case.tag,
+                fields: case.fields.clone(),
+                retired_payload_identities: case.retired.clone(),
+                field_storages,
+            });
+        }
+        return Ok(SideTableEvaluatedLayout {
+            byte_size: plan.size,
+            byte_alignment: plan.align,
+            entries,
+            is_overlay: false,
+            overlay_members: Vec::new(),
+            tagged: Some(PreparedTaggedLayout {
+                tag_byte_offset: placed.tag.offset,
+                tag_byte_size: placed.tag.geometry.byte_size,
+                cases: tagged_cases,
+            }),
+        });
+    }
     let fields = &layout_schema.fields;
     let mut field_entries: Vec<(usize, LayoutPlacementReport)> =
         Vec::with_capacity(plan.entries.len());
@@ -480,6 +417,7 @@ pub fn validate_returned_layout_from_side_tables_with_endianness(
         entries: placements_out,
         is_overlay,
         overlay_members,
+        tagged: None,
     })
 }
 
@@ -997,9 +935,6 @@ fn reflect_data_layout_schema_with_args(
     type_args: &[u32],
     target: &LayoutTargetFacts,
 ) -> Result<(LayoutSchema, Vec<String>), String> {
-    if type_args.is_empty() {
-        return reflect_data_layout_schema_from_side_tables(context, data_item, target);
-    }
     let Item::Data(data) = context.syntax.items.item(data_item) else {
         return Err("fixed-layout side-table reflection requires a data declaration".into());
     };
@@ -1016,13 +951,9 @@ fn reflect_data_layout_schema_with_args(
     };
     let mut raw_retired = Vec::new();
     let mut fields_with_names: Vec<(PlanLaidSchemaField, String)> = Vec::new();
-    for (position, member) in context
-        .syntax
-        .items
-        .data_members(data.members)
-        .iter()
-        .enumerate()
-    {
+    let mut cases = Vec::new();
+    let mut live_field_pos = 0u32;
+    for member in context.syntax.items.data_members(data.members) {
         match member {
             DataMember::Retired(identity) => raw_retired.push(*identity),
             DataMember::Field(field) if !field.relevance.is_erased() => {
@@ -1040,8 +971,7 @@ fn reflect_data_layout_schema_with_args(
                     side_table_type_geometry_and_source(context, field_type, target)?;
                 let schema_field = PlanLaidSchemaField {
                     schema_field: SymbolHandle::invalid(),
-                    declaration_position: u32::try_from(position)
-                        .map_err(|_| "layout field position exceeds u32")?,
+                    declaration_position: live_field_pos,
                     key: next_key()?,
                     identity: field.identity,
                     byte_size: geometry.byte_size,
@@ -1049,10 +979,64 @@ fn reflect_data_layout_schema_with_args(
                     kind,
                     layout_source,
                 };
+                live_field_pos = live_field_pos
+                    .checked_add(1)
+                    .ok_or("layout field position exceeds u32")?;
                 fields_with_names
                     .push((schema_field, field.name.as_str(context.syntax).to_owned()));
             }
-            _ => {}
+            DataMember::Variant(variant) => {
+                let key = next_key()?;
+                let mut payload_fields = Vec::new();
+                for (payload_pos, payload_field) in context
+                    .syntax
+                    .items
+                    .data_payload_fields(variant.payload)
+                    .iter()
+                    .filter(|candidate| !candidate.relevance.is_erased())
+                    .enumerate()
+                {
+                    let type_slot = context
+                        .dense_index
+                        .type_reference_slot(payload_field.type_reference)
+                        .ok_or("layout variant payload type reference is not indexed")?;
+                    let raw_field_type = context
+                        .typed
+                        .type_reference_type(type_slot)
+                        .ok_or("layout variant payload has no resolved side-table type")?;
+                    let field_type =
+                        substitute_type_param(context, raw_field_type, type_params, type_args);
+                    let (geometry, kind, layout_source) =
+                        side_table_type_geometry_and_source(context, field_type, target)?;
+                    payload_fields.push(PlanLaidSchemaField {
+                        schema_field: SymbolHandle::invalid(),
+                        declaration_position: u32::try_from(payload_pos)
+                            .map_err(|_| "layout payload field position exceeds u32")?,
+                        key: next_key()?,
+                        identity: payload_field.identity,
+                        byte_size: geometry.byte_size,
+                        byte_alignment: geometry.byte_alignment,
+                        kind,
+                        layout_source,
+                    });
+                }
+                let variant_retired = retirements(&variant.retired_payload_identities)?;
+                canonical_order(
+                    &mut payload_fields,
+                    |entry| entry.identity,
+                    &variant_retired,
+                )?;
+                cases.push(LayoutCase {
+                    symbol: SymbolHandle::invalid(),
+                    key,
+                    identity: variant.identity,
+                    ordinal: u32::try_from(cases.len())
+                        .map_err(|_| "layout case position exceeds u32")?,
+                    fields: payload_fields,
+                    retired: variant_retired,
+                });
+            }
+            DataMember::Field(_) => {}
         }
     }
     let retired = retirements(&raw_retired)?;
@@ -1061,11 +1045,12 @@ fn reflect_data_layout_schema_with_args(
         |(entry, _)| entry.identity,
         &retired,
     )?;
+    canonical_order(&mut cases, |entry| entry.identity, &retired)?;
     let (fields, field_names): (Vec<_>, Vec<_>) = fields_with_names.into_iter().unzip();
     Ok((
         LayoutSchema {
             fields,
-            cases: Vec::new(),
+            cases,
             retired,
         },
         field_names,
@@ -1144,6 +1129,7 @@ fn validate_to_prepared_entry(
         field_storages,
         is_overlay: evaluated.is_overlay,
         overlay_members: evaluated.overlay_members,
+        tagged: evaluated.tagged,
     })
 }
 
@@ -1409,23 +1395,45 @@ fn settle_one_layout_storage_type(
     };
 
     let mut policy_const_args = Vec::new();
-    let mut encoded_policy_args = Vec::with_capacity(raw_policy_args.len());
+    let mut expected_policy_args: Vec<(Option<u64>, u32)> =
+        Vec::with_capacity(raw_policy_args.len());
     for &raw_arg in &raw_policy_args {
         if let Some(arg_ty) = TypeId::new(raw_arg)
             && let Some(const_u64) = typed.type_pool.const_u64_value(arg_ty)
         {
             policy_const_args.push(const_u64);
-            let cid = prepared.push_const_value(PreparedConstValue::Uint(const_u64));
-            encoded_policy_args.push(encode_spec_const_value(cid));
+            expected_policy_args.push((Some(const_u64), raw_arg));
         } else {
-            encoded_policy_args.push(raw_arg);
+            expected_policy_args.push((None, raw_arg));
         }
     }
 
-    let plan_spec_id = if encoded_policy_args.is_empty() {
+    let plan_spec_id = if expected_policy_args.is_empty() {
         prepared.find_monomorphic_specialization(plan_symbol_id)
     } else {
-        prepared.find_specialization(plan_symbol_id, &encoded_policy_args)
+        // Match const u64 arguments by value because `push_const_value` does
+        // not deduplicate `PreparedConstValue::Uint`.
+        (0..prepared.specialization_count()).find_map(|slot| {
+            let spec_id = SpecId::from_zero_based(slot);
+            let spec = prepared.specialization(spec_id)?;
+            if spec.declaration_symbol_id != plan_symbol_id {
+                return None;
+            }
+            let spec_args = prepared.specialization_type_args(spec_id);
+            if spec_args.len() != expected_policy_args.len() {
+                return None;
+            }
+            let matches = spec_args.iter().zip(&expected_policy_args).all(
+                |(&spec_arg, &(expected_const, raw_arg))| match expected_const {
+                    Some(expected_u64) => {
+                        decode_spec_const_value(spec_arg).and_then(|cid| prepared.const_value(cid))
+                            == Some(PreparedConstValue::Uint(expected_u64))
+                    }
+                    None => spec_arg == raw_arg,
+                },
+            );
+            matches.then_some(spec_id)
+        })
     };
     let Some(plan_spec_id) = plan_spec_id else {
         visiting.pop();
@@ -1469,6 +1477,10 @@ fn settle_one_layout_storage_type(
     let returned = compiled_plans[plan_index]
         .1
         .execute(&[], &[schema_argument])?;
+    let data_name = match syntax.items.item(data_item) {
+        Item::Data(data) => data.name.as_str(syntax),
+        _ => "",
+    };
     let entry = validate_to_prepared_entry(
         layout_type_id.raw(),
         value_symbol_id,
@@ -1483,7 +1495,8 @@ fn settle_one_layout_storage_type(
     )
     .map_err(|reason| {
         vec![
-            Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+            Diagnostic::error(format!("layout policy for `{data_name}`: {reason}"))
+                .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
         ]
     })?;
     prepared.fixed_layouts.push(entry);

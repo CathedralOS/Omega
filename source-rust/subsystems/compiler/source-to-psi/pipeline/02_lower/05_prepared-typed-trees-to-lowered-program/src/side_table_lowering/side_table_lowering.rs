@@ -154,6 +154,13 @@ fn collect_toolchain_record_identities(
     };
     let mut rows = Vec::new();
     for (record_id, _) in context.records.iter() {
+        if context
+            .layout_storage_records
+            .iter()
+            .any(|row| row.record_id == record_id)
+        {
+            continue;
+        }
         let Some(metadata) = context.record_metadata_for(record_id) else {
             continue;
         };
@@ -3003,8 +3010,86 @@ fn lower_from_side_tables_internal(
                     })
                 })
                 .collect();
+            let tagged = entry.tagged.as_ref().map(|prepared_tagged| {
+                let mut sum_cases = Vec::with_capacity(prepared_tagged.cases.len());
+                for prepared_case in &prepared_tagged.cases {
+                    let Some(case_pair) = layout_row.case_pairs.get(prepared_case.ordinal as usize)
+                    else {
+                        continue;
+                    };
+                    let mut case_schema_fields = Vec::with_capacity(prepared_case.fields.len());
+                    for sf in &prepared_case.fields {
+                        let Some(&(record_field, schema_field)) = case_pair
+                            .payload_field_pairs
+                            .get(sf.declaration_position as usize)
+                        else {
+                            continue;
+                        };
+                        let kind = match sf.kind {
+                            typed_trees::PlanLaidSchemaFieldKind::Scalar => {
+                                terminal_psi::TargetLayoutSchemaFieldKind::Scalar
+                            }
+                            typed_trees::PlanLaidSchemaFieldKind::Nested => {
+                                terminal_psi::TargetLayoutSchemaFieldKind::Nested
+                            }
+                            typed_trees::PlanLaidSchemaFieldKind::Repeated => {
+                                terminal_psi::TargetLayoutSchemaFieldKind::Repeated
+                            }
+                        };
+                        let layout_source = match sf.layout_source {
+                            typed_trees::PlanLaidFieldLayoutSource::Default => {
+                                terminal_psi::TargetLayoutFieldLayoutSource::Default
+                            }
+                            typed_trees::PlanLaidFieldLayoutSource::Scalar => {
+                                terminal_psi::TargetLayoutFieldLayoutSource::Scalar
+                            }
+                            typed_trees::PlanLaidFieldLayoutSource::Explicit => {
+                                terminal_psi::TargetLayoutFieldLayoutSource::Explicit
+                            }
+                        };
+                        case_schema_fields.push(terminal_psi::TargetLayoutSchemaField {
+                            record_field,
+                            schema_field,
+                            key: sf.key,
+                            identity: sf.identity,
+                            byte_size: sf.byte_size,
+                            byte_alignment: sf.byte_alignment,
+                            kind,
+                            layout_source,
+                        });
+                    }
+                    for fp in &prepared_case.field_storages {
+                        if let Some(&(record_field, _)) = case_pair
+                            .payload_field_pairs
+                            .get(fp.declaration_position as usize)
+                        {
+                            fields.push(terminal_psi::TargetLayoutFieldStorage {
+                                field: record_field,
+                                storage: fp.storage.clone(),
+                            });
+                        }
+                    }
+                    sum_cases.push(terminal_psi::TargetSumCase {
+                        record_case: case_pair.record_case,
+                        schema_case: case_pair.schema_case,
+                        key: prepared_case.key,
+                        identity: prepared_case.identity,
+                        ordinal: prepared_case.ordinal,
+                        tag: prepared_case.tag,
+                        fields: case_schema_fields,
+                        retired_payload_identities: prepared_case
+                            .retired_payload_identities
+                            .clone(),
+                    });
+                }
+                terminal_psi::TargetTaggedLayout {
+                    tag_byte_offset: prepared_tagged.tag_byte_offset,
+                    tag_byte_size: prepared_tagged.tag_byte_size,
+                    cases: sum_cases,
+                }
+            });
             fields.sort_unstable_by_key(|f| f.field);
-            let overlay_members: Vec<_> = entry
+            let mut overlay_members: Vec<_> = entry
                 .overlay_members
                 .iter()
                 .filter_map(|&(pos, group)| {
@@ -3015,10 +3100,17 @@ fn lower_from_side_tables_internal(
                     })
                 })
                 .collect();
+            overlay_members.sort_unstable_by_key(|member| member.field);
             realizations.push(terminal_psi::TargetLayoutRealization {
                 schema_argument: terminal_psi::TargetLayoutSchemaArgument {
-                    // Overlay groups were introduced in layout-plan ABI v6; plain records use v4.
-                    abi_version: if overlay_members.is_empty() { 4 } else { 6 },
+                    // ABI 4 = plain record, ABI 5 = tagged sum, ABI 6 = overlay record.
+                    abi_version: if tagged.is_some() {
+                        5
+                    } else if !overlay_members.is_empty() {
+                        6
+                    } else {
+                        4
+                    },
                     fields: schema_fields,
                     retired_field_identities: entry.retired_field_identities.clone(),
                 },
@@ -3033,19 +3125,89 @@ fn lower_from_side_tables_internal(
                     byte_alignment: entry.byte_alignment,
                 },
                 fields,
-                tagged: None,
+                tagged,
                 overlay_members,
             });
         }
+        let all_tagged = !realizations.is_empty()
+            && realizations
+                .iter()
+                .all(|realization| realization.tagged.is_some());
         let declarations = &mut elaboration.module.types.structural_types;
-        if let Ok(index) =
+        let attached = if let Ok(index) =
             declarations.binary_search_by_key(&layout_row.record_id, |declaration| declaration.id)
-            && let terminal_psi::StructuralTypeShape::Record { storage, .. } =
-                &mut declarations[index].shape
-            && *storage == terminal_psi::StructuralRecordStorage::Packed
         {
-            *storage = terminal_psi::StructuralRecordStorage::TargetLayout(app_id);
-            let data_identity = declarations[index].identity;
+            match &mut declarations[index].shape {
+                terminal_psi::StructuralTypeShape::Record { storage, .. }
+                    if *storage == terminal_psi::StructuralRecordStorage::Packed =>
+                {
+                    *storage = terminal_psi::StructuralRecordStorage::TargetLayout(app_id);
+                    Some(declarations[index].identity)
+                }
+                terminal_psi::StructuralTypeShape::Sum { cases } if all_tagged => {
+                    let cases = std::mem::take(cases);
+                    declarations[index].shape = terminal_psi::StructuralTypeShape::TargetSum {
+                        storage: terminal_psi::StructuralSumStorage::Target(app_id),
+                        fields: Vec::new(),
+                        cases,
+                    };
+                    Some(declarations[index].identity)
+                }
+                terminal_psi::StructuralTypeShape::Mixed { fields, cases } if all_tagged => {
+                    let fields = std::mem::take(fields);
+                    let cases = std::mem::take(cases);
+                    declarations[index].shape = terminal_psi::StructuralTypeShape::TargetSum {
+                        storage: terminal_psi::StructuralSumStorage::Target(app_id),
+                        fields,
+                        cases,
+                    };
+                    Some(declarations[index].identity)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(data_identity) = attached {
+            if all_tagged
+                && let Ok(schema_index) = declarations
+                    .binary_search_by_key(&layout_row.schema_record_id, |declaration| {
+                        declaration.id
+                    })
+                && let Ok(record_index) = declarations
+                    .binary_search_by_key(&layout_row.record_id, |declaration| declaration.id)
+            {
+                let schema_case_identities: Vec<(
+                    terminal_psi::TerminalIdentityIndex,
+                    Vec<terminal_psi::TerminalIdentityIndex>,
+                )> = declarations[schema_index]
+                    .shape
+                    .sum_members()
+                    .map(|(_, cases)| {
+                        cases
+                            .iter()
+                            .map(|case| {
+                                (
+                                    case.declaration_identity,
+                                    case.fields.iter().map(|f| f.declaration_identity).collect(),
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if let terminal_psi::StructuralTypeShape::TargetSum { cases, .. } =
+                    &mut declarations[record_index].shape
+                {
+                    for (case, (case_ident, field_idents)) in
+                        cases.iter_mut().zip(&schema_case_identities)
+                    {
+                        case.declaration_identity = *case_ident;
+                        for (field, field_ident) in case.fields.iter_mut().zip(field_idents) {
+                            field.declaration_identity = *field_ident;
+                        }
+                    }
+                }
+            }
             let native_realizations: Vec<_> = target_inputs
                 .iter()
                 .zip(&realizations)

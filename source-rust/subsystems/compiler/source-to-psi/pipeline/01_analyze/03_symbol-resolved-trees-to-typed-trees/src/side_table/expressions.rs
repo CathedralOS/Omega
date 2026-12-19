@@ -611,7 +611,49 @@ impl<'input> SideTableTyper<'input> {
             && let Some(carrier_ty) = TypeId::new(carrier_raw)
             && self.overload_argument_compatible(carrier_ty, actual, 0)
         {
-            return Some(expected);
+            let const_args_match = match (
+                self.typed.type_pool.row(carrier_ty),
+                self.typed.type_pool.row(actual),
+            ) {
+                (Some(cr), Some(ar))
+                    if cr.kind == TypeKind::GenericInstance
+                        && ar.kind == TypeKind::GenericInstance
+                        && cr.data_first == ar.data_first
+                        && cr.data_third == ar.data_third =>
+                {
+                    let owner_sym = cr.data_first;
+                    let exp_args = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(cr.data_second, cr.data_third);
+                    let act_args = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(ar.data_second, ar.data_third);
+                    exp_args
+                        .iter()
+                        .zip(act_args)
+                        .enumerate()
+                        .all(|(idx, (&e_raw, &a_raw))| {
+                            let is_const_param = self.generic_params.iter().any(|entry| {
+                                entry.owner_symbol == owner_sym
+                                    && entry.param_index == idx as u32
+                                    && entry.is_const
+                            });
+                            if !is_const_param {
+                                return true;
+                            }
+                            match (TypeId::new(e_raw), TypeId::new(a_raw)) {
+                                (Some(e), Some(a)) => self.const_arguments_compatible(e, a),
+                                (None, _) | (_, None) => false,
+                            }
+                        })
+                }
+                _ => true,
+            };
+            if const_args_match {
+                return Some(expected);
+            }
         }
 
         // Machine signature compatibility when arity, parameters, and return types match

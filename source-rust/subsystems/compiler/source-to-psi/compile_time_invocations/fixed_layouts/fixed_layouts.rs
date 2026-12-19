@@ -15,4 +15,5 @@ mod placements;
 mod reflection;
 mod schema;
 pub(crate) mod side_table;
+mod tagged;
 mod validation;

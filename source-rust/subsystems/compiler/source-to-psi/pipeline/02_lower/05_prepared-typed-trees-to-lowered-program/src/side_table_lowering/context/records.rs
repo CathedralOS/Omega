@@ -122,6 +122,7 @@ impl<'a> SideTableContext<'a> {
             )
         {
             let mut field_pairs = Vec::new();
+            let mut case_pairs = Vec::new();
             let shape = match schema_record.shape {
                 StorageShape::Record(fields) => {
                     let mut new_fields = Vec::with_capacity(fields.len());
@@ -137,13 +138,21 @@ impl<'a> SideTableContext<'a> {
                 StorageShape::Sum(cases) => {
                     let mut new_cases = Vec::with_capacity(cases.len());
                     for mut case_ty in cases {
-                        case_ty.id = self.allocate_case_id();
+                        let old_case_id = case_ty.id;
+                        let new_case_id = self.allocate_case_id();
+                        case_ty.id = new_case_id;
+                        let mut payload_field_pairs = Vec::with_capacity(case_ty.fields.len());
                         for field in &mut case_ty.fields {
                             let old_id = field.id;
                             let new_id = self.allocate_field_id();
                             field.id = new_id;
-                            field_pairs.push((new_id, old_id));
+                            payload_field_pairs.push((new_id, old_id));
                         }
+                        case_pairs.push(super::LoweredLayoutStorageCasePair {
+                            record_case: new_case_id,
+                            schema_case: old_case_id,
+                            payload_field_pairs,
+                        });
                         new_cases.push(case_ty);
                     }
                     StorageShape::Sum(new_cases)
@@ -215,6 +224,7 @@ impl<'a> SideTableContext<'a> {
                     policy_symbol_id,
                     policy_const_args,
                     field_pairs,
+                    case_pairs,
                 });
             return Ok(record_id);
         }

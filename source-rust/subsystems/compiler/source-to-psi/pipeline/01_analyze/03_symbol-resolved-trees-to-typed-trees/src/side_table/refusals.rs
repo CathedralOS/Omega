@@ -643,9 +643,38 @@ impl SideTableTyper<'_> {
                         "{receiving} requires the array carrier `{required}` but the supplied array has carrier `{actual}` (TypeMismatch)"
                     );
                 }
-                if let (Some(expected_row), Some(found_row)) = (pool.row(expected), pool.row(found))
-                    && expected_row.kind == TypeKind::Data
-                    && found_row.kind == TypeKind::Data
+                let effective_expected = pool
+                    .row(expected)
+                    .filter(|row| {
+                        row.kind == TypeKind::GenericInstance
+                            && self
+                                .resolved
+                                .layout_storage_symbols
+                                .iter()
+                                .any(|sym| sym.raw() == row.data_first)
+                    })
+                    .and_then(|row| {
+                        let args = pool.arguments_slice(row.data_second, row.data_third);
+                        args.first().copied().and_then(TypeId::new)
+                    })
+                    .filter(|_| {
+                        !pool.row(found).is_some_and(|row| {
+                            row.kind == TypeKind::GenericInstance
+                                && self
+                                    .resolved
+                                    .layout_storage_symbols
+                                    .iter()
+                                    .any(|sym| sym.raw() == row.data_first)
+                        })
+                    })
+                    .unwrap_or(expected);
+                if let (Some(expected_row), Some(found_row)) =
+                    (pool.row(effective_expected), pool.row(found))
+                    && matches!(
+                        expected_row.kind,
+                        TypeKind::Data | TypeKind::GenericInstance
+                    )
+                    && matches!(found_row.kind, TypeKind::Data | TypeKind::GenericInstance)
                 {
                     let receiving = match destination {
                         Destination::Local(_) => "the local it initializes",
@@ -665,6 +694,39 @@ impl SideTableTyper<'_> {
                         return format!(
                             "{receiving} expects the `{required}` data type but got `{actual}`, and these are incompatible data types because their declarations differ (TypeMismatch)"
                         );
+                    }
+                    if expected_row.kind == TypeKind::GenericInstance
+                        && found_row.kind == TypeKind::GenericInstance
+                    {
+                        let left_args =
+                            pool.arguments_slice(expected_row.data_second, expected_row.data_third);
+                        let right_args =
+                            pool.arguments_slice(found_row.data_second, found_row.data_third);
+                        let owner = expected_row.data_first;
+                        for (arg_index, (&left_raw, &right_raw)) in
+                            left_args.iter().zip(right_args).enumerate()
+                        {
+                            if left_raw != right_raw
+                                && let (Some(left_id), Some(right_id)) =
+                                    (TypeId::new(left_raw), TypeId::new(right_raw))
+                                && let (Some(left_val), Some(right_val)) = (
+                                    pool.const_u64_value(left_id),
+                                    pool.const_u64_value(right_id),
+                                )
+                                && let Some(param) = self
+                                    .generic_params
+                                    .iter()
+                                    .filter(|parameter| parameter.owner_symbol == owner)
+                                    .nth(arg_index)
+                                && let Some((_, name)) =
+                                    self.data_names.iter().find(|(symbol, _)| *symbol == owner)
+                            {
+                                return format!(
+                                    "{receiving} requires `{name}` with `{} = {left_val}`, but this value carries `{right_val}` (TypeMismatch)",
+                                    param.param_name
+                                );
+                            }
+                        }
                     }
                     return format!(
                         "{receiving} expects the `{required}` data type but got `{actual}` (TypeMismatch)"
