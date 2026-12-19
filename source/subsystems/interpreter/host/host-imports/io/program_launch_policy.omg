@@ -706,3 +706,456 @@ public machine validate_borrowed_argument_array(
         }
     }
 }
+
+// =========================================================================
+// FlatBytePaths CSR pool (`program_launch.rs::FlatBytePaths`, #21489)
+// =========================================================================
+
+public const FLAT_PATHS_OK: u8 = 0u8;
+public const FLAT_PATHS_ERR_INVALID_PATH: u8 = 1u8;
+public const FLAT_PATHS_ERR_DUPLICATE_PATH: u8 = 2u8;
+public const FLAT_PATHS_ERR_OUT_CAPACITY: u8 = 3u8;
+public const FLAT_PATHS_ERR_BAD_INPUT: u8 = 4u8;
+
+public data FlatBytePathsSummary [copy] {
+    status: u8;
+    path_count: u64;
+    offset_count: u64;
+    byte_len: u64;
+    offending_index: u64;
+}
+
+data FlatValidateOutcome [copy] {
+    status: u8;
+    total_bytes: u64;
+    already_sorted: bool;
+    offending_index: u64;
+}
+
+machine compare_two_pool_slices(
+    pool: @[u8],
+    left: GrantPathSlice,
+    right: GrantPathSlice
+) -> u8
+    reaches none
+{
+    match left.start <= pool.length && left.len <= pool.length - left.start && right.start <= pool.length && right.len <= pool.length - right.start {
+        false -> 1u8,
+        true -> compare_byte_slices(pool, left.start, left.len, @pool[right.start..right.start + right.len])
+    }
+}
+
+machine sift_down_slices(
+    pool: @[u8],
+    arr: @mutable [GrantPathSlice],
+    root: u64,
+    heap_len: u64
+)
+    requires heap_len <= arr.length
+    requires root <= heap_len
+    terminates by heap_len - root
+{
+    transition root < heap_len && root < 9223372036854775807u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            transition left < heap_len {
+                false -> {},
+                true -> {
+                    let after_left: u64 = match compare_two_pool_slices(pool, arr[left], arr[root]) == 2u8 {
+                        true -> left,
+                        false -> root
+                    };
+                    let largest: u64 = match left + 1u64 < heap_len {
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            match compare_two_pool_slices(pool, arr[right], arr[after_left]) == 2u8 {
+                                true -> right,
+                                false -> after_left
+                            }
+                        },
+                        false -> after_left
+                    };
+                    transition largest > root && largest < heap_len && heap_len - largest < heap_len - root {
+                        false -> {},
+                        true -> {
+                            let tmp: GrantPathSlice = arr[root];
+                            arr[root] = arr[largest];
+                            arr[largest] = tmp;
+                            sift_down_slices(pool, arr, largest, heap_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_max_heap_slices(
+    pool: @[u8],
+    arr: @mutable [GrantPathSlice],
+    count: u64,
+    rem: u64
+)
+    requires count <= arr.length
+    requires rem <= count
+    terminates by rem
+{
+    transition rem > 0u64 {
+        false -> {},
+        true -> {
+            let idx: u64 = rem - 1u64;
+            sift_down_slices(pool, arr, idx, count);
+            build_max_heap_slices(pool, arr, count, idx)
+        }
+    }
+}
+
+machine extract_heap_slices(
+    pool: @[u8],
+    arr: @mutable [GrantPathSlice],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let top: GrantPathSlice = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = top;
+            sift_down_slices(pool, arr, 0u64, last);
+            extract_heap_slices(pool, arr, last)
+        }
+    }
+}
+
+machine copy_slice_bytes(
+    src: @[u8],
+    src_start: u64,
+    dst: @mutable [u8],
+    dst_start: u64,
+    len: u64,
+    idx: u64
+)
+    requires src_start <= src.length && len <= src.length - src_start
+    requires dst_start <= dst.length && len <= dst.length - dst_start
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> {},
+        true -> {
+            dst[dst_start + idx] = src[src_start + idx];
+            copy_slice_bytes(src, src_start, dst, dst_start, len, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `FlatBytePaths::from_validated_paths` (`#21489`):
+// validates every logical relative resource path, sorts lexicographically in
+// O(N log N) without heap allocation, rejects duplicates, and compacts bytes
+// plus monotonic prefix offsets (`offsets[i]..offsets[i + 1]`) into caller slabs.
+public machine build_flat_byte_paths(
+    raw_bytes: @[u8],
+    raw_ranges: @[GrantPathSlice],
+    reject_colon: bool,
+    sorted_scratch: @mutable [GrantPathSlice],
+    out_bytes: @mutable [u8],
+    out_offsets: @mutable [u64]
+) -> FlatBytePathsSummary
+    reaches none
+{
+    let count: u64 = raw_ranges.length;
+    transition count == 0u64 {
+        true -> FlatBytePathsSummary {
+                status: FLAT_PATHS_OK,
+                path_count: 0u64,
+                offset_count: 0u64,
+                byte_len: 0u64,
+                offending_index: 0u64
+            },
+        false ->
+            match sorted_scratch.length < count || count == U64_MAX_VALUE || out_offsets.length < count + 1u64 {
+                true ->
+                    FlatBytePathsSummary {
+                        status: FLAT_PATHS_ERR_OUT_CAPACITY,
+                        path_count: 0u64,
+                        offset_count: 0u64,
+                        byte_len: 0u64,
+                        offending_index: 0u64
+                    },
+                false -> {
+                    let val: FlatValidateOutcome = validate_and_stage(raw_bytes, raw_ranges, reject_colon, sorted_scratch, 0u64, 0u64, true);
+                    match val.status != FLAT_PATHS_OK {
+                        true ->
+                            FlatBytePathsSummary {
+                                status: val.status,
+                                path_count: 0u64,
+                                offset_count: 0u64,
+                                byte_len: 0u64,
+                                offending_index: val.offending_index
+                            },
+                        false ->
+                            match out_bytes.length < val.total_bytes {
+                                true ->
+                                    FlatBytePathsSummary {
+                                        status: FLAT_PATHS_ERR_OUT_CAPACITY,
+                                        path_count: 0u64,
+                                        offset_count: 0u64,
+                                        byte_len: 0u64,
+                                        offending_index: 0u64
+                                    },
+                                false -> {
+                                    match !val.already_sorted && count > 1u64 {
+                                        true -> {
+                                            build_max_heap_slices(raw_bytes, sorted_scratch, count, count / 2u64);
+                                            extract_heap_slices(raw_bytes, sorted_scratch, count);
+                                        },
+                                        false -> {}
+                                    };
+                                    let dup_idx: u64 = find_adjacent_duplicate(raw_bytes, @sorted_scratch[0u64..count], 1u64);
+                                    match dup_idx < count {
+                                        true ->
+                                            FlatBytePathsSummary {
+                                                status: FLAT_PATHS_ERR_DUPLICATE_PATH,
+                                                path_count: 0u64,
+                                                offset_count: 0u64,
+                                                byte_len: 0u64,
+                                                offending_index: dup_idx
+                                            },
+                                        false -> {
+                                            out_offsets[0u64] = 0u64;
+                                            let written: u64 = emit_compacted(raw_bytes, @sorted_scratch[0u64..count], out_bytes, out_offsets, 0u64, 0u64);
+                                            FlatBytePathsSummary {
+                                                status: FLAT_PATHS_OK,
+                                                path_count: count,
+                                                offset_count: count + 1u64,
+                                                byte_len: written,
+                                                offending_index: 0u64
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine validate_and_stage(
+        bytes: @[u8],
+        ranges: @[GrantPathSlice],
+        reject_col: bool,
+        scratch: @mutable [GrantPathSlice],
+        idx: u64,
+        total: u64,
+        sorted_so_far: bool
+    ) -> FlatValidateOutcome
+        requires ranges.length <= scratch.length
+        requires idx <= ranges.length
+        terminates by ranges.length - idx
+    {
+        transition idx < ranges.length {
+            false -> FlatValidateOutcome {
+                    status: FLAT_PATHS_OK,
+                    total_bytes: total,
+                    already_sorted: sorted_so_far,
+                    offending_index: 0u64
+                },
+            true -> {
+                let r: GrantPathSlice = ranges[idx];
+                match r.start <= bytes.length && r.len <= bytes.length - r.start {
+                    false -> FlatValidateOutcome {
+                            status: FLAT_PATHS_ERR_BAD_INPUT,
+                            total_bytes: total,
+                            already_sorted: false,
+                            offending_index: idx
+                        },
+                    true ->
+                        match validate_relative_resource_path(@bytes[r.start..r.start + r.len], reject_col) {
+                            false ->
+                                FlatValidateOutcome {
+                                    status: FLAT_PATHS_ERR_INVALID_PATH,
+                                    total_bytes: total,
+                                    already_sorted: false,
+                                    offending_index: idx
+                                },
+                            true ->
+                                match r.len > U64_MAX_VALUE - total {
+                                    true ->
+                                        FlatValidateOutcome {
+                                            status: FLAT_PATHS_ERR_OUT_CAPACITY,
+                                            total_bytes: total,
+                                            already_sorted: false,
+                                            offending_index: idx
+                                        },
+                                    false -> {
+                                        scratch[idx] = r;
+                                        let still_sorted: bool = match sorted_so_far && idx > 0u64 {
+                                            true -> compare_two_pool_slices(bytes, scratch[idx - 1u64], r) != 2u8,
+                                            false -> sorted_so_far
+                                        };
+                                        validate_and_stage(bytes, ranges, reject_col, scratch, idx + 1u64, total + r.len, still_sorted)
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine find_adjacent_duplicate(
+        bytes: @[u8],
+        sorted: @[GrantPathSlice],
+        idx: u64
+    ) -> u64
+        requires idx <= sorted.length
+        terminates by sorted.length - idx
+    {
+        transition idx < sorted.length {
+            false -> sorted.length,
+            true ->
+                match idx > 0u64 && compare_two_pool_slices(bytes, sorted[idx - 1u64], sorted[idx]) == 1u8 {
+                    true -> idx,
+                    false -> find_adjacent_duplicate(bytes, sorted, idx + 1u64)
+                }
+        }
+    }
+
+    machine emit_compacted(
+        src: @[u8],
+        sorted: @[GrantPathSlice],
+        dst: @mutable [u8],
+        offsets: @mutable [u64],
+        idx: u64,
+        cursor: u64
+    ) -> u64
+        requires sorted.length < offsets.length
+        requires idx <= sorted.length
+        requires cursor <= dst.length
+        terminates by sorted.length - idx
+    {
+        transition idx < sorted.length {
+            false -> cursor,
+            true -> {
+                let r: GrantPathSlice = sorted[idx];
+                match r.start <= src.length && r.len <= src.length - r.start && r.len <= dst.length - cursor {
+                    false -> cursor,
+                    true -> {
+                        copy_slice_bytes(src, r.start, dst, cursor, r.len, 0u64);
+                        let next_cursor: u64 = cursor + r.len;
+                        offsets[idx + 1u64] = next_cursor;
+                        emit_compacted(src, sorted, dst, offsets, idx + 1u64, next_cursor)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `FlatBytePaths::is_empty`.
+public machine flat_byte_paths_is_empty(
+    offset_count: u64
+) -> bool
+    reaches none
+{
+    offset_count <= 1u64
+}
+
+// Returns the byte range for entry `index` in a compacted CSR `FlatBytePaths` pool.
+public machine flat_byte_paths_get_slice(
+    offsets: @[u64],
+    offset_count: u64,
+    byte_len: u64,
+    index: u64
+) -> GrantPathSlice
+    reaches none
+{
+    match offset_count <= 1u64 || offset_count > offsets.length || index >= offset_count - 1u64 {
+        true -> GrantPathSlice { start: 0u64, len: 0u64 },
+        false -> {
+            let start: u64 = offsets[index];
+            let end: u64 = offsets[index + 1u64];
+            match start <= end && end <= byte_len {
+                true -> GrantPathSlice { start: start, len: end - start },
+                false -> GrantPathSlice { start: 0u64, len: 0u64 }
+            }
+        }
+    }
+}
+
+// O(log N) binary search over a compacted sorted `FlatBytePaths` CSR pool.
+public machine flat_byte_paths_contains(
+    bytes: @[u8],
+    offsets: @[u64],
+    offset_count: u64,
+    needle: @[u8]
+) -> bool
+    reaches none
+{
+    match offset_count <= 1u64 || offset_count > offsets.length {
+        true -> false,
+        false -> bsearch_flat(bytes, offsets, offset_count - 1u64, needle, 0u64, offset_count - 1u64)
+    }
+
+    machine bsearch_flat(
+        pool: @[u8],
+        offs: @[u64],
+        count: u64,
+        target: @[u8],
+        lo: u64,
+        hi: u64
+    ) -> bool
+        requires count < offs.length
+        requires lo <= hi && hi <= count
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            false -> false,
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                transition mid >= lo && mid < hi && mid < count && mid + 1u64 < offs.length {
+                    false -> false,
+                    true -> {
+                        let s: u64 = offs[mid];
+                        let e: u64 = offs[mid + 1u64];
+                        transition s <= e && s <= pool.length && e <= pool.length {
+                            false -> false,
+                            true -> {
+                                let entry_len: u64 = e - s;
+                                transition entry_len <= pool.length - s {
+                                    false -> false,
+                                    true -> {
+                                        let cmp: u8 = compare_byte_slices(pool, s, entry_len, target);
+                                        match cmp == 1u8 {
+                                            true -> true,
+                                            false ->
+                                                match cmp == 0u8 {
+                                                    true -> {
+                                                        let next_lo: u64 = mid + 1u64;
+                                                        transition next_lo <= hi && hi - next_lo < hi - lo {
+                                                            true -> bsearch_flat(pool, offs, count, target, next_lo, hi),
+                                                            false -> false
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        transition mid - lo < hi - lo {
+                                                            true -> bsearch_flat(pool, offs, count, target, lo, mid),
+                                                            false -> false
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
