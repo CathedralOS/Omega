@@ -214,23 +214,37 @@ public machine test_windows_verbatim_path_prefix_stripping(
     satisfies DiagnosticsTests::run
     crashes? Trap
 {
-    let p_win: [u8; 33] = "\\\\?\\C:\\Development\\Omega\\main.omg";
-    let exp_win: [u8; 29] = "C:\\Development\\Omega\\main.omg";
-    let r1: |txt|::FormatOut = |txt|::write_display_diagnostic_path(@p_win[..], |st|::span_new(0, 33), @mutable bufs.out[..], 0);
-    require_true(r1.ok && bytes_eq(@bufs.out[..], r1.next_pos, @exp_win[..]));
+    check_path("\\\\?\\C:\\Development\\Omega\\main.omg", "C:\\Development\\Omega\\main.omg", bufs);
+    check_path("\\\\?\\UNC\\server\\share\\main.omg", "\\\\server\\share\\main.omg", bufs);
+    check_path("\\\\?\\UNC\\", "\\\\", bufs);
+    check_path("\\\\?\\UNC", "UNC", bufs);
+    check_path("\\\\?", "\\\\?", bufs);
+    check_path("/home/user/main.omg", "/home/user/main.omg", bufs);
+    check_path("", "", bufs);
 
-    let p_unc: [u8; 29] = "\\\\?\\UNC\\server\\share\\main.omg";
-    let exp_unc: [u8; 23] = "\\\\server\\share\\main.omg";
-    let r2: |txt|::FormatOut = |txt|::write_display_diagnostic_path(@p_unc[..], |st|::span_new(0, 29), @mutable bufs.out[..], 0);
-    require_true(r2.ok && bytes_eq(@bufs.out[..], r2.next_pos, @exp_unc[..]));
+    // The path occupies only part of the pool. The writer must leave the
+    // leading output byte alone, even when the last byte would not fit.
+    let pool: [u8; 16] = "!\\\\?\\UNC\\share!?";
+    let path_span: |st|::Span = |st|::span_new(1, 14);
+    mutable output: [u8; 8] = "12345678";
+    require_true(|txt|::display_diagnostic_path_len(@pool[..], path_span) == 7u64);
+    let refused: |txt|::FormatOut = |txt|::write_display_diagnostic_path(@pool[..], path_span, @mutable output[..7], 1);
+    require_true(!refused.ok && refused.next_pos == 1u64 && bytes_eq(@output[..], 8, "12345678"));
+    let written: |txt|::FormatOut = |txt|::write_display_diagnostic_path(@pool[..], path_span, @mutable output[..], 1);
+    require_true(written.ok && bytes_eq(@output[..], written.next_pos, "1\\\\share"));
 
-    let p_unix: [u8; 19] = "/home/user/main.omg";
-    let r3: |txt|::FormatOut = |txt|::write_display_diagnostic_path(@p_unix[..], |st|::span_new(0, 19), @mutable bufs.out[..], 0);
-    require_true(r3.ok && bytes_eq(@bufs.out[..], r3.next_pos, @p_unix[..]));
-
-    let p_short: [u8; 3] = "a.o";
-    let r4: |txt|::FormatOut = |txt|::write_display_diagnostic_path(@p_short[..], |st|::span_new(0, 3), @mutable bufs.out[..], 0);
-    require_true(r4.ok && bytes_eq(@bufs.out[..], r4.next_pos, @p_short[..]));
+    machine check_path(
+        path: @[u8],
+        expected: @[u8],
+        buffers: @mutable DiagTestBufs
+    )
+        crashes? Trap
+    {
+        let path_span: |st|::Span = |st|::span_new(0, path.length);
+        require_true(|txt|::display_diagnostic_path_len(path, path_span) == expected.length);
+        let written: |txt|::FormatOut = |txt|::write_display_diagnostic_path(path, path_span, @mutable buffers.out[..], 0);
+        require_true(written.ok && bytes_eq(@buffers.out[..], written.next_pos, expected));
+    }
 }
 
 public machine test_bounded_escaped_diagnostics_and_bracketed_names(
