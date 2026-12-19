@@ -1569,6 +1569,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         )
                 );
                 if needs_ref_wrap && let Some(op_ty) = operand.result {
+                    let op_qual = op_ty.qualification();
                     let ref_access = match operand.kind {
                         ExpressionKind::Borrow { access, .. } => {
                             crate::lower::places::borrowed_access(access)
@@ -1578,13 +1579,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let ref_rec =
                         self.context
                             .intern_reference_record(self.machine_id, op_ty, ref_access)?;
+                    let ref_ty = ValueType::Record(ref_rec, op_qual, crate::body::Regions::NONE);
                     if matches!(operand.kind, ExpressionKind::Borrow { .. }) {
-                        operand.result = Some(ValueType::record(ref_rec));
+                        operand.result = Some(ref_ty);
                     } else {
                         operand = Expression {
                             call_context: None,
                             source: operand.source,
-                            result: Some(ValueType::record(ref_rec)),
+                            result: Some(ref_ty),
                             kind: ExpressionKind::Borrow {
                                 access: language_core::ReferenceAccess::Shared,
                                 place: Box::new(operand),
@@ -1626,7 +1628,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let ref_rec =
                     self.context
                         .intern_reference_record(self.machine_id, other, access)?;
-                ValueType::record(ref_rec)
+                ValueType::Record(ref_rec, other.qualification(), crate::body::Regions::NONE)
             }
         };
         Ok(Some(Expression {

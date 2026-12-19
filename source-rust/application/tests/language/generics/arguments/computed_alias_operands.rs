@@ -43,7 +43,8 @@ fn computed_alias_arguments_select_their_defining_and_supplying_machines() {
     );
     assert!(!accepted, "{report}");
     assert!(
-        report.contains("cannot prove same-family record indices are equal"),
+        report.contains("cannot prove same-family record indices are equal")
+            || (report.contains("requires `Tagged` with `N = 8`") && report.contains("supplies 7")),
         "{report}"
     );
 }

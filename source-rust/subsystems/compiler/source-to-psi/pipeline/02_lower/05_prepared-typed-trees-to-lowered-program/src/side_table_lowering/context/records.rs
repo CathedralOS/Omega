@@ -340,6 +340,39 @@ impl<'a> SideTableContext<'a> {
             .map(|(_, witness)| witness)
             .collect();
         let (shape, field_names, case_names, case_field_names) = shape_result?;
+        if !witnesses.is_empty() && multiplicity != StructuralMultiplicity::Linear {
+            let has_linear_field = match &shape {
+                StorageShape::Record(fields) => fields.iter().any(|field| {
+                    matches!(
+                        field.value_type,
+                        ValueType::Record(field_rec, ..)
+                            if self
+                                .records
+                                .get(field_rec)
+                                .is_some_and(|rec| rec.multiplicity == StructuralMultiplicity::Linear)
+                    )
+                }),
+                StorageShape::Sum(cases) => cases.iter().any(|case| {
+                    case.fields.iter().any(|field| {
+                        matches!(
+                            field.value_type,
+                            ValueType::Record(field_rec, ..)
+                                if self.records.get(field_rec).is_some_and(|rec| {
+                                    rec.multiplicity == StructuralMultiplicity::Linear
+                                })
+                        )
+                    })
+                }),
+                _ => false,
+            };
+            if has_linear_field {
+                return Err(crate::reject(
+                    machine_id,
+                    crate::SourceOrigin::of(definition.name.source_span()),
+                    "a linear field in an existential package requires a [linear] package",
+                ));
+            }
+        }
         if let StorageShape::Record(fields) = &shape {
             for (ordinal, parameter) in type_params.iter().enumerate() {
                 let syntax_trees::item::TypeParameterKind::Value { type_reference } =

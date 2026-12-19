@@ -365,6 +365,9 @@ impl<'a> SideTableContext<'a> {
             PreparedConstValue::Uint(v) => Some(EvaluatedConstArg::U64(v)),
             PreparedConstValue::Int(v) if v >= 0 => Some(EvaluatedConstArg::U64(v as u64)),
             PreparedConstValue::Bool(b) => Some(EvaluatedConstArg::Bool(b)),
+            PreparedConstValue::NullaryCase { symbol_id } => {
+                Some(EvaluatedConstArg::Machine(symbol_id))
+            }
             _ => None,
         };
         if env.is_empty()
@@ -375,6 +378,13 @@ impl<'a> SideTableContext<'a> {
                 .and_then(from_prepared)
         {
             return Some(val);
+        }
+        if let Some(sym) = self
+            .resolved
+            .expression_symbol(self.dense_index, expr_handle)
+            && self.resolved.variant_owner(sym).is_some()
+        {
+            return Some(EvaluatedConstArg::Machine(sym.raw()));
         }
         match self.syntax.expressions.expression(expr_handle) {
             syntax_trees::expression::ExpressionNode::Integer(lit) => {
@@ -392,6 +402,11 @@ impl<'a> SideTableContext<'a> {
                         env.iter().rev().find(|&&(param, _, _)| param == Some(sym))
                 {
                     return Some(bound);
+                }
+                if let Some(sym) = symbol
+                    && self.resolved.variant_owner(sym).is_some()
+                {
+                    return Some(EvaluatedConstArg::Machine(sym.raw()));
                 }
                 if let [single] = self.syntax.expressions.identifier_path_members(*members) {
                     let name = single.as_str(self.syntax);
