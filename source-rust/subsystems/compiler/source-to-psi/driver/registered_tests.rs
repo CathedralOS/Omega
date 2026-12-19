@@ -859,6 +859,7 @@ pub fn compile_adapted_cohort(
                 }
                 prepared_provider_selections.push(PreparedProviderSelection {
                     selected: true,
+                    exported: false,
                     target_name: target_name.to_owned(),
                     schema_name: schema_name.clone(),
                     trait_symbol_id: selection.subject.symbol.raw(),

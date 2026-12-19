@@ -572,6 +572,7 @@ impl SideTableBuildInterval {
                         package,
                         custody,
                         selected: true,
+                        exported: false,
                         methods,
                     });
                 }
