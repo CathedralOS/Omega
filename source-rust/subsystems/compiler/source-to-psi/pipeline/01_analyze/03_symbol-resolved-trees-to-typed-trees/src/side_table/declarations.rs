@@ -1406,8 +1406,19 @@ impl<'input> SideTableTyper<'input> {
         }
 
         // Verify all required (non-default) trait methods are supplied by this conformance,
-        // and register inherited default trait methods under the conformance alias.
+        // and register inherited default trait methods (including from super-traits) under the conformance alias.
         if let Some(schema) = &trait_schema {
+            let mut next_member_index = self
+                .ast
+                .items
+                .conformance_members(conformance.members)
+                .len();
+            let mut registered_names: Vec<String> = self
+                .conformance_member_types
+                .iter()
+                .filter(|m| m.conformance_symbol == conf_sym)
+                .map(|m| m.name.clone())
+                .collect();
             for (signature_index, declared) in schema.methods.iter().enumerate() {
                 if !provided_methods.contains(&declared.id) {
                     if declared.has_default {
@@ -1428,19 +1439,14 @@ impl<'input> SideTableTyper<'input> {
                                             .collect::<Vec<_>>(),
                                     ),
                                     signature_index: signature_index as u32,
-                                    member_index: (self
-                                        .ast
-                                        .items
-                                        .conformance_members(conformance.members)
-                                        .len()
-                                        + signature_index)
-                                        as u32,
+                                    member_index: (next_member_index + signature_index) as u32,
                                     method_owner: declared.method_generic_owner,
                                 }),
                                 name: declared.name.clone(),
                                 signature: substituted,
                                 effects: declared.effects,
                             });
+                            registered_names.push(declared.name.clone());
                         }
                     } else {
                         self.record_refusal(
@@ -1450,6 +1456,121 @@ impl<'input> SideTableTyper<'input> {
                             None,
                         );
                     }
+                }
+            }
+            next_member_index += schema.methods.len();
+            if alias_symbol.is_some() {
+                let mut parent_queue: Vec<(u32, Vec<TypeId>)> =
+                    vec![(schema.symbol_id, lowered_trait_args.clone())];
+                let mut visited_traits: Vec<u32> = vec![schema.symbol_id];
+                let mut cursor = 0usize;
+                while let Some((cur_trait_sym, cur_args)) = parent_queue.get(cursor).cloned() {
+                    cursor += 1;
+                    let Some(cur_schema) = self.find_trait_schema(cur_trait_sym).cloned() else {
+                        continue;
+                    };
+                    let Item::Trait(cur_def) = self.ast.items.item(cur_schema.declaration) else {
+                        continue;
+                    };
+                    let cur_raw_args: Vec<u32> = cur_args.iter().map(|t| t.raw()).collect();
+                    let cur_bindings = generic_bindings_for_owner(
+                        &self.generic_params,
+                        cur_trait_sym,
+                        &cur_raw_args,
+                    );
+                    let saved_cur_g = self.push_existing_owner_generic_params(cur_trait_sym);
+                    let parent_refs: Vec<TypeReferenceHandle> = self
+                        .ast
+                        .type_references
+                        .type_reference_handles(cur_def.parents)
+                        .to_vec();
+                    for parent_ref in parent_refs {
+                        let Some(parent_sym) =
+                            self.resolved.type_symbol(self.dense_index, parent_ref)
+                        else {
+                            continue;
+                        };
+                        if visited_traits.contains(&parent_sym.raw()) {
+                            continue;
+                        }
+                        visited_traits.push(parent_sym.raw());
+                        let parent_args: Vec<TypeId> =
+                            match self.ast.type_references.type_reference(parent_ref) {
+                                TypeReferenceNode::Generic { arguments, .. } => self
+                                    .ast
+                                    .type_references
+                                    .type_reference_handles(*arguments)
+                                    .iter()
+                                    .filter_map(|&arg| {
+                                        let lowered = self.lower_type_reference(
+                                            arg,
+                                            conformance.trait_name.source_span(),
+                                        )?;
+                                        Some(substitute_type(
+                                            &mut self.typed.type_pool,
+                                            lowered,
+                                            &cur_bindings,
+                                        ))
+                                    })
+                                    .collect(),
+                                TypeReferenceNode::Named(_)
+                                | TypeReferenceNode::Reference { .. }
+                                | TypeReferenceNode::Constrained { .. }
+                                | TypeReferenceNode::FixedArray { .. }
+                                | TypeReferenceNode::Slice { .. }
+                                | TypeReferenceNode::StaticSelection(_)
+                                | TypeReferenceNode::ConstructorCarrier(_)
+                                | TypeReferenceNode::Callable { .. }
+                                | TypeReferenceNode::ConstExpression(_)
+                                | TypeReferenceNode::SomeOpening(_)
+                                | TypeReferenceNode::Unit => Vec::new(),
+                            };
+                        if let Some(parent_schema) =
+                            self.find_trait_schema(parent_sym.raw()).cloned()
+                        {
+                            let parent_raw: Vec<u32> =
+                                parent_args.iter().map(|t| t.raw()).collect();
+                            let parent_bindings = generic_bindings_for_owner(
+                                &self.generic_params,
+                                parent_sym.raw(),
+                                &parent_raw,
+                            );
+                            for (sig_idx, declared) in parent_schema.methods.iter().enumerate() {
+                                if declared.has_default
+                                    && !provided_methods.contains(&declared.id)
+                                    && !registered_names.contains(&declared.name)
+                                {
+                                    let substituted = substitute_type(
+                                        &mut self.typed.type_pool,
+                                        declared.signature_type,
+                                        &parent_bindings,
+                                    );
+                                    self.conformance_member_types.push(ConformanceMethod {
+                                        conformance_symbol: conf_sym,
+                                        inherited: Some(InheritedMethod {
+                                            application: self
+                                                .typed
+                                                .type_pool
+                                                .intern_generic_instance(
+                                                    parent_schema.symbol_id,
+                                                    &parent_raw,
+                                                ),
+                                            signature_index: sig_idx as u32,
+                                            member_index: (next_member_index + sig_idx) as u32,
+                                            method_owner: declared.method_generic_owner,
+                                        }),
+                                        name: declared.name.clone(),
+                                        signature: substituted,
+                                        effects: declared.effects,
+                                    });
+                                    registered_names.push(declared.name.clone());
+                                }
+                            }
+                            next_member_index += parent_schema.methods.len();
+                        }
+                        parent_queue.push((parent_sym.raw(), parent_args));
+                    }
+                    self.active_generic_params.truncate(saved_cur_g);
                 }
             }
         }
@@ -1630,12 +1751,63 @@ impl<'input> SideTableTyper<'input> {
         Some(carrier)
     }
 
+    pub(super) fn is_unscoped_build_plan_machine(&self, machine: &Machine) -> bool {
+        fn peel_build_plan_ref(
+            ast: &SyntaxTrees,
+            handle: TypeReferenceHandle,
+        ) -> Option<TypeReferenceHandle> {
+            if !handle.is_valid() {
+                return None;
+            }
+            match ast.type_references.type_reference(handle) {
+                TypeReferenceNode::Reference { referee, .. } => peel_build_plan_ref(ast, *referee),
+                TypeReferenceNode::Named(ident) if ident.as_str(ast) == "BuildPlan" => Some(handle),
+                TypeReferenceNode::Generic { base_name, .. }
+                    if base_name.as_str(ast) == "BuildPlan" =>
+                {
+                    Some(handle)
+                }
+                TypeReferenceNode::Named(_)
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => None,
+            }
+        }
+        self.ast
+            .items
+            .state_handles(machine.states)
+            .iter()
+            .any(|&state_handle| {
+                let state = self.ast.items.state(state_handle);
+                self.ast
+                    .items
+                    .state_parameters(state.parameters)
+                    .iter()
+                    .any(|&param_handle| {
+                        let param_ref = self.ast.items.state_parameter(param_handle).type_reference;
+                        peel_build_plan_ref(self.ast, param_ref).is_some_and(|inner| {
+                            self.resolved.type_symbol(self.dense_index, inner).is_none()
+                        })
+                    })
+            })
+    }
+
     pub(super) fn type_machine_declaration(
         &mut self,
         machine: &'input Machine,
         symbol: Option<SymbolId>,
         item_slot: Option<u32>,
     ) {
+        if self.is_unscoped_build_plan_machine(machine) {
+            return;
+        }
         let attached_owner = symbol
             .and_then(|machine_symbol| self.resolved.attached_owner(machine_symbol))
             .map(SymbolId::raw);
@@ -1765,6 +1937,9 @@ impl<'input> SideTableTyper<'input> {
         if let Some(slot) = item_slot {
             let _ = self.typed.bind_item_type(slot, machine_type);
         }
+        if let Some(spelling) = machine.spelling {
+            self.operator_machines.push((spelling, machine_type));
+        }
         if let Some(owner_symbol) = attached_owner {
             let Some(&entry) = self.ast.items.state_handles(machine.states).first() else {
                 return;
@@ -1783,9 +1958,6 @@ impl<'input> SideTableTyper<'input> {
             let machine_index = self.top_level_machines.len();
             self.top_level_machines
                 .push((machine_source_id, machine_name, symbol, machine_type));
-            if let Some(spelling) = machine.spelling {
-                self.operator_machines.push((spelling, machine_type));
-            }
             self.top_level_machine_by_source_name.insert(
                 machine_source_id.0 as u32,
                 machine_name,

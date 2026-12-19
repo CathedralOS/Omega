@@ -153,13 +153,86 @@ impl<'input> SideTableTyper<'input> {
                     let saved_lifetimes = self.push_lifetimes(&trait_def.lifetime_parameters);
                     let saved_generics = self.push_existing_owner_generic_params(trait_sym);
                     let saved_states = self.active_machine_states.len();
+                    for &super_ref in self
+                        .ast
+                        .type_references
+                        .type_reference_handles(trait_def.parents)
+                    {
+                        if let Some(super_sym) =
+                            self.resolved.type_symbol(self.dense_index, super_ref)
+                            && let Some(super_schema) =
+                                self.find_trait_schema(super_sym.raw()).cloned()
+                        {
+                            let super_args: Vec<u32> = match self
+                                .ast
+                                .type_references
+                                .type_reference(super_ref)
+                            {
+                                TypeReferenceNode::Generic { arguments, .. } => self
+                                    .ast
+                                    .type_references
+                                    .type_reference_handles(*arguments)
+                                    .iter()
+                                    .filter_map(|&arg| {
+                                        self.lower_type_reference(arg, trait_def.name.source_span())
+                                            .map(TypeId::raw)
+                                    })
+                                    .collect(),
+                                TypeReferenceNode::Named(_)
+                                | TypeReferenceNode::Reference { .. }
+                                | TypeReferenceNode::Constrained { .. }
+                                | TypeReferenceNode::FixedArray { .. }
+                                | TypeReferenceNode::Slice { .. }
+                                | TypeReferenceNode::StaticSelection(_)
+                                | TypeReferenceNode::ConstructorCarrier(_)
+                                | TypeReferenceNode::Callable { .. }
+                                | TypeReferenceNode::ConstExpression(_)
+                                | TypeReferenceNode::SomeOpening(_)
+                                | TypeReferenceNode::Unit => Vec::new(),
+                            };
+                            let super_bindings = generic_bindings_for_owner(
+                                &self.generic_params,
+                                super_sym.raw(),
+                                &super_args,
+                            );
+                            for method in &super_schema.methods {
+                                let method_sig =
+                                    self.ast.items.state_signature(method.signature_handle);
+                                let raw_ty = self.lower_state_signature_type(
+                                    method_sig,
+                                    trait_def.name.source_span(),
+                                );
+                                let subst_ty = substitute_type(
+                                    &mut self.typed.type_pool,
+                                    raw_ty,
+                                    &super_bindings,
+                                );
+                                self.active_machine_states
+                                    .push((method_sig.name.as_str(self.ast), subst_ty));
+                            }
+                        }
+                    }
                     for &sig_handle in self.ast.items.state_signatures(trait_def.machines) {
                         let sig = self.ast.items.state_signature(sig_handle);
                         let sig_ty = self.lower_state_signature_type(sig, sig.name.source_span());
                         self.active_machine_states
                             .push((sig.name.as_str(self.ast), sig_ty));
                     }
+                    let saved_trait_field_locals = self.local_bindings.len();
+                    for field in self.ast.items.trait_fields(trait_def.fields) {
+                        let field_ty = self
+                            .lower_type_reference(field.type_reference, field.name.source_span())
+                            .unwrap_or(TypeId::UNIT);
+                        self.local_bindings.push(LocalBindingEntry {
+                            symbol_id: None,
+                            name_text: field.name.as_str(self.ast).to_owned(),
+                            type_id: field_ty,
+                            domain: None,
+                            is_parameter: true,
+                        });
+                    }
                     self.type_proof_facts(trait_def.requires_facts);
+                    self.local_bindings.truncate(saved_trait_field_locals);
                     for &sig_handle in self.ast.items.state_signatures(trait_def.machines) {
                         let sig = self.ast.items.state_signature(sig_handle);
                         if let Some(default_body) = sig.default_body {
@@ -168,6 +241,57 @@ impl<'input> SideTableTyper<'input> {
                             );
                             let saved_method_lifetimes =
                                 self.push_lifetimes(&sig.lifetime_parameters);
+                            let saved_default_states = self.active_machine_states.len();
+                            for nested_handle in default_body.nested_machines.handles() {
+                                if let Item::Machine(nested_machine) =
+                                    self.ast.items.item(nested_handle)
+                                {
+                                    let nested_sym =
+                                        self.resolved.item_symbol(self.dense_index, nested_handle);
+                                    let nested_slot = self.dense_index.item_slot(nested_handle);
+                                    self.type_machine_declaration(
+                                        nested_machine,
+                                        nested_sym,
+                                        nested_slot,
+                                    );
+                                    if let Some(&nested_entry_handle) =
+                                        self.ast.items.state_handles(nested_machine.states).first()
+                                    {
+                                        let nested_entry =
+                                            self.ast.items.state(nested_entry_handle);
+                                        let nested_name = nested_machine.name.as_str(self.ast);
+                                        let nested_owner = nested_sym.map_or(0, SymbolId::raw);
+                                        let saved_nested_g =
+                                            self.push_existing_owner_generic_params(nested_owner);
+                                        let mut param_types = Vec::new();
+                                        for &param_handle in
+                                            self.ast.items.state_parameters(nested_entry.parameters)
+                                        {
+                                            let param =
+                                                self.ast.items.state_parameter(param_handle);
+                                            let param_ty = self
+                                                .lower_type_reference(
+                                                    param.type_reference,
+                                                    param.name.source_span(),
+                                                )
+                                                .unwrap_or(TypeId::UNIT);
+                                            param_types.push(param_ty);
+                                        }
+                                        let nested_ret = self
+                                            .lower_type_reference(
+                                                nested_entry.return_type,
+                                                nested_machine.name.source_span(),
+                                            )
+                                            .unwrap_or(TypeId::UNIT);
+                                        self.active_generic_params.truncate(saved_nested_g);
+                                        let nested_sig = self
+                                            .typed
+                                            .type_pool
+                                            .intern_machine(&param_types, nested_ret);
+                                        self.active_machine_states.push((nested_name, nested_sig));
+                                    }
+                                }
+                            }
                             let saved_locals = self.local_bindings.len();
                             for &param_handle in self.ast.items.state_parameters(sig.parameters) {
                                 let param = self.ast.items.state_parameter(param_handle);
@@ -208,7 +332,17 @@ impl<'input> SideTableTyper<'input> {
                             for &stmt_handle in self.ast.items.statements(default_body.statements) {
                                 self.type_statement(stmt_handle, return_ty);
                             }
+                            for nested_handle in default_body.nested_machines.handles() {
+                                if let Item::Machine(nested_machine) =
+                                    self.ast.items.item(nested_handle)
+                                {
+                                    let nested_sym =
+                                        self.resolved.item_symbol(self.dense_index, nested_handle);
+                                    self.type_machine_body(nested_machine, nested_sym);
+                                }
+                            }
                             self.local_bindings.truncate(saved_locals);
+                            self.active_machine_states.truncate(saved_default_states);
                             self.active_generic_params.truncate(saved_method_params);
                             self.active_lifetimes.truncate(saved_method_lifetimes);
                         }
@@ -294,6 +428,9 @@ impl<'input> SideTableTyper<'input> {
     }
 
     pub(super) fn type_machine_body(&mut self, machine: &'input Machine, symbol: Option<SymbolId>) {
+        if self.is_unscoped_build_plan_machine(machine) {
+            return;
+        }
         let attached_owner = symbol
             .and_then(|machine_symbol| self.resolved.attached_owner(machine_symbol))
             .map(SymbolId::raw);

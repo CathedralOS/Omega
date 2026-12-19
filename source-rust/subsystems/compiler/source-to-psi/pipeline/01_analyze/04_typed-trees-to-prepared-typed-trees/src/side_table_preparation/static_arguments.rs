@@ -755,7 +755,7 @@ pub(super) fn infer_generic_argument_from_requires_equations(
         let ExpressionNode::Binary(binary) = syntax.expressions.expression(expr_handle) else {
             continue;
         };
-        if binary.operator == BinaryOperator::And {
+        if matches!(binary.operator, BinaryOperator::And | BinaryOperator::Or) {
             worklist.push(binary.right);
             worklist.push(binary.left);
             continue;
@@ -764,7 +764,11 @@ pub(super) fn infer_generic_argument_from_requires_equations(
             continue;
         }
         for (param_side, ref_side) in [(binary.left, binary.right), (binary.right, binary.left)] {
-            let ExpressionNode::Name { members, .. } = syntax.expressions.expression(param_side)
+            let ExpressionNode::Name {
+                members,
+                application: None,
+                ..
+            } = syntax.expressions.expression(param_side)
             else {
                 continue;
             };
@@ -785,21 +789,141 @@ pub(super) fn infer_generic_argument_from_requires_equations(
             if bound_type_id == NONE_SENTINEL {
                 continue;
             }
-            let ExpressionNode::TypeExpression(type_ref) = syntax.expressions.expression(ref_side)
-            else {
-                continue;
-            };
-            if let Some(inferred) = unify_type_param_from_reference(
-                syntax,
-                typed,
-                prepared,
-                target_param_name,
-                *type_ref,
-                bound_type_id,
-                0,
-            ) && inferred != NONE_SENTINEL
-            {
-                return Some(inferred);
+            match syntax.expressions.expression(ref_side) {
+                ExpressionNode::TypeExpression(type_ref) => {
+                    if let Some(inferred) = unify_type_param_from_reference(
+                        syntax,
+                        typed,
+                        prepared,
+                        target_param_name,
+                        *type_ref,
+                        bound_type_id,
+                        0,
+                    ) && inferred != NONE_SENTINEL
+                    {
+                        return Some(inferred);
+                    }
+                }
+                ExpressionNode::Name {
+                    members: ref_members,
+                    application,
+                    ..
+                } => {
+                    let ref_idents = syntax.expressions.identifier_path_members(*ref_members);
+                    if application.is_none()
+                        && ref_idents.len() == 1
+                        && ref_idents[0].as_str(syntax) == target_param_name
+                    {
+                        return Some(bound_type_id);
+                    }
+                    if let Some(app) = application
+                        && let Some(leaf) = ref_idents.last()
+                    {
+                        let base_name = leaf.as_str(syntax);
+                        let actual_row =
+                            TypeId::new(bound_type_id).and_then(|id| typed.type_pool.row(id));
+                        if let Some(row) = actual_row {
+                            if row.kind == TypeKind::Int
+                                && ((base_name == "u" && row.data_first == 0)
+                                    || (base_name == "i" && row.data_first != 0))
+                                && app.arguments.len() == 1
+                            {
+                                let arg0 = &app.arguments[0];
+                                let matches_target = if arg0.type_reference.is_valid() {
+                                    matches!(
+                                        syntax.type_references.type_reference(arg0.type_reference),
+                                        TypeReferenceNode::Named(id)
+                                            if id.as_str(syntax) == target_param_name
+                                    )
+                                } else {
+                                    arg0.application.is_none()
+                                        && arg0.path.len() == 1
+                                        && arg0.path[0].as_str(syntax) == target_param_name
+                                };
+                                if matches_target {
+                                    let const_id = prepared.push_const_value(
+                                        PreparedConstValue::Uint(u64::from(row.data_second)),
+                                    );
+                                    return Some(encode_spec_const_value(const_id));
+                                }
+                            } else if row.kind == TypeKind::GenericInstance {
+                                let actual_args = typed
+                                    .type_pool
+                                    .arguments_slice(row.data_second, row.data_third);
+                                if app.arguments.len() == actual_args.len() {
+                                    for (arg_pat, &actual_arg) in
+                                        app.arguments.iter().zip(actual_args.iter())
+                                    {
+                                        if arg_pat.type_reference.is_valid() {
+                                            if let Some(found) = unify_type_param_from_reference(
+                                                syntax,
+                                                typed,
+                                                prepared,
+                                                target_param_name,
+                                                arg_pat.type_reference,
+                                                actual_arg,
+                                                0,
+                                            ) {
+                                                let found = TypeId::new(found)
+                                                    .and_then(|tid| {
+                                                        typed.type_pool.const_u64_value(tid)
+                                                    })
+                                                    .map(|v| {
+                                                        encode_spec_const_value(
+                                                            prepared.push_const_value(
+                                                                PreparedConstValue::Uint(v),
+                                                            ),
+                                                        )
+                                                    })
+                                                    .unwrap_or(found);
+                                                return Some(found);
+                                            }
+                                        } else if arg_pat.application.is_none()
+                                            && arg_pat.path.len() == 1
+                                            && arg_pat.path[0].as_str(syntax) == target_param_name
+                                        {
+                                            let found = TypeId::new(actual_arg)
+                                                .and_then(|tid| {
+                                                    typed.type_pool.const_u64_value(tid)
+                                                })
+                                                .map(|v| {
+                                                    encode_spec_const_value(
+                                                        prepared.push_const_value(
+                                                            PreparedConstValue::Uint(v),
+                                                        ),
+                                                    )
+                                                })
+                                                .unwrap_or(actual_arg);
+                                            return Some(found);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::ZeroValue(_) => {}
             }
         }
     }
@@ -939,8 +1063,28 @@ pub(super) fn unify_type_param_from_reference(
             }
             None
         }
-        TypeReferenceNode::Generic { arguments, .. } => {
+        TypeReferenceNode::Generic {
+            base_name,
+            arguments,
+            ..
+        } => {
             let row = actual_row?;
+            let arg_refs = syntax.type_references.type_reference_handles(*arguments);
+            if row.kind == TypeKind::Int {
+                let base = base_name.as_str(syntax);
+                if ((base == "u" && row.data_first == 0) || (base == "i" && row.data_first != 0))
+                    && arg_refs.len() == 1
+                    && matches!(
+                        syntax.type_references.type_reference(arg_refs[0]),
+                        TypeReferenceNode::Named(id) if id.as_str(syntax) == target_param_name
+                    )
+                {
+                    let const_id = prepared
+                        .push_const_value(PreparedConstValue::Uint(u64::from(row.data_second)));
+                    return Some(encode_spec_const_value(const_id));
+                }
+                return None;
+            }
             if row.kind != TypeKind::GenericInstance {
                 return None;
             }

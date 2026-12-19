@@ -909,7 +909,78 @@ pub(super) fn close_specializations(
                             < callee_template.generic_param_count
                             && call_type_args.len() == explicit_static_args.len()
                             && !arg_handles.is_empty();
-                        if can_infer_all || can_infer_trailing {
+                        let requires_inferred_trailing: Option<Vec<u32>> = if !can_infer_all
+                            && !can_infer_trailing
+                            && call_type_args.len() < callee_template.generic_param_count
+                            && call_type_args.len() == explicit_static_args.len()
+                            && let Some(callee) = callee_machine
+                        {
+                            let mut probe = call_type_args.clone();
+                            let callee_params =
+                                syntax.items.type_parameters(callee.type_parameters);
+                            let mut all_ok = true;
+                            for param_index in
+                                call_type_args.len()..callee_template.generic_param_count
+                            {
+                                let Some(param_name) = callee_params
+                                    .get(param_index)
+                                    .map(|p| p.name.as_str(syntax))
+                                else {
+                                    all_ok = false;
+                                    break;
+                                };
+                                if let Some(inferred) =
+                                    infer_generic_argument_from_requires_equations(
+                                        syntax, typed, prepared, callee, param_name, &probe,
+                                    )
+                                {
+                                    let inferred = named_const_index(typed, prepared, inferred)
+                                        .map(encode_spec_const_value)
+                                        .unwrap_or(inferred);
+                                    probe.push(inferred);
+                                } else {
+                                    all_ok = false;
+                                    break;
+                                }
+                            }
+                            all_ok.then_some(probe)
+                        } else {
+                            None
+                        };
+                        if let Some(inferred_args) = requires_inferred_trailing {
+                            call_type_args = inferred_args;
+                            effective_args.clear();
+                            if callee_template.enclosing_generic_param_count > 0
+                                && active_spec_args.len()
+                                    >= callee_template.enclosing_generic_param_count
+                            {
+                                effective_args.extend_from_slice(
+                                    &active_spec_args
+                                        [..callee_template.enclosing_generic_param_count],
+                                );
+                            }
+                            effective_args.extend_from_slice(&call_type_args);
+                            let before_count = prepared.specialization_count();
+                            if let Some(callee_spec_id) = prepared.register_specialization(
+                                callee_template.symbol_id,
+                                callee_template.declaration_index,
+                                callee_template.is_nested,
+                                &effective_args,
+                                0,
+                                0,
+                            ) {
+                                if prepared.specialization_count() > before_count {
+                                    worklist.push(callee_spec_id);
+                                }
+                                prepared.record_closed_call(
+                                    caller_spec,
+                                    local_index,
+                                    PreparedCallTarget::Machine {
+                                        spec_id: callee_spec_id,
+                                    },
+                                );
+                            }
+                        } else if can_infer_all || can_infer_trailing {
                             // Generic call with inferred static arguments (all omitted, or trailing
                             // type parameters inferred from value operands such as
                             // `inspect_record_fields::<Subject, describe>(once(@mutable counts))` or

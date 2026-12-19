@@ -78,6 +78,7 @@ pub(super) fn is_builtin_atomic_method(name: &str) -> bool {
             | "compare_exchange"
             | "compare_exchange_weak"
             | "compare_exchange_once"
+            | "try_exchange"
             | "try_exchange_once"
     )
 }
@@ -370,6 +371,11 @@ pub(super) fn trait_symbol_has_method(
                 .as_str(syntax)
                 == method_name
             {
+                return true;
+            }
+        }
+        for field in syntax.items.trait_fields(definition.fields) {
+            if field.name.as_str(syntax) == method_name {
                 return true;
             }
         }
