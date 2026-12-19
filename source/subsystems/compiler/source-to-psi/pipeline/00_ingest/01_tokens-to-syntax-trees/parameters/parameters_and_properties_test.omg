@@ -4,7 +4,7 @@ use callable.omg;
 use properties.omg as props;
 use requirements.omg as reqs;
 use type_and_binding_properties.omg;
-use parameters_entrypoints.omg as entrypoints;
+use parameters.omg as entrypoints;
 
 public trait Stage01ParametersAndPropertiesTests {
     machine run()

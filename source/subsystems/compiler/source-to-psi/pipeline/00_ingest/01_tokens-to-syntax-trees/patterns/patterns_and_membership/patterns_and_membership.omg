@@ -1,5 +1,10 @@
-// Canonical package entrypoint facade for patterns/patterns_and_membership.
-// Wires binding_rewrite and pattern_row_and_bindings through one package boundary.
+// Package entry point for Stage 01 `patterns/patterns_and_membership`.
+//
+// Directory map:
+// - `patterns_and_membership.omg`: package entry point wiring binding rewrites and pattern-row bindings.
+// - `binding_rewrite.omg`: pattern binding rewrite helpers.
+// - `pattern_row_and_bindings.omg`: pattern row and membership binding parsing.
+// - `patterns_and_membership_test.omg`: Psi + native verification suite.
 
 use binding_rewrite.omg;
 use pattern_row_and_bindings.omg as pattern_bindings;

@@ -4,7 +4,7 @@ use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use item_dispatch.omg as items;
 use traits_and_conformances.omg;
-use declarations_dispatch_entrypoints.omg as entrypoints;
+use dispatch.omg as entrypoints;
 
 public trait Stage01DeclarationsTests {
     machine run()

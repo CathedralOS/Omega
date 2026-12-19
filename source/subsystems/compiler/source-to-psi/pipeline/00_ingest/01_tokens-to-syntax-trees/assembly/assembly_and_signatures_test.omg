@@ -1,6 +1,6 @@
 use assembly_contracts.omg;
 use signature_and_fact_clauses.omg;
-use assembly_and_signatures_entrypoints.omg as entrypoints;
+use assembly.omg as entrypoints;
 
 public trait Stage01AssemblyAndSignaturesTests {
     machine run()

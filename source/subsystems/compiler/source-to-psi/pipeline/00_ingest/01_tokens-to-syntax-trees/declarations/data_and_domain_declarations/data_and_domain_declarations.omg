@@ -1,5 +1,11 @@
-// Unified package facade wiring data member identity rules, domain/import
-// boundary rules, and file import/alias checking into one entrypoint.
+// Package entry point for Stage 01 `declarations/data_and_domain_declarations`.
+//
+// Directory map:
+// - `data_and_domain_declarations.omg`: package entry point wiring data identity, domain rules, and imports.
+// - `data_identity_and_members.omg`: data identity and member declaration parsing.
+// - `domain_and_import_rules.omg`: domain and import declaration validation rules.
+// - `imports.omg`: import declaration parsing.
+// - `data_and_domain_declarations_test.omg`: Psi + native verification suite.
 
 use data_identity_and_members.omg as dim;
 use domain_and_import_rules.omg as rules;

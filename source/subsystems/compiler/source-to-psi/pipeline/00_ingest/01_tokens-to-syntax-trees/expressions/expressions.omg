@@ -1,4 +1,12 @@
-// Package facade wiring all Stage 01 `expressions` modules.
+// Package entry point for Stage 01 `expressions`.
+//
+// Directory map:
+// - `expressions.omg`: package entry point wiring expression parsing and context helpers.
+// - `context.omg`: expression parser context and precedence state.
+// - `parse.omg`: core expression parser.
+// - `operators/`, `operators_and_postfix/`, `patterns/`, `primary/`, `unary_prefixes_and_constants/`: expression subpackages.
+// - `context_test.omg`, `parse_test.omg`: Psi + native verification suites.
+
 use context.omg as ctx;
 use operators/field_conditions.omg as fc;
 use parse.omg as prs;

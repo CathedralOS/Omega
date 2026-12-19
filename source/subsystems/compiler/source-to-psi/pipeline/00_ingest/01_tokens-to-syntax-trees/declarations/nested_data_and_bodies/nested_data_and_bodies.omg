@@ -1,5 +1,10 @@
-// Canonical package entrypoint facade for declarations/nested_data_and_bodies.
-// Wires machine_bodies and nested_data_scopes through one package boundary.
+// Package entry point for Stage 01 `declarations/nested_data_and_bodies`.
+//
+// Directory map:
+// - `nested_data_and_bodies.omg`: package entry point wiring machine bodies and nested data scopes.
+// - `machine_bodies.omg`: machine body and state declaration parsing.
+// - `nested_data_scopes.omg`: nested data declaration scope parsing.
+// - `nested_data_and_bodies_test.omg`: Psi + native verification suite.
 
 use {psi_tokens}/compact.omg as tokens;
 use machine_bodies.omg;

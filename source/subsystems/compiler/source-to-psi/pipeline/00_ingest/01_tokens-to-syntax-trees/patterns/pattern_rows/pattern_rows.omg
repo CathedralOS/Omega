@@ -1,5 +1,10 @@
-// Stage 01 dispatch row routing and flat binding subject tracking.
-// Mirrors `01_tokens-to-syntax-trees/src/patterns/rows.rs`.
+// Package entry point for Stage 01 `patterns/pattern_rows`.
+// Pattern arm binding validation and dispatch subject parsing.
+//
+// Directory map:
+// - `pattern_rows.omg`: package entry point for arm binding duplicate checks and validation.
+// - `dispatch_subjects.omg`: match/transition dispatch subject header parsing.
+// - `pattern_rows_test.omg`: Psi + native verification suite.
 
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg;

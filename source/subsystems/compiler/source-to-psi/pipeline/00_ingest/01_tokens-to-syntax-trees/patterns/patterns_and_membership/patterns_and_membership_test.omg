@@ -4,7 +4,7 @@ use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use binding_rewrite.omg;
 use pattern_row_and_bindings.omg as patterns;
-use patterns_and_membership_entrypoints.omg as entrypoints;
+use patterns_and_membership.omg as entrypoints;
 
 public trait Stage01PatternsAndMembershipTests {
     machine run()

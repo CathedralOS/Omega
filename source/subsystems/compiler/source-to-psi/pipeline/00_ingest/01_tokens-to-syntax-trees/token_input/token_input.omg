@@ -1,6 +1,11 @@
-// Parser token cursor, balanced top-level delimiter scanner, and expected-token
-// parse refusal construction, ported 1:1 from
-// `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/{token_input/delimiters.rs,token_input/cursor.rs,errors/expected.rs}`.
+// Package entry point for Stage 01 `token_input`.
+// Parser token cursor operations, numeric literal parsing, and pull-ring lookahead.
+//
+// Directory map:
+// - `token_input.omg`: package entry point for `ParserCursor` navigation and token queries.
+// - `literals.omg`: integer and floating-point literal parsing.
+// - `pull_cursor.omg`: bounded lookahead pull-ring buffer.
+// - `token_input_test.omg`: Psi + native verification suite.
 
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {psi_tokens}/compact.omg as cm;
