@@ -7438,8 +7438,11 @@ public machine test_mutable_sum_invalidates_only_the_borrowed_case()
     require_true(|homes|::operand_field_path(@projection, @mutable path) == 0);
     require_true(|homes|::field_position(@locals, 1, @path, 23, true) == 1);
     require_true(|homes|::field_position(@locals, 1, @path, 14, true) == locals.scalars.length);
+    require_true(|homes|::field_position(@locals, 1, @path, 14, false) == 1);
+    require_true(|homes|::field_position(@locals, 1, @path, 23, false) == locals.scalars.length);
     require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
     require_true(|homes|::field_position(@locals, 1, @path, 23, true) == locals.scalars.length);
+    require_true(|homes|::field_position(@locals, 1, @path, 14, false) == locals.scalars.length);
     require_true(|homes|::field_position(@locals, 2, @path, 23, true) == 1);
     |homes|::refine_cases(@mutable locals, 1, 8, true);
     require_true(|homes|::field_position(@locals, 1, @path, 23, true) == 1);
