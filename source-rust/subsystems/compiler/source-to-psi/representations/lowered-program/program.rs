@@ -1093,6 +1093,11 @@ impl Elaboration {
                     continue;
                 };
                 let requirement = boundary.identity;
+                let source_requirement = self
+                    .module
+                    .identities
+                    .index_of(&source.source_requirement)
+                    .unwrap_or(requirement);
                 let callable = self
                     .module
                     .machine(candidate)
@@ -1109,7 +1114,7 @@ impl Elaboration {
                     terminal_psi::ProviderCandidateConformance {
                         boundary: source.boundary,
                         requirement_identity: requirement,
-                        source_requirement_identity: requirement,
+                        source_requirement_identity: source_requirement,
                         declaration_application: terminal_psi::TerminalIdentityIndex::ABSENT,
                         receiving_application: terminal_psi::TerminalIdentityIndex::ABSENT,
                         receiving_region_arguments: Vec::new(),

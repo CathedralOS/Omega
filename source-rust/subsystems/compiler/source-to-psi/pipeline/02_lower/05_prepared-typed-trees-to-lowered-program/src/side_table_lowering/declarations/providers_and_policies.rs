@@ -225,6 +225,15 @@ pub(super) fn plan_specialized_provider_conformance_members(
                 if !matches_member {
                     return None;
                 }
+                // Do not reuse a specialization plan already bound to a distinct boundary call.
+                let already_claimed = context.machine_plans.iter().any(|plan| {
+                    plan.source == member_source
+                        && plan.spec_id == Some(spec_id)
+                        && plan.synthetic_spec.is_some()
+                });
+                if already_claimed {
+                    return None;
+                }
                 let spec_args = context.prepared.specialization_type_args(spec_id);
                 let compatible = context.provider_arguments_match(
                     &mapped_type_args,
@@ -243,10 +252,11 @@ pub(super) fn plan_specialized_provider_conformance_members(
                 },
             );
             if let Some(existing_plan) = matching_spec_id.and_then(|spec_id| {
-                context
-                    .machine_plans
-                    .iter_mut()
-                    .find(|plan| plan.source == member_source && plan.spec_id == Some(spec_id))
+                context.machine_plans.iter_mut().find(|plan| {
+                    plan.source == member_source
+                        && plan.spec_id == Some(spec_id)
+                        && plan.synthetic_spec.is_none()
+                })
             }) {
                 existing_plan.synthetic_spec = Some(synth_idx);
             } else {

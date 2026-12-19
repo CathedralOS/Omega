@@ -1924,6 +1924,7 @@ pub fn lower_from_side_tables_with_extra_roots_conformances_and_calls(
     Vec<SideTableCallSite>,
 )> {
     let mut mathematics = MathematicalSignature::default();
+    let scope = input.entry_scope();
     let (elaboration, calls, _, extra_roots, requirements) = lower_from_side_tables_internal(
         input,
         Some(sources),
@@ -1934,7 +1935,7 @@ pub fn lower_from_side_tables_with_extra_roots_conformances_and_calls(
         prepared_provider_selections,
         terminal_codec::TerminalPublication::Portable,
         Some(&mut mathematics),
-        EntryScope::PrimaryFile,
+        scope,
     )?;
     Ok((elaboration, mathematics, extra_roots, requirements, calls))
 }
@@ -6484,6 +6485,8 @@ fn core_marker_revision(
         | CoreVocabulary::StandardOutputService
         | CoreVocabulary::StandardErrorService
         | CoreVocabulary::ProcessArgumentsService
+        | CoreVocabulary::ProcessExitService
+        | CoreVocabulary::WaitWakeService
         | CoreVocabulary::MachineControlService
         | CoreVocabulary::PortIoService
         | CoreVocabulary::InterruptControlService

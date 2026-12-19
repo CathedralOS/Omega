@@ -498,7 +498,7 @@ impl<'a> SideTableContext<'a> {
                     } else {
                         format!("`{qualified}` at ({})", labels.join(", "))
                     }
-                } else if let Some((sym, _, labels)) = (domain.declaration.generation() == 2)
+                } else if let Some((sym, _, labels, _)) = (domain.declaration.generation() == 2)
                     .then(|| {
                         domain
                             .identity
@@ -507,7 +507,7 @@ impl<'a> SideTableContext<'a> {
                             .and_then(|idx| self.generic_access_domains.get(idx as usize))
                     })
                     .flatten()
-                    .filter(|(sym, _, _)| *sym == domain.declaration.arena_index())
+                    .filter(|(sym, _, _, _)| *sym == domain.declaration.arena_index())
                 {
                     let name = self.domain_name_for_symbol(*sym).unwrap_or("<unknown>");
                     let qualified = if name.contains("::") {

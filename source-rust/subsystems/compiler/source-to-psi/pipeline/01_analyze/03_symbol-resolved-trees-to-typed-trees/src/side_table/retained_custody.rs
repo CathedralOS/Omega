@@ -629,7 +629,7 @@ impl SideTableTyper<'_> {
                 sources.push(expr);
                 continue;
             };
-            let Some((params, result)) = self.callee_signature_refs(expr, call.callee) else {
+            let Some((params, result)) = self.callee_signature_refs(expr, call.callee, None) else {
                 continue;
             };
             let actuals = self.ast.expressions.expression_handles(call.arguments);
@@ -758,6 +758,7 @@ impl SideTableTyper<'_> {
         &self,
         call_handle: ExpressionHandle,
         callee_handle: ExpressionHandle,
+        resolved_owner: Option<u32>,
     ) -> Option<(
         &[syntax_trees::item::StateParameterHandle],
         TypeReferenceHandle,
@@ -776,12 +777,20 @@ impl SideTableTyper<'_> {
                 sig.return_type,
             ));
         }
-        let symbol = self
-            .resolved
-            .expression_symbol(self.dense_index, call_handle)
+        let symbol = resolved_owner
+            .and_then(SymbolId::new)
             .or_else(|| {
                 self.resolved
-                    .expression_symbol(self.dense_index, callee_handle)
+                    .expression_symbol(self.dense_index, call_handle)
+            })
+            .or_else(|| {
+                callee_handle
+                    .is_valid()
+                    .then(|| {
+                        self.resolved
+                            .expression_symbol(self.dense_index, callee_handle)
+                    })
+                    .flatten()
             })?;
         for &item_handle in &self.ast.roots.items {
             if self.resolved.item_symbol(self.dense_index, item_handle) == Some(symbol)
@@ -797,5 +806,262 @@ impl SideTableTyper<'_> {
             }
         }
         None
+    }
+
+    pub(super) fn expression_borrows_local(&self, expression: ExpressionHandle) -> bool {
+        let mut pending = vec![expression];
+        let mut result_lifetimes = Vec::new();
+        let mut param_lifetimes = Vec::new();
+        while let Some(expr) = pending.pop() {
+            let expr = self.unwrap_transparent_return_expr(expr);
+            match self.ast.expressions.expression(expr) {
+                ExpressionNode::Borrow(borrow) => {
+                    if self.local_non_param_borrow_target(borrow.target).is_some() {
+                        return true;
+                    }
+                }
+                ExpressionNode::Name { members, .. } => {
+                    if let Some(ident) = self
+                        .ast
+                        .expressions
+                        .identifier_path_members(*members)
+                        .last()
+                    {
+                        let name = ident.as_str(self.ast);
+                        if let Some((index, binding)) = self
+                            .local_bindings
+                            .iter()
+                            .enumerate()
+                            .rev()
+                            .find(|(_, binding)| binding.name_text == name)
+                            && !binding.is_parameter
+                            && self
+                                .local_borrow_bindings
+                                .iter()
+                                .any(|(b_idx, b_name)| *b_idx == index && b_name == name)
+                        {
+                            return true;
+                        }
+                    }
+                }
+                ExpressionNode::StructLiteral(literal) => {
+                    pending.extend(
+                        self.ast
+                            .expressions
+                            .struct_fields(literal.fields)
+                            .iter()
+                            .rev()
+                            .map(|field| field.value),
+                    );
+                }
+                ExpressionNode::Call(call) => {
+                    let Some((params, result)) =
+                        self.callee_signature_refs(expr, call.callee, None)
+                    else {
+                        continue;
+                    };
+                    result_lifetimes.clear();
+                    self.written_lifetimes_in_type_ref(result, &mut result_lifetimes);
+                    if result_lifetimes.is_empty() {
+                        continue;
+                    }
+                    let actuals = self.ast.expressions.expression_handles(call.arguments);
+                    for (&parameter, &actual) in params.iter().zip(actuals).rev() {
+                        let param = self.ast.items.state_parameter(parameter);
+                        param_lifetimes.clear();
+                        self.written_lifetimes_in_type_ref(
+                            param.type_reference,
+                            &mut param_lifetimes,
+                        );
+                        if param_lifetimes
+                            .iter()
+                            .any(|name| result_lifetimes.contains(name))
+                        {
+                            pending.push(actual);
+                        }
+                    }
+                }
+                ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Match(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::ZeroValue(_) => {}
+            }
+        }
+        false
+    }
+
+    fn expression_carries_parameter_lifetime(
+        &self,
+        expression: ExpressionHandle,
+        on_outer_reference: bool,
+    ) -> bool {
+        let expr = self.unwrap_transparent_return_expr(expression);
+        let expr = if !on_outer_reference
+            && let ExpressionNode::Borrow(borrow) = self.ast.expressions.expression(expr)
+        {
+            self.unwrap_transparent_return_expr(borrow.target)
+        } else {
+            expr
+        };
+        let ExpressionNode::Name { members, .. } = self.ast.expressions.expression(expr) else {
+            return false;
+        };
+        let Some(ident) = self
+            .ast
+            .expressions
+            .identifier_path_members(*members)
+            .last()
+        else {
+            return false;
+        };
+        let name = ident.as_str(self.ast);
+        let is_param = self
+            .local_bindings
+            .iter()
+            .rev()
+            .find(|binding| binding.name_text == name)
+            .is_some_and(|binding| binding.is_parameter);
+        if !is_param {
+            return false;
+        }
+        let Some(&(_, type_ref)) = self
+            .state_binding_type_refs
+            .iter()
+            .rev()
+            .find(|(binding_name, _)| *binding_name == name)
+        else {
+            return false;
+        };
+        let mut names = Vec::new();
+        self.written_lifetimes_in_type_ref(type_ref, &mut names);
+        !names.is_empty()
+    }
+
+    /// Rejects calls where two formal parameters share one callee lifetime and
+    /// one receives a caller-provided parameter while another receives a borrow
+    /// of a local value that cannot outlive that parameter's region.
+    pub(super) fn check_shared_call_lifetimes(
+        &mut self,
+        call_handle: ExpressionHandle,
+        resolved_owner: Option<u32>,
+        argument_handles: &[ExpressionHandle],
+        span: source_text::SourceSpan,
+    ) {
+        if argument_handles.len() < 2 {
+            return;
+        }
+        let callee_handle =
+            if let ExpressionNode::Call(call) = self.ast.expressions.expression(call_handle) {
+                call.callee
+            } else {
+                ExpressionHandle::invalid()
+            };
+        let Some((params, _)) =
+            self.callee_signature_refs(call_handle, callee_handle, resolved_owner)
+        else {
+            return;
+        };
+        if params.len() != argument_handles.len() {
+            return;
+        }
+        let mut param_outer_lifetimes: Vec<Option<String>> = Vec::with_capacity(params.len());
+        let mut param_inner_lifetimes: Vec<Vec<String>> = Vec::with_capacity(params.len());
+        let mut distinct_lifetimes: Vec<String> = Vec::new();
+        for &param_handle in params {
+            let param = self.ast.items.state_parameter(param_handle);
+            let mut type_ref = param.type_reference;
+            while type_ref.is_valid() {
+                if let TypeReferenceNode::Constrained { base_type, .. } =
+                    self.ast.type_references.type_reference(type_ref)
+                {
+                    type_ref = *base_type;
+                } else {
+                    break;
+                }
+            }
+            let (outer, inner_ref) = if let TypeReferenceNode::Reference {
+                referee, lifetime, ..
+            } = self.ast.type_references.type_reference(type_ref)
+            {
+                (
+                    lifetime.as_ref().map(|lt| lt.as_str(self.ast).to_owned()),
+                    *referee,
+                )
+            } else {
+                (None, type_ref)
+            };
+            let mut inner = Vec::new();
+            self.written_lifetimes_in_type_ref(inner_ref, &mut inner);
+            if let Some(ref name) = outer
+                && !distinct_lifetimes.contains(name)
+            {
+                distinct_lifetimes.push(name.clone());
+            }
+            for name in &inner {
+                if !distinct_lifetimes.contains(name) {
+                    distinct_lifetimes.push(name.clone());
+                }
+            }
+            param_outer_lifetimes.push(outer);
+            param_inner_lifetimes.push(inner);
+        }
+        for lifetime in &distinct_lifetimes {
+            let mut has_parameter_region = false;
+            let mut has_local_borrow = false;
+            for index in 0..params.len() {
+                let on_outer = param_outer_lifetimes[index].as_deref() == Some(lifetime.as_str());
+                let on_inner = param_inner_lifetimes[index].contains(lifetime);
+                if !on_outer && !on_inner {
+                    continue;
+                }
+                let actual = argument_handles[index];
+                if self.expression_carries_parameter_lifetime(actual, on_outer) {
+                    has_parameter_region = true;
+                } else {
+                    let check_expr = if !on_outer
+                        && let ExpressionNode::Borrow(borrow) = self
+                            .ast
+                            .expressions
+                            .expression(self.unwrap_transparent_return_expr(actual))
+                    {
+                        borrow.target
+                    } else {
+                        actual
+                    };
+                    if self.expression_borrows_local(check_expr) {
+                        has_local_borrow = true;
+                    }
+                }
+            }
+            if has_parameter_region && has_local_borrow {
+                self.record_diagnostic(
+                    TypeRefusalKind::InvalidLifetimeArgument,
+                    span,
+                    None,
+                    None,
+                    self.receiving.describe(
+                        "a local borrow cannot satisfy the same lifetime as a caller-provided parameter"
+                            .to_owned(),
+                    ),
+                );
+                return;
+            }
+        }
     }
 }

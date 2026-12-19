@@ -19,6 +19,13 @@ pub(crate) struct GeneratedAccessorBoundary {
     pub owner_identity: String, // Interned nominal identity of the owning data type.
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BoundaryResultLifetimeInput {
+    pub position: usize,
+    pub referent: bool,
+    pub stored: bool,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct BoundarySource {
     pub source: SymbolHandle, // Invalid handle marks an anonymous provider-backed boundary; valid handle requires `execution`.
@@ -33,7 +40,7 @@ pub(crate) struct BoundarySource {
     /// result type names (lifetimes.md, "Returned views"). `None` when the
     /// declaration names no result lifetime; `Some(empty)` when the result's
     /// lifetimes are caller-chosen.
-    pub result_lifetime_inputs: Option<Vec<usize>>,
+    pub result_lifetime_inputs: Option<Vec<BoundaryResultLifetimeInput>>,
     /// A returned type parameter instantiated as a reference comes from
     /// the elements of the array, independently of the array borrow.
     pub returns_stored_element: bool,
@@ -275,7 +282,8 @@ impl BoundaryNamespace {
                         .map(|leaf| leaf.path)
                         .collect::<Vec<_>>();
                     let mut inputs = Vec::new();
-                    for &position in sources {
+                    for &input in sources {
+                        let position = input.position;
                         if !source.signature.is_place(position) {
                             return Err(refusal(
                                 "boundary result lifetime names a formal without storage",
@@ -291,13 +299,15 @@ impl BoundaryNamespace {
                                 refusal("boundary result lifetime formal has no structural lane")
                             })?;
                         if !source.returns_stored_element
+                            && input.referent
                             && source.signature.borrowed(position).is_some()
                         {
                             inputs.push(terminal_psi::BoundaryLifetimeDependency::Referent {
                                 argument_index: parameter.position,
                                 access: parameter.access,
                             });
-                        } else {
+                        }
+                        if source.returns_stored_element || input.stored {
                             for leaf in leaves(parameter.structural_type, parameter.multiplicity)? {
                                 inputs.push(terminal_psi::BoundaryLifetimeDependency::Stored {
                                     argument_index: parameter.position,
