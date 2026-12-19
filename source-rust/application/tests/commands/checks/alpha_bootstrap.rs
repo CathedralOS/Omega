@@ -93,10 +93,12 @@ fn unsupported_alpha_arithmetic_does_not_install_a_partial_tape() {
         &[(
             "main.omg",
             r#"
+machine sat_mul_wide(a: u128, b: u128) -> u128 { a *| b }
 machine main() crashes? Trap {
-    mutable value: i8 = 126i8;
-    value = value +| 2i8;
-    transition value == 127i8 { true -> {}, false -> { crash Trap; } }
+    transition sat_mul_wide(10u128, 2u128) == 20u128 {
+        true -> {},
+        false -> { crash Trap; }
+    }
 }
 "#,
         )],
