@@ -753,17 +753,23 @@ impl NormalizedForeignCallBinding {
         self.mechanism.same_stack_contribution()
     }
 
-    /// True if returning calls must preserve FP control state (all user-space
-    /// calls do; direct syscalls do not).
+    /// True if returning calls must wrap the outbound boundary in an FP control
+    /// save/restore envelope. Direct syscalls and canonical OS C-runtime
+    /// pure-memory imports (proven not to alter `FPCR`/`MXCSR`) skip the
+    /// envelope.
     pub fn requires_floating_control_preservation(&self) -> bool {
         match &self.mechanism {
+            NormalizedForeignCallMechanism::SystemCall(_) => false,
+            NormalizedForeignCallMechanism::Import { locator, .. }
+            | NormalizedForeignCallMechanism::BuildImport { locator, .. } => {
+                !locator.preserves_floating_control()
+            }
+            NormalizedForeignCallMechanism::CompilerImport { import, .. } => {
+                !import.locator().preserves_floating_control()
+            }
             NormalizedForeignCallMechanism::FixedActivation(_)
-            | NormalizedForeignCallMechanism::Import { .. }
-            | NormalizedForeignCallMechanism::BuildImport { .. }
-            | NormalizedForeignCallMechanism::CompilerImport { .. }
             | NormalizedForeignCallMechanism::Component { .. }
             | NormalizedForeignCallMechanism::Table { .. } => true,
-            NormalizedForeignCallMechanism::SystemCall(_) => false,
         }
     }
 
