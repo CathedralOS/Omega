@@ -1080,13 +1080,11 @@ pub(super) fn optimize_pure_region(
     let mut proposed_register = *next_vreg_id;
     let mut proposed_registers = Vec::new();
 
-    // Merge provenance from the region's original instructions onto the first
-    // emitted instruction for each live-out root so work/obligation provenance
-    // is never lost.
-    let mut merged_region_prov = SelectedInstructionProvenance::default();
-    for inst in region {
-        merge_provenance_into(&mut merged_region_prov, &inst.provenance);
-    }
+    // Track which original region instructions have already had their
+    // provenance carried onto an emitted instruction so folded-away
+    // instructions are merged exactly once without double-counting work
+    // settlements from preserved live-out instructions.
+    let mut preserved_orig_pos = vec![false; region.len()];
 
     // Emit instructions in Sethi-Ullman schedule order!
     // The same selected home serves early users and the first output
@@ -1126,7 +1124,6 @@ pub(super) fn optimize_pure_region(
     }
 
     let mut emitted: Vec<SelectedInstruction> = Vec::with_capacity(total_new_insts);
-    let mut attached_merged_prov = false;
 
     for &c in direct
         .as_ref()
@@ -1166,11 +1163,7 @@ pub(super) fn optimize_pure_region(
                 class_vreg[root.0 as usize] = Some(temporary);
             } else if let Some((destination, position)) = primary_root_for_class[root.0 as usize] {
                 let original = &region[position];
-                let mut provenance = original.provenance.clone();
-                if !attached_merged_prov {
-                    merge_provenance_into(&mut provenance, &merged_region_prov);
-                    attached_merged_prov = true;
-                }
+                let provenance = original.provenance.clone();
                 emitted.push(build_copy(
                     is_vec128[destination.0 as usize],
                     v,
@@ -1178,19 +1171,25 @@ pub(super) fn optimize_pure_region(
                     original.id,
                     provenance,
                 )?);
+                preserved_orig_pos[position] = true;
                 class_vreg[root.0 as usize] = Some(destination);
             }
             continue;
         }
 
-        let (dst_vreg, inst_id, mut prov) = if let Some((root_vreg, orig_pos)) =
+        let (dst_vreg, inst_id, prov, orig_pos_opt) = if let Some((root_vreg, orig_pos)) =
             primary_root_for_class[root.0 as usize]
         {
             let orig = &region[orig_pos];
-            (root_vreg, orig.id, orig.provenance.clone())
+            (root_vreg, orig.id, orig.provenance.clone(), Some(orig_pos))
         } else if let Some((operand_vreg, orig_pos)) = checked_operand_for_class[root.0 as usize] {
             let orig = &region[orig_pos];
-            (operand_vreg, orig.id, orig.provenance.clone())
+            (
+                operand_vreg,
+                orig.id,
+                orig.provenance.clone(),
+                Some(orig_pos),
+            )
         } else {
             let id = alloc_inst_id(&mut proposed_instruction);
             let v = match node.reg_class() {
@@ -1209,17 +1208,15 @@ pub(super) fn optimize_pure_region(
                     &mut proposed_registers,
                 ),
             };
-            (v, id, SelectedInstructionProvenance::default())
+            (v, id, SelectedInstructionProvenance::default(), None)
         };
-
-        if !attached_merged_prov {
-            merge_provenance_into(&mut prov, &merged_region_prov);
-            attached_merged_prov = true;
-        }
 
         let mut inst = emit_rows.build_instruction(node, dst_vreg, inst_id, prov, |child| {
             class_vreg[eg.find_const(child).0 as usize]
         })?;
+        if let Some(orig_pos) = orig_pos_opt {
+            preserved_orig_pos[orig_pos] = true;
+        }
         if !checked_arithmetic.is_empty() {
             let start = checked_arithmetic.partition_point(|(result, ..)| result.0 < root.0);
             let primary_pos = primary_root_for_class[root.0 as usize].map(|(_, pos)| pos);
@@ -1251,6 +1248,10 @@ pub(super) fn optimize_pure_region(
             if let Some((position, kind)) = preferred {
                 inst.kind = kind;
                 let source_provenance = &region[position].provenance;
+                if !preserved_orig_pos[position] {
+                    merge_provenance_into(&mut inst.provenance, source_provenance);
+                    preserved_orig_pos[position] = true;
+                }
                 if let Some(inlined_machine) = source_provenance.inlined_machine() {
                     inst.provenance.set_inlined_machine(inlined_machine);
                     inst.provenance
@@ -1323,11 +1324,7 @@ pub(super) fn optimize_pure_region(
         }
         let resolved_src = actual_src.unwrap_or(src_vreg);
         let orig = &region[orig_pos];
-        let mut prov = orig.provenance.clone();
-        if !attached_merged_prov {
-            merge_provenance_into(&mut prov, &merged_region_prov);
-            attached_merged_prov = true;
-        }
+        let prov = orig.provenance.clone();
         emitted.push(build_copy(
             is_vec128[dst_vreg.0 as usize],
             resolved_src,
@@ -1335,6 +1332,7 @@ pub(super) fn optimize_pure_region(
             orig.id,
             prov,
         )?);
+        preserved_orig_pos[orig_pos] = true;
     }
     for (class, destination, position) in internal_outputs {
         let mut emitted_exact = false;
@@ -1356,11 +1354,7 @@ pub(super) fn optimize_pure_region(
                     checked_arithmetic_kind(&eg, checked, selected_node, obligation, accepted_fact)
                 {
                     let orig = &region[position];
-                    let mut prov = orig.provenance.clone();
-                    if !attached_merged_prov {
-                        merge_provenance_into(&mut prov, &merged_region_prov);
-                        attached_merged_prov = true;
-                    }
+                    let prov = orig.provenance.clone();
                     if let Some(mut exact_inst) = emit_rows.build_instruction(
                         selected_node,
                         destination,
@@ -1376,6 +1370,7 @@ pub(super) fn optimize_pure_region(
                         // Keep the existing scalar rematerialization charge.
                         new_cycles = new_cycles.saturating_add(1);
                         emitted.push(exact_inst);
+                        preserved_orig_pos[position] = true;
                         emitted_exact = true;
                         break;
                     }
@@ -1388,11 +1383,7 @@ pub(super) fn optimize_pure_region(
     }
     for (src_vreg, dst_vreg, orig_pos) in deferred_ext_copies {
         let orig = &region[orig_pos];
-        let mut prov = orig.provenance.clone();
-        if !attached_merged_prov {
-            merge_provenance_into(&mut prov, &merged_region_prov);
-            attached_merged_prov = true;
-        }
+        let prov = orig.provenance.clone();
         emitted.push(build_copy(
             is_vec128[dst_vreg.0 as usize],
             src_vreg,
@@ -1400,6 +1391,14 @@ pub(super) fn optimize_pure_region(
             orig.id,
             prov,
         )?);
+        preserved_orig_pos[orig_pos] = true;
+    }
+    for (pos, inst) in region.iter().enumerate() {
+        if preserved_orig_pos[pos] || inst.provenance.is_empty() {
+            continue;
+        }
+        let host = emitted.first_mut()?;
+        merge_provenance_into(&mut host.provenance, &inst.provenance);
     }
 
     let new_cycles = new_cycles.saturating_add(copy_cycles);

@@ -66,7 +66,7 @@ pub(super) fn is_pure_aegraph_inst(
         } else if !is_gpr64[v_idx] {
             return false;
         }
-        if op.fixed_view.is_some() || op.tied_to.is_some() {
+        if op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber {
             return false;
         }
         let expected_access = if idx + 1 == n_ops {
@@ -368,6 +368,19 @@ mod tests {
         add.provenance.operations.clear();
         // Tied operand rejects admission.
         add.operands[0].tied_to = Some(2);
+        assert!(!is_pure_aegraph_inst(
+            &add,
+            &def_count,
+            &is_gpr64,
+            &is_vec128,
+            &edge_arg,
+            &[],
+            &[],
+            &emit_rows,
+        ));
+        add.operands[0].tied_to = None;
+        // Early-clobber operand rejects admission so re-emission never drops it.
+        add.operands[2].early_clobber = true;
         assert!(!is_pure_aegraph_inst(
             &add,
             &def_count,
