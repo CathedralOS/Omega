@@ -2,8 +2,8 @@
 // qualification judgments, and provisional zero use validation.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/machine_validation.rs`.
 
-use structural_qualifications.omg as sq;
-use default_requirements.omg as dr;
+use model/structural_qualifications.omg as sq;
+use model/default_requirements.omg as dr;
 
 public const SUBJ_WHOLE: u8 = 0u8;
 public const SUBJ_REFERENT: u8 = 1u8;

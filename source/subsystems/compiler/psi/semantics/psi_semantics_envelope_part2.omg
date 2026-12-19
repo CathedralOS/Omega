@@ -66,7 +66,7 @@ use {psi_semantics_storage_dependencies}/storage_dependencies.omg as sem_p2_064;
 use {psi_semantics_storage_entry}/calling_storage.omg as sem_p2_065;
 use {psi_semantics_structural_effects}/structural_effect.omg as sem_p2_066;
 use {psi_semantics_structural_projections}/static_path.omg as sem_p2_067;
-use {psi_semantics_structural_qualifications}/default_requirements.omg as sem_p2_068;
+use {psi_semantics_structural_qualifications}/model/default_requirements.omg as sem_p2_068;
 use {psi_semantics_structural_store}/atomic_cell.omg as sem_p2_069;
 use {psi_semantics_structural_substitution}/structural_claims.omg as sem_p2_070;
 use {psi_semantics_substitution_clauses}/clauses.omg as sem_p2_071;

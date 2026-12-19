@@ -1,12 +1,16 @@
-// Unified entrypoints for all 5 `psi_semantics_structural_qualifications` modules:
-// `default_operations`, `default_requirements`, `machine_validation`,
-// `operation_permissions`, and `structural_qualifications`.
+// Structural qualifications entry point (`psi_semantics_structural_qualifications`).
+//
+// Directory map:
+// - `model/`: core qualification paths and memberships (`structural_qualifications.omg`),
+//   and default requirement reconstruction (`default_requirements.omg`)
+// - `rules/`: default operation rules (`default_operations.omg`), machine-level validation
+//   (`machine_validation.omg`), and operation permission worklists (`operation_permissions.omg`)
 
-use default_operations.omg as dop;
-use default_requirements.omg as dr;
-use machine_validation.omg as mv;
-use operation_permissions.omg as op;
-use structural_qualifications.omg as sq;
+use rules/default_operations.omg as dop;
+use model/default_requirements.omg as dr;
+use rules/machine_validation.omg as mv;
+use rules/operation_permissions.omg as op;
+use model/structural_qualifications.omg as sq;
 
 // 1. default_operations.omg
 public machine sq_append_unique_u64_loop(
