@@ -23,6 +23,7 @@
 
 mod binding;
 mod encoding;
+mod helpers;
 mod selection;
 
 #[cfg(test)]
@@ -35,6 +36,7 @@ use semantic_vocabulary::{BlockId, MachineId, ValueId};
 use Register::Fixed;
 pub(crate) use binding::bind;
 pub(crate) use encoding::Tape;
+pub(crate) use helpers::{AlphaRuntimeHelper, collect_used_helpers, runtime_helpers_code};
 pub(crate) use selection::{SelectedFunction, select_with_descriptors};
 
 // R0 carries scalar results. The seed's hidden return stack descends from
@@ -59,6 +61,8 @@ pub(crate) enum Label {
     Local(MachineId, usize),
     IndirectDispatch,
     IndirectDispatchNode(usize),
+    RuntimeHelper(AlphaRuntimeHelper),
+    RuntimeHelperLocal(AlphaRuntimeHelper, usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

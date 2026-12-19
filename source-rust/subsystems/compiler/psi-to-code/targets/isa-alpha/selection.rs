@@ -71,8 +71,8 @@ use terminal_psi::{
 };
 
 use super::{
-    ALPHA_ARGUMENT_REGISTERS, FIRST_STAGING, FRAME, Instruction, Label, MachineId, RESULT,
-    Register, Register::Fixed, Register::Value, STRIDE, ValueId, WORD_BYTES,
+    ALPHA_ARGUMENT_REGISTERS, AlphaRuntimeHelper, FIRST_STAGING, FRAME, Instruction, Label,
+    MachineId, RESULT, Register, Register::Fixed, Register::Value, STRIDE, ValueId, WORD_BYTES,
 };
 
 pub(super) const SCRATCH: Register = Fixed(3);
@@ -1547,6 +1547,11 @@ impl<'a> Selector<'a> {
         let label = Label::Local(self.machine, self.next_label);
         self.next_label += 1;
         label
+    }
+
+    pub(super) fn call_helper(&mut self, helper: AlphaRuntimeHelper) {
+        self.code
+            .push(Instruction::Call(Label::RuntimeHelper(helper)));
     }
 }
 

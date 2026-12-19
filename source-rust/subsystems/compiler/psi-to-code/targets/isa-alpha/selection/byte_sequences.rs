@@ -257,21 +257,8 @@ impl Selector<'_> {
     }
 
     pub(super) fn emit_runtime_byte_copy_loop(&mut self, count: ValueId) {
-        let loop_label = self.label();
-        let done = self.label();
-        self.code.extend([
-            Instruction::Mov(TEMP3, Value(count)),
-            Instruction::Imm(TEMP4, 1),
-            Instruction::Label(loop_label),
-            Instruction::JumpZero(TEMP3, done),
-            Instruction::LoadByte(RIGHT_SCRATCH, TEMP2),
-            Instruction::StoreByte(TEMP1, RIGHT_SCRATCH),
-            Instruction::Add(TEMP1, TEMP4),
-            Instruction::Add(TEMP2, TEMP4),
-            Instruction::Sub(TEMP3, TEMP4),
-            Instruction::Jump(loop_label),
-            Instruction::Label(done),
-        ]);
+        self.code.push(Instruction::Mov(TEMP3, Value(count)));
+        self.call_helper(AlphaRuntimeHelper::CopyBytes);
     }
 
     pub(super) fn byte_sequence_store(

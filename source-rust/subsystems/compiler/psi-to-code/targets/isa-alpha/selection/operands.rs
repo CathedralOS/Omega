@@ -73,7 +73,13 @@ pub(super) fn block(
             | Instruction::Return
             | Instruction::Trap => None,
         };
-        let call = matches!(instruction, Instruction::Call(_));
+        // Out-of-line runtime helpers only touch scratch registers (`R3..R5`,
+        // `R9..R15`, `R128..`) and preserve `R0..R2` and `R16..R31`, so they do
+        // not introduce call clobbers for scalar register allocation.
+        let call = matches!(
+            instruction,
+            Instruction::Call(Label::Function(_) | Label::IndirectDispatch)
+        );
         if call || !reads.is_empty() || write.is_some() {
             instructions.push(ScalarInstruction { reads, write, call });
         }

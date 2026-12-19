@@ -141,6 +141,13 @@ fn lower(
             if uses_indirect_dispatch {
                 code.extend(isa_alpha::indirect_dispatch_code(&indirect_targets));
             }
+            let used_helpers = isa_alpha::collect_used_helpers(&code);
+            if used_helpers != 0 {
+                code.extend(isa_alpha::runtime_helpers_code(used_helpers));
+            }
+            // Elide unconditional jumps targeting an immediately following label
+            // (possibly across adjacent zero-width label markers).
+            elide_fallthrough_jumps(&mut code);
             let size = code.len() as u64;
             Ok(((tape, code), size))
         },
@@ -149,6 +156,31 @@ fn lower(
     tape.append(&code)?;
     observation.enter(NativePipelineStage::ImageEmission);
     tape.finish()
+}
+
+fn elide_fallthrough_jumps(code: &mut Vec<Instruction>) {
+    let len = code.len();
+    let mut write = 0usize;
+    for read in 0..len {
+        let instruction = code[read];
+        if let Instruction::Jump(target) = instruction {
+            let mut lookahead = read + 1;
+            let mut is_fallthrough = false;
+            while let Some(Instruction::Label(label)) = code.get(lookahead).copied() {
+                if label == target {
+                    is_fallthrough = true;
+                    break;
+                }
+                lookahead += 1;
+            }
+            if is_fallthrough {
+                continue;
+            }
+        }
+        code[write] = instruction;
+        write += 1;
+    }
+    code.truncate(write);
 }
 
 fn allocate(function: SelectedFunction) -> Result<Vec<Instruction>, String> {
@@ -183,4 +215,40 @@ fn allocate(function: SelectedFunction) -> Result<Vec<Instruction>, String> {
     }
     let frame = allocation::plan_scalar_frame(locals, spills, &saved)?;
     isa_alpha::bind(&code, &homes, &frame)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::elide_fallthrough_jumps;
+    use crate::isa_alpha::{Instruction, Label, Register};
+    use semantic_vocabulary::MachineId;
+
+    #[test]
+    fn elide_fallthrough_jumps_drops_adjacent_jumps_and_keeps_non_fallthrough() {
+        let machine = MachineId::new(1).unwrap();
+        let l0 = Label::Local(machine, 0);
+        let l1 = Label::Local(machine, 1);
+        let l2 = Label::Local(machine, 2);
+        let mut code = vec![
+            Instruction::Jump(l1),
+            Instruction::Label(l0),
+            Instruction::Label(l1),
+            Instruction::Jump(l0),
+            Instruction::JumpZero(Register::Fixed(3), l2),
+            Instruction::Label(l2),
+            Instruction::Halt(Register::Fixed(0)),
+        ];
+        elide_fallthrough_jumps(&mut code);
+        assert_eq!(
+            code,
+            vec![
+                Instruction::Label(l0),
+                Instruction::Label(l1),
+                Instruction::Jump(l0),
+                Instruction::JumpZero(Register::Fixed(3), l2),
+                Instruction::Label(l2),
+                Instruction::Halt(Register::Fixed(0)),
+            ]
+        );
+    }
 }
