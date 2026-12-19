@@ -358,6 +358,22 @@ machine capture_providers(
     }
 }
 
+public machine capture_root_natives(
+    package_key: |provenance|::PackageKeyIdentity,
+    target_profile: u8,
+    inputs: @|sources|::Workspace,
+    root_parsed: @|parser|::ParsedRootItems,
+    executed: @|native|::Executed,
+    retained: @mutable Retained
+) -> bool {
+    let catalog_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target_profile));
+    transition {
+        executed.count == 0u64 -> true,
+        catalog_target >= |catalog|::TARGET_COUNT || executed.count > executed.rows.length -> false,
+        _ -> capture_natives(package_key, catalog_target, inputs, root_parsed, executed, retained, 0u64)
+    }
+}
+
 machine capture_natives(
     package_key: |provenance|::PackageKeyIdentity,
     catalog_target: u8,
@@ -555,7 +571,11 @@ machine find_loaded_page(
             let len: u64 = file.path.len;
             let owner_matches: bool = match is_toolchain {
                 true -> !file.has_package_identity && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN,
-                false -> file.has_package_identity && |provenance|::package_key_eq(file.package_identity, package_key)
+                false ->
+                    match |provenance|::package_key_is_valid(package_key) {
+                        true -> file.has_package_identity && |provenance|::package_key_eq(file.package_identity, package_key),
+                        false -> !file.has_package_identity && file.origin == |custody|::SOURCE_ORIGIN_USER
+                    }
             };
             let matches: bool = owner_matches && start <= pages.pool.length && len <= pages.pool.length - start && |targets|::bytes_eq(
                 @pages.pool[start..start + len],

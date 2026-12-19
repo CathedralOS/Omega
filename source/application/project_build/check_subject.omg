@@ -104,6 +104,7 @@ public machine select(
         subject.absent && subject.path_len != 0 -> false,
         !subject.absent && (subject.path_len == 0 || subject.path_len > subject.path.length) -> false,
         !|returned|::apply(result, text, @mutable subject.manifest) -> false,
+        !request.check_only && subject.manifest.product_kind == |planner|::PRODUCT_KIND_PACKAGE -> false,
         (subject.absent || request.is_successor) && subject.manifest.product_kind != |planner|::PRODUCT_KIND_PACKAGE -> false,
         subject.manifest.product_kind != |planner|::PRODUCT_KIND_APPLICATION && subject.manifest.product_kind != |planner|::PRODUCT_KIND_PACKAGE && subject.manifest.product_kind != |planner|::PRODUCT_KIND_SHARED_LIBRARY ->
             false,
