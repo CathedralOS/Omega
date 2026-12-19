@@ -7157,3 +7157,296 @@ public machine test_sparse_definitions_across_shrinking_and_growing_machines()
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE && verdict.refusal.machine_index == 3 && verdict.refusal.related_id == last);
 }
+
+public machine test_param_comparison_strict_upper_bound_proves_exact_increment_twins()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+    let ref_slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_u8, |tside|::REF_ACCESS_SHARED, 0u32);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let p_bytes: u32 = |lpir|::append_local(@mutable program, 10u32, ref_slice_u8, true, false);
+    let p_pos: u32 = |lpir|::append_local(@mutable program, 11u32, |tside|::TYPE_U64, true, false);
+
+    let b_entry: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b_entry);
+    let ld_pos: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, p_pos, 0u32, 0u64);
+    let c_step: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 1u64);
+    let sum: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_ADD, |tside|::TYPE_U64, ld_pos, c_step, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_entry, |lpir|::TERM_RETURN, sum, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b_entry,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 2u32
+    };
+    program.machine_count = 1u32;
+    program.comparisons[0] = |lpir|::ParameterComparison {
+        relation: |lpir|::ParameterRelation::Less,
+        owner: 0u64,
+        left: p_pos,
+        right: p_bytes,
+        left_length: false,
+        right_length: true,
+        carrier: |tside|::TYPE_U64
+    };
+    program.comparison_count = 1u64;
+
+    // Positive: `requires position < bytes.length` tightens `position <= u64::MAX - 1`, proving `position + 1`.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: `position <= bytes.length` leaves `position == u64::MAX` possible -> overflow refused.
+    program.comparisons[0].relation = |lpir|::ParameterRelation::LessOrEqual;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+
+    // Negative twin 2: `position < bytes.length` with `position + 2` can still overflow -> refused.
+    require_ok(c_step == 2u32);
+    program.comparisons[0].relation = |lpir|::ParameterRelation::Less;
+    program.insts[1].imm_u64 = 2u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+}
+
+public machine test_composite_record_and_case_layout_query_geometry_twins()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    // Data symbols: 1 = Inner { a: u64, b: u64 }, 2 = Outer { inner: Inner, tag: u64 },
+    // 3 = Packet { case Empty; case Payload(value: u64) }, 4 = HasUsize { n: usize }.
+    let ty_inner: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 1u32, 0u32, 0u32);
+    let ty_outer: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 2u32, 0u32, 0u32);
+    let ty_packet: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 3u32, 0u32, 0u32);
+    let ty_has_usize: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 4u32, 0u32, 0u32);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    // Fields: [0..2] Inner, [2..4] Outer, [4..5] Packet::Payload, [5..6] HasUsize.
+    program.fields[0] = |lpir|::SourceField { symbol: 20u32, type_id: |tside|::TYPE_U64, .. };
+    program.fields[1] = |lpir|::SourceField { symbol: 21u32, type_id: |tside|::TYPE_U64, .. };
+    program.fields[2] = |lpir|::SourceField { symbol: 22u32, type_id: ty_inner, .. };
+    program.fields[3] = |lpir|::SourceField { symbol: 23u32, type_id: |tside|::TYPE_U64, .. };
+    program.fields[4] = |lpir|::SourceField { symbol: 24u32, type_id: |tside|::TYPE_U64, .. };
+    program.fields[5] = |lpir|::SourceField { symbol: 25u32, type_id: |tside|::TYPE_USIZE, .. };
+    program.field_count = 6u64;
+
+    program.cases[0] = |lpir|::SourceCase { symbol: 30u32, first: 0u32, count: 0u32, .. };
+    program.cases[1] = |lpir|::SourceCase { symbol: 31u32, first: 4u32, count: 1u32, .. };
+    program.case_count = 2u64;
+
+    program.records[0] = |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 };
+    program.records[1] = |lpir|::SourceRecord::Fields { first: 2u32, count: 2u32 };
+    program.records[2] = |lpir|::SourceRecord::Cases { first: 0u32, count: 2u32 };
+    program.records[3] = |lpir|::SourceRecord::Fields { first: 5u32, count: 1u32 };
+
+    let b_entry: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b_entry);
+    let q_size: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_SIZE_OF, |tside|::TYPE_U64, ty_outer, 0u32, 0u64);
+    let q_align: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_ALIGN_OF, |tside|::TYPE_U64, ty_outer, 0u32, 0u64);
+    let c_mul: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 3u64);
+    let prod: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_MUL, |tside|::TYPE_U64, q_align, c_mul, 0u64);
+    let diff: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_SUB, |tside|::TYPE_U64, q_size, prod, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_entry, |lpir|::TERM_RETURN, diff, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b_entry,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    // Positive 1: nested record Outer has size 24, align 8 -> `24 - (8 * 3)` admitted.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: `24 - (8 * 4)` underflows u64 -> refused.
+    require_ok(q_size == 1u32 && q_align == 2u32 && c_mul == 3u32);
+    program.insts[2].imm_u64 = 4u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+
+    // Positive 2: multi-variant sum Packet has size 16, align 8 -> `16 - (8 * 2)` admitted.
+    program.insts[0].arg_a = ty_packet;
+    program.insts[1].arg_a = ty_packet;
+    program.insts[2].imm_u64 = 2u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 2: `16 - (8 * 3)` underflows u64 -> refused.
+    program.insts[2].imm_u64 = 3u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+
+    // Negative twin 3: record with target-dependent `usize` field stays Unknown -> subtraction refused.
+    program.insts[0].arg_a = ty_has_usize;
+    program.insts[1].arg_a = ty_has_usize;
+    program.insts[2].imm_u64 = 1u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+}
+
+public machine test_policy_integer_cast_and_wrapping_mul_interval_twins()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let ty_wrap_i64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_I64, 77u32, 0u32);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+
+    // Callee 0: verify_prod(value: i64) -> i64 requires value >= 50 && value <= 200 { value }
+    let p_val: u32 = |lpir|::append_local(@mutable program, 10u32, |tside|::TYPE_I64, true, false);
+    require_ok(p_val == 1u32);
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 50i128, maximum: 200i128 };
+    let b_cal: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b_cal);
+    let ld_val: u32 = |lpir|::append_inst(@mutable program, b_cal, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_I64, p_val, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_cal, |lpir|::TERM_RETURN, ld_val, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_I64,
+        entry_block: b_cal,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+
+    // Caller 1: sat_local(lhs: i64 in [10,20], rhs: i64 in [5,10]) -> verify_prod((lhs as +Wrap *% rhs as +Wrap) as -Wrap)
+    let p_lhs: u32 = |lpir|::append_local(@mutable program, 11u32, |tside|::TYPE_I64, true, false);
+    let p_rhs: u32 = |lpir|::append_local(@mutable program, 12u32, |tside|::TYPE_I64, true, false);
+    require_ok(p_lhs == 2u32 && p_rhs == 3u32);
+    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 10i128, maximum: 20i128 };
+    program.locals[2].entry_range = |lpir|::EntryRange::Bounded { minimum: 5i128, maximum: 10i128 };
+    let b_caller: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b_caller);
+    let ld_l: u32 = |lpir|::append_inst(@mutable program, b_caller, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_I64, p_lhs, 0u32, 0u64);
+    let ld_r: u32 = |lpir|::append_inst(@mutable program, b_caller, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_I64, p_rhs, 0u32, 0u64);
+    let w_l: u32 = |lpir|::append_inst(@mutable program, b_caller, |lpir|::OP_CAST, ty_wrap_i64, ld_l, 0u32, 0u64);
+    let w_r: u32 = |lpir|::append_inst(@mutable program, b_caller, |lpir|::OP_CAST, ty_wrap_i64, ld_r, 0u32, 0u64);
+    let w_prod: u32 = |lpir|::append_inst(@mutable program, b_caller, |lpir|::OP_MUL, ty_wrap_i64, w_l, w_r, 1u64);
+    let prod: u32 = |lpir|::append_inst(@mutable program, b_caller, |lpir|::OP_CAST, |tside|::TYPE_I64, w_prod, 0u32, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, prod));
+    let call_v: u32 = |lpir|::append_inst(@mutable program, b_caller, |lpir|::OP_CALL, |tside|::TYPE_I64, 1u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b_caller, |lpir|::TERM_RETURN, call_v, 0u32, 0u32, 0u32);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 1u32,
+        param_count: 2u32,
+        return_type: |tside|::TYPE_I64,
+        entry_block: b_caller,
+        block_start: 1u32,
+        block_count: 1u32,
+        local_start: 1u32,
+        local_count: 2u32
+    };
+    program.machine_count = 2u32;
+
+    // Positive: [10,20] *% [5,10] = [50,200] satisfies verify_prod.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin: widening rhs to [5,11] yields [50,220] -> precondition refused.
+    program.locals[2].entry_range = |lpir|::EntryRange::Bounded { minimum: 5i128, maximum: 11i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_block_param_slice_collection_length_join_twins()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let slice_i64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_I64, 0u32, 0u32);
+    let mut_slice_i64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_i64, |tside|::REF_ACCESS_MUTABLE, 0u32);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let p_flag: u32 = |lpir|::append_local(@mutable program, 10u32, |tside|::TYPE_BOOL, true, false);
+    let p_a: u32 = |lpir|::append_local(@mutable program, 11u32, mut_slice_i64, true, false);
+    let p_b: u32 = |lpir|::append_local(@mutable program, 12u32, mut_slice_i64, true, false);
+    require_ok(p_a == 2u32 && p_b == 3u32);
+    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 2i128, maximum: 2i128 };
+    program.locals[2].entry_range = |lpir|::EntryRange::Bounded { minimum: 2i128, maximum: 2i128 };
+
+    let b_entry: u32 = |lpir|::append_block(@mutable program);
+    let b_left: u32 = |lpir|::append_block(@mutable program);
+    let b_right: u32 = |lpir|::append_block(@mutable program);
+    let b_join: u32 = |lpir|::append_block(@mutable program);
+
+    |lpir|::begin_block_insts(@mutable program, b_entry);
+    let ld_flag: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_BOOL, p_flag, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_entry, |lpir|::TERM_BRANCH, ld_flag, 0u32, b_left, b_right);
+
+    |lpir|::begin_block_insts(@mutable program, b_left);
+    let ld_a: u32 = |lpir|::append_inst(@mutable program, b_left, |lpir|::OP_LOAD_LOCAL, mut_slice_i64, p_a, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_left, |lpir|::TERM_JUMP, ld_a, 0u32, b_join, 0u32);
+
+    |lpir|::begin_block_insts(@mutable program, b_right);
+    let ld_b: u32 = |lpir|::append_inst(@mutable program, b_right, |lpir|::OP_LOAD_LOCAL, mut_slice_i64, p_b, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_right, |lpir|::TERM_JUMP, ld_b, 0u32, b_join, 0u32);
+
+    |lpir|::begin_block_insts(@mutable program, b_join);
+    let joined: u32 = |lpir|::append_inst(@mutable program, b_join, |lpir|::OP_BLOCK_PARAM, mut_slice_i64, 0u32, 0u32, 0u64);
+    let c_idx: u32 = |lpir|::append_inst(@mutable program, b_join, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 0u64);
+    let elem: u32 = |lpir|::append_inst(@mutable program, b_join, |lpir|::OP_INDEX_READ, |tside|::TYPE_I64, joined, c_idx, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_join, |lpir|::TERM_RETURN, elem, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 3u32,
+        return_type: |tside|::TYPE_I64,
+        entry_block: b_entry,
+        block_start: 0u32,
+        block_count: 4u32,
+        local_start: 0u32,
+        local_count: 3u32
+    };
+    program.machine_count = 1u32;
+
+    // Positive: both arms pass length 2 -> joined length [2,2] proves index 0.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: arm 2 has length 0 -> joined length [0,2] refuses index 0.
+    require_ok(c_idx == 5u32);
+    program.locals[2].entry_range = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 0i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+    // Negative twin 2: both arms have length 2, index 2 is out of bounds -> refused.
+    program.locals[2].entry_range = |lpir|::EntryRange::Bounded { minimum: 2i128, maximum: 2i128 };
+    program.insts[4].imm_u64 = 2u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}

@@ -59,7 +59,12 @@ public machine operand(
         true -> {
             let slot: u64 = index - 1;
             let inst: |ir|::LoweredInst = program.insts[slot];
-            let ty: u32 = inst.type_id;
+            let raw_ty: u32 = inst.type_id;
+            let raw_kind: u8 = |types|::type_kind(@typed.pool, raw_ty);
+            let ty: u32 = match raw_kind == |types|::TY_KIND_POLICY_INTEGER || raw_kind == |types|::TY_KIND_CONST_INTEGER {
+                true -> |types|::type_data_a(@typed.pool, raw_ty),
+                false -> raw_ty
+            };
             let width: u32 = |types|::type_data_b(@typed.pool, ty);
             let kind: u32 = |types|::type_data_a(@typed.pool, ty);
             let full: |checks|::Interval = carrier(width, kind == 1);
