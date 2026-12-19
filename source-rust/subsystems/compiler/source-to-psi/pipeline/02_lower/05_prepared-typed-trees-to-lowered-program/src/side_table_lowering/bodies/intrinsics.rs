@@ -1843,7 +1843,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ));
         }
         let home = match place.result {
-            Some(ValueType::Scalar(scalar, _)) => Some(format!("{scalar:?}")),
+            Some(ValueType::Scalar(scalar, qualification)) => {
+                Some(self.context.scalar_home_identity(scalar, qualification))
+            }
             Some(ValueType::Record(id, _, _)) => {
                 self.context.records.get(id).map(|row| row.identity.clone())
             }
