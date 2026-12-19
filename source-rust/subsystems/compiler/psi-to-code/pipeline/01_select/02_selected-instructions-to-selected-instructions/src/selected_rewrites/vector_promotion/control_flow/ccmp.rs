@@ -4,12 +4,14 @@
 
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess, RegisterUnitId};
-use selected_instructions::compaction::{EdgeRegister, successor_registers};
+use selected_instructions::compaction::{
+    EdgeRegister, OriginInstructionIndex, successor_registers,
+};
 use selected_instructions::{
     LocalStorageSlotId, SelectI64Condition, SelectedBlock, SelectedConstraintKeys,
     SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedTerminator, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
-    terminator_successors,
+    SelectedInstructionProvenance, SelectedTerminator, VirtualRegisterId, VirtualRegisterOrigin,
+    terminator_instruction, terminator_successors,
 };
 use semantic_vocabulary::IntegerValue;
 
@@ -110,19 +112,38 @@ fn is_simple_inst(
             .all(|op| op.fixed_view.is_none() && op.tied_to.is_none())
 }
 
-const fn origin_instruction(origin: VirtualRegisterOrigin) -> Option<SelectedInstructionId> {
-    match origin {
-        VirtualRegisterOrigin::InstructionScratch { instruction, .. }
-        | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
-        | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
-        | VirtualRegisterOrigin::SpillAddress { instruction, .. }
-        | VirtualRegisterOrigin::AbiTransport { instruction, .. }
-        | VirtualRegisterOrigin::InstructionResult { instruction, .. } => Some(instruction),
-        VirtualRegisterOrigin::ActivationOwner
-        | VirtualRegisterOrigin::EntryParameter { .. }
-        | VirtualRegisterOrigin::StructuralParameter { .. }
-        | VirtualRegisterOrigin::BlockParameter { .. } => None,
+fn is_work_motion_barrier(inst: &SelectedInstruction) -> bool {
+    inst.kind.is_call_or_barrier() || matches!(inst.kind, SelectedInstructionKind::Crash)
+}
+
+fn row_effects_fit(row: &RegisterInstructionConstraint, existing: &SelectedInstruction) -> bool {
+    row.implicit_defs == existing.implicit_defs
+        && row.clobbers.iter().all(|u| existing.clobbers.contains(u))
+}
+
+fn merged_provenance_valid(
+    target: &SelectedInstructionProvenance,
+    source: &SelectedInstructionProvenance,
+) -> bool {
+    if source.work.is_empty() {
+        return true;
     }
+    let mut merged = target.clone();
+    merge_provenance_data(&mut merged, source.clone());
+    merged.work_settles_only_claimed_sites()
+}
+
+fn terminator_allows_work_transfer(terminator: &SelectedTerminator) -> bool {
+    !matches!(
+        terminator,
+        SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+    ) && !terminator_successors(terminator).iter().any(|s| {
+        matches!(
+            s.role,
+            selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
+        )
+    }) && !is_work_motion_barrier(terminator_instruction(terminator))
 }
 
 fn ccmp_form_for(
@@ -386,24 +407,6 @@ fn dec_vreg_use(uses: &mut [usize], v: VirtualRegisterId) {
     }
 }
 
-fn other_origin_depends(
-    origin_pairs: &[(SelectedInstructionId, VirtualRegisterId)],
-    inst_id: SelectedInstructionId,
-    allowed_vreg: Option<VirtualRegisterId>,
-    use_counts: &[usize],
-) -> bool {
-    let start = origin_pairs.partition_point(|&(id, _)| id < inst_id);
-    for &(id, reg) in &origin_pairs[start..] {
-        if id != inst_id {
-            break;
-        }
-        if Some(reg) != allowed_vreg && vreg_use_count(use_counts, reg) > 0 {
-            return true;
-        }
-    }
-    false
-}
-
 /// Folds single-block AArch64 boolean compare-select chains into `cmp` + `ccmp`
 /// chains followed by a single `MaterializeBoolean*`.
 pub(super) fn fold_select_chains_to_ccmp(
@@ -448,19 +451,12 @@ pub(super) fn fold_select_chains_to_ccmp(
     }
     let has_mem_accesses = !function.memory_accesses.is_empty();
 
-    let mut origin_pairs: Vec<(SelectedInstructionId, VirtualRegisterId)> = function
-        .virtual_registers
-        .iter()
-        .filter_map(|r| origin_instruction(r.origin).map(|id| (id, r.id)))
-        .collect();
-    if !origin_pairs.is_sorted() {
-        origin_pairs.sort_unstable();
-    }
+    let origin_index = OriginInstructionIndex::from_function(function);
 
     let (has_settlements, settled_blocks) = super::cleanup::collect_settled_blocks(function);
     let (mut use_counts, is_multi_def) = count_vreg_uses_and_multi_def(function);
     let flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, nzcv_units);
-    let mut rehomed_to_op0: Vec<SelectedInstructionId> = Vec::new();
+    let mut rehomed_to_op0: Vec<(SelectedInstructionId, VirtualRegisterId)> = Vec::new();
     let mut scratch = CcmpBlockScratch::default();
     let mut any_changed = false;
 
@@ -482,7 +478,7 @@ pub(super) fn fold_select_chains_to_ccmp(
                 mat_row,
                 has_mem_accesses,
                 &mem_access_insts,
-                &origin_pairs,
+                &origin_index,
                 &is_multi_def,
                 &mut use_counts,
                 &mut scratch,
@@ -500,7 +496,7 @@ pub(super) fn fold_select_chains_to_ccmp(
                 block,
                 has_mem_accesses,
                 &mem_access_insts,
-                &origin_pairs,
+                &origin_index,
                 &is_multi_def,
                 &use_counts,
                 &mut scratch.delete,
@@ -514,11 +510,14 @@ pub(super) fn fold_select_chains_to_ccmp(
         }
         rehomed_to_op0.dedup();
         for reg in &mut function.virtual_registers {
+            let reg_id = reg.id;
             if let VirtualRegisterOrigin::InstructionScratch {
                 instruction,
                 operand,
             } = &mut reg.origin
-                && rehomed_to_op0.binary_search(instruction).is_ok()
+                && rehomed_to_op0
+                    .binary_search(&(*instruction, reg_id))
+                    .is_ok()
             {
                 *operand = 0;
             }
@@ -537,11 +536,11 @@ fn fold_one_select_in_block(
     mat_row: &RegisterInstructionConstraint,
     has_mem_accesses: bool,
     mem_access_insts: &StampSet,
-    origin_pairs: &[(SelectedInstructionId, VirtualRegisterId)],
+    origin_index: &OriginInstructionIndex,
     is_multi_def: &[bool],
     use_counts: &mut [usize],
     scratch: &mut CcmpBlockScratch,
-    rehomed_to_op0: &mut Vec<SelectedInstructionId>,
+    rehomed_to_op0: &mut Vec<(SelectedInstructionId, VirtualRegisterId)>,
 ) -> bool {
     scratch.const_01.clear();
     scratch.bool_chains.clear();
@@ -562,6 +561,7 @@ fn fold_one_select_in_block(
             && inst.operands[2].access == RegisterOperandAccess::Def
             && inst_reads_nzcv(inst, nzcv_units)
             && !inst_writes_nzcv(inst, nzcv_units)
+            && row_effects_fit(mat_row, inst)
             && is_simple_inst(inst, has_mem_accesses, mem_access_insts)
             && let Some(cmp2_idx) = flag_track.live_plain_compare
             && !nzcv_live_after(block, i, nzcv_units, flags_live_on_entry)
@@ -587,19 +587,9 @@ fn fold_one_select_in_block(
                 && cmp2_idx < i
                 && vreg_use_count(use_counts, inner_vreg) == 1
                 && !is_multi_def_vreg(is_multi_def, inner_vreg)
-                && !other_origin_depends(origin_pairs, inst.id, Some(dst_vreg), use_counts)
-                && !other_origin_depends(
-                    origin_pairs,
-                    block.instructions[chain1.mat_idx].id,
-                    Some(inner_vreg),
-                    use_counts,
-                )
-                && !other_origin_depends(
-                    origin_pairs,
-                    block.instructions[cmp2_idx].id,
-                    None,
-                    use_counts,
-                )
+                && !origin_index.has_other(inst.id, dst_vreg)
+                && !origin_index.has_other(block.instructions[chain1.mat_idx].id, inner_vreg)
+                && !origin_index.has_any(block.instructions[cmp2_idx].id)
                 && is_simple_inst(
                     &block.instructions[chain1.mat_idx],
                     has_mem_accesses,
@@ -609,6 +599,20 @@ fn fold_one_select_in_block(
                     &block.instructions[cmp2_idx],
                     has_mem_accesses,
                     mem_access_insts,
+                )
+                && block.instructions[chain1.mat_idx]
+                    .provenance
+                    .edges
+                    .is_empty()
+                && (block.instructions[chain1.mat_idx]
+                    .provenance
+                    .work
+                    .is_empty()
+                    || ((chain1.mat_idx + 1)..i)
+                        .all(|k| !is_work_motion_barrier(&block.instructions[k])))
+                && merged_provenance_valid(
+                    &block.instructions[i].provenance,
+                    &block.instructions[chain1.mat_idx].provenance,
                 )
             {
                 let gap_a_clean = ((chain1.last_idx + 1)..cmp2_idx).all(|k| {
@@ -626,6 +630,13 @@ fn fold_one_select_in_block(
                     if let Some((form, eff_c2)) =
                         ccmp_form_for(&block.instructions[cmp2_idx], c2, true)
                         && let Some(mat_kind) = materialize_boolean_kind(eff_c2)
+                        && row_effects_fit(
+                            match form {
+                                CcmpForm::Imm(_) => ccmp_imm_row,
+                                CcmpForm::Reg { .. } => ccmp_reg_row,
+                            },
+                            &block.instructions[cmp2_idx],
+                        )
                     {
                         let (ccmp_cond, nzcv) = match op {
                             BoolCombineOp::Or => {
@@ -657,7 +668,7 @@ fn fold_one_select_in_block(
 
                         dec_vreg_use(use_counts, inner_vreg);
                         dec_vreg_use(use_counts, const_vreg);
-                        rehomed_to_op0.push(sel_id);
+                        rehomed_to_op0.push((sel_id, dst_vreg));
 
                         let new_meta = ChainMeta {
                             head_cond: chain1.meta.head_cond,
@@ -686,16 +697,22 @@ fn fold_one_select_in_block(
                             has_mem_accesses,
                             mem_access_insts,
                         )
-                        && !other_origin_depends(
-                            origin_pairs,
-                            block.instructions[head_idx].id,
-                            None,
-                            use_counts,
-                        )
+                        && !origin_index.has_any(block.instructions[head_idx].id)
+                        && block.instructions[cmp2_idx].provenance.edges.is_empty()
+                        && (block.instructions[cmp2_idx].provenance.work.is_empty()
+                            || (head_idx..cmp2_idx)
+                                .all(|k| !is_work_motion_barrier(&block.instructions[k])))
                         && let Some((head_form, _)) = ccmp_form_for(
                             &block.instructions[head_idx],
                             chain1.meta.head_cond,
                             false,
+                        )
+                        && row_effects_fit(
+                            match head_form {
+                                CcmpForm::Imm(_) => ccmp_imm_row,
+                                CcmpForm::Reg { .. } => ccmp_reg_row,
+                            },
+                            &block.instructions[head_idx],
                         )
                     {
                         let cmp2_inputs_safe =
@@ -748,7 +765,7 @@ fn fold_one_select_in_block(
 
                             dec_vreg_use(use_counts, inner_vreg);
                             dec_vreg_use(use_counts, const_vreg);
-                            rehomed_to_op0.push(sel_id);
+                            rehomed_to_op0.push((sel_id, dst_vreg));
 
                             let new_meta = ChainMeta {
                                 head_cond: c2,
@@ -852,7 +869,7 @@ fn cleanup_dead_materialize_i64(
     block: &mut SelectedBlock,
     has_mem_accesses: bool,
     mem_access_insts: &StampSet,
-    origin_pairs: &[(SelectedInstructionId, VirtualRegisterId)],
+    origin_index: &OriginInstructionIndex,
     is_multi_def: &[bool],
     use_counts: &[usize],
     delete: &mut Vec<bool>,
@@ -868,6 +885,7 @@ fn cleanup_dead_materialize_i64(
             || !is_simple_inst(inst, has_mem_accesses, mem_access_insts)
             || !inst.implicit_defs.is_empty()
             || !inst.clobbers.is_empty()
+            || !inst.provenance.edges.is_empty()
             || inst.operands.len() != 1
             || inst.operands[0].access != RegisterOperandAccess::Def
         {
@@ -876,28 +894,30 @@ fn cleanup_dead_materialize_i64(
         let def_vreg = inst.operands[0].virtual_register;
         if vreg_use_count(use_counts, def_vreg) != 0
             || is_multi_def_vreg(is_multi_def, def_vreg)
-            || other_origin_depends(origin_pairs, inst.id, Some(def_vreg), use_counts)
+            || origin_index.has_other(inst.id, def_vreg)
         {
             continue;
         }
         let later_host = ((i + 1)..len).find(|&k| !delete[k]);
-        if later_host.is_none() {
-            let can_transfer_to_term =
-                !matches!(
-                    block.terminator,
-                    SelectedTerminator::OperationInvokeNoNormal { .. }
-                        | SelectedTerminator::OperationTrap { .. }
-                ) && !terminator_successors(&block.terminator).iter().any(|s| {
-                    matches!(
-                        s.role,
-                        selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
-                    )
-                });
-            if (!can_transfer_to_term && !inst.provenance.work.is_empty())
-                || !inst.provenance.edges.is_empty()
+        let has_work = !inst.provenance.work.is_empty();
+        if let Some(host_idx) = later_host {
+            if has_work
+                && (is_work_motion_barrier(&block.instructions[host_idx])
+                    || !merged_provenance_valid(
+                        &block.instructions[host_idx].provenance,
+                        &inst.provenance,
+                    ))
             {
                 continue;
             }
+        } else if has_work
+            && (!terminator_allows_work_transfer(&block.terminator)
+                || !merged_provenance_valid(
+                    &terminator_instruction(&block.terminator).provenance,
+                    &inst.provenance,
+                ))
+        {
+            continue;
         }
         let dead_prov = std::mem::take(&mut block.instructions[i].provenance);
         if let Some(host_idx) = later_host {
@@ -1186,5 +1206,266 @@ mod tests {
         assert_eq!(vreg_use_count(&uses, VirtualRegisterId(2)), 1);
         assert_eq!(vreg_use_count(&uses, VirtualRegisterId(3)), 0);
         assert!(is_multi_def_vreg(&is_multi_def, VirtualRegisterId(4)));
+    }
+
+    #[test]
+    fn fold_select_chains_to_ccmp_preserves_def_only_origins_and_work_barriers() {
+        use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+        use register_environment::baseline_target_register_environment;
+        use selected_instructions::{
+            SelectedBlockId, SelectedBlockOrigin, SelectedFunctionContracts, VirtualRegister,
+        };
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IntegerSign, IntegerType, MachineId, OperationId, ScalarType, ValueId,
+        };
+        use target::NativeTarget;
+
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let select_key = keys.select_i64.unwrap();
+        let cmp_row = env.constraint(keys.compare_i64_immediate).unwrap();
+        let mat_bool_row = env.constraint(keys.materialize_boolean).unwrap();
+        let mat_i64_row = env.constraint(keys.materialize_i64).unwrap();
+        let sel_row = env.constraint(select_key).unwrap();
+        let gpr_class = cmp_row.operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let mk_inst =
+            |id: u32,
+             key: RegisterConstraintKey,
+             row: &RegisterInstructionConstraint,
+             kind: SelectedInstructionKind,
+             regs: &[VirtualRegisterId],
+             provenance: SelectedInstructionProvenance| SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: key,
+                operands: make_operands(row, regs),
+                implicit_uses: row.implicit_uses.clone(),
+                implicit_defs: row.implicit_defs.clone(),
+                clobbers: row.clobbers.clone(),
+                provenance,
+            };
+
+        let build = |with_def_only_origin: bool, with_work_barrier: bool| {
+            let op_id = OperationId::new(1).unwrap();
+            let mut mat1_prov = SelectedInstructionProvenance::default();
+            if with_work_barrier {
+                mat1_prov.operations.push(op_id);
+                mat1_prov.work.push(WorkSettlement {
+                    site: PsiProvenance::Operation(op_id),
+                    units: 1,
+                });
+            }
+            let mut instructions = vec![
+                mk_inst(
+                    1,
+                    keys.materialize_i64,
+                    mat_i64_row,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(0),
+                    },
+                    &[VirtualRegisterId(2)],
+                    SelectedInstructionProvenance::default(),
+                ),
+                mk_inst(
+                    2,
+                    keys.compare_i64_immediate,
+                    cmp_row,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(10),
+                    },
+                    &[VirtualRegisterId(0)],
+                    SelectedInstructionProvenance::default(),
+                ),
+                mk_inst(
+                    3,
+                    keys.materialize_boolean,
+                    mat_bool_row,
+                    SelectedInstructionKind::MaterializeBooleanU64LessThan,
+                    &[VirtualRegisterId(3)],
+                    mat1_prov,
+                ),
+            ];
+            if with_work_barrier {
+                instructions.push(SelectedInstruction {
+                    id: SelectedInstructionId(4),
+                    kind: SelectedInstructionKind::AtomicFence,
+                    constraint: keys.jump,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+            }
+            if with_def_only_origin {
+                // v5 is only Def'd (use_count == 0) but its origin anchors to mat1 (id 3).
+                instructions.push(mk_inst(
+                    5,
+                    keys.materialize_i64,
+                    mat_i64_row,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(7),
+                    },
+                    &[VirtualRegisterId(5)],
+                    SelectedInstructionProvenance::default(),
+                ));
+            }
+            instructions.push(mk_inst(
+                6,
+                keys.compare_i64_immediate,
+                cmp_row,
+                SelectedInstructionKind::CompareI64Immediate {
+                    immediate: IntegerValue::Unsigned(5),
+                },
+                &[VirtualRegisterId(1)],
+                SelectedInstructionProvenance::default(),
+            ));
+            instructions.push(mk_inst(
+                7,
+                select_key,
+                sel_row,
+                SelectedInstructionKind::SelectI64 {
+                    condition: SelectI64Condition::U64LessThan,
+                },
+                &[
+                    VirtualRegisterId(3),
+                    VirtualRegisterId(2),
+                    VirtualRegisterId(4),
+                ],
+                SelectedInstructionProvenance::default(),
+            ));
+
+            let mut virtual_registers = vec![
+                VirtualRegister {
+                    id: VirtualRegisterId(0),
+                    class: gpr_class,
+                    scalar_type: u64_ty,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(1),
+                    class: gpr_class,
+                    scalar_type: u64_ty,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(2).unwrap(),
+                        parameter_index: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(2),
+                    class: gpr_class,
+                    scalar_type: u64_ty,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(1),
+                        operand: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(3),
+                    class: gpr_class,
+                    scalar_type: u64_ty,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(3),
+                        operand: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(4),
+                    class: gpr_class,
+                    scalar_type: u64_ty,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(7),
+                        operand: 2,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+            ];
+            if with_def_only_origin {
+                virtual_registers.push(VirtualRegister {
+                    id: VirtualRegisterId(5),
+                    class: gpr_class,
+                    scalar_type: u64_ty,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        source_value: ValueId::new(3).unwrap(),
+                        instruction: SelectedInstructionId(3),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+            }
+
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    structural_block_parameters: Vec::new(),
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    virtual_registers,
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions,
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(9),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: keys.return_unit,
+                            operands: Vec::new(),
+                            implicit_uses: Vec::new(),
+                            implicit_defs: Vec::new(),
+                            clobbers: Vec::new(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]
+                .into(),
+            }
+        };
+
+        let mut plain = build(false, false);
+        assert!(
+            fold_select_chains_to_ccmp(&mut plain, &env, &keys),
+            "plain ccmp chain should fold"
+        );
+        assert!(plain.blocks[0].instructions.iter().any(|inst| matches!(
+            inst.kind,
+            SelectedInstructionKind::ConditionalCompareI64Immediate { .. }
+        )));
+
+        let mut with_origin = build(true, false);
+        assert!(
+            !fold_select_chains_to_ccmp(&mut with_origin, &env, &keys),
+            "must not delete mat1 when a Def-only vreg anchors its origin to mat1"
+        );
+
+        let mut with_barrier = build(false, true);
+        assert!(
+            !fold_select_chains_to_ccmp(&mut with_barrier, &env, &keys),
+            "must not move mat1 work settlement across an AtomicFence barrier"
+        );
     }
 }
