@@ -773,9 +773,13 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     }
     machine slice_sum_left_field_ok(strict: i32, left_expr: i32, root: i32, right_expr: i32, limit: i32) {
         let first: i32 = self.state_first_parameter(state);
-        transition (self.place_fields[left_expr] >= 0) && (self.place_indirect[left_expr] == 1) &&
+        transition (self.place_fields[left_expr] >= 0) &&
             (self.place_types[left_expr] == 64) && (root >= first) && (root - first < self.state_parameter_count(state)) &&
-            (self.parameter_types[root] >= 400000) && (omega_slice_element(self.parameter_types[root]) == 0) {
+            (((self.place_indirect[left_expr] == 1) &&
+              (self.parameter_types[root] >= 400000) && (omega_slice_element(self.parameter_types[root]) == 0)) ||
+             ((self.place_indirect[left_expr] == 0) &&
+              (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0))) {
             true -> slice_sum_right(strict, root, self.place_offsets[left_expr], self.place_fields[left_expr], right_expr, limit,
                 self.unsigned_formal(source, state, 0, right_expr, 1),
                 self.slice_length_cell(source, state, 0, right_expr))
@@ -803,9 +807,13 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     }
     machine slice_sum_right_field_ok(strict: i32, lslot: i32, loff: i32, lfield: i32, right_expr: i32, root: i32, limit: i32) {
         let first: i32 = self.state_first_parameter(state);
-        transition (self.place_fields[right_expr] >= 0) && (self.place_indirect[right_expr] == 1) &&
+        transition (self.place_fields[right_expr] >= 0) &&
             (self.place_types[right_expr] == 64) && (root >= first) && (root - first < self.state_parameter_count(state)) &&
-            (self.parameter_types[root] >= 400000) && (omega_slice_element(self.parameter_types[root]) == 0) {
+            (((self.place_indirect[right_expr] == 1) &&
+              (self.parameter_types[root] >= 400000) && (omega_slice_element(self.parameter_types[root]) == 0)) ||
+             ((self.place_indirect[right_expr] == 0) &&
+              (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0))) {
             true -> slice_sum_limit(strict, lslot, loff, lfield, root, self.place_offsets[right_expr], self.place_fields[right_expr],
                 limit, self.parser.expressions[limit])
             _ -> field_var_sum_check_right(strict, lslot, loff, lfield, 64, right_expr, limit)

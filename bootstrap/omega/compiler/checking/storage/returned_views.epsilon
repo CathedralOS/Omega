@@ -291,6 +291,14 @@ machine OmegaScalarCompiler::check_local_initial_value(@mutable self, source: @[
         _ -> 0
     }
     machine backing(floor: i32) {
+        transition (omega_slice_element(kind) > 0) && (kind >= 500000) && (kind < 600000) {
+            // Keep the mutable loan on the backing place active for the rest of
+            // the state so the original slice/array cannot alias this local.
+            true -> 1
+            _ -> shared_backing(floor)
+        }
+    }
+    machine shared_backing(floor: i32) {
         self.loan_count = floor;
         transition ((omega_slice_element(kind) == 0) && (self.reference_target(kind) <= 0)) ||
             (self.view_backed_by(local.initial_value, OmegaViewOrigin::SharedIncoming) == 1) {

@@ -46,7 +46,14 @@ machine OmegaScalarCompiler::decode_unsigned_equality(@mutable self, source: @[u
     }
     machine second(result: i32, value: i32, op: OmegaBinaryExpressionSyntax) {
         transition self.parser.expressions[op.right].kind {
-            OmegaExpressionKind::Path -> sum()
+            OmegaExpressionKind::Path -> second_formals(result, value, op)
+            _ -> parameter(result, value)
+        }
+    }
+    machine second_formals(result: i32, value: i32, op: OmegaBinaryExpressionSyntax) {
+        transition (self.unsigned_formal(source, state, 0, op.left, 1) >= 0) &&
+            (self.unsigned_formal(source, state, 0, op.right, 1) >= 0) {
+            true -> sum()
             _ -> parameter(result, value)
         }
     }
