@@ -35004,6 +35004,242 @@ public machine main() -> u8 {
     ]
     return positives, refusals
 
+
+def fast_tail_mut_slice_wide_rank_and_const_requires_cases():
+    """PR167: mutable slice locals with active exclusive loans, wide u128 and
+    u64-exact rank sums/diffs, const-LHS equations and value-record field sum
+    ceilings, weighted param+diff ranks, and descending record-field ranks."""
+
+    def pos_case(name, source):
+        return (name, source, 42)
+
+    def neg_case(name, source, code, needle):
+        off = source.index(needle)
+        return (name, source, code, off)
+
+    pos_mut_slice_local = b"""machine write_u64_le_at(out: @mutable [u8], off: u64, value: u64)
+    requires off <= out.length && 8u64 <= out.length - off
+{
+    let slice: @mutable [u8] = @mutable out[off..off + 8u64];
+    slice[0u64] = (value & 255u64) as u8;
+    slice[7u64] = ((value >> 56u64) & 255u64) as u8;
+}
+public machine main() -> u8 {
+    mutable buf: [u8; 16];
+    write_u64_le_at(@mutable buf[..], 4u64, 42u64);
+    buf[4u64]
+}
+"""
+
+    pos_u128_wide_sum_and_u64_sum = b"""machine sum_u128(a: u64, b: u64) -> u64
+    terminates by 0u128 + (a as u128) + (b as u128)
+{
+    match a > 0u64 {
+        true -> sum_u128(a - 1u64, b),
+        false -> match b > 0u64 {
+            true -> sum_u128(0u64, b - 1u64),
+            false -> 20u64
+        }
+    }
+}
+machine sum_u64_bounded(a: u64, b: u64) -> u64
+    requires a <= 4294967295u64 && b <= 4294967295u64
+    terminates by a + b
+{
+    match a > 0u64 {
+        true -> sum_u64_bounded(a - 1u64, b),
+        false -> match b > 0u64 {
+            true -> sum_u64_bounded(0u64, b - 1u64),
+            false -> 22u64
+        }
+    }
+}
+public machine main() -> u8 {
+    match sum_u128(3u64, 2u64) == 20u64 && sum_u64_bounded(2u64, 1u64) == 22u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    pos_u128_wide_diff_pair = b"""machine merge_slices(left: @[u8], right: @[u8], li: u64, ri: u64, acc: u8) -> u8
+    requires li <= left.length && ri <= right.length
+    terminates by 0u128 + ((left.length - li) as u128) + ((right.length - ri) as u128)
+{
+    match li < left.length {
+        true -> merge_slices(left, right, li + 1u64, ri, acc),
+        false -> match ri < right.length {
+            true -> merge_slices(left, right, li, ri + 1u64, acc),
+            false -> acc
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable a: [u8; 2] = [1u8, 2u8];
+    mutable b: [u8; 2] = [3u8, 4u8];
+    merge_slices(@a[..], @b[..], 0u64, 0u64, 42u8)
+}
+"""
+
+    pos_const_lhs_eq_and_val_field_sum = b"""const INLINE_WORDS: u64 = 4u64;
+const U64_MAX: u64 = 18446744073709551615u64;
+data Entry [copy] { path_start: u64; path_len: u64; }
+machine check_bounds(e: Entry, ps: @[u8], spill: u64, total: u64) -> u8
+    requires spill <= 1000u64
+    requires total == INLINE_WORDS + spill
+    requires e.path_start <= ps.length
+    requires e.path_len <= ps.length - e.path_start
+    requires e.path_start <= U64_MAX - e.path_len
+{
+    match total == 6u64 && e.path_start + e.path_len <= ps.length {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+machine check_const_eq(spill: u64, total: u64) -> u8
+    requires spill <= 1000u64
+    requires total == INLINE_WORDS + spill
+{
+    match total == 6u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+public machine main() -> u8 {
+    let s: u64 = 2u64;
+    check_const_eq(s, INLINE_WORDS + s)
+}
+"""
+
+    pos_weighted_param_plus_diff = b"""const MAX_ITEMS: u64 = 65536u64;
+machine sweep(buf: @mutable [u64], cur_len: u64, cursor: u64) -> u8
+    requires buf.length <= MAX_ITEMS
+    requires cur_len <= buf.length
+    requires cursor <= cur_len
+    terminates by 65537u64 * cur_len + (cur_len - cursor)
+{
+    match cursor == cur_len {
+        true -> 42u8,
+        false -> match buf[cursor] == 0u64 {
+            true -> sweep(buf, cur_len - 1u64, cursor),
+            false -> sweep(buf, cur_len, cursor + 1u64)
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable buf: [u64; 3] = [1u64, 0u64, 2u64];
+    sweep(@mutable buf[..], 3u64, 0u64)
+}
+"""
+
+    pos_descending_record_field = b"""data Handle [copy] { idx: u64; }
+machine walk(current: Handle, next: Handle) -> u8
+    terminates by current.idx
+{
+    match next.idx >= current.idx {
+        true -> 42u8,
+        false -> walk(next, next)
+    }
+}
+public machine main() -> u8 {
+    walk(Handle { idx: 2u64 }, Handle { idx: 1u64 })
+}
+"""
+
+    neg_mut_slice_local_alias = b"""machine bad(out: @mutable [u8]) -> u8
+    requires out.length >= 8u64
+{
+    let slice: @mutable [u8] = @mutable out[0u64..8u64];
+    slice[0u64] = 1u8;
+    out[0u64]
+}
+public machine main() -> u8 { 42u8 }
+"""
+
+    neg_u64_rank_sum_unbounded = b"""machine bad(a: u64, b: u64) -> u8
+    terminates by a + b
+{
+    match a > 0u64 {
+        true -> bad(a - 1u64, b),
+        false -> 42u8
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+
+    neg_u128_diff_missing_order = b"""machine bad(left: @[u8], right: @[u8], li: u64, ri: u64) -> u8
+    requires ri <= right.length
+    terminates by 0u128 + ((left.length - li) as u128) + ((right.length - ri) as u128)
+{
+    match li < left.length {
+        true -> bad(left, right, li + 1u64, ri),
+        false -> 42u8
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+
+    neg_wppd_missing_order = b"""const MAX_ITEMS: u64 = 65536u64;
+machine bad(cur_len: u64, cursor: u64) -> u8
+    requires cur_len <= MAX_ITEMS
+    terminates by 65537u64 * cur_len + (cur_len - cursor)
+{
+    match cursor < cur_len {
+        true -> bad(cur_len, cursor + 1u64),
+        false -> 42u8
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+
+    neg_wppd_nondecreasing = b"""const MAX_ITEMS: u64 = 65536u64;
+machine bad(cur_len: u64, cursor: u64) -> u8
+    requires cur_len <= MAX_ITEMS
+    requires cursor <= cur_len
+    terminates by 65537u64 * cur_len + (cur_len - cursor)
+{
+    match cursor < cur_len {
+        true -> bad(cur_len, cursor),
+        false -> 42u8
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+
+    neg_descending_field_nondecreasing = b"""data Handle [copy] { idx: u64; }
+machine bad(table: @[Handle], current: Handle) -> u8
+    requires current.idx < table.length
+    terminates by current.idx
+{
+    let next: Handle = table[current.idx];
+    match next.idx < table.length {
+        true -> bad(table, next),
+        false -> 42u8
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+
+    return (
+        [
+            pos_case("mut-slice-local-subrange-write-pr167", pos_mut_slice_local),
+            pos_case("u128-wide-sum-and-u64-bounded-sum-rank-pr167", pos_u128_wide_sum_and_u64_sum),
+            pos_case("u128-wide-diff-pair-rank-pr167", pos_u128_wide_diff_pair),
+            pos_case("const-lhs-eq-and-val-field-sum-ceiling-pr167", pos_const_lhs_eq_and_val_field_sum),
+            pos_case("weighted-param-plus-diff-rank-pr167", pos_weighted_param_plus_diff),
+            pos_case("descending-record-field-rank-pr167", pos_descending_record_field),
+        ],
+        [
+            neg_case("mut-slice-local-alias-read-refused-pr167", neg_mut_slice_local_alias, 1, b"machine bad("),
+            neg_case("u64-rank-sum-unbounded-overflow-refused-pr167", neg_u64_rank_sum_unbounded, 1, b"machine bad("),
+            neg_case("u128-rank-diff-missing-order-refused-pr167", neg_u128_diff_missing_order, 1, b"machine bad("),
+            neg_case("weighted-param-plus-diff-missing-order-refused-pr167", neg_wppd_missing_order, 1, b"machine bad("),
+            neg_case("weighted-param-plus-diff-nondecreasing-refused-pr167", neg_wppd_nondecreasing, 2, b"bad(cur_len, cursor)"),
+            neg_case("descending-record-field-nondecreasing-refused-pr167", neg_descending_field_nondecreasing, 2, b"bad(table, next)"),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -35511,6 +35747,9 @@ if __name__ == "__main__":
     wr_pr160_pos, wr_pr160_neg = write_refs_rec_rank_and_dead_arm_cases()
     programs.extend(wr_pr160_pos)
     refusals.extend(wr_pr160_neg)
+    ft_pr167_pos, ft_pr167_neg = fast_tail_mut_slice_wide_rank_and_const_requires_cases()
+    programs.extend(ft_pr167_pos)
+    refusals.extend(ft_pr167_neg)
     run_cases(__doc__, programs, refusals)
 
 
