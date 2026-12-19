@@ -5,5 +5,5 @@ use {omega}/language/core/memory/extent.omg;
 machine main() {}
 
 // The alternate provider selects only this firmware entry. Linux then has no root.
-machine firmware(image: |extent|::Extent in Granted, initial_storage: |extent|::Extent in Granted)
+machine firmware(image: |extent|::Extent in |extent|::Extent::Granted, initial_storage: |extent|::Extent in |extent|::Extent::Granted)
 crashes? Abort { crash Abort; }

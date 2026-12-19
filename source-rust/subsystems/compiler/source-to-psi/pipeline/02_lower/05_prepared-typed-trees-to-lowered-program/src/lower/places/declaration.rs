@@ -305,6 +305,11 @@ fn generic_declaration_name(identity: &str) -> Option<&str> {
     (!decl.is_empty()).then_some(decl)
 }
 
+fn nominal_declaration_name(identity: &str) -> Option<&str> {
+    generic_declaration_name(identity)
+        .or_else(|| identity.starts_with("nominal(").then_some(identity))
+}
+
 /// Builds Terminal Psi declarations for all record types in ID order.
 ///
 /// Copy permission follows the declaration; affine data is never promoted to
@@ -405,7 +410,7 @@ pub(crate) fn declare<'a, 'b>(
                             }
                         }
                     };
-                    let field_decl_identity = generic_declaration_name(&record.identity)
+                    let field_decl_identity = nominal_declaration_name(&record.identity)
                         .map(|decl| identities.intern(&format!("{decl}::{}", field.identity)))
                         .unwrap_or_default();
                     fields.push(StructuralFieldDeclaration {
@@ -473,7 +478,9 @@ pub(crate) fn declare<'a, 'b>(
                 cases: cases
                     .into_iter()
                     .map(|(case, fields)| StructuralCaseDeclaration {
-                        declaration_identity: Default::default(),
+                        declaration_identity: nominal_declaration_name(&record.identity)
+                            .map(|decl| identities.intern(&format!("{decl}::{}", case.identity)))
+                            .unwrap_or_default(),
                         id: case.id,
                         identity: identities.intern(&case.identity),
                         fields,
@@ -595,11 +602,11 @@ pub(crate) fn declare<'a, 'b>(
                     ),
                     cleanup_machine: cleanup.machine,
                 });
-        let generic_decl = generic_declaration_name(&record.identity);
+        let nominal_decl = nominal_declaration_name(&record.identity);
         structural_types.push(StructuralTypeDeclaration {
             declaration_identity: if parameter {
                 identities.intern(&record.identity)
-            } else if let Some(decl) = generic_decl {
+            } else if let Some(decl) = nominal_decl {
                 identities.intern(decl)
             } else {
                 Default::default()

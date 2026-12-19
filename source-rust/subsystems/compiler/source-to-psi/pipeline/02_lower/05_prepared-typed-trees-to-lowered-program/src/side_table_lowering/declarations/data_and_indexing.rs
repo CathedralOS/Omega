@@ -390,9 +390,6 @@ pub(in crate::side_table_lowering) fn qualify_cleanup_owners(
         let Item::Data(definition) = context.syntax.items.item(handle) else {
             continue;
         };
-        if definition.cleanup_selection.is_none() {
-            continue;
-        }
         let Some(symbol) = context.resolved.item_symbol(context.dense_index, handle) else {
             continue;
         };
@@ -402,18 +399,21 @@ pub(in crate::side_table_lowering) fn qualify_cleanup_owners(
         else {
             continue;
         };
-        let Some(cleanup) = &mut record.cleanup else {
-            continue;
-        };
         let source = definition.name.source_span().source_id;
-        let identity = nominal_source(
+        let nominal = nominal_source(
             sources,
             source,
             definition.name.as_str(context.syntax),
             machine,
-        )?
-        .identity(None);
-        cleanup.declaration_identity = identity.clone();
+        );
+        let identity = match nominal {
+            Ok(nominal) => nominal.identity(None),
+            Err(error) if definition.cleanup_selection.is_some() => return Err(error),
+            Err(_) => continue,
+        };
+        if let Some(cleanup) = &mut record.cleanup {
+            cleanup.declaration_identity = identity.clone();
+        }
         record.identity = identity;
     }
     Ok(())

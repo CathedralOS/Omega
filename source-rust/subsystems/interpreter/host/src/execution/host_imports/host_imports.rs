@@ -1035,9 +1035,12 @@ pub(super) fn bind<'host>(
                     clock.as_ref().cloned(),
                 )? {
                     let timer = adapter.is_timer_wait();
+                    let synchronous_read = adapter.is_synchronous_read();
                     instance.bind_import(*slot, adapter)?;
                     if timer {
                         installed.timers.push(*slot);
+                    } else if synchronous_read {
+                        installed.synchronous.push(*slot);
                     }
                     continue;
                 }
