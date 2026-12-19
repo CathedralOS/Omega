@@ -6631,7 +6631,42 @@ public machine result_interval(
                 true -> op.runtime_index.extent,
                 false -> 1
             };
-            projected_range(bytes, body, table, arguments, params, prior, @op, slot, count, |ranges|::ScalarInterval { .. })
+            let span: |ranges|::ScalarInterval = projected_range(
+                bytes,
+                body,
+                table,
+                arguments,
+                params,
+                prior,
+                @op,
+                slot,
+                count,
+                |ranges|::ScalarInterval { .. }
+            );
+            let index: RuntimeIndex = op.runtime_index;
+            transition {
+                index.field == 0 || index.carrier.signed -> span,
+                _ -> {
+                    let term: |conditions|::Term = |field_sources|::indexed(
+                        table,
+                        body,
+                        arguments,
+                        prior,
+                        op.left,
+                        index.field - 1,
+                        count,
+                        slot,
+                        index.value,
+                        index.carrier.width
+                    );
+                    let selected: |ranges|::ScalarInterval = term_range(term, op.result.scalar_type, table, body, arguments, params, prior);
+                    transition {
+                        !span.valid -> selected,
+                        !selected.valid -> span,
+                        _ -> |ranges|::intersection(span, selected)
+                    }
+                }
+            }
         }
     };
     let right: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, prior, op.right);
@@ -6925,6 +6960,7 @@ public machine term_range(
             },
         |conditions|::Term::Constant { bits } -> literal_range(bits, ty),
         |conditions|::Term::Value { id } -> |operand_ranges|::of_value(caller, table, arguments, params, prior, id),
+        |conditions|::Term::Indexed { .. } -> narrow(@caller.requirements, term, |ranges|::full_range(ty), caller.requirements.count),
         |conditions|::Term::Field { place, slot } -> {
             let actual: ScalarType = local_field_type(@caller.layout, place, slot);
             transition same_type(ty, actual) {
@@ -6993,6 +7029,21 @@ machine proves_call(
         }
     }
 
+    machine record_input(
+        records: @|inputs|::Table,
+        inputs: |inputs|::Span,
+        place: u64,
+        first: u64,
+        count: u64
+    ) -> |inputs|::Input {
+        let at: u64 = (inputs.first as u64) +| (place -| 1);
+        transition {
+            place == 0 || place >(inputs.count as u64) || at >= records.count || at >= records.rows.length -> |inputs|::Input { .. },
+            first >= records.rows[at].count || count > records.rows[at].count - first -> |inputs|::Input { .. },
+            _ -> records.rows[at]
+        }
+    }
+
     machine actual(
         term: |conditions|::Term,
         table: @ScalarBlocks,
@@ -7009,21 +7060,8 @@ machine proves_call(
             |conditions|::Term::Returned { .. } -> |conditions|::Term::Invalid,
             |conditions|::Term::Constant { .. } -> term,
             |conditions|::Term::Field { place, slot } -> {
-                let at: u64 = (inputs.first as u64) +| (place -| 1);
-                transition {
-                    place == 0 || place >(inputs.count as u64) || at >= table.records.count || at >= table.records.rows.length -> |conditions|::Term::Invalid,
-                    slot >= table.records.rows[at].count -> |conditions|::Term::Invalid,
-                    _ ->
-                        |field_sources|::source(
-                            table,
-                            caller,
-                            arguments,
-                            prior,
-                            table.records.rows[at].place,
-                            slot +| (table.records.rows[at].projection.position -| 1),
-                            block
-                        )
-                }
+                let input: |inputs|::Input = record_input(@table.records, inputs, place, slot, 1);
+                |field_sources|::source(table, caller, arguments, prior, input.place, slot +| (input.projection.position -| 1), block)
             },
             _ -> {
                 let index: u64 = parameter_position(params, params.length, |conditions|::formal_id(term));
@@ -7033,6 +7071,20 @@ machine proves_call(
                         let value: u64 = args[index];
                         let source: u64 = producer(prior, prior.length, value);
                         transition term {
+                            |conditions|::Term::Indexed { place, first, count, width,.. } -> {
+                                let input: |inputs|::Input = record_input(@table.records, inputs, place, first, count);
+                                let start: u64 = first +| (input.projection.position -| 1);
+                                transition {
+                                    input.place == 0 -> |conditions|::Term::Invalid,
+                                    source < prior.length && prior[source].kind == INTEGER_CONSTANT ->
+                                        match prior[source].constant < count {
+                                            true ->
+                                                |field_sources|::source(table, caller, arguments, prior, input.place, start +| prior[source].constant, block),
+                                            false -> |conditions|::Term::Invalid
+                                        },
+                                    _ -> |field_sources|::indexed(table, caller, arguments, prior, input.place, start, count, block, value, width)
+                                }
+                            },
                             |conditions|::Term::Widened { width,.. } -> |conditions|::Term::Widened { id: value, width: width },
                             |conditions|::Term::Remainder { divisor,.. } -> |conditions|::Term::Remainder { id: value, divisor: divisor },
                             _ ->

@@ -21,6 +21,68 @@ public machine source(
     walk(table, body, args, ops, place, field, block, ops.length, ops.length +| body.block_count)
 }
 
+// A variable subscript can reuse a parameter fact only when every
+// possible element still comes from the same contiguous input span.
+public machine indexed(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    args: @[u64],
+    ops: @[|scalar|::ScalarOperation],
+    place: u64,
+    first: u64,
+    count: u64,
+    block: u64,
+    id: u64,
+    width: u16
+) -> |conditions|::Term {
+    transition {
+        count == 0 || count > body.layout.fields.length || id == 0 -> |conditions|::Term::Invalid,
+        _ ->
+            match source(table, body, args, ops, place, first, block) {
+                |conditions|::Term::Field { place as owner, slot } ->
+                    match contiguous(table, body, args, ops, place, first, block, owner, slot, count) {
+                        true -> |conditions|::Term::Indexed {
+                                place: owner,
+                                first: slot,
+                                count: count,
+                                id: id,
+                                width: width
+                            },
+                        false -> |conditions|::Term::Invalid
+                    },
+                _ -> |conditions|::Term::Invalid
+            }
+    }
+
+    machine contiguous(
+        table: @|scalar|::ScalarBlocks,
+        body: @|scalar|::ScalarBodyResult,
+        args: @[u64],
+        ops: @[|scalar|::ScalarOperation],
+        place: u64,
+        first: u64,
+        block: u64,
+        owner: u64,
+        slot: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining <= 1 {
+            true -> true,
+            false ->
+                match source(table, body, args, ops, place, first +| (remaining - 1), block) {
+                    |conditions|::Term::Field { place as p, slot as s } ->
+                        match p == owner && s == slot +| (remaining - 1) {
+                            false -> false,
+                            true -> contiguous(table, body, args, ops, place, first, block, owner, slot, remaining - 1)
+                        },
+                    _ -> false
+                }
+        }
+    }
+}
+
 machine walk(
     table: @|scalar|::ScalarBlocks,
     body: @|scalar|::ScalarBodyResult,
