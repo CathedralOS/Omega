@@ -1,5 +1,5 @@
 use evidence_body.omg as eb;
-use family_proofs_entrypoints.omg as ep;
+use family_proofs.omg as ep;
 use theorems.omg as th;
 
 public data Trap {}

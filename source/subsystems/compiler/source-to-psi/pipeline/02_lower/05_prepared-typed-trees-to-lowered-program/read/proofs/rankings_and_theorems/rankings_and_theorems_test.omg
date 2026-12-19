@@ -1,5 +1,5 @@
 use rankings.omg as rk;
-use rankings_and_theorems_entrypoints.omg as ep;
+use rankings_and_theorems.omg as ep;
 use theorems.omg as thm;
 
 public trait Stage05RankingsAndTheoremsTests {

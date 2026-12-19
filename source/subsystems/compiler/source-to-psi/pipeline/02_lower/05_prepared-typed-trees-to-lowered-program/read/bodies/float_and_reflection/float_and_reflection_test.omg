@@ -1,4 +1,4 @@
-use float_and_reflection_entrypoints.omg as ep;
+use float_and_reflection.omg as ep;
 use float_meaning.omg as fm;
 use reflection.omg as rf;
 

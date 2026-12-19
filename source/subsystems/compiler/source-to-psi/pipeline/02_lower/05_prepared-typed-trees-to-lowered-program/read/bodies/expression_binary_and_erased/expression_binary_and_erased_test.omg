@@ -1,5 +1,5 @@
 use binary.omg as bin;
-use expression_binary_and_erased_entrypoints.omg as ep;
+use expression_binary_and_erased.omg as ep;
 use expressions.omg as expr;
 
 public trait Stage05ExpressionBinaryAndErasedTests {

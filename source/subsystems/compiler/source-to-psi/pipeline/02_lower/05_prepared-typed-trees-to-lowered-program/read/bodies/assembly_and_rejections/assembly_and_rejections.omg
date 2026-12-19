@@ -1,4 +1,11 @@
-// Package facade wiring all sibling Stage 05 `read/bodies/assembly_and_rejections` modules.
+// Package entry point for Stage 05 `read/bodies/assembly_and_rejections`.
+//
+// Directory map:
+// - `assembly_and_rejections.omg`: package entry point wiring body assembly and rejection diagnostics.
+// - `assembly.omg`: lowered body assembly routines.
+// - `rejections.omg`: body lowering rejection classification.
+// - `assembly_and_rejections_test.omg`: Psi + native verification suite.
+
 use assembly.omg as asm;
 use rejections.omg as rej;
 

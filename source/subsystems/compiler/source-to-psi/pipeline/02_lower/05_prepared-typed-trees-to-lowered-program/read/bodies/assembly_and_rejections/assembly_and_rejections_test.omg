@@ -1,5 +1,5 @@
 use assembly.omg as asm;
-use assembly_and_rejections_entrypoints.omg as ep;
+use assembly_and_rejections.omg as ep;
 use rejections.omg as rej;
 
 public trait Stage05AssemblyAndRejectionsTests {

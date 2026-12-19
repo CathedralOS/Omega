@@ -1,4 +1,11 @@
-// Package facade wiring all sibling Stage 05 `read/bodies/expression_binary_and_erased` modules.
+// Package entry point for Stage 05 `read/bodies/expression_binary_and_erased`.
+//
+// Directory map:
+// - `expression_binary_and_erased.omg`: package entry point wiring binary and erased expression lowering.
+// - `binary.omg`: binary operator lowering.
+// - `expressions.omg`: erased and general expression lowering.
+// - `expression_binary_and_erased_test.omg`: Psi + native verification suite.
+
 use binary.omg as bin;
 use expressions.omg as expr;
 

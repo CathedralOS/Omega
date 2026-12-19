@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `read/bodies/body_expressions`.
+//
+// Directory map:
+// - `body_expressions.omg`: package entry point wiring body binary and expression reading.
+// - `binary.omg`: binary expression lowering helpers.
+// - `read.omg`: body expression reading routines.
+// - `body_expressions_test.omg`: Psi + native verification suite.
+
 use binary.omg as bin;
 use read.omg as rd;
 
