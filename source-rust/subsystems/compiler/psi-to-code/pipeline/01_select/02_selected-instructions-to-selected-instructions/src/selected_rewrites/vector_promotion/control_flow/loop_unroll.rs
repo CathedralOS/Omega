@@ -2,6 +2,7 @@
 // for `vector_promotion`, replacing linear call-free loop bodies with straight-line
 // iterations so downstream passes see constant induction values per iteration.
 
+use super::strength_reduce::compute_flags_live_on_entry;
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{SelectedMemoryAccess, SelectedSuccessor, SelectedValueTransport};
@@ -25,6 +26,7 @@ struct HeaderBranchMatch {
     induction_register: VirtualRegisterId, // header `BlockParameter` stepped on the backedge
     comparison: BoundComparison,
     limit_value: IntegerValue, // compile-time constant bound compared against `induction_register`
+    header_mat_bound_reg: Option<VirtualRegisterId>, // bound vreg materialized inside header (deleted on unroll)
     body_block: SelectedBlockId,
     exit_block: SelectedBlockId,
     body_is_first_successor: bool, // tracks successor slot order so we clone the exact exit edge
@@ -37,10 +39,11 @@ fn match_constant_header_branch(
     let (compare_inst, setup_insts) = header.instructions.split_last()?;
     if !compare_inst.provenance.obligations.is_empty()
         || !compare_inst.provenance.work.is_empty()
-        || compare_inst
-            .operands
-            .iter()
-            .any(|operand| operand.fixed_view.is_some() || operand.tied_to.is_some())
+        || compare_inst.operands.iter().any(|operand| {
+            operand.access != RegisterOperandAccess::Use
+                || operand.fixed_view.is_some()
+                || operand.tied_to.is_some()
+        })
     {
         return None;
     }
@@ -129,12 +132,12 @@ fn match_constant_header_branch(
             | SelectedTerminator::TailCall { .. } => return None,
         };
 
-    let (induction_register, limit_value) =
+    let (induction_register, limit_value, header_mat_bound_reg) =
         match (compare_inst.kind, compare_inst.operands.as_slice()) {
             (SelectedInstructionKind::CompareI64Immediate { immediate }, [index_op])
                 if !reversed_operands && setup_insts.is_empty() =>
             {
-                (index_op.virtual_register, immediate)
+                (index_op.virtual_register, immediate, None)
             }
             (SelectedInstructionKind::CompareI64, [left_op, right_op]) => {
                 let (index_op, bound_op) = if reversed_operands {
@@ -143,8 +146,8 @@ fn match_constant_header_branch(
                     (left_op, right_op)
                 };
                 let bound_reg = bound_op.virtual_register;
-                let bound_value = match setup_insts {
-                    [] => *const_defs.get(bound_reg.0)?,
+                let (bound_value, header_mat_reg) = match setup_insts {
+                    [] => (*const_defs.get(bound_reg.0)?, None),
                     [mat_inst]
                         if mat_inst.provenance.obligations.is_empty()
                             && mat_inst.provenance.work.is_empty()
@@ -158,11 +161,11 @@ fn match_constant_header_branch(
                         else {
                             return None;
                         };
-                        value
+                        (value, Some(bound_reg))
                     }
                     _ => return None,
                 };
-                (index_op.virtual_register, bound_value)
+                (index_op.virtual_register, bound_value, header_mat_reg)
             }
             _ => return None,
         };
@@ -171,6 +174,7 @@ fn match_constant_header_branch(
         induction_register,
         comparison: raw_cmp,
         limit_value,
+        header_mat_bound_reg,
         body_block: first_succ.block,
         exit_block: second_succ.block,
         body_is_first_successor: !swap_body_exit,
@@ -659,6 +663,15 @@ pub(super) fn unroll_tiny_constant_loops(
                 if successor.block == header_id {
                     break;
                 }
+                // Internal body jumps are flattened straight-line without edge
+                // copies, so they must not bind block parameters on the next body block.
+                if successor
+                    .bindings
+                    .iter()
+                    .any(|binding| binding.transport != SelectedValueTransport::Unused)
+                {
+                    continue 'header_loop;
+                }
                 if successor.block == branch_match.exit_block {
                     continue 'header_loop;
                 }
@@ -797,7 +810,8 @@ pub(super) fn unroll_tiny_constant_loops(
                         || !inst.provenance.work.is_empty()
                         || !inst.provenance.obligations.is_empty()
                         || inst.operands.iter().any(|operand| {
-                            operand.fixed_view.is_some()
+                            operand.access == RegisterOperandAccess::UseDef
+                                || operand.fixed_view.is_some()
                                 || operand.tied_to.is_some()
                                 || forbidden_vregs.contains(operand.virtual_register.0)
                         })
@@ -821,6 +835,74 @@ pub(super) fn unroll_tiny_constant_loops(
                             body_defined_vregs.insert(operand.virtual_register.0);
                         }
                     }
+                }
+            }
+
+            // If the header materialized the loop bound constant locally, that
+            // instruction is deleted when unrolling; ensure no body or post-loop
+            // operation uses that register.
+            if let Some(bound_reg) = branch_match.header_mat_bound_reg {
+                let mut bound_used_outside_compare = false;
+                successor_registers(exit_edge_ref, |role, reg| {
+                    if matches!(
+                        role,
+                        EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
+                    ) && reg == bound_reg
+                    {
+                        bound_used_outside_compare = true;
+                    }
+                });
+                if !bound_used_outside_compare {
+                    'scan_bound: for (blk_idx, block) in function.blocks.iter().enumerate() {
+                        if blk_idx == header_idx || removed_blocks[blk_idx] {
+                            continue;
+                        }
+                        if block.instructions.iter().any(|inst| {
+                            inst.operands
+                                .iter()
+                                .any(|op| op.virtual_register == bound_reg)
+                        }) || terminator_instruction(&block.terminator)
+                            .operands
+                            .iter()
+                            .any(|op| op.virtual_register == bound_reg)
+                        {
+                            bound_used_outside_compare = true;
+                            break 'scan_bound;
+                        }
+                        for succ in terminator_successors(&block.terminator) {
+                            successor_registers(succ, |role, reg| {
+                                if matches!(
+                                    role,
+                                    EdgeRegister::Argument
+                                        | EdgeRegister::Structural
+                                        | EdgeRegister::Case
+                                ) && reg == bound_reg
+                                {
+                                    bound_used_outside_compare = true;
+                                }
+                            });
+                            if bound_used_outside_compare {
+                                break 'scan_bound;
+                            }
+                        }
+                    }
+                }
+                if bound_used_outside_compare {
+                    continue 'header_loop;
+                }
+            }
+
+            // Unrolling replaces the header compare + conditional branch with
+            // straight-line iterations + unconditional jump; refuse if the exit
+            // block expects live-on-entry flags from the header compare.
+            if let Some(compare_inst) = function.blocks[header_idx].instructions.last()
+                && !compare_inst.implicit_defs.is_empty()
+                && let Some(&exit_idx) = block_index_by_id.get(branch_match.exit_block.0)
+            {
+                let flags_live_on_entry =
+                    compute_flags_live_on_entry(&function.blocks, &compare_inst.implicit_defs);
+                if flags_live_on_entry.get(exit_idx).copied().unwrap_or(true) {
+                    continue 'header_loop;
                 }
             }
 
@@ -1069,12 +1151,15 @@ pub(super) fn unroll_tiny_constant_loops(
             // Build final remap for exit edge and post-loop uses of header parameters.
             // Materialize the final induction value if `induction_register` is used on
             // the exit edge or anywhere outside the loop.
-            let mut iv_used_after_loop = exit_edge_ref.bindings.iter().any(|binding| {
-                matches!(
-                    binding.transport,
-                    SelectedValueTransport::Registers { argument, .. }
-                        if argument == branch_match.induction_register
-                )
+            let mut iv_used_after_loop = false;
+            successor_registers(exit_edge_ref, |role, reg| {
+                if matches!(
+                    role,
+                    EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
+                ) && reg == branch_match.induction_register
+                {
+                    iv_used_after_loop = true;
+                }
             });
             if !iv_used_after_loop {
                 'scan_iv: for (blk_idx, block) in function.blocks.iter().enumerate() {
@@ -1103,6 +1188,22 @@ pub(super) fn unroll_tiny_constant_loops(
                     {
                         iv_used_after_loop = true;
                         break 'scan_iv;
+                    }
+                    for succ in terminator_successors(&block.terminator) {
+                        successor_registers(succ, |role, reg| {
+                            if matches!(
+                                role,
+                                EdgeRegister::Argument
+                                    | EdgeRegister::Structural
+                                    | EdgeRegister::Case
+                            ) && reg == branch_match.induction_register
+                            {
+                                iv_used_after_loop = true;
+                            }
+                        });
+                        if iv_used_after_loop {
+                            break 'scan_iv;
+                        }
                     }
                 }
             }
@@ -1223,4 +1324,441 @@ pub(super) fn unroll_tiny_constant_loops(
     }
 
     any_changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use operation_operands::values::ValueBinding;
+    use register_model::{RegisterConstraintKey, RegisterInstructionConstraint};
+    use selected_instructions::{
+        SelectedBlockOrigin, SelectedBlocks, SelectedFunctionContracts,
+        SelectedInstructionProvenance, SelectedOperand, SelectedSuccessor, SelectedSuccessorRole,
+        SelectedValueBinding, SelectedValueTransport,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, MachineId, ValueId};
+    use std::sync::Arc;
+    use target::NativeTarget;
+    use target_vocabulary::TerminalPsiProvenance;
+
+    struct LoopFixture {
+        env: ValidatedTargetRegisterEnvironment,
+        keys: SelectedConstraintKeys,
+        gpr_class: RegisterClassId,
+        u64_ty: ScalarType,
+    }
+
+    impl LoopFixture {
+        fn new() -> Self {
+            let env = register_environment::baseline_target_register_environment(
+                NativeTarget::linux_arm64(),
+            )
+            .unwrap();
+            let keys = env.selected_keys();
+            let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+            let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+            Self {
+                env,
+                keys,
+                gpr_class,
+                u64_ty,
+            }
+        }
+
+        fn vreg(&self, id: u32, origin: VirtualRegisterOrigin) -> VirtualRegister {
+            VirtualRegister {
+                id: VirtualRegisterId(id),
+                class: self.gpr_class,
+                scalar_type: self.u64_ty,
+                origin,
+                definition_site: None,
+                entry_fixed_view: None,
+            }
+        }
+
+        fn inst(
+            &self,
+            id: u32,
+            kind: SelectedInstructionKind,
+            key: RegisterConstraintKey,
+            ops: &[VirtualRegisterId],
+        ) -> SelectedInstruction {
+            let row: &RegisterInstructionConstraint = self.env.constraint(key).unwrap();
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: key,
+                operands: ops
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &reg)| SelectedOperand {
+                        operand: row.operands[index].operand,
+                        virtual_register: reg,
+                        access: row.operands[index].access,
+                        class: row.operands[index].class,
+                        fixed_view: row.operands[index].fixed_view,
+                        tied_to: row.operands[index].tied_to,
+                        early_clobber: row.operands[index].early_clobber,
+                    })
+                    .collect(),
+                implicit_uses: row.implicit_uses.clone(),
+                implicit_defs: row.implicit_defs.clone(),
+                clobbers: row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        }
+
+        fn binding(&self, arg: u32, param: u32) -> SelectedValueBinding {
+            SelectedValueBinding {
+                semantic: ValueBinding {
+                    argument: ValueId::new(u64::from(arg) + 1).unwrap(),
+                    parameter: ValueId::new(u64::from(param) + 1).unwrap(),
+                    scalar_type: self.u64_ty,
+                },
+                transport: SelectedValueTransport::Registers {
+                    argument: VirtualRegisterId(arg),
+                    parameter: VirtualRegisterId(param),
+                },
+            }
+        }
+
+        fn succ(
+            &self,
+            blk: u32,
+            src: u64,
+            edge: u64,
+            bindings: Vec<SelectedValueBinding>,
+        ) -> SelectedSuccessor {
+            SelectedSuccessor {
+                block: SelectedBlockId(blk),
+                role: SelectedSuccessorRole::Semantic,
+                source_target: BlockId::new(src).unwrap(),
+                psi_edge: Some(EdgeId::new(edge).unwrap()),
+                bindings,
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            }
+        }
+
+        /// Builds a 4-iteration counted loop (`iv = 0..4`, `acc += iv`) where
+        /// `header` materializes the bound `v_bound = 4` locally before `CompareI64(iv, v_bound)`.
+        fn build_loop_with_header_bound(&self, use_bound_in_exit: bool) -> SelectedFunction {
+            // v0 = init_iv (0), v1 = init_acc (0), v2 = iv_param, v3 = acc_param,
+            // v4 = header bound (4), v5 = acc_next, v6 = iv_next, v7 = exit_result.
+            let vregs = vec![
+                self.vreg(
+                    0,
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(1),
+                        operand: 0,
+                    },
+                ),
+                self.vreg(
+                    1,
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(2),
+                        operand: 0,
+                    },
+                ),
+                self.vreg(
+                    2,
+                    VirtualRegisterOrigin::BlockParameter {
+                        block: SelectedBlockId(1),
+                        source_value: ValueId::new(3).unwrap(),
+                        parameter_index: 0,
+                    },
+                ),
+                self.vreg(
+                    3,
+                    VirtualRegisterOrigin::BlockParameter {
+                        block: SelectedBlockId(1),
+                        source_value: ValueId::new(4).unwrap(),
+                        parameter_index: 1,
+                    },
+                ),
+                self.vreg(
+                    4,
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(4),
+                        operand: 0,
+                    },
+                ),
+                self.vreg(
+                    5,
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(7),
+                        operand: 2,
+                    },
+                ),
+                self.vreg(
+                    6,
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(8),
+                        operand: 1,
+                    },
+                ),
+                self.vreg(
+                    7,
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(10),
+                        operand: 2,
+                    },
+                ),
+            ];
+            let entry = SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    self.inst(
+                        1,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(0),
+                        },
+                        self.keys.materialize_i64,
+                        &[VirtualRegisterId(0)],
+                    ),
+                    self.inst(
+                        2,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(0),
+                        },
+                        self.keys.materialize_i64,
+                        &[VirtualRegisterId(1)],
+                    ),
+                ],
+                terminator: SelectedTerminator::Jump {
+                    instruction: self.inst(3, SelectedInstructionKind::Jump, self.keys.jump, &[]),
+                    successor: self.succ(1, 2, 1, vec![self.binding(0, 2), self.binding(1, 3)]),
+                },
+            };
+            let header = SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![
+                    self.inst(
+                        4,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(4),
+                        },
+                        self.keys.materialize_i64,
+                        &[VirtualRegisterId(4)],
+                    ),
+                    self.inst(
+                        5,
+                        SelectedInstructionKind::CompareI64,
+                        self.keys.compare_i64,
+                        &[VirtualRegisterId(2), VirtualRegisterId(4)],
+                    ),
+                ],
+                terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                    instruction: self.inst(
+                        6,
+                        SelectedInstructionKind::ConditionalBranchU64LessThan,
+                        self.keys.conditional_branch,
+                        &[],
+                    ),
+                    when_less: self.succ(2, 3, 2, Vec::new()),
+                    when_not_less: self.succ(3, 4, 3, Vec::new()),
+                },
+            };
+            let body = SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                instructions: vec![
+                    self.inst(
+                        7,
+                        SelectedInstructionKind::WrappingAddI64,
+                        self.keys.add_i64,
+                        &[
+                            VirtualRegisterId(3),
+                            VirtualRegisterId(2),
+                            VirtualRegisterId(5),
+                        ],
+                    ),
+                    self.inst(
+                        8,
+                        SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
+                        self.keys.add_i64_immediate,
+                        &[VirtualRegisterId(2), VirtualRegisterId(6)],
+                    ),
+                ],
+                terminator: SelectedTerminator::Jump {
+                    instruction: self.inst(9, SelectedInstructionKind::Jump, self.keys.jump, &[]),
+                    successor: self.succ(1, 2, 4, vec![self.binding(6, 2), self.binding(5, 3)]),
+                },
+            };
+            let exit_insts = if use_bound_in_exit {
+                vec![self.inst(
+                    10,
+                    SelectedInstructionKind::WrappingAddI64,
+                    self.keys.add_i64,
+                    &[
+                        VirtualRegisterId(3),
+                        VirtualRegisterId(4),
+                        VirtualRegisterId(7),
+                    ],
+                )]
+            } else {
+                Vec::new()
+            };
+            let ret_vreg = if use_bound_in_exit {
+                VirtualRegisterId(7)
+            } else {
+                VirtualRegisterId(3)
+            };
+            let exit = SelectedBlock {
+                id: SelectedBlockId(3),
+                origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                instructions: exit_insts,
+                terminator: SelectedTerminator::Return {
+                    instruction: self.inst(
+                        11,
+                        SelectedInstructionKind::ReturnScalar,
+                        self.keys.return_i64,
+                        &[ret_vreg],
+                    ),
+                    psi_return_edge: EdgeId::new(5).unwrap(),
+                },
+            };
+            SelectedFunction {
+                contracts: Arc::new(SelectedFunctionContracts {
+                    structural_block_parameters: Vec::new(),
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: TerminalPsiProvenance {
+                        operations: Vec::new(),
+                        edges: Vec::new(),
+                    },
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    virtual_registers: vregs,
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![entry, header, body, exit]),
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_unrolling_when_header_materialized_bound_is_used_after_loop() {
+        let fixture = LoopFixture::new();
+        let mut dead_bound = fixture.build_loop_with_header_bound(false);
+        assert!(
+            unroll_tiny_constant_loops(
+                &mut dead_bound,
+                &fixture.env,
+                &fixture.keys,
+                fixture.gpr_class
+            ),
+            "loop whose header-materialized bound is dead outside compare should unroll"
+        );
+
+        let mut live_bound = fixture.build_loop_with_header_bound(true);
+        let before = live_bound.clone();
+        assert!(
+            !unroll_tiny_constant_loops(
+                &mut live_bound,
+                &fixture.env,
+                &fixture.keys,
+                fixture.gpr_class
+            ),
+            "deleting header-materialized bound still used in exit block must refuse unrolling"
+        );
+        assert_eq!(live_bound, before);
+    }
+
+    #[test]
+    fn refuses_unrolling_multi_block_body_with_intermediate_block_parameter_bindings() {
+        let fixture = LoopFixture::new();
+        let mut func = fixture.build_loop_with_header_bound(false);
+        // Split body (block 2) into block 2 -> block 4 -> header (block 1) with
+        // a block-parameter binding on the intermediate jump `2 -> 4`.
+        func.virtual_registers.push(fixture.vreg(
+            8,
+            VirtualRegisterOrigin::BlockParameter {
+                block: SelectedBlockId(4),
+                source_value: ValueId::new(9).unwrap(),
+                parameter_index: 0,
+            },
+        ));
+        let body2_step = func.blocks[2].instructions.pop().unwrap();
+        func.blocks[2].terminator = SelectedTerminator::Jump {
+            instruction: fixture.inst(9, SelectedInstructionKind::Jump, fixture.keys.jump, &[]),
+            successor: fixture.succ(4, 5, 6, vec![fixture.binding(5, 8)]),
+        };
+        let latch = SelectedBlock {
+            id: SelectedBlockId(4),
+            origin: SelectedBlockOrigin::Source(BlockId::new(5).unwrap()),
+            instructions: vec![body2_step],
+            terminator: SelectedTerminator::Jump {
+                instruction: fixture.inst(
+                    12,
+                    SelectedInstructionKind::Jump,
+                    fixture.keys.jump,
+                    &[],
+                ),
+                successor: fixture.succ(
+                    1,
+                    2,
+                    7,
+                    vec![fixture.binding(6, 2), fixture.binding(8, 3)],
+                ),
+            },
+        };
+        let mut blocks: Vec<SelectedBlock> = func.blocks.iter().cloned().collect();
+        blocks.push(latch);
+        func.blocks = SelectedBlocks::from(blocks);
+
+        let before = func.clone();
+        assert!(
+            !unroll_tiny_constant_loops(&mut func, &fixture.env, &fixture.keys, fixture.gpr_class),
+            "intermediate body block-parameter bindings must refuse straight-line unrolling"
+        );
+        assert_eq!(func, before);
+    }
+
+    #[test]
+    fn refuses_unrolling_when_body_contains_use_def_operand() {
+        let fixture = LoopFixture::new();
+        let mut func = fixture.build_loop_with_header_bound(false);
+        func.blocks[2].instructions[0].operands[2].access = RegisterOperandAccess::UseDef;
+        let before = func.clone();
+        assert!(
+            !unroll_tiny_constant_loops(&mut func, &fixture.env, &fixture.keys, fixture.gpr_class),
+            "two-address UseDef operand in loop body must refuse unrolling"
+        );
+        assert_eq!(func, before);
+    }
+
+    #[test]
+    fn refuses_unrolling_when_exit_block_reads_live_flags_from_header_compare() {
+        let fixture = LoopFixture::new();
+        let mut func = fixture.build_loop_with_header_bound(false);
+        // Exit block reads NZCV produced by header's CompareI64 via SelectI64.
+        let select_key = fixture.keys.select_i64.unwrap();
+        func.blocks[3].instructions.push(fixture.inst(
+            13,
+            SelectedInstructionKind::SelectI64 {
+                condition: selected_instructions::SelectI64Condition::Equal,
+            },
+            select_key,
+            &[
+                VirtualRegisterId(3),
+                VirtualRegisterId(0),
+                VirtualRegisterId(7),
+            ],
+        ));
+        let before = func.clone();
+        assert!(
+            !unroll_tiny_constant_loops(&mut func, &fixture.env, &fixture.keys, fixture.gpr_class),
+            "exit block reading live-on-entry flags from deleted header compare must refuse unrolling"
+        );
+        assert_eq!(func, before);
+    }
 }
