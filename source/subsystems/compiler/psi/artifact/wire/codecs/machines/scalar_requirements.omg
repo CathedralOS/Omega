@@ -210,8 +210,10 @@ machine term(
             }
         },
         _ -> {
-            mutable none: [|predicates|::Field; 0];
-            let value: |ranges|::ScalarInterval = |predicates|::evaluate(bytes, |predicates|::Subject { .. }, @none[..]).value;
+            // A closed predicate has no fields. Keep an addressable backing
+            // for the empty view across the evaluator call.
+            mutable fields: [|predicates|::Field; 1];
+            let value: |ranges|::ScalarInterval = |predicates|::evaluate(bytes, |predicates|::Subject { .. }, @fields[..0]).value;
             match value.valid && value.lo == value.hi && |scalar|::same_type(value.ty, ty) {
                 true -> Term::Constant { bits: |ranges|::word(value.lo) },
                 false -> Term::Invalid
