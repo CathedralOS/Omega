@@ -1,0 +1,498 @@
+// Pure planning step for commands/rewrite/rewrite.omg. The checked program
+// supplies machine effects. The exact source supplies tokens and edit spans.
+// Only Changed authorizes a staged recheck. This package never touches disk.
+use {omega_source_text}/source_text.omg as text;
+use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg as rw_analysis;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {omega_source}/source.omg as src;
+use {source_rewrite}/plan.omg as rw_plan;
+use {source_rewrite}/rules.omg as rw_rules;
+use {source_rewrite}/tokens.omg as rw_tokens;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+
+public data Workspace {
+    tokens: |rw_tokens|::CodeTokenTable;
+    effect_nodes: [|rw_analysis|::MachineEffectNode; |lowered_ir|::MAX_LOWERED_MACHINES];
+    call_edges: [|rw_analysis|::CallEdge; 2048];
+    // One extra candidate distinguishes exact capacity from a truncated plan.
+    candidates: [|rw_plan|::RewriteCandidateRow; |rw_plan|::MAX_PLANNED_EDITS + 1u64];
+}
+
+public data Outcome [copy] {
+    case Unchanged;
+    case Changed(edit_count: u64, written_length: u64);
+    case Refused(reason: Refusal);
+}
+
+public data Refusal [copy] {
+    case Encoding;
+    case TokenCapacity;
+    case MachineCapacity;
+    case CandidateCapacity;
+    case Planning;
+    case Application;
+}
+
+public machine plan(
+    source: @[u8],
+    rule_mask: u8,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    workspace: @mutable Workspace,
+    edits: @mutable |rw_plan|::PlannedEditTable,
+    replacement: @mutable [u8]
+) -> Outcome {
+    edits.edit_count = 0;
+    let machine_count: u64 = program.machine_count as u64;
+    transition {
+        machine_count > program.machines.length || machine_count > workspace.effect_nodes.length -> Outcome::Refused { reason: Refusal::MachineCapacity },
+        _ ->
+            match |src|::validate_source_encoding(source) {
+                |src|::SourceEncoding::Invalid { diagnostic as _ } -> Outcome::Refused { reason: Refusal::Encoding },
+                |src|::SourceEncoding::Valid -> {
+                    let scanned: bool = |rw_tokens|::scan_code_tokens(source, @mutable workspace.tokens);
+                    let token_count: u64 = workspace.tokens.token_count;
+                    transition !scanned || token_count > workspace.tokens.tokens.length {
+                        true -> Outcome::Refused { reason: Refusal::TokenCapacity },
+                        false -> {
+                            let edge_count: u64 = build_effect_nodes(
+                                program,
+                                0,
+                                machine_count,
+                                @mutable workspace.effect_nodes[..],
+                                @mutable workspace.call_edges[..],
+                                0
+                            );
+                            |rw_analysis|::run_effect_fixpoint(@mutable workspace.effect_nodes[..machine_count], @workspace.call_edges[..edge_count]);
+                            let tokens: @[|rw_tokens|::CodeToken] = @workspace.tokens.tokens[..token_count];
+                            let candidate_count: u64 = collect_candidates(
+                                source,
+                                resolved,
+                                program,
+                                machine_count,
+                                @workspace.effect_nodes[..],
+                                tokens,
+                                0,
+                                tokens.length,
+                                rule_mask,
+                                @mutable workspace.candidates[..],
+                                0
+                            );
+                            plan_candidates(source, tokens, @workspace.candidates[..candidate_count], edits, replacement)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine plan_candidates(
+    source: @[u8],
+    tokens: @[|rw_tokens|::CodeToken],
+    candidates: @[|rw_plan|::RewriteCandidateRow],
+    edits: @mutable |rw_plan|::PlannedEditTable,
+    replacement: @mutable [u8]
+) -> Outcome {
+    transition {
+        candidates.length == 0 -> Outcome::Unchanged,
+        candidates.length > edits.edits.length -> Outcome::Refused { reason: Refusal::CandidateCapacity },
+        _ -> {
+            let status: u8 = |rw_plan|::plan_file_edits(source, tokens, candidates, edits);
+            transition {
+                status != |rw_plan|::PLAN_OK -> Outcome::Refused { reason: Refusal::Planning },
+                edits.edit_count == 0 -> Outcome::Unchanged,
+                _ -> {
+                    let applied: |rw_plan|::ApplyEditsResult = |rw_plan|::apply_deletion_edits(source, edits, replacement);
+                    match {
+                        applied.status != |rw_plan|::PLAN_OK -> Outcome::Refused { reason: Refusal::Application },
+                        applied.written_length == source.length -> Outcome::Unchanged,
+                        _ -> Outcome::Changed {
+                                edit_count: edits.edit_count,
+                                written_length: applied.written_length
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data EdgeScanResult [copy] {
+    edge_count: u64;
+    has_boundary_or_indirect: bool;
+    has_crash_term: bool;
+}
+
+machine build_effect_nodes(
+    program: @|lowered_ir|::LoweredProgram,
+    machine_index: u64,
+    machine_count: u64,
+    nodes: @mutable [|rw_analysis|::MachineEffectNode],
+    edges: @mutable [|rw_analysis|::CallEdge],
+    edge_count: u64
+) -> u64
+    requires machine_index <= machine_count
+    requires machine_count <= program.machines.length
+    requires machine_count <= nodes.length
+    requires edge_count <= edges.length
+    ensures result <= edges.length
+    terminates by machine_count - machine_index
+{
+    transition machine_index == machine_count {
+        true -> edge_count,
+        false -> {
+            let row: |lowered_ir|::LoweredMachine = program.machines[machine_index];
+            let may_diverge: bool = program.progress[machine_index].may_diverge;
+            let scanned: EdgeScanResult = scan_machine_blocks(
+                program,
+                machine_index,
+                row.block_start as u64,
+                0u64,
+                row.block_count as u64,
+                edges,
+                EdgeScanResult {
+                    edge_count: edge_count,
+                    has_boundary_or_indirect: false,
+                    has_crash_term: false
+                }
+            );
+            nodes[machine_index] = |rw_analysis|::MachineEffectNode {
+                rewritable: row.block_count > 0u32,
+                may_diverge: may_diverge,
+                may_suspend: scanned.has_boundary_or_indirect,
+                may_block: scanned.has_boundary_or_indirect,
+                all_crashes: scanned.has_crash_term || scanned.has_boundary_or_indirect,
+                crash_mask: 0u64,
+                all_invokes: scanned.has_boundary_or_indirect,
+                service_mask: 0u64
+            };
+            build_effect_nodes(program, machine_index + 1u64, machine_count, nodes, edges, scanned.edge_count)
+        }
+    }
+}
+
+machine scan_block_instructions(
+    program: @|lowered_ir|::LoweredProgram,
+    caller_index: u64,
+    inst_start: u64,
+    inst_offset: u64,
+    inst_count: u64,
+    edges: @mutable [|rw_analysis|::CallEdge],
+    state: EdgeScanResult
+) -> EdgeScanResult
+    requires inst_offset <= inst_count
+    requires state.edge_count <= edges.length
+    ensures result.edge_count <= edges.length
+    terminates by inst_count - inst_offset
+{
+    transition inst_offset == inst_count {
+        true -> state,
+        false -> {
+            let inst_index: u64 = inst_start +| inst_offset;
+            transition inst_index >= program.insts.length {
+                true -> state,
+                false -> {
+                    let instruction: |lowered_ir|::LoweredInst = program.insts[inst_index];
+                    let next_state: EdgeScanResult = match instruction.op {
+                        |lowered_ir|::OP_CALL -> {
+                            let callee_slot: u64 = (instruction.arg_a as u64) -| 1u64;
+                            match state.edge_count < edges.length {
+                                true -> {
+                                    edges[state.edge_count] = |rw_analysis|::CallEdge {
+                                        caller: caller_index,
+                                        callee: callee_slot,
+                                        unresolved: instruction.arg_a == 0u32 || callee_slot >= (program.machine_count as u64)
+                                    };
+                                    EdgeScanResult {
+                                        edge_count: state.edge_count + 1u64,
+                                        has_boundary_or_indirect: state.has_boundary_or_indirect,
+                                        has_crash_term: state.has_crash_term
+                                    }
+                                },
+                                false -> EdgeScanResult {
+                                        edge_count: state.edge_count,
+                                        has_boundary_or_indirect: true,
+                                        has_crash_term: state.has_crash_term
+                                    }
+                            }
+                        },
+                        |lowered_ir|::OP_BOUNDARY_CALL ->
+                            EdgeScanResult {
+                                edge_count: state.edge_count,
+                                has_boundary_or_indirect: true,
+                                has_crash_term: state.has_crash_term
+                            },
+                        |lowered_ir|::OP_INDIRECT_CALL ->
+                            EdgeScanResult {
+                                edge_count: state.edge_count,
+                                has_boundary_or_indirect: true,
+                                has_crash_term: state.has_crash_term
+                            },
+                        _ -> state
+                    };
+                    scan_block_instructions(program, caller_index, inst_start, inst_offset + 1u64, inst_count, edges, next_state)
+                }
+            }
+        }
+    }
+}
+
+machine scan_machine_blocks(
+    program: @|lowered_ir|::LoweredProgram,
+    caller_index: u64,
+    block_start: u64,
+    block_offset: u64,
+    block_count: u64,
+    edges: @mutable [|rw_analysis|::CallEdge],
+    state: EdgeScanResult
+) -> EdgeScanResult
+    requires block_offset <= block_count
+    requires state.edge_count <= edges.length
+    ensures result.edge_count <= edges.length
+    terminates by block_count - block_offset
+{
+    transition block_offset == block_count {
+        true -> state,
+        false -> {
+            let block_index: u64 = block_start +| block_offset;
+            transition block_index >= program.blocks.length {
+                true -> state,
+                false -> {
+                    let block_row: |lowered_ir|::LoweredBlock = program.blocks[block_index];
+                    let with_crash: EdgeScanResult = EdgeScanResult {
+                        edge_count: state.edge_count,
+                        has_boundary_or_indirect: state.has_boundary_or_indirect,
+                        has_crash_term: state.has_crash_term || block_row.terminator_kind == |lowered_ir|::TERM_CRASH
+                    };
+                    let after_insts: EdgeScanResult = scan_block_instructions(
+                        program,
+                        caller_index,
+                        block_row.inst_start as u64,
+                        0u64,
+                        block_row.inst_count as u64,
+                        edges,
+                        with_crash
+                    );
+                    scan_machine_blocks(program, caller_index, block_start, block_offset + 1u64, block_count, edges, after_insts)
+                }
+            }
+        }
+    }
+}
+
+machine unique_machine_slot(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    name_bytes: @[u8],
+    slot: u64,
+    machine_count: u64,
+    found_slot: u64,
+    match_count: u64
+) -> u64
+    requires slot <= machine_count
+    requires machine_count <= program.machines.length
+    terminates by machine_count - slot
+{
+    transition slot == machine_count {
+        true ->
+            match match_count == 1u64 {
+                true -> found_slot,
+                false -> machine_count
+            },
+        false -> {
+            let symbol: u32 = program.machines[slot].sym_id;
+            let symbol_slot: u64 = (symbol as u64) -| 1u64;
+            let matched: bool = symbol > 0u32 && symbol <= resolved.symbol_count && symbol_slot < |resolved_table|::MAX_SYMBOLS && resolved.symbol_kind[symbol_slot] == |resolved_table|::KIND_MACHINE
+                && |resolved_table|::name_equals(@resolved.names, resolved.symbol_name[symbol_slot], name_bytes);
+            transition matched {
+                true -> unique_machine_slot(resolved, program, name_bytes, slot + 1u64, machine_count, slot, match_count +| 1u64),
+                false -> unique_machine_slot(resolved, program, name_bytes, slot + 1u64, machine_count, found_slot, match_count)
+            }
+        }
+    }
+}
+
+machine token_matches(
+    source: @[u8],
+    token: |rw_tokens|::CodeToken,
+    expected: @[u8]
+) -> bool {
+    transition token.start <= source.length && token.len <= source.length - token.start {
+        true ->
+            |text|::source_bytes_eq(
+                source,
+                |text|::SourceByteRange { start: token.start, end: token.start + token.len },
+                expected,
+                |text|::SourceByteRange { start: 0, end: expected.length }
+            ),
+        false -> false
+    }
+}
+
+machine clause_candidate(
+    anchor: |rw_plan|::ByteSpan,
+    rule: u8,
+    target_kind: u8
+) -> |rw_plan|::RewriteCandidateRow {
+    |rw_plan|::RewriteCandidateRow {
+        anchor: anchor,
+        rule: rule,
+        target_kind: target_kind,
+        strip_suspend: false,
+        strip_block: false
+    }
+}
+
+machine append_header_clause(
+    token: |rw_tokens|::CodeToken,
+    has_question: bool,
+    machine_span: |rw_plan|::ByteSpan,
+    node: |rw_analysis|::MachineEffectNode,
+    rule_mask: u8,
+    candidates: @mutable [|rw_plan|::RewriteCandidateRow],
+    candidate_count: u64
+) -> bool
+    requires candidate_count < candidates.length
+{
+    let keyword_span: |rw_plan|::ByteSpan = |rw_plan|::ByteSpan { start: token.start, end: token.start +| token.len };
+    transition {
+        token.kind == |rw_tokens|::TOK_TERMINATES && has_question && (rule_mask & |src|::REWRITE_MASK_TERMINATES) != 0u8 && !node.may_diverge -> {
+            candidates[candidate_count] = clause_candidate(machine_span, |rw_rules|::RULE_REDUNDANT_TERMINATES, |rw_plan|::TARGET_MACHINE_TERMINATES);
+            true
+        },
+        token.kind == |rw_tokens|::TOK_SUSPENDS && has_question && (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && !node.may_suspend -> {
+            candidates[candidate_count] = clause_candidate(keyword_span, |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES, |rw_plan|::TARGET_MACHINE_SUSPENDS);
+            true
+        },
+        token.kind == |rw_tokens|::TOK_BLOCKS && has_question && (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && !node.may_block -> {
+            candidates[candidate_count] = clause_candidate(keyword_span, |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES, |rw_plan|::TARGET_MACHINE_BLOCKS);
+            true
+        },
+        token.kind == |rw_tokens|::TOK_CRASHES && has_question && (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && !node.all_crashes && node.crash_mask == 0u64 -> {
+            candidates[candidate_count] = clause_candidate(keyword_span, |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES, |rw_plan|::TARGET_MACHINE_CRASHES);
+            true
+        },
+        token.kind == |rw_tokens|::TOK_INVOKES && (rule_mask & |src|::REWRITE_MASK_INVOKES) != 0u8 && !node.all_invokes && node.service_mask == 0u64 -> {
+            candidates[candidate_count] = clause_candidate(keyword_span, |rw_rules|::RULE_REDUNDANT_INVOKES, |rw_plan|::TARGET_MACHINE_INVOKES);
+            true
+        },
+        _ -> false
+    }
+}
+
+machine scan_header(
+    code_tokens: @[|rw_tokens|::CodeToken],
+    token_cursor: u64,
+    token_count: u64,
+    machine_span: |rw_plan|::ByteSpan,
+    node: |rw_analysis|::MachineEffectNode,
+    rule_mask: u8,
+    candidates: @mutable [|rw_plan|::RewriteCandidateRow],
+    candidate_count: u64
+) -> u64
+    requires token_count <= code_tokens.length
+    requires token_cursor <= token_count
+    requires candidate_count <= candidates.length
+    ensures result <= candidates.length
+    terminates by token_count - token_cursor
+{
+    transition token_cursor == token_count || candidate_count == candidates.length {
+        true -> candidate_count,
+        false -> {
+            let token: |rw_tokens|::CodeToken = code_tokens[token_cursor];
+            transition token.kind == |rw_tokens|::TOK_LBRACE || token.kind == |rw_tokens|::TOK_SEMI {
+                true -> candidate_count,
+                false -> {
+                    let has_question: bool = token_cursor +| 1u64 < token_count && code_tokens[token_cursor +| 1u64].kind == |rw_tokens|::TOK_QUESTION;
+                    let added: bool = append_header_clause(token, has_question, machine_span, node, rule_mask, candidates, candidate_count);
+                    let next_count: u64 = match added {
+                        true -> candidate_count + 1u64,
+                        false -> candidate_count
+                    };
+                    scan_header(code_tokens, token_cursor + 1u64, token_count, machine_span, node, rule_mask, candidates, next_count)
+                }
+            }
+        }
+    }
+}
+
+// machine_count is outside the valid slot range. Ambiguous or missing names
+// cannot supply checked effects for an edit.
+machine header_machine_slot(
+    source: @[u8],
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    machine_count: u64,
+    code_tokens: @[|rw_tokens|::CodeToken],
+    cursor: u64
+) -> u64
+    requires machine_count <= program.machines.length
+    requires cursor < code_tokens.length
+{
+    transition {
+        code_tokens[cursor].kind != |rw_tokens|::TOK_MACHINE || cursor + 1 >= code_tokens.length -> machine_count,
+        cursor > 0 && token_matches(source, code_tokens[cursor - 1], "public") -> machine_count,
+        _ -> {
+            let name_token: |rw_tokens|::CodeToken = code_tokens[cursor + 1];
+            let start: u64 = name_token.start;
+            let length: u64 = name_token.len;
+            match name_token.kind == |rw_tokens|::TOK_IDENT && start <= source.length && length <= source.length - start {
+                false -> machine_count,
+                true -> {
+                    let name: @[u8] = @source[start..start + length];
+                    unique_machine_slot(resolved, program, name, 0, machine_count, 0, 0)
+                }
+            }
+        }
+    }
+}
+
+machine collect_candidates(
+    source: @[u8],
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    machine_count: u64,
+    nodes: @[|rw_analysis|::MachineEffectNode],
+    code_tokens: @[|rw_tokens|::CodeToken],
+    token_cursor: u64,
+    token_count: u64,
+    rule_mask: u8,
+    candidates: @mutable [|rw_plan|::RewriteCandidateRow],
+    candidate_count: u64
+) -> u64
+    requires machine_count <= program.machines.length
+    requires machine_count <= nodes.length
+    requires token_count <= code_tokens.length
+    requires token_cursor <= token_count
+    requires candidate_count <= candidates.length
+    ensures result <= candidates.length
+    terminates by token_count - token_cursor
+{
+    transition token_cursor == token_count {
+        true -> candidate_count,
+        false -> {
+            let slot: u64 = header_machine_slot(source, resolved, program, machine_count, @code_tokens[..token_count], token_cursor);
+            let next_count: u64 = match slot < machine_count && nodes[slot].rewritable {
+                false -> candidate_count,
+                true -> {
+                    let token: |rw_tokens|::CodeToken = code_tokens[token_cursor];
+                    let machine_span: |rw_plan|::ByteSpan = |rw_plan|::ByteSpan { start: token.start, end: token.start +| token.len };
+                    scan_header(code_tokens, token_cursor + 1, token_count, machine_span, nodes[slot], rule_mask, candidates, candidate_count)
+                }
+            };
+            collect_candidates(
+                source,
+                resolved,
+                program,
+                machine_count,
+                nodes,
+                code_tokens,
+                token_cursor + 1u64,
+                token_count,
+                rule_mask,
+                candidates,
+                next_count
+            )
+        }
+    }
+}

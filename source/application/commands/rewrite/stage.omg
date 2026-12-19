@@ -5,8 +5,8 @@ use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {platform_custody}/capabilities/host_capability.omg as custody;
 use {platform_custody}/files/record_file.omg as names;
-use {system}/filesystem.omg;
-use {system}/filesystem_host.omg as paths;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as paths;
 use {wire}/codec_bytes.omg as codec;
 
 // Return the length of the owned path, or zero if staging failed.

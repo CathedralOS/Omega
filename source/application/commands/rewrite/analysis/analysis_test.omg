@@ -1,0 +1,176 @@
+use analysis.omg;
+use {omega_source_text}/source_text.omg as text;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {omega_source}/source.omg;
+use {source_rewrite}/plan.omg as edits;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+public data TestWorkspace {
+    resolved: |symbols|::ResolvedSyntaxSideTable;
+    program: |lowered|::LoweredProgram;
+    scratch: |analysis|::Workspace;
+    planned: |edits|::PlannedEditTable;
+    replacement: [u8; 128];
+}
+
+public trait AnalysisTests {
+    machine run(
+        workspace: @mutable TestWorkspace
+    )
+        crashes? Trap;
+}
+
+public data AnalysisTest = machine(workspace: @mutable TestWorkspace) crashes? Trap;
+
+public machine with_workspace<const Test: AnalysisTest>()
+    crashes? Trap
+{
+    mutable workspace: TestWorkspace;
+    Test(@mutable workspace);
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine prepare_helper(
+    workspace: @mutable TestWorkspace
+) {
+    workspace.resolved.symbol_count = 1;
+    workspace.resolved.symbol_kind[0] = |symbols|::KIND_MACHINE;
+    let helper_name: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "helper");
+    workspace.resolved.symbol_name[0] = helper_name;
+    workspace.program.machine_count = 1;
+    workspace.program.machines[0].sym_id = 1;
+    workspace.program.machines[0].block_count = 1;
+    workspace.program.block_count = 1;
+    workspace.program.blocks[0].terminator_kind = |lowered|::TERM_RETURN;
+}
+
+machine plan_helper(
+    workspace: @mutable TestWorkspace
+) -> |analysis|::Outcome {
+    |analysis|::plan(
+        "machine helper() terminates? { }",
+        |source|::REWRITE_MASK_TERMINATES,
+        @workspace.resolved,
+        @workspace.program,
+        @mutable workspace.scratch,
+        @mutable workspace.planned,
+        @mutable workspace.replacement[..]
+    )
+}
+
+public machine test_checked_body(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap
+{
+    prepare_helper(workspace);
+    transition plan_helper(workspace) {
+        |analysis|::Outcome::Changed { edit_count, written_length } -> {
+            require_true(edit_count == 1 && written_length == 20);
+            transition written_length <= workspace.replacement.length {
+                true -> require_true(|source|::verify_rewrite_unchanged(@workspace.replacement[..written_length], "machine helper() { }")),
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_ambiguous_name_across_machine_pages(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap
+{
+    prepare_helper(workspace);
+    // A duplicate beyond the former 512-machine cutoff makes this name ambiguous.
+    workspace.program.machine_count = 513;
+    workspace.program.machines[512].sym_id = 1;
+    workspace.program.machines[512].block_count = 1;
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
+    require_true(workspace.planned.edit_count == 0);
+}
+
+public machine test_refuse_incomplete_analysis(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap
+{
+    prepare_helper(workspace);
+    workspace.program.machines[0].block_count = 0;
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
+    workspace.program.machine_count = (|lowered|::MAX_LOWERED_MACHINES + 1u64) as u32;
+    transition plan_helper(workspace) {
+        |analysis|::Outcome::Refused { reason } -> require_true(reason in |analysis|::Refusal::MachineCapacity),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// A synthetic header stresses the collector directly. At the first extra
+// finding, planning must refuse before attempting to resolve any clause.
+public machine test_excess_candidates_do_not_publish_a_prefix(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap
+{
+    prepare_helper(workspace);
+    mutable header: [u8; 640];
+    let start: u64 = |text|::append_bytes(@mutable header[..], 0, "machine helper() ");
+    let end: u64 = repeat_clause(@mutable header[..], start, |edits|::MAX_PLANNED_EDITS + 1);
+    let length: u64 = |text|::append_bytes(@mutable header[..], end, "{ }");
+    let outcome: |analysis|::Outcome = |analysis|::plan(
+        @header[..length],
+        |source|::REWRITE_MASK_EFFECT_CLAUSES,
+        @workspace.resolved,
+        @workspace.program,
+        @mutable workspace.scratch,
+        @mutable workspace.planned,
+        @mutable workspace.replacement[..]
+    );
+    require_true(workspace.planned.edit_count == 0);
+    transition outcome {
+        |analysis|::Outcome::Refused { reason } -> require_true(reason in |analysis|::Refusal::CandidateCapacity),
+        _ -> {
+            crash Trap;
+        }
+    }
+
+    machine repeat_clause(
+        header: @mutable [u8],
+        offset: u64,
+        remaining: u64
+    ) -> u64
+        requires offset <= header.length
+        ensures result <= header.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> offset,
+            false -> {
+                let next: u64 = |text|::append_bytes(header, offset, "blocks? ");
+                repeat_clause(header, next, remaining - 1)
+            }
+        }
+    }
+}
