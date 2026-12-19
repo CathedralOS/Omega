@@ -636,3 +636,53 @@ public machine mprov_require_complete_resident_slices(
 ) -> u8 {
     |rf|::require_complete_resident_slices(binding, residents, vacancy_count)
 }
+
+public machine mprov_flat_spans_push(
+    state: |rf|::FlatSegmentSpansState,
+    spans: @mutable [|rf|::SegmentSpan],
+    segments: @mutable [|rf|::PathSegment],
+    path: @[|rf|::PathSegment]
+) -> |rf|::FlatSpanMutationResult {
+    |rf|::flat_spans_push(state, spans, segments, path)
+}
+
+public machine mprov_flat_spans_push_joined(
+    state: |rf|::FlatSegmentSpansState,
+    spans: @mutable [|rf|::SegmentSpan],
+    segments: @mutable [|rf|::PathSegment],
+    prefix: @[|rf|::PathSegment],
+    suffix: @[|rf|::PathSegment]
+) -> |rf|::FlatSpanMutationResult {
+    |rf|::flat_spans_push_joined(state, spans, segments, prefix, suffix)
+}
+
+public machine mprov_flat_spans_swap_remove(
+    state: |rf|::FlatSegmentSpansState,
+    spans: @mutable [|rf|::SegmentSpan],
+    segments: @mutable [|rf|::PathSegment],
+    compact_scratch: @mutable [|rf|::PathSegment],
+    index: u64
+) -> |rf|::FlatSpanMutationResult {
+    |rf|::flat_spans_swap_remove(state, spans, segments, compact_scratch, index)
+}
+
+public machine mprov_prepare_occupancy_change_csr(
+    state: |rf|::FlatSegmentSpansState,
+    spans: @[|rf|::SegmentSpan],
+    segments: @[|rf|::PathSegment],
+    path: @[|rf|::PathSegment],
+    accessor_kind: u8
+) -> |rf|::OccupancyPrepareResult {
+    |rf|::prepare_occupancy_change_csr(state, spans, segments, path, accessor_kind)
+}
+
+public machine mprov_commit_occupancy_change_csr(
+    change: |rf|::OccupancyChange,
+    state: |rf|::FlatSegmentSpansState,
+    spans: @mutable [|rf|::SegmentSpan],
+    segments: @mutable [|rf|::PathSegment],
+    compact_scratch: @mutable [|rf|::PathSegment],
+    path: @[|rf|::PathSegment]
+) -> |rf|::FlatSpanMutationResult {
+    |rf|::commit_occupancy_change_csr(change, state, spans, segments, compact_scratch, path)
+}
