@@ -1798,30 +1798,56 @@ machine subslice(
     let failed: FieldStep = FieldStep { next_dest: dest, .. };
     let place: u64 = op.left;
     let index: |body|::RuntimeIndex = op.runtime_index;
-    let pointer: u64 = locals.next_register;
+    let stride: u64 = match op.constant == 0 {
+        true -> 1,
+        false -> op.constant
+    };
+    let scaled: bool = stride != 1;
+    let reg: u64 = locals.next_register;
+    let pointer: u64 = match scaled {
+        true -> reg +| 2,
+        false -> reg
+    };
     let count: u64 = pointer +| 1;
+    let op1: u64 = dest +| 1;
+    let op2: u64 = dest +| 2;
+    let op3: u64 = dest +| 3;
     transition {
+        stride != 1 && stride != 2 && stride != 4 && stride != 8 -> failed,
         place == 0 || place > locals.homes.length || op.right == 0 || op.right > locals.homes.length -> failed,
         !|sets|::contains (locals.layout.byte_views, op.right) || !|sets|::contains (locals.layout.byte_views, place) -> failed,
         index.value == 0 || index.end == 0 || index.measurement == 0 || index.obligation == 0 || !|body|::same_type(index.carrier, |body|::unsigned_type(64)) ->
             failed,
-        pointer == 0 || count >= |ir|::MAX_ABSTRACT_VREGS || index.value >= pointer || index.end >= pointer || dest >= operations.length || dest +| 1 >= operations.length ->
+        reg == 0 || count >= |ir|::MAX_ABSTRACT_VREGS || index.value >= reg || index.end >= reg || dest >= operations.length || op1 >= operations.length ->
             failed,
+        scaled && (op2 >= operations.length || op3 >= operations.length) -> failed,
         _ -> {
             let base: u64 = byte_pointer(locals, op.right);
             transition {
-                base == 0 || base >= pointer || !establish(locals, place, 2) -> failed,
+                base == 0 || base >= reg || !establish(locals, place, 2) -> failed,
                 _ -> {
                     let address: LocalField = field_at(locals, place, 0);
                     let extent: LocalField = field_at(locals, place, 1);
                     transition store_field(locals, address, pointer) && store_field(locals, extent, count) {
                         false -> failed,
                         true -> {
-                            operations[dest] = address_math(op.id, |ir|::ADMIT_OP_ADD, pointer, base, index.value);
-                            operations[dest +| 1] = address_math(op.id, |ir|::ADMIT_OP_SUB, count, index.end, index.value);
+                            let next: u64 = match scaled {
+                                false -> {
+                                    operations[dest] = address_math(op.id, |ir|::ADMIT_OP_ADD, pointer, base, index.value);
+                                    operations[op1] = address_math(op.id, |ir|::ADMIT_OP_SUB, count, index.end, index.value);
+                                    dest +| 2
+                                },
+                                true -> {
+                                    operations[dest] = constant(reg, stride);
+                                    operations[op1] = address_math(op.id, |ir|::ADMIT_OP_MUL, reg +| 1, index.value, reg);
+                                    operations[op2] = address_math(op.id, |ir|::ADMIT_OP_ADD, pointer, base, reg +| 1);
+                                    operations[op3] = address_math(op.id, |ir|::ADMIT_OP_SUB, count, index.end, index.value);
+                                    dest +| 4
+                                }
+                            };
                             locals.next_register = count +| 1;
                             locals.homes[place - 1].reference = true;
-                            FieldStep { ok: true, next_dest: dest +| 2 }
+                            FieldStep { ok: true, next_dest: next }
                         }
                     }
                 }
@@ -1848,8 +1874,7 @@ machine indexed_read(
     let first: LocalField = field_at(locals, place, index.field -| 1);
     let shape: |abi|::ValueShape = field_geometry(op.result.scalar_type);
     let stride: u64 = match {
-        measured -> 1,
-        member -> |zeroed|::compute_aligned_stride(shape.byte_size as u64, shape.alignment as u64),
+        measured || member -> |zeroed|::compute_aligned_stride(shape.byte_size as u64, shape.alignment as u64),
         _ -> location(locals, place, 0).stride
     };
     mutable cursor: u64 = dest;
@@ -1862,16 +1887,17 @@ machine indexed_read(
         true -> reg,
         false -> reg +| 2
     };
+    let mul_at: u64 = cursor +| 1;
     let at: u64 = cursor +| (pointer -| reg);
     transition {
-        cursor >= operations.length || (stride != 1 && cursor +| 1 >= operations.length) -> rejected,
+        cursor >= operations.length || at >= operations.length -> rejected,
+        stride != 1 && mul_at >= operations.length -> rejected,
         stride == 0 || place == 0 || place > locals.homes.length || place > locals.arrays.length -> rejected,
-        measured != (index.measurement != 0) || (measured && (index.extent != 0 || !|body|::same_type(op.result.scalar_type, |body|::unsigned_type(8)))) ->
-            rejected,
+        measured != (index.measurement != 0) || (measured && (index.extent != 0 || shape.byte_size == 0 || shape.byte_size > 8)) -> rejected,
         member && record == 0 -> rejected,
         (!member && index.extent != (locals.arrays[place - 1].extent as u64)) || index.obligation == 0 || index.value == 0 || index.value >= |ir|::MAX_ABSTRACT_VREGS ->
             rejected,
-        op.result.id == 0 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || reg == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS || at >= operations.length -> rejected,
+        op.result.id == 0 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || reg == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
         _ -> {
             let base: u64 = match measured {
                 false -> locals.homes[place - 1].address,
@@ -1883,7 +1909,7 @@ machine indexed_read(
                 true -> index.value,
                 false -> {
                     operations[cursor] = constant(reg, stride);
-                    operations[cursor +| 1] = address_math(op.id, |ir|::ADMIT_OP_MUL, reg +| 1, index.value, reg);
+                    operations[mul_at] = address_math(op.id, |ir|::ADMIT_OP_MUL, reg +| 1, index.value, reg);
                     reg +| 1
                 }
             };
@@ -1926,7 +1952,7 @@ machine borrow_bytes(
         place == 0 || place > locals.homes.length || array == 0 || array > locals.arrays.length || array > locals.homes.length || array > locals.layout.array_elements.length ->
             failed,
         !locals.arrays[array - 1].live || op.constant == 0 || op.constant != (locals.arrays[array - 1].extent as u64) -> failed,
-        !|body|::same_type(locals.layout.array_elements[array - 1], |body|::unsigned_type(8)) -> failed,
+        locals.layout.array_elements[array - 1].tag == 0 -> failed,
         !|body|::same_type(|body|::local_field_type(@locals.layout, place, 0), |body|::address_type()) || !|body|::same_type(|body|::local_field_type(@locals.layout, place, 1), |body|::unsigned_type(64)) ->
             failed,
         dest >= operations.length || count == 0 || count >= |ir|::MAX_ABSTRACT_VREGS -> failed,

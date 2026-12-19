@@ -7897,3 +7897,69 @@ public machine test_projected_array_store_updates_fixed_and_invalidates_dynamic_
     require_true(|sources|::source(@table, @caller, @args[..], @ops[..3], 1, 1, 0) in |conditions|::Term::Invalid);
     require_true(|sources|::source(@table, @caller, @args[..], @ops[..3], 1, 0, 0) in |conditions|::Term::Invalid);
 }
+
+public machine test_scalar_element_view_read_decodes_and_rejects_mismatches()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0] = |homes|::Place {
+        storage: 3,
+        order: 1,
+        count: 2,
+        element_storage: 2,
+        view_element: |places|::ScalarTypeWire {
+            tag: |places|::SCALAR_INTEGER,
+            sub_tag: |places|::INT_WIRE_SIGNED,
+            width_bits: 32,
+            ..
+        },
+        byte_view: true,
+        live: true,
+        ..
+    };
+
+    // OP_ELEMENT_VIEW_READ (81u8) wire layout: u64 place_id, u64 index, u64 length, u64 obligation.
+    mutable wire: [u8; 32];
+    wire[0] = 1;
+    wire[8] = 3;
+    wire[16] = 4;
+    wire[24] = 9;
+    mutable pos: |cursor|::Cursor;
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+        kind: 81u8,
+        result: |body|::ScalarValue { id: 5, scalar_type: |body|::signed_type(32) },
+        ..
+    };
+
+    // Positive: matching i32 scalar element view decodes and normalizes to OP_BYTE_SEQUENCE_READ.
+    require_true(|body|::read_collection(@wire[..], @mutable pos, @mutable op, @locals));
+    require_true(pos.offset == wire.length && op.kind == |structural|::OP_BYTE_SEQUENCE_READ && op.left == 1);
+    require_true(op.runtime_index.value == 3 && op.runtime_index.measurement == 4 && op.runtime_index.obligation == 9);
+
+    // Negative twin 1: mismatched scalar type (u32 or u8 instead of i32) fails closed.
+    op.kind = 81u8;
+    op.result.scalar_type = |body|::unsigned_type(32);
+    pos.offset = 0;
+    require_true(!|body|::read_collection(@wire[..], @mutable pos, @mutable op, @locals));
+    op.result.scalar_type = |body|::unsigned_type(8);
+    pos.offset = 0;
+    require_true(!|body|::read_collection(@wire[..], @mutable pos, @mutable op, @locals));
+
+    // Negative twin 2: OP_BYTE_SEQUENCE_READ on a non-u8 element view fails closed.
+    op.kind = |structural|::OP_BYTE_SEQUENCE_READ;
+    op.result.scalar_type = |body|::unsigned_type(8);
+    pos.offset = 0;
+    require_true(!|body|::read_collection(@wire[..], @mutable pos, @mutable op, @locals));
+
+    // Negative twin 3: projected view descriptor (first_word == 0) and truncated wire fail closed.
+    op.kind = 81u8;
+    op.result.scalar_type = |body|::signed_type(32);
+    wire[0] = 0;
+    pos.offset = 0;
+    require_true(!|body|::read_collection(@wire[..], @mutable pos, @mutable op, @locals));
+    wire[0] = 1;
+    pos.offset = 0;
+    require_true(!|body|::read_collection(@wire[..31], @mutable pos, @mutable op, @locals));
+}

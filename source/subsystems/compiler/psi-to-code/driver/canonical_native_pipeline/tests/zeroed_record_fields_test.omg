@@ -3739,3 +3739,152 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
         @mutable bufs.bridge_workspace.input_program
     ).ok);
 }
+
+public machine test_scalar_element_view_borrow_read_and_subslice_stride(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    let i32_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(32);
+    let addr_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    bufs.publish_input.blocks.records.count = 0;
+    bufs.bridge_workspace.input_program = |abstract_ir|::AdmittedNativeInputProgram { .. };
+    mutable locals: |places|::LocalFields;
+    // Place 1: materialized [i32; 3] array; Place 2: @[i32] view; Place 3: @[i32] subslice.
+    locals.layout.array_elements[0] = i32_type;
+    locals.layout.frame_required[0] = true;
+    locals.layout.first[1] = 0;
+    locals.layout.first[2] = 2;
+    locals.layout.field_count = 4;
+    locals.layout.fields[0] = addr_type;
+    locals.layout.fields[1] = u64_type;
+    locals.layout.fields[2] = addr_type;
+    locals.layout.fields[3] = u64_type;
+    locals.layout.byte_views = |sets|::set(|sets|::set(|sets|::PlaceSet { .. }, 2, true), 3, true);
+    locals.next_register = 20;
+    let init_args: [u64; 3] = [1, 2, 3];
+
+    let establish_array: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 1,
+        kind: |structural|::OP_ESTABLISH_SCALAR_ARRAY,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        left: 1,
+        right: 3,
+        argument_start: 0,
+        argument_count: 3,
+        ..
+    };
+    let step_array: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @init_args[..],
+        @mutable locals,
+        establish_array,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step_array.ok && step_array.next_dest == 4 && locals.homes[0].address != 0);
+
+    // Borrow @[i32] from [i32; 3] into place 2.
+    let borrow_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2,
+        kind: |structural|::OP_ESTABLISH_ELEMENT_VIEW,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        left: 2,
+        right: 1,
+        constant: 3,
+        ..
+    };
+    let step_borrow: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @init_args[..],
+        @mutable locals,
+        borrow_op,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        4,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step_borrow.ok && step_borrow.next_dest == 5 && locals.homes[1].reference);
+
+    // Subslice place 2 -> place 3 with stride 4: emits const(4), mul, add, sub (4 ops).
+    mutable subslice_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3,
+        kind: |structural|::OP_BYTE_SEQUENCE_SUBSLICE,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        left: 3,
+        right: 2,
+        constant: 4,
+        runtime_index: |scalar_body|::RuntimeIndex {
+            value: 5,
+            end: 6,
+            measurement: 7,
+            obligation: 1,
+            carrier: u64_type,
+            ..
+        },
+        ..
+    };
+    let step_subslice: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @init_args[..],
+        @mutable locals,
+        subslice_op,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        5,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step_subslice.ok && step_subslice.next_dest == 9 && locals.homes[2].reference);
+    require_ok(bufs.bridge_workspace.input_program.operations[5].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.bridge_workspace.input_program.operations[5].immediate_magnitude == 4);
+    require_ok(bufs.bridge_workspace.input_program.operations[6].operation_kind == |abstract_ir|::ADMIT_OP_MUL);
+    require_ok(bufs.bridge_workspace.input_program.operations[7].operation_kind == |abstract_ir|::ADMIT_OP_ADD);
+    require_ok(bufs.bridge_workspace.input_program.operations[8].operation_kind == |abstract_ir|::ADMIT_OP_SUB);
+
+    // Measured element read from place 3 for i32: emits const(4), mul, add, load(4 bytes) (4 ops).
+    let read_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 4,
+        kind: |structural|::OP_BYTE_SEQUENCE_READ,
+        result: |scalar_body|::ScalarValue { id: 10, scalar_type: i32_type },
+        left: 3,
+        runtime_index: |scalar_body|::RuntimeIndex {
+            value: 8,
+            measurement: 9,
+            obligation: 2,
+            carrier: u64_type,
+            ..
+        },
+        ..
+    };
+    let step_read: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @init_args[..],
+        @mutable locals,
+        read_op,
+        |abstract_ir|::SCALAR_TYPE_I32,
+        false,
+        9,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step_read.ok && step_read.next_dest == 13);
+    require_ok(bufs.bridge_workspace.input_program.operations[9].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.bridge_workspace.input_program.operations[9].immediate_magnitude == 4);
+    require_ok(bufs.bridge_workspace.input_program.operations[10].operation_kind == |abstract_ir|::ADMIT_OP_MUL);
+    require_ok(bufs.bridge_workspace.input_program.operations[12].operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && bufs.bridge_workspace.input_program.operations[12].storage_access_bytes == 4);
+
+    // Fail-closed check: non-power-of-two stride (3) is rejected.
+    subslice_op.constant = 3;
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @init_args[..],
+        @mutable locals,
+        subslice_op,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        13,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+}
