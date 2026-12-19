@@ -1,0 +1,103 @@
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use inspection/scalar_inspection.omg as program;
+use inspection/callable_inputs.omg as inputs;
+
+public trait CallableInputTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// The first named call takes the callable second. The next forwards
+// it in position zero. Distinct wire IDs keep all three scopes apart.
+public machine forwarded_input()
+    satisfies CallableInputTests::run
+    crashes? Trap
+{
+    mutable graph: |scope|::ScalarGraph;
+    mutable summary: |program|::ScalarProgram;
+    mutable formals: [|inputs|::Formal; 5];
+    mutable params: [|scalar|::ScalarValue; 3];
+    mutable ops: [|scalar|::ScalarOperation; 6];
+    mutable arguments: [u64; 5] = [12, 13, 12, 13, 29];
+    mutable descriptors: [|callables|::MachineDescriptorRow; 2];
+    graph.count = 5;
+    summary.count = 5;
+    summary.contract.entry = 7;
+    graph.rows[0].decl.
+    machine = 7;
+    graph.rows[1].decl.
+    machine = 11;
+    graph.rows[2].decl.
+    machine = 17;
+    graph.rows[3].decl.
+    machine = 23;
+    graph.rows[4].decl.
+    machine = 31;
+    graph.rows[1].decl.invoked_parameter = 2;
+    graph.rows[2].decl.invoked_parameter = 1;
+    summary.machines[0].body.operation_count = 4;
+    summary.machines[1].first_operation = 4;
+    summary.machines[1].body.operation_count = 1;
+    summary.machines[1].body.parameter_count = 2;
+    summary.machines[2].first_operation = 5;
+    summary.machines[2].body.operation_count = 1;
+    summary.machines[2].first_parameter = 2;
+    summary.machines[2].body.parameter_count = 1;
+    let ty: |scalar|::ScalarType = |scalar|::callable_type(4);
+    params[1] = |scalar|::ScalarValue { id: 29, scalar_type: ty };
+    params[2] = |scalar|::ScalarValue { id: 37, scalar_type: ty };
+    descriptors[0] = |callables|::MachineDescriptorRow { descriptor_id: 1, contract_id: 4, machine_id: 23, .. };
+    descriptors[1] = |callables|::MachineDescriptorRow { descriptor_id: 2, contract_id: 4, machine_id: 31, .. };
+    ops[0] = |scalar|::ScalarOperation {
+        kind: |scalar|::SELECT_MACHINE,
+        callee: 1,
+        result: |scalar|::ScalarValue { id: 13, scalar_type: ty },
+        ..
+    };
+    ops[1] = |scalar|::ScalarOperation {
+        kind: |scalar|::SELECT_MACHINE,
+        callee: 2,
+        result: |scalar|::ScalarValue { id: 14, scalar_type: ty },
+        ..
+    };
+    ops[2] = |scalar|::ScalarOperation { kind: |scalar|::UNIT_CALL, callee: 11, argument_count: 2, .. };
+    ops[3] = |scalar|::ScalarOperation {
+        kind: |scalar|::UNIT_CALL,
+        callee: 11,
+        argument_start: 2,
+        argument_count: 2,
+        ..
+    };
+    ops[4] = |scalar|::ScalarOperation {
+        kind: |scalar|::UNIT_CALL,
+        callee: 17,
+        argument_start: 4,
+        argument_count: 1,
+        ..
+    };
+    ops[5] = |scalar|::ScalarOperation { kind: |scalar|::CALL_MACHINE, callee: 4, left: 37, .. };
+    require_ok(|inputs|::resolve(@graph, @summary, @params[..], @ops[..], @arguments[..], @descriptors[..], @mutable formals[..]));
+    require_ok(formals[1].target == 23 && formals[2].target == 23);
+    // A second descriptor of the same type is reachable only on the second edge.
+    arguments[3] = 14;
+    require_ok(!|inputs|::resolve(@graph, @summary, @params[..], @ops[..], @arguments[..], @descriptors[..], @mutable formals[..]));
+    arguments[3] = 13;
+    require_ok(!|inputs|::resolve(@graph, @summary, @params[..], @ops[..], @arguments[..4], @descriptors[..], @mutable formals[..]));
+    descriptors[0].contract_id = 5;
+    require_ok(!|inputs|::resolve(@graph, @summary, @params[..], @ops[..], @arguments[..], @descriptors[..], @mutable formals[..]));
+}

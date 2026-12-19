@@ -427,13 +427,15 @@ machine optional_operand(
 machine operands(
     map: @Registers,
     ops: @mutable [|body|::ScalarOperation],
+    args: @mutable [u64],
+    base: u64,
     i: u64
 ) -> bool
     requires i <= ops.length
     terminates by ops.length - i
 {
     transition i < ops.length {
-        false -> true,
+        false -> arguments(map, args, 0),
         true -> {
             let op: |body|::ScalarOperation = ops[i];
             let local: bool = |body|::local_record_operation(op.kind);
@@ -455,10 +457,78 @@ machine operands(
             ops[i].runtime_index.end = end;
             ops[i].left = left;
             ops[i].right = right;
-            transition (op.runtime_index.end != 0 && end == 0) || (op.runtime_index.measurement != 0 && measurement == 0) || (op.runtime_index.value != 0
-                    && index == 0) || (use_left && left == 0) || (use_right && right == 0) {
-                true -> false,
-                false -> operands(map, ops, i + 1)
+            let start: u64 = op.argument_start -| base;
+            let limit: u64 = start +| op.argument_count;
+            let kept: u64 = limit -| 1;
+            transition {
+                (op.runtime_index.end != 0 && end == 0) || (op.runtime_index.measurement != 0 && measurement == 0) || (op.runtime_index.value != 0 && index == 0) || (use_left && left == 0) || (use_right && right == 0) ->
+                    false,
+                op.callable_argument == 0 -> operands(map, ops, args, base, i + 1),
+                !|body|::direct_call(op.kind) || op.argument_start < base || start >= limit || limit > args.length || kept >= limit || op.callable_argument > limit - start ->
+                    false,
+                _ -> {
+                    // Argument spans follow wire order. Finish this prefix
+                    // without translating the vacated slot or moving later spans.
+                    shift(@mutable args[start..limit], op.callable_argument);
+                    ops[i].argument_count = op.argument_count -| 1;
+                    ops[i].callable_argument = 0;
+                    transition arguments(map, @mutable args[..kept], 0) {
+                        false -> false,
+                        true -> operands(map, ops, @mutable args[limit..], base +| limit, i + 1)
+                    }
+                }
+            }
+        }
+    }
+    machine shift(
+        values: @mutable [u64],
+        pos: u64
+    )
+        requires pos <= values.length
+        terminates by values.length - pos
+    {
+        transition {
+            pos == 0 -> {},
+            pos == values.length -> {
+                values[pos - 1] = 0;
+            },
+            _ -> {
+                values[pos - 1] = values[pos];
+                shift(values, pos + 1)
+            }
+        }
+    }
+}
+
+// Only after checking the original signatures and proof substitutions can
+// a resolved callable disappear from both sides of the native call.
+machine runtime_parameters(
+    map: @mutable Registers,
+    params: @mutable [|body|::ScalarValue],
+    position: u64
+) -> bool {
+    transition {
+        position == 0 -> parameters(map, params, 0),
+        position > params.length || params[position - 1].scalar_type.contract_id == 0 -> false,
+        _ -> {
+            let count: u64 = params.length - 1;
+            shift(params, position);
+            parameters(map, @mutable params[..count], 0)
+        }
+    }
+
+    machine shift(
+        params: @mutable [|body|::ScalarValue],
+        index: u64
+    )
+        requires index <= params.length
+        terminates by params.length - index
+    {
+        transition index > 0 && index < params.length {
+            false -> {},
+            true -> {
+                params[index - 1] = params[index];
+                shift(params, index + 1)
             }
         }
     }
@@ -530,6 +600,8 @@ public machine compact(
     first: u64,
     count: u64,
     records: |inputs|::Span,
+    callable_parameter: u64,
+    first_argument: u64,
     params: @mutable [|body|::ScalarValue],
     ops: @mutable [|body|::ScalarOperation],
     args: @mutable [u64]
@@ -539,13 +611,13 @@ public machine compact(
     transition {
         map.count > |ir|::MAX_ABSTRACT_CALL_ARGS -> 0,
         !record_parameters(@mutable map, @blocks.records, records.first as u64, records.count as u64, 0) -> 0,
-        first > blocks.rows.length || count > blocks.rows.length - first || !parameters(@mutable map, params, 0) -> 0,
+        first > blocks.rows.length || count > blocks.rows.length - first || !runtime_parameters(@mutable map, params, callable_parameter) -> 0,
         _ -> {
             mark_writes(@mutable map, @blocks.records, @ops[..], 0);
             transition {
                 !block_parameters(@mutable map, blocks, first, count) -> 0,
                 !results(@mutable map, @mutable blocks.rows[first..first + count], ops, 0, 0) -> 0,
-                !operands(@map, ops, 0) || !arguments(@map, args, 0) || !exits(@map, blocks, first, count) -> 0,
+                !operands(@map, ops, args, first_argument, 0) || !exits(@map, blocks, first, count) -> 0,
                 map.count >= |ir|::MAX_ABSTRACT_VREGS -> 0,
                 _ -> map.count + 1
             }
