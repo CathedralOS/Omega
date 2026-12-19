@@ -1,16 +1,15 @@
 boundary trait Output {
-    machine write(
-        value: u8
-    )
+    machine value(
+    ) -> u8
         reaches none;
 }
 
 Writer satisfies Output {
-    machine write(
-        value: u8
-    )
+    machine value(
+    ) -> u8
         reaches none
     {
+        1u8
     }
 }
 
