@@ -415,7 +415,8 @@ public machine emit(
                         multiplicity: shape.multiplicity,
                         ..
                     },
-                inst.type_id == |types|::TYPE_UNIT -> |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
+                inst.type_id == |types|::TYPE_UNIT || inst.type_id == |types|::TYPE_NEVER ->
+                    |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
                 _ -> |codec|::boundary_call_result_scalar(result.scalar_type)
             };
             transition {

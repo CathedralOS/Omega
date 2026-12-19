@@ -971,7 +971,7 @@ public machine boundary_signature(
         _ -> {
             let signature: u32 = typed.sym_types[id - 1];
             let output: u32 = type_data_c(@typed.pool, signature);
-            transition type_kind(@typed.pool, signature) == TY_KIND_MACHINE && output != TYPE_NONE && output != TYPE_NEVER {
+            transition type_kind(@typed.pool, signature) == TY_KIND_MACHINE && output != TYPE_NONE {
                 true -> signature,
                 false -> TYPE_NONE
             }
@@ -1242,8 +1242,7 @@ public machine applied_boundary_signature(
                     },
                 type_kind(@typed.pool, row.receiver) != TY_KIND_GENERIC_INSTANCE || type_data_a(@typed.pool, row.receiver) != typed.boundary_owner[member - 1] ->
                     TYPE_NONE,
-                type_kind(@typed.pool, row.signature) != TY_KIND_MACHINE || type_data_c(@typed.pool, row.signature) == TYPE_NEVER || type_data_c(@typed.pool, row.signature) == TYPE_NONE ->
-                    TYPE_NONE,
+                type_kind(@typed.pool, row.signature) != TY_KIND_MACHINE || type_data_c(@typed.pool, row.signature) == TYPE_NONE -> TYPE_NONE,
                 _ -> row.signature
             }
         }
