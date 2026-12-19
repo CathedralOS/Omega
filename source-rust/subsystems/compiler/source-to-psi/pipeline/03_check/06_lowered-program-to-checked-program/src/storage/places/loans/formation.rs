@@ -887,7 +887,12 @@ impl<'a> Storage<'a> {
             let place = self.argument(source, concerns)?;
             let region = self.storage_loan_region(references, &place, at, concerns)?;
             if let Some(backing) = region.storage() {
-                sources.push(backing.clone());
+                let captured = if referent.is_none() && origin.exact && origin.sources.len() == 1 {
+                    backing.clone().capture_native_source(&place, &source.path)
+                } else {
+                    backing.clone()
+                };
+                sources.push(captured);
             } else if region.has_provider() {
                 sources.push(Backing::direct(place));
             } else {

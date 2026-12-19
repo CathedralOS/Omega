@@ -972,19 +972,42 @@ pub(crate) fn zeroed_byte_qualifications_hold<'a, 'path>(
         if !domain.is_pure_predicate() {
             return false;
         }
+        // A qualification may describe each element of an owned array.
+        // Walk the declared carrier once per wildcard, never a runtime index.
+        let mut carrier_root = root;
+        let mut start = 0;
         for (index, segment) in path.iter().enumerate() {
-            if let StructuralPathSegment::Case(selected) = segment {
-                let Some(parent) =
-                    crate::runtime_structural_path_tip(types.clone(), root, &path[..index])
-                else {
+            if matches!(
+                segment,
+                StructuralPathSegment::Case(_) | StructuralPathSegment::AllElements
+            ) {
+                let Some(parent) = crate::runtime_structural_path_tip(
+                    types.clone(),
+                    carrier_root,
+                    &path[start..index],
+                ) else {
                     return false;
                 };
-                if parent.shape.zero_case().map(|(case, _)| case.id) != Some(*selected) {
-                    return false;
+                if let StructuralPathSegment::Case(selected) = segment {
+                    if parent.shape.zero_case().map(|(case, _)| case.id) != Some(*selected) {
+                        return false;
+                    }
+                } else {
+                    let StructuralTypeShape::FixedArray {
+                        element,
+                        length: terminal_psi::ArrayExtent::Literal(_),
+                    } = parent.shape
+                    else {
+                        return false;
+                    };
+                    carrier_root = element;
+                    start = index + 1;
                 }
             }
         }
-        let Some(carrier) = crate::runtime_structural_path_tip(types.clone(), root, path) else {
+        let Some(carrier) =
+            crate::runtime_structural_path_tip(types.clone(), carrier_root, &path[start..])
+        else {
             return false;
         };
         let Some(predicates) =

@@ -617,6 +617,35 @@ pub fn byte_transfer_qualifications_hold(
             path: combined_path,
             access,
         };
+        // A copy of an aggregate can carry an element-wise contract.
+        // Match it against the original source at the selected path. A
+        // wildcard is not a runtime index for a scalar byte query.
+        if !argument.path.is_empty()
+            && access != StructuralAccess::WriteOnlyBorrow
+            && let Some((root, granted)) = byte_field_root(module, machine, source)
+            && granted != StructuralAccess::WriteOnlyBorrow
+            && crate::qualification_path_carrier(types, root, &argument.path) == Some(carrier)
+            && let Some(projected) = crate::arrival_parameter(machine, source)
+                .map(|parameter| parameter.projected_qualifications.as_slice())
+                .or_else(|| {
+                    machine
+                        .producing_operation(source)?
+                        .0
+                        .result
+                        .structural()
+                        .map(|result| result.projected_qualifications.as_slice())
+                })
+            && projected.iter().any(|row| {
+                row.domain == *id
+                    && terminal_psi::StructuralPathQualification::selected_suffix(
+                        &row.path,
+                        &argument.path,
+                    ) == Some(&[])
+            })
+        {
+            checked = true;
+            continue;
+        }
         let supplied = byte_sequence_argument_predicates(module, machine, &argument)
             .ok_or("byte transfer source predicates are unavailable")?;
         checked = true;

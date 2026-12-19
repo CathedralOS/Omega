@@ -234,7 +234,17 @@ pub(in super::super) fn domain_predicate(
                 *subject = *referent;
             }
             let mut clauses = Vec::new();
-            lower_qualified_facts(context, &scope, definition, Some(carrier), &mut clauses)?;
+            if !expand_alias_predicates(
+                context,
+                &scope,
+                definition,
+                arena::HandleSpan::empty(),
+                &scope,
+                Some(carrier),
+                &mut clauses,
+            )? {
+                lower_qualified_facts(context, &scope, definition, Some(carrier), &mut clauses)?;
+            }
             clauses
         }
         _ => return Err(super::super::access::unsupported(machine)),
@@ -760,6 +770,46 @@ pub(super) fn lower_data_field_domain_constraints(
     Ok(())
 }
 
+fn expand_alias_predicates(
+    context: &SideTableContext<'_>,
+    base_scope: &ClauseScope<'_>,
+    definition: &DomainDefinition,
+    arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
+    subject: &ClauseScope<'_>,
+    qualified: Option<ValueType>,
+    out: &mut Vec<Proposition>,
+) -> Checked<bool> {
+    let Some(alias) = &definition.alias else {
+        return Ok(false);
+    };
+    let mut expanded = false;
+    for constituent in &alias.constituents {
+        let path = context.syntax.items.identifier_path_members(*constituent);
+        let name = path
+            .iter()
+            .map(|segment| segment.as_str(context.syntax))
+            .collect::<Vec<_>>()
+            .join("::");
+        let target = context
+            .domain_for_type(&name, context.type_reference_type(definition.target_type))
+            .filter(|target| target.alias.is_none())
+            .ok_or_else(|| {
+                refuse(
+                    base_scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Contract("unresolved domain alias constituent"),
+                )
+            })?;
+        if !target.facts.is_empty() {
+            let mut bound = subject.clone();
+            bind_domain_constraint_arguments(context, base_scope, target, arguments, &mut bound);
+            lower_qualified_facts(context, &bound, target, qualified, out)?;
+            expanded = true;
+        }
+    }
+    Ok(expanded)
+}
+
 pub(super) fn expand_type_ref_domain_constraints(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -808,7 +858,7 @@ pub(super) fn expand_type_ref_domain_constraints(
         let Some(domain_def) = context.constraint_definition(type_reference, ordinal) else {
             continue;
         };
-        if domain_def.facts.is_empty() {
+        if domain_def.facts.is_empty() && domain_def.alias.is_none() {
             continue;
         }
         let mut domain_scope = match value_type {
@@ -827,6 +877,17 @@ pub(super) fn expand_type_ref_domain_constraints(
             _ => continue,
         };
         let constraint = &context.syntax.type_references.constraints(*constraints)[ordinal];
+        if expand_alias_predicates(
+            context,
+            scope,
+            domain_def,
+            constraint.arguments,
+            &domain_scope,
+            Some(value_type),
+            out,
+        )? {
+            continue;
+        }
         bind_domain_constraint_arguments(
             context,
             scope,
@@ -1314,43 +1375,22 @@ pub(super) fn expand_domain_constraints_on_scope(
             }
         }
         if let Some(alias) = &domain_def.alias {
-            let mut has_any_facts = false;
-            for constituent in &alias.constituents {
-                let path = context.syntax.items.identifier_path_members(*constituent);
-                let name = path
-                    .iter()
-                    .map(|segment| segment.as_str(context.syntax))
-                    .collect::<Vec<_>>()
-                    .join("::");
-                let Some(target) = context
-                    .domain_for_type(&name, context.type_reference_type(domain_def.target_type))
-                else {
-                    return Err(refuse(
-                        base_scope.machine_id,
-                        Construct::Machine,
-                        Unserved::Contract("unresolved domain alias constituent"),
-                    ));
-                };
-                if !target.facts.is_empty() {
-                    has_any_facts = true;
-                    let mut domain_scope = if let Some((place_id, record_id)) = self_structural {
-                        base_scope.with_self_structural(place_id, Vec::new(), record_id)
-                    } else if let Some((term, scalar_ty)) = self_scalar.clone() {
-                        base_scope.with_self_scalar(term, scalar_ty)
-                    } else {
-                        continue;
-                    };
-                    bind_domain_constraint_arguments(
-                        context,
-                        base_scope,
-                        target,
-                        constraint.arguments,
-                        &mut domain_scope,
-                    );
-                    lower_qualified_facts(context, &domain_scope, target, qualified, out)?;
-                }
-            }
-            if has_any_facts {
+            let subject = if let Some((place, record)) = self_structural {
+                base_scope.with_self_structural(place, Vec::new(), record)
+            } else if let Some((term, scalar)) = self_scalar.clone() {
+                base_scope.with_self_scalar(term, scalar)
+            } else {
+                return Err(super::super::access::unsupported(base_scope.machine_id));
+            };
+            if expand_alias_predicates(
+                context,
+                base_scope,
+                domain_def,
+                constraint.arguments,
+                &subject,
+                qualified,
+                out,
+            )? {
                 continue;
             }
             // Marker alias: check if any constituent is declared on carrier or issued.

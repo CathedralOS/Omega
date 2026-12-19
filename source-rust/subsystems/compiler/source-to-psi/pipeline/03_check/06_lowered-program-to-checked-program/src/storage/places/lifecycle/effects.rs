@@ -1077,6 +1077,22 @@ impl<'a> Storage<'a> {
                             resting.push(name);
                         }
                     }
+                    Some(CaseAnswer::Holds(false))
+                        if matches!(
+                            self.root_kind(sum.root, concerns)?,
+                            StructuralPlaceKind::OperationResult { .. }
+                                | StructuralPlaceKind::TrivialAffineLocal { .. }
+                        ) && !sum.segments.contains(&Segment::Referent) =>
+                    {
+                        // Dispatch consumed the owned alternative. An
+                        // absent case proof alone cannot establish this.
+                        return Ok(Err(refusal(
+                            RefusalReason::Unestablished,
+                            self.machine,
+                            concerns,
+                            "owned storage is used after its value was transferred or consumed. The selected case has no such payload",
+                        )));
+                    }
                     Some(CaseAnswer::Holds(false)) | None => {
                         return Ok(Err(unproved_payload_case(self.machine, concerns)));
                     }

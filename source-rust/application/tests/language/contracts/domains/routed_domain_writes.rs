@@ -1435,7 +1435,7 @@ machine make_out() -> Item in Item::Guarded {{
     Item {{ v: 0i64 }} as +Item::Guarded
 }}
 machine ping() -> u64 {{ 0u64 }}
-machine lpc_helper(work: @mutable [i64], out: @mutable [Item in Item::Guarded]) terminates? {{
+machine lpc_helper(work: @mutable [i64], out: @mutable [Item in Item::Guarded]) {{
     let _f: f64 = 1.0f64 + 2.0f64;
     let _n: u64 = work.length;
     transition out.length > 0u64 {{

@@ -334,7 +334,7 @@ impl SideTableTyper<'_> {
         member.as_str(self.ast) == "result"
     }
 
-    fn resolve_membership_domain_symbol(
+    pub(super) fn resolve_membership_domain_symbol(
         &self,
         domain_members: &[syntax_trees::identifier::Identifier],
         expression_handle: Option<ExpressionHandle>,

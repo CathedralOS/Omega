@@ -79,6 +79,21 @@ pub(super) fn construction(
             _ => return Err("package construction does not own its initializer"),
         };
         if !substitutions.admits(module, &declaration.field_type, &actual) {
+            // A witness can substitute storage types, never a different
+            // termination promise on an embedded callable.
+            if let (Some(ScalarType::Callable(required)), Some(ScalarType::Callable(supplied))) =
+                (declaration.field_type.scalar_type(), actual.scalar_type())
+                && let (Some(expected), Some(found)) = (
+                    module.execution.callables.contract(required),
+                    module.execution.callables.contract(supplied),
+                )
+                && (expected.proof.termination != found.proof.termination
+                    || expected.envelope.termination != found.envelope.termination)
+            {
+                return Err(
+                    "package callable termination differs from the declared field contract",
+                );
+            }
             return Err("package field differs from the shared witness substitution");
         }
         for &(public, witness) in &repacked {

@@ -619,10 +619,12 @@ pub fn first_unreviewed_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
 ) -> Option<(u64, u8)> {
+    // A dormant address borrow is legal in a shared image. Capability
+    // admission rejects any reached raw address operation before entry.
     first_unreviewed_with(
         module,
         root,
-        reviewed,
+        |row| reviewed(row) || row == SynchronizationRow::AddressBorrow,
         |boundary| checked_synchronous_provider(module, boundary).is_some(),
         false,
         false,

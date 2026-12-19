@@ -19,8 +19,15 @@ use crate::body::{DomainInstance, DomainSet, Policy, Qualification, ValueType};
 use crate::publication::{identity, identity_at};
 use crate::{Unserved, refuse};
 
-/// A closed, predicate-free structural domain application from additive lowering.
+pub(crate) enum NominalPredicate {
+    Marker,
+    Bytes(semantic_vocabulary::ByteSequencePredicate),
+    Condition(Box<semantic_vocabulary::Proposition>),
+}
+
+/// A closed domain with a concrete structural carrier.
 pub(crate) struct NominalApplication {
+    pub predicate: NominalPredicate,
     pub instance: DomainInstance,
     pub carrier: StructuralTypeId,
     pub subject: String,
@@ -57,10 +64,26 @@ impl StructuralDomains {
                 complete_predicate_theory: true,
                 predicate: Some(StructuralDomainPredicate {
                     subject: crate::body::self_place().ok_or_else(invalid)?,
-                    proposition: semantic_vocabulary::Proposition::Truth,
+                    proposition: match &application.predicate {
+                        NominalPredicate::Condition(condition) => (**condition).clone(),
+                        NominalPredicate::Bytes(predicate) => {
+                            semantic_vocabulary::Proposition::Equal(
+                                semantic_vocabulary::ScalarTerm::ByteSequencePredicate {
+                                    predicate: *predicate,
+                                    root: crate::body::self_place().ok_or_else(invalid)?,
+                                    path: Vec::new(),
+                                },
+                                semantic_vocabulary::ScalarTerm::Boolean(true),
+                            )
+                        }
+                        NominalPredicate::Marker => semantic_vocabulary::Proposition::Truth,
+                    },
                 }),
                 content_projection: None,
-                byte_predicate: None,
+                byte_predicate: match &application.predicate {
+                    NominalPredicate::Bytes(predicate) => Some(*predicate),
+                    NominalPredicate::Marker | NominalPredicate::Condition(_) => None,
+                },
             });
             self.source_bindings
                 .push((application.instance, application.carrier, id));
@@ -163,6 +186,7 @@ pub(crate) struct Qualifications {
 
 /// A concrete predicate application from the additive type references.
 pub(crate) struct ScalarApplication {
+    pub borrowed_carriers: Vec<StructuralTypeId>,
     pub instance: DomainInstance,
     pub name: String,
     pub arguments: Vec<u64>,
@@ -1712,6 +1736,7 @@ impl Qualifications {
     /// structural domain corresponding to each element's scalar qualification.
     pub(crate) fn mirror_policy_primitive_domains(
         &mut self,
+        applications: &[ScalarApplication],
         machine: MachineId,
         records: &arena::IdTable<StructuralTypeId, crate::RecordType>,
     ) -> Checked<()> {
@@ -1766,6 +1791,25 @@ impl Qualifications {
                     }
                 }
                 _ => {}
+            }
+        }
+        // A cast on a loan qualifies the original storage path. Declare
+        // only those applications actually used by borrowed scalar casts.
+        for application in applications {
+            for &carrier in &application.borrowed_carriers {
+                let Some(&(_, domain)) = self
+                    .domains
+                    .iter()
+                    .find(|(instance, _)| *instance == application.instance)
+                else {
+                    return Err(identity(machine, "missing borrowed scalar application"));
+                };
+                pending.push((
+                    carrier,
+                    application.carrier,
+                    Some(application.instance),
+                    domain,
+                ));
             }
         }
         for (carrier_id, scalar_type, instance_opt, scalar_id) in pending {

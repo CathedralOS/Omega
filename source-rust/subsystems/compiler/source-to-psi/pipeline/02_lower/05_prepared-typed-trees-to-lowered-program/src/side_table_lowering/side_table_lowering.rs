@@ -6904,6 +6904,12 @@ fn lower_from_side_tables_internal(
         &mut identities,
     );
     elaboration.module.identities = identities.build();
+    elaboration.private_helpers = roots
+        .private_helpers
+        .iter()
+        .copied()
+        .filter(|machine| *machine != entry || input.entry_specialization.is_none())
+        .collect();
     roots.specializations = context.spec_to_machine;
     Ok((
         elaboration,

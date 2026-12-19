@@ -2544,6 +2544,15 @@ fn compile_product_for_extent_target(
         });
     }
 
+    // A native export inventory has no program entry. The free machine
+    // Stage 05 used for diagnostics need not even be externally callable.
+    if entry_specialization.is_none() && !review_all && !exports.is_empty() {
+        elaboration.module.entry = None;
+        elaboration
+            .private_helpers
+            .retain(|helper| !exports.iter().any(|export| export.machine == *helper));
+    }
+
     let total_physical_params: usize = prepared_entry_contracts
         .iter()
         .map(|entry| entry.physical_parameters.len())

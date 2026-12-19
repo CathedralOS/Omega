@@ -1000,6 +1000,7 @@ impl<'a> SideTableContext<'a> {
                 };
                 self.scalar_applications
                     .push(crate::qualifications::ScalarApplication {
+                        borrowed_carriers: Vec::new(),
                         instance,
                         name: name.to_owned(),
                         arguments,
@@ -1078,6 +1079,31 @@ impl<'a> SideTableContext<'a> {
         Ok(carrier)
     }
 
+    fn reference_storage(
+        &mut self,
+        machine: MachineId,
+        inner: TypeId,
+        syntax: Option<TypeReferenceHandle>,
+        lowered: Option<ValueType>,
+    ) -> Checked<Option<ValueType>> {
+        let (Some(access), Some(value)) = (self.reference_access(inner), lowered) else {
+            return Ok(lowered);
+        };
+        let access = match syntax
+            .filter(|reference| reference.is_valid())
+            .map(|reference| self.syntax.type_references.type_reference(reference))
+        {
+            Some(syntax_trees::types::TypeReferenceNode::Reference { access, .. }) => *access,
+            _ => access,
+        };
+        let descriptor = self.intern_reference_record(
+            machine,
+            value,
+            crate::lower::places::borrowed_access(access),
+        )?;
+        Ok(Some(ValueType::record(descriptor)))
+    }
+
     pub(crate) fn lower_type_for_reference(
         &mut self,
         machine_id: MachineId,
@@ -1123,12 +1149,11 @@ impl<'a> SideTableContext<'a> {
                 .row(inner_type_id)
                 .is_some_and(|inner| inner.kind == TypeKind::Slice)
         {
-            return self.lower_type_for_reference(
-                machine_id,
-                referee,
-                inner_type_id,
-                spec_type_args,
-            );
+            let lowered =
+                self.lower_type_for_reference(machine_id, referee, inner_type_id, spec_type_args)?;
+            // The outer loan is carried by the binding. Each inner loan
+            // occupies a descriptor in the borrowed storage.
+            return self.reference_storage(machine_id, inner_type_id, Some(referee), lowered);
         }
         if let Some((tp_index, arg_ref)) =
             self.active_spec_arg_ref_for_type_reference(type_reference)
@@ -2909,7 +2934,8 @@ impl<'a> SideTableContext<'a> {
                         spec_type_args,
                     );
                 }
-                self.lower_type(machine_id, inner_type_id, spec_type_args)
+                let lowered = self.lower_type(machine_id, inner_type_id, spec_type_args)?;
+                self.reference_storage(machine_id, inner_type_id, None, lowered)
             }
             TypeKind::Machine => {
                 if let Some(contract_id) = self.callable_contract_for_type(type_id) {
@@ -3376,6 +3402,57 @@ impl<'a> SideTableContext<'a> {
                 ));
             }
         };
+        // A runtime selector reads the declared contract of every element.
+        // Preserve the predicate on the array's AllElements projection.
+        let mut qualification = qualification;
+        if let Some(reference) = element_reference
+            && let ValueType::Record(carrier, ..) = element_value
+            && let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
+                *self.syntax.type_references.type_reference(reference)
+        {
+            for (ordinal, constraint) in self
+                .syntax
+                .type_references
+                .constraints(constraints)
+                .iter()
+                .enumerate()
+            {
+                if let Some(definition) = self.constraint_definition(reference, ordinal)
+                    && definition.access_policy.is_none()
+                    && constraint.arguments.is_empty()
+                    && (!definition.facts.is_empty() || definition.alias.is_some())
+                    && let Some(domain) = super::super::access::domain_symbol(self, definition)
+                        .and_then(SymbolId::new)
+                {
+                    let predicate = super::super::contracts::domain_predicate(
+                        self,
+                        machine_id,
+                        definition,
+                        element_value,
+                    )?;
+                    if predicate != semantic_vocabulary::Proposition::Truth
+                        && let Some(instance) = self.structural_instance(
+                            machine_id,
+                            carrier,
+                            domain,
+                            constraint.arguments,
+                            spec_type_args,
+                            crate::qualifications::NominalPredicate::Condition(Box::new(predicate)),
+                        )?
+                        && !qualification.domains.contains(instance)
+                    {
+                        qualification.domains =
+                            qualification.domains.with(instance).ok_or_else(|| {
+                                refuse(
+                                    machine_id,
+                                    Construct::Machine,
+                                    Unserved::Type("invalid element domain set"),
+                                )
+                            })?;
+                    }
+                }
+            }
+        }
         let record_id = self.intern_fixed_array_record_extent(
             element_record_id,
             qualification,

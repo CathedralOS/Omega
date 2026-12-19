@@ -912,7 +912,20 @@ impl<'input> SideTableTyper<'input> {
                 }
                 ProofFact::Membership(membership) => {
                     if membership.value.is_valid() {
-                        let _ = self.type_expression(membership.value, None);
+                        let members = self.ast.items.identifier_path_members(membership.domain);
+                        if let Some(actual) = self.type_expression(membership.value, None)
+                            && let Some(domain) =
+                                self.resolve_membership_domain_symbol(members, None)
+                        {
+                            self.check_domain_carrier(
+                                domain,
+                                membership.domain_arguments,
+                                actual,
+                                self.ast.expressions.source_span(membership.value),
+                                Some(membership.value),
+                                None,
+                            );
+                        }
                     }
                     for &arg in self
                         .ast

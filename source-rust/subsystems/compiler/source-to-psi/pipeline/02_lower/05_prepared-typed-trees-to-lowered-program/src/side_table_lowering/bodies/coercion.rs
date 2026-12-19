@@ -131,6 +131,55 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         {
             return Ok(());
         }
+        // The lifetime of the referent does not extend the lifetime of
+        // a reference cell. A returned borrow must keep both layers live.
+        if target.is_none() && self.return_reference_access.is_some() {
+            if let ExpressionKind::Borrow { place, .. } = &value.kind
+                && matches!(
+                    place.kind,
+                    ExpressionKind::Borrow { .. } | ExpressionKind::OwnedTemporary { .. }
+                )
+            {
+                return Err(crate::reject(
+                    self.machine_id,
+                    value.source,
+                    "local storage cannot establish the result lifetime of a borrowed temporary",
+                ));
+            }
+            if let ExpressionKind::NativeBorrow {
+                operation, operand, ..
+            } = &value.kind
+            {
+                if *operation == language_core::sealed_intrinsics::NativeBorrow::Upgrade {
+                    if let Some(promised) =
+                        reference_lifetime_name(self.context.syntax, self.return_type)
+                        && let Some(slot) =
+                            borrowed_source_slot(operand).or_else(|| root_slot(operand))
+                        && slot < self.names.formals.len()
+                        && self.scope.slot_lifetime(slot) != Some(promised.as_str())
+                    {
+                        return Err(crate::reject(
+                            self.machine_id,
+                            value.source,
+                            "a mutability upgrade cannot extend the lifetime of its input loan",
+                        ));
+                    }
+                } else if let ExpressionKind::StorageLocation {
+                    query: terminal_psi::StorageLocationQuery::Address,
+                    place,
+                    ..
+                } = &operand.kind
+                    && let ExpressionKind::Slot(slot) = place.kind
+                    && !self.scope.is_borrowed(slot)
+                {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        value.source,
+                        "a returned native borrow cannot outlive its local backing storage",
+                    ));
+                }
+            }
+        }
         let dest_carries_borrow = matches!(
             dest_ty,
             ValueType::Record(record_id, _, _)
@@ -239,6 +288,43 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 *value = *place;
                 return true;
             }
+        }
+        // Form a loan at each arrival before joining views. The joined
+        // descriptor must retain every possible parent and its handback.
+        if matches!(
+            self.context.records.get(ref_rec_id).map(|row| &row.shape),
+            Some(
+                StorageShape::ElementView { .. }
+                    | StorageShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                    )
+            )
+        ) && let ExpressionKind::Match { arms, default, .. } = &mut value.kind
+        {
+            let mut complete = !arms.is_empty() || default.is_some();
+            for arm in arms
+                .iter_mut()
+                .map(|(_, arm)| arm)
+                .chain(default.as_deref_mut())
+            {
+                let selected = match &mut arm.kind {
+                    ExpressionKind::Block {
+                        value: Some(inner), ..
+                    } => inner.as_mut(),
+                    _ => &mut *arm,
+                };
+                if self.coerce_reference_field_value(selected, expected_ty, selected.source)
+                    || selected.result == Some(expected_ty)
+                {
+                    arm.result = Some(expected_ty);
+                } else {
+                    complete = false;
+                }
+            }
+            if complete {
+                value.result = Some(expected_ty);
+            }
+            return complete;
         }
         // A direct mutable slice parameter carries permission on the slot.
         // A stored view must carry it in the descriptor. Reborrow the exact
@@ -1115,7 +1201,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Some(StorageShape::Reference { .. })
                         )
                 );
-                let place_expr = if is_ref_descriptor {
+                // A borrowed parameter already denotes the outer loan.
+                // Forward its storage without opening an inner descriptor.
+                let forwards_parameter = matches!(arg_expr.kind, ExpressionKind::Slot(slot)
+                    if self.scope.is_borrowed(slot) && params.get(position).copied() == arg_expr.result);
+                let place_expr = if is_ref_descriptor && !forwards_parameter {
                     let referent_ty = params.get(position).copied().or(arg_expr.result);
                     Expression {
                         call_context: None,
