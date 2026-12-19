@@ -217,6 +217,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
     pub(super) fn lower_match_expression(
         &mut self,
+        match_handle: ExpressionHandle,
         match_expr: syntax_trees::expression::TableMatchExpression,
         result_type: Option<ValueType>,
         source: SourceOrigin,
@@ -773,22 +774,34 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let Some(default_box) = default.take() {
             default = Some(Box::new(unwrap_slice_view_borrow(*default_box)));
         }
-        let borrow_arm_access = arms
-            .iter()
-            .map(|(_, val)| val)
-            .chain(default.as_deref())
-            .find_map(|val| match &val.kind {
-                ExpressionKind::Borrow { access, .. } => Some(*access),
-                ExpressionKind::Slot(slot) => self.scope.borrowed_access(*slot),
-                ExpressionKind::Block {
-                    value: Some(inner), ..
-                } => match &inner.kind {
+        // Dereferencing a borrowed parameter (`$x`) lowers to `ExpressionKind::Slot(slot)`
+        // whose slot still records `borrowed_access`, so only coerce match arms into a
+        // stored reference record when the match expression itself is not typed as a
+        // non-reference value (e.g. a scalar or by-value record).
+        let match_is_non_reference = self
+            .context
+            .effective_expression_type(self.active_spec, match_handle)
+            .map(|ty| substitute_generic_param_type(self.context, ty, self.spec_type_args))
+            .is_some_and(|ty| self.context.reference_access(ty).is_none());
+        let borrow_arm_access = if match_is_non_reference {
+            None
+        } else {
+            arms.iter()
+                .map(|(_, val)| val)
+                .chain(default.as_deref())
+                .find_map(|val| match &val.kind {
                     ExpressionKind::Borrow { access, .. } => Some(*access),
                     ExpressionKind::Slot(slot) => self.scope.borrowed_access(*slot),
+                    ExpressionKind::Block {
+                        value: Some(inner), ..
+                    } => match &inner.kind {
+                        ExpressionKind::Borrow { access, .. } => Some(*access),
+                        ExpressionKind::Slot(slot) => self.scope.borrowed_access(*slot),
+                        _ => None,
+                    },
                     _ => None,
-                },
-                _ => None,
-            });
+                })
+        };
         if let Some(borrow_access) = borrow_arm_access
             && let Some(referent_ty) = inferred_result.or(result_type)
         {

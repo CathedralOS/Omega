@@ -624,7 +624,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     )
                 }),
             ExpressionNode::Match(match_expr) => {
-                self.lower_match_expression(match_expr, result_type, source)
+                self.lower_match_expression(handle, match_expr, result_type, source)
             }
             ExpressionNode::Name {
                 members,

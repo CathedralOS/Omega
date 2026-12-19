@@ -1,0 +1,40 @@
+data Pair [copy] {
+    left: u64;
+    right: u64;
+}
+
+machine pick_scalar(choice: bool, first: @u64, second: @u64) -> u64 {
+    match choice {
+        true -> $first,
+        false -> $second,
+    }
+}
+
+machine pick_copy_record(choice: bool, first: @Pair, second: @Pair) -> Pair {
+    match choice {
+        true -> $first,
+        false -> $second,
+    }
+}
+
+machine main() crashes? Trap {
+    let a: u64 = 11u64;
+    let b: u64 = 29u64;
+    let p1: Pair = Pair { left: 3u64, right: 7u64 };
+    let p2: Pair = Pair { left: 13u64, right: 17u64 };
+    let s1: u64 = pick_scalar(true, @a, @b);
+    let s2: u64 = pick_scalar(false, @a, @b);
+    let r1: Pair = pick_copy_record(true, @p1, @p2);
+    let r2: Pair = pick_copy_record(false, @p1, @p2);
+    transition s1 == 11u64
+        && s2 == 29u64
+        && r1.left == 3u64
+        && r1.right == 7u64
+        && r2.left == 13u64
+        && r2.right == 17u64 {
+        true -> done(),
+        false -> failed(),
+    }
+    machine done() {}
+    machine failed() crashes Trap { crash Trap; }
+}
