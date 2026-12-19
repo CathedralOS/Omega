@@ -41,6 +41,7 @@ const READ_CONTROL: u32 = 0x0002_0000;
 const WRITE_DAC: u32 = 0x0004_0000;
 const WRITE_OWNER: u32 = 0x0008_0000;
 const SYNCHRONIZE: u32 = 0x0010_0000;
+const ACCESS_SYSTEM_SECURITY: u32 = 0x0100_0000;
 const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
 const GENERIC_ALL: u32 = 0x1000_0000;
 const GENERIC_EXECUTE: u32 = 0x2000_0000;
@@ -62,11 +63,23 @@ const FILE_ALL_ACCESS: u32 = STANDARD_RIGHTS_ALL | 0x01FF;
 const WRITE_ACCESS_MASK: u32 = GENERIC_WRITE
     | GENERIC_ALL
     | MAXIMUM_ALLOWED
+    | ACCESS_SYSTEM_SECURITY
     | FILE_WRITE_DATA
     | FILE_APPEND_DATA
     | FILE_WRITE_EA
     | FILE_WRITE_ATTRIBUTES
     | DELETE_ACCESS
+    | WRITE_DAC
+    | WRITE_OWNER;
+
+const REPARSE_MUTATING_ACCESS_MASK: u32 = GENERIC_WRITE
+    | GENERIC_ALL
+    | MAXIMUM_ALLOWED
+    | ACCESS_SYSTEM_SECURITY
+    | FILE_WRITE_DATA
+    | FILE_APPEND_DATA
+    | FILE_WRITE_EA
+    | FILE_WRITE_ATTRIBUTES
     | WRITE_DAC
     | WRITE_OWNER;
 
@@ -83,6 +96,20 @@ const FILE_RANDOM_ACCESS: u32 = 0x0000_0800;
 const FILE_DELETE_ON_CLOSE: u32 = 0x0000_1000;
 const FILE_OPEN_FOR_BACKUP_INTENT: u32 = 0x0000_4000;
 const FILE_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+// Allowlisted synchronous options for `nt_open_file_relative`. Crucially
+// excludes `FILE_OPEN_BY_FILE_ID` (which bypasses directory confinement by
+// interpreting `object_name` as a volume-wide NTFS file ID) and alertable I/O.
+const ALLOWED_NT_OPEN_OPTIONS: u32 = FILE_DIRECTORY_FILE
+    | FILE_WRITE_THROUGH
+    | FILE_SEQUENTIAL_ONLY
+    | FILE_NO_INTERMEDIATE_BUFFERING
+    | FILE_SYNCHRONOUS_IO_NONALERT
+    | FILE_NON_DIRECTORY_FILE
+    | FILE_RANDOM_ACCESS
+    | FILE_DELETE_ON_CLOSE
+    | FILE_OPEN_FOR_BACKUP_INTENT
+    | FILE_OPEN_REPARSE_POINT;
 
 const OBJ_CASE_INSENSITIVE: u32 = 0x0000_0040;
 const OBJ_DONT_REPARSE: u32 = 0x0000_1000;
@@ -957,10 +984,17 @@ impl WindowsFilesystem {
             self.record_error(ERROR_INVALID_PARAMETER);
             return 0;
         };
-        // SAFETY: `native` is a live owned handle and `output` holds `bytes` writable bytes.
+        let mut aligned = vec![0u64; output.len().div_ceil(size_of::<u64>())];
+        // SAFETY: `native` is a live owned handle and `aligned` holds at least `bytes` 8-byte-aligned writable bytes.
         let ok = unsafe {
-            GetFileInformationByHandleEx(native, class as i32, output.as_mut_ptr().cast(), bytes)
+            GetFileInformationByHandleEx(native, class as i32, aligned.as_mut_ptr().cast(), bytes)
         };
+        if ok != 0 && !output.is_empty() {
+            // SAFETY: `aligned` is initialized and at least `output.len()` bytes long.
+            let raw =
+                unsafe { std::slice::from_raw_parts(aligned.as_ptr().cast::<u8>(), output.len()) };
+            output.copy_from_slice(raw);
+        }
         self.finish_win32_bool(ok)
     }
 
@@ -982,9 +1016,20 @@ impl WindowsFilesystem {
             self.record_error(ERROR_INVALID_PARAMETER);
             return 0;
         };
-        // SAFETY: `native` is a live owned handle and `input` holds `bytes` readable bytes.
+        let mut aligned = vec![0u64; input.len().div_ceil(size_of::<u64>())];
+        if !input.is_empty() {
+            // SAFETY: `aligned` is at least `input.len()` bytes long and does not alias `input`.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    input.as_ptr(),
+                    aligned.as_mut_ptr().cast::<u8>(),
+                    input.len(),
+                );
+            }
+        }
+        // SAFETY: `native` is a live owned handle and `aligned` holds at least `bytes` 8-byte-aligned readable bytes.
         let ok = unsafe {
-            SetFileInformationByHandle(native, class as i32, input.as_ptr().cast(), bytes)
+            SetFileInformationByHandle(native, class as i32, aligned.as_ptr().cast(), bytes)
         };
         self.finish_win32_bool(ok)
     }
@@ -1024,10 +1069,17 @@ impl WindowsFilesystem {
         let Ok(len) = u32::try_from(output.len()) else {
             return (STATUS_INVALID_PARAMETER, 0);
         };
+        let mut aligned = vec![0u64; output.len().div_ceil(size_of::<u64>())];
         let mut returned = 0u32;
-        // SAFETY: `native` is a live owned handle and `output` is `len` writable bytes.
+        // SAFETY: `native` is a live owned handle and `aligned` holds at least `len` 8-byte-aligned writable bytes.
         let status =
-            unsafe { NtQueryObject(native, 0, output.as_mut_ptr().cast(), len, &mut returned) };
+            unsafe { NtQueryObject(native, 0, aligned.as_mut_ptr().cast(), len, &mut returned) };
+        if status == 0 && !output.is_empty() {
+            // SAFETY: `aligned` is initialized and at least `output.len()` bytes long.
+            let raw =
+                unsafe { std::slice::from_raw_parts(aligned.as_ptr().cast::<u8>(), output.len()) };
+            output.copy_from_slice(raw);
+        }
         (status, returned)
     }
 
@@ -1050,8 +1102,9 @@ impl WindowsFilesystem {
                 0,
             );
         };
+        let mut aligned = vec![0u64; output.len().div_ceil(size_of::<u64>())];
         let mut iosb = IoStatusBlock::default();
-        // SAFETY: `native` is a live synchronous directory handle; `output` is writable for `len` bytes.
+        // SAFETY: `native` is a live synchronous directory handle; `aligned` holds at least `len` 8-byte-aligned writable bytes.
         let status = unsafe {
             NtQueryDirectoryFile(
                 native,
@@ -1059,7 +1112,7 @@ impl WindowsFilesystem {
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 &mut iosb,
-                output.as_mut_ptr().cast(),
+                aligned.as_mut_ptr().cast(),
                 len,
                 class,
                 single_entry,
@@ -1067,6 +1120,12 @@ impl WindowsFilesystem {
                 restart,
             )
         };
+        if status == 0 && !output.is_empty() {
+            // SAFETY: `aligned` is initialized and at least `output.len()` bytes long.
+            let raw =
+                unsafe { std::slice::from_raw_parts(aligned.as_ptr().cast::<u8>(), output.len()) };
+            output.copy_from_slice(raw);
+        }
         let iosb_status = unsafe { iosb.u.status };
         (status, i64::from(iosb_status), iosb.information as u64)
     }
@@ -1083,6 +1142,9 @@ impl WindowsFilesystem {
         share: u32,
         options: u32,
     ) -> (i32, i64, i64, u64) {
+        if options & !ALLOWED_NT_OPEN_OPTIONS != 0 {
+            return nt_open_error(STATUS_ACCESS_DENIED);
+        }
         let (root_native, root_path, root_id) = match self.lookup(root_guest) {
             Ok(issued) => {
                 let raw = issued.handle.as_raw_handle() as HANDLE;
@@ -1145,13 +1207,17 @@ impl WindowsFilesystem {
             security_descriptor: std::ptr::null_mut(),
             security_quality_of_service: std::ptr::null_mut(),
         };
+        let allow_reparse =
+            options & FILE_OPEN_REPARSE_POINT != 0 && access & REPARSE_MUTATING_ACCESS_MASK == 0;
         let mut iosb = IoStatusBlock::default();
         let mut out_handle: HANDLE = std::ptr::null_mut();
+        // Include `FILE_READ_ATTRIBUTES` so `verify_opened_object` can inspect the
+        // opened handle's reparse-point tag even when the caller did not request it.
         // SAFETY: `root_native` is a live directory handle and `attrs`/`unicode`/`wide` live through the call.
         let status = unsafe {
             NtOpenFile(
                 &mut out_handle,
-                access,
+                access | FILE_READ_ATTRIBUTES,
                 &attrs,
                 &mut iosb,
                 share,
@@ -1164,9 +1230,8 @@ impl WindowsFilesystem {
         }
         // SAFETY: `out_handle` was just returned by `NtOpenFile` on status 0.
         let owned = unsafe { OwnedHandle::from_raw_handle(out_handle as _) };
-        // SAFETY: `owned` is a live freshly opened handle; reject non-disk devices.
-        if unsafe { GetFileType(owned.as_raw_handle() as HANDLE) } != FILE_TYPE_DISK {
-            return nt_open_error(STATUS_ACCESS_DENIED);
+        if let Err(code) = verify_opened_object(&owned, allow_reparse) {
+            return nt_open_error(win32_to_nt_status(code));
         }
         match self.issue(IssuedHandle {
             handle: owned,
@@ -2009,6 +2074,36 @@ mod tests {
             -1
         );
         assert_eq!(fs.last_error(), ERROR_ACCESS_DENIED);
+
+        // `nt_open_file_relative` must reject `FILE_OPEN_BY_FILE_ID` (0x2000)
+        // and refuse mutating opens of a reparse point.
+        let root_handle = fs.create_file(
+            &wide("/"),
+            GENERIC_READ,
+            7,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+        );
+        assert!(root_handle >= 3, "last_error={}", fs.last_error());
+        let escape_name: Vec<u16> = "escape".encode_utf16().collect();
+        let (by_id_status, _, _, _) = fs.nt_open_file_relative(
+            root_handle,
+            &escape_name,
+            FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            7,
+            0x0000_2000 | FILE_SYNCHRONOUS_IO_NONALERT,
+        );
+        assert_eq!(by_id_status, STATUS_ACCESS_DENIED);
+        let (reparse_write_status, _, _, _) = fs.nt_open_file_relative(
+            root_handle,
+            &escape_name,
+            FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            7,
+            FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+        );
+        assert_eq!(reparse_write_status, STATUS_ACCESS_DENIED);
+        assert_eq!(fs.close_handle(root_handle), 1);
+
         assert_eq!(
             std::fs::read(outside.join("secret.txt")).unwrap(),
             b"outside"

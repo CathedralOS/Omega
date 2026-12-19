@@ -63,7 +63,11 @@ fn validate_stretch_dibits_inputs(
     source_height: i32,
     pixels: &[u8],
     info: &[u8],
-) -> Result<usize, &'static str> {
+    usage: u32,
+) -> Result<(usize, usize), &'static str> {
+    if usage != 0 {
+        return Err("StretchDIBits modeled host adapter requires DIB_RGB_COLORS");
+    }
     if info.len() < 40 {
         return Err("StretchDIBits requires at least a 40-byte BITMAPINFOHEADER");
     }
@@ -73,16 +77,28 @@ fn validate_stretch_dibits_inputs(
     let header_size = u32::from_le_bytes(info[0..4].try_into().unwrap());
     let width = i32::from_le_bytes(info[4..8].try_into().unwrap());
     let height = i32::from_le_bytes(info[8..12].try_into().unwrap()).unsigned_abs();
+    let planes = u16::from_le_bytes(info[12..14].try_into().unwrap());
     let bit_count = u16::from_le_bytes(info[14..16].try_into().unwrap());
-    if header_size < 40
-        || usize::try_from(header_size)
-            .ok()
-            .is_none_or(|size| size > info.len())
-    {
-        return Err("StretchDIBits BITMAPINFOHEADER biSize exceeds borrowed info buffer");
-    }
-    if width <= 0 || height == 0 || bit_count != 32 {
+    let compression = u32::from_le_bytes(info[16..20].try_into().unwrap());
+    let colors_used = u32::from_le_bytes(info[32..36].try_into().unwrap());
+    let header_bytes = usize::try_from(header_size)
+        .ok()
+        .filter(|&size| size >= 40 && size <= info.len() && size.is_multiple_of(4))
+        .ok_or("StretchDIBits BITMAPINFOHEADER biSize exceeds or misaligns borrowed info buffer")?;
+    if width <= 0 || height == 0 || planes != 1 || bit_count != 32 || compression != 0 {
         return Err("StretchDIBits modeled host adapter requires a 32bpp BI_RGB bitmap");
+    }
+    if colors_used != 0 {
+        return Err("StretchDIBits modeled host adapter does not admit a BITMAPINFO color table");
+    }
+    let source_right = i64::from(source_x)
+        .checked_add(i64::from(source_width))
+        .ok_or("StretchDIBits source width extent overflow")?;
+    let source_bottom = i64::from(source_y)
+        .checked_add(i64::from(source_height))
+        .ok_or("StretchDIBits source height extent overflow")?;
+    if source_right > i64::from(width) || source_bottom > i64::from(height) {
+        return Err("StretchDIBits source rectangle exceeds BITMAPINFO dimensions");
     }
     let required_bytes = usize::try_from(width)
         .ok()
@@ -96,7 +112,7 @@ fn validate_stretch_dibits_inputs(
     if pixels.len() < required_bytes {
         return Err("StretchDIBits borrowed pixel buffer is smaller than BITMAPINFO dimensions");
     }
-    Ok(required_bytes)
+    Ok((header_bytes, required_bytes))
 }
 
 #[cfg(windows)]
@@ -303,10 +319,11 @@ pub mod windows_gui {
         rop: u32,
     ) -> Result<i32, &'static str> {
         let hdc = usize::try_from(hdc).map_err(|_| "device context handle exceeds usize")?;
-        let required_bytes = validate_stretch_dibits_inputs(sx, sy, sw, sh, pixels, info)?;
+        let (header_bytes, required_bytes) =
+            validate_stretch_dibits_inputs(sx, sy, sw, sh, pixels, info, usage)?;
         // Copy into 4-byte-aligned buffers before passing to GDI, copying only the
-        // validated `required_bytes` pixel extent.
-        let info_words: Vec<u32> = info
+        // validated `header_bytes` header and `required_bytes` pixel extents.
+        let info_words: Vec<u32> = info[..header_bytes]
             .as_chunks::<4>()
             .0
             .iter()
@@ -377,14 +394,36 @@ mod tests {
         info[0..4].copy_from_slice(&40u32.to_le_bytes());
         info[4..8].copy_from_slice(&4i32.to_le_bytes());
         info[8..12].copy_from_slice(&(-3i32).to_le_bytes());
+        info[12..14].copy_from_slice(&1u16.to_le_bytes());
         info[14..16].copy_from_slice(&32u16.to_le_bytes());
         let pixels = [0u8; 48];
         assert_eq!(
-            validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels, &info).unwrap(),
-            48
+            validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels, &info, 0).unwrap(),
+            (40, 48)
         );
-        assert!(validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels[..47], &info).is_err());
-        assert!(validate_stretch_dibits_inputs(-1, 0, 4, 3, &pixels, &info).is_err());
-        assert!(validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels, &info[..39]).is_err());
+        assert!(validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels[..47], &info, 0).is_err());
+        assert!(validate_stretch_dibits_inputs(-1, 0, 4, 3, &pixels, &info, 0).is_err());
+        assert!(validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels, &info[..39], 0).is_err());
+        // Reject non-DIB_RGB_COLORS usage, out-of-bounds source rect, and color-table/bitfields headers.
+        assert!(validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels, &info, 1).is_err());
+        assert!(validate_stretch_dibits_inputs(1, 0, 4, 3, &pixels, &info, 0).is_err());
+        assert!(validate_stretch_dibits_inputs(0, 1, 4, 3, &pixels, &info, 0).is_err());
+
+        let mut bitfields = info;
+        bitfields[16..20].copy_from_slice(&3u32.to_le_bytes());
+        assert!(validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels, &bitfields, 0).is_err());
+
+        let mut with_palette = info;
+        with_palette[32..36].copy_from_slice(&1u32.to_le_bytes());
+        assert!(validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels, &with_palette, 0).is_err());
+
+        let mut bad_planes = info;
+        bad_planes[12..14].copy_from_slice(&0u16.to_le_bytes());
+        assert!(validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels, &bad_planes, 0).is_err());
+
+        let mut unaligned_header = [0u8; 42];
+        unaligned_header[..40].copy_from_slice(&info);
+        unaligned_header[0..4].copy_from_slice(&42u32.to_le_bytes());
+        assert!(validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels, &unaligned_header, 0).is_err());
     }
 }

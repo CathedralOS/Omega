@@ -102,7 +102,10 @@ impl PrivateLinuxFilesystem {
     pub(super) fn getdents64(&mut self, guest: i32, buffer: &mut [u8]) -> Result<i64, i64> {
         let description = self.description_of(guest)?;
         let open = self.descriptions[description].as_ref().ok_or(EBADF)?;
-        let (node, mut position) = (open.node, open.offset as usize);
+        let (node, mut position) = (
+            open.node,
+            usize::try_from(open.offset).unwrap_or(usize::MAX),
+        );
         let Contents::Directory { parent, entries } = &self.node(node)?.contents else {
             return Err(ENOTDIR);
         };
@@ -117,12 +120,14 @@ impl PrivateLinuxFilesystem {
                 },
             };
             let length = (19 + name.len() + 1).next_multiple_of(8);
-            if written + length > buffer.len() {
+            if written.saturating_add(length) > buffer.len() {
                 if written == 0 {
                     return Err(EINVAL);
                 }
                 break;
             }
+            let next_position = position.checked_add(1).ok_or(EINVAL)?;
+            let next_offset = i64::try_from(next_position).map_err(|_| EINVAL)?;
             let kind: u8 = match self.node(child).map(|entry| &entry.contents) {
                 Ok(Contents::Directory { .. }) => 4,
                 Ok(Contents::Symlink(_)) => 10,
@@ -131,12 +136,12 @@ impl PrivateLinuxFilesystem {
             let record = &mut buffer[written..written + length];
             record.fill(0);
             record[0..8].copy_from_slice(&(child as u64 + 1).to_le_bytes());
-            record[8..16].copy_from_slice(&(position as i64 + 1).to_le_bytes());
+            record[8..16].copy_from_slice(&next_offset.to_le_bytes());
             record[16..18].copy_from_slice(&(length as u16).to_le_bytes());
             record[18] = kind;
             record[19..19 + name.len()].copy_from_slice(name);
             written += length;
-            position += 1;
+            position = next_position;
         }
         self.description_mut(description)?.offset = position as u64;
         Ok(written as i64)
@@ -147,7 +152,10 @@ impl PrivateLinuxFilesystem {
     pub fn getdirentries64(&mut self, guest: i32, buffer: &mut [u8]) -> Result<(i64, i64), i64> {
         let description = self.description_of(guest)?;
         let open = self.descriptions[description].as_ref().ok_or(EBADF)?;
-        let (node, mut position) = (open.node, open.offset as usize);
+        let (node, mut position) = (
+            open.node,
+            usize::try_from(open.offset).unwrap_or(usize::MAX),
+        );
         let Contents::Directory { parent, entries } = &self.node(node)?.contents else {
             return Err(ENOTDIR);
         };
@@ -162,12 +170,14 @@ impl PrivateLinuxFilesystem {
                 },
             };
             let length = (21 + name.len() + 1).next_multiple_of(8);
-            if written + length > buffer.len() {
+            if written.saturating_add(length) > buffer.len() {
                 if written == 0 {
                     return Err(EINVAL);
                 }
                 break;
             }
+            let next_position = position.checked_add(1).ok_or(EINVAL)?;
+            let next_offset = u64::try_from(next_position).map_err(|_| EINVAL)?;
             let kind: u8 = match self.node(child).map(|entry| &entry.contents) {
                 Ok(Contents::Directory { .. }) => 4,
                 Ok(Contents::Symlink(_)) => 10,
@@ -176,15 +186,16 @@ impl PrivateLinuxFilesystem {
             let record = &mut buffer[written..written + length];
             record.fill(0);
             record[0..8].copy_from_slice(&(child as u64 + 1).to_le_bytes());
-            record[8..16].copy_from_slice(&(position as u64 + 1).to_le_bytes());
+            record[8..16].copy_from_slice(&next_offset.to_le_bytes());
             record[16..18].copy_from_slice(&(length as u16).to_le_bytes());
             record[18..20].copy_from_slice(&(name.len() as u16).to_le_bytes());
             record[20] = kind;
             record[21..21 + name.len()].copy_from_slice(name);
             written += length;
-            position += 1;
+            position = next_position;
         }
         self.description_mut(description)?.offset = position as u64;
-        Ok((written as i64, position as i64))
+        let reported_position = i64::try_from(position).unwrap_or(i64::MAX);
+        Ok((written as i64, reported_position))
     }
 }
