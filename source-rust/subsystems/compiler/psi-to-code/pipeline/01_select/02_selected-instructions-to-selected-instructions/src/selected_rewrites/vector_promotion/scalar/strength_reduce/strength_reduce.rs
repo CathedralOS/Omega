@@ -1846,6 +1846,7 @@ fn fold_branch_range_checks(
         return false;
     };
     if !is_untied_row(sub_row, 2)
+        || !sub_row.implicit_uses.is_empty()
         || !sub_row.implicit_defs.is_empty()
         || !sub_row.clobbers.is_empty()
         || !is_untied_row(cmp_row, 1)
@@ -2463,6 +2464,7 @@ fn fold_select_range_checks(
         return false;
     };
     if !is_untied_row(sub_row, 2)
+        || !sub_row.implicit_uses.is_empty()
         || !sub_row.implicit_defs.is_empty()
         || !sub_row.clobbers.is_empty()
         || !is_untied_row(cmp_row, 1)
@@ -2576,6 +2578,7 @@ fn fold_select_range_checks(
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let global_consts = collect_single_def_constants(function);
     let (mut next_inst, mut next_vreg) = alloc_ids(function);
+    let mut rehomed_to_op0: Vec<(SelectedInstructionId, VirtualRegisterId)> = Vec::new();
     let mut any_changed = false;
     let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
     let mut local_consts: StampMap<u64> = StampMap::new();
@@ -2617,11 +2620,13 @@ fn fold_select_range_checks(
                 && inst
                     .operands
                     .iter()
-                    .all(|op| op.fixed_view.is_none() && op.tied_to.is_none());
+                    .all(|op| op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber);
 
             if let SelectedInstructionKind::CompareI64Immediate { immediate } = inst.kind
                 && simple
                 && inst.operands.len() == 1
+                && inst.operands[0].access == RegisterOperandAccess::Use
+                && inst.implicit_uses.is_empty()
                 && inst.implicit_defs == cmp_row.implicit_defs
                 && cmp_row.clobbers.iter().all(|u| inst.clobbers.contains(u))
                 && inst.provenance.edges.is_empty()
@@ -2633,6 +2638,10 @@ fn fold_select_range_checks(
             if simple
                 && let Some(cond) = SelectI64Condition::from_materialize_boolean(inst.kind)
                 && inst.operands.len() == 1
+                && inst.operands[0].access == RegisterOperandAccess::Def
+                && inst_reads_flags(inst, flag_units)
+                && inst.implicit_defs.is_empty()
+                && inst.clobbers.is_empty()
                 && let Some((cmp_idx, x, imm)) = last_cmp
                 && let Some(bound) = true_bound_for_select_cond(cond, imm)
             {
@@ -2654,7 +2663,15 @@ fn fold_select_range_checks(
             if simple
                 && let SelectedInstructionKind::SelectI64 { condition } = inst.kind
                 && inst.operands.len() == 3
+                && inst.operands[0].access == RegisterOperandAccess::Use
+                && inst.operands[1].access == RegisterOperandAccess::Use
+                && inst.operands[2].access == RegisterOperandAccess::Def
+                && inst_reads_flags(inst, flag_units)
+                && !inst_writes_flags(inst, flag_units)
+                && inst.implicit_defs.is_empty()
+                && mat_bool_row.implicit_uses == inst.implicit_uses
                 && !row_clobbers_beyond(mat_bool_row, &inst.clobbers)
+                && !origin_index.has_other(inst.id, inst.operands[2].virtual_register)
                 && let Some((cmp2_idx, x2, imm2)) = last_cmp
                 && let Some((cmp1_idx, mat1_idx, b1_reg, x1, bound1)) = active_bool
                 && x1 == x2
@@ -2786,6 +2803,7 @@ fn fold_select_range_checks(
                             cmp2_inst.provenance = merged_cmp2_prov;
 
                             let sel_inst = &mut function.blocks[block_idx].instructions[i];
+                            let sel_id = sel_inst.id;
                             sel_inst.kind =
                                 SelectedInstructionKind::MaterializeBooleanU64LessOrEqual;
                             sel_inst.constraint = keys.materialize_boolean;
@@ -2798,6 +2816,7 @@ fn fold_select_range_checks(
                             deleted[cmp1_idx] = true;
                             deleted[mat1_idx] = true;
                             insertions.push((cmp2_idx, sub_inst));
+                            rehomed_to_op0.push((sel_id, dst));
                             local_consts.remove(dst.0);
                             last_cmp = None;
                             active_bool = None;
@@ -2833,6 +2852,7 @@ fn fold_select_range_checks(
             }
             if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                 && inst.operands.len() == 1
+                && inst.operands[0].access == RegisterOperandAccess::Def
                 && let Some(c) = integer_value_to_u64(value)
             {
                 local_consts.insert(inst.operands[0].virtual_register.0, c);
@@ -2852,6 +2872,26 @@ fn fold_select_range_checks(
                 }
             }
             function.blocks[block_idx].instructions = out;
+        }
+    }
+
+    if !rehomed_to_op0.is_empty() {
+        if !rehomed_to_op0.is_sorted() {
+            rehomed_to_op0.sort_unstable();
+        }
+        rehomed_to_op0.dedup();
+        for reg in &mut function.virtual_registers {
+            let reg_id = reg.id;
+            if let VirtualRegisterOrigin::InstructionScratch {
+                instruction,
+                operand,
+            } = &mut reg.origin
+                && rehomed_to_op0
+                    .binary_search(&(*instruction, reg_id))
+                    .is_ok()
+            {
+                *operand = 0;
+            }
         }
     }
 
@@ -4371,6 +4411,48 @@ mod tests {
             "must not overwrite cmp2 when an instruction between cmp2 and select reads flags"
         );
         assert_eq!(blocked.blocks[0].instructions.len(), original_len);
+
+        // Positive: dst anchored as InstructionScratch { instruction: 6, operand: 2 } is rehomed to operand 0.
+        let mut rehomed = build(false);
+        std::sync::Arc::make_mut(&mut rehomed.contracts).virtual_registers[3].origin =
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(6),
+                operand: 2,
+            };
+        assert!(super::fold_select_range_checks(
+            &mut rehomed,
+            &env,
+            &keys,
+            gpr_class
+        ));
+        assert_eq!(
+            rehomed.virtual_registers[3].origin,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(6),
+                operand: 0,
+            },
+            "rewritten SelectI64 dst scratch origin must be rehomed from operand 2 to operand 0"
+        );
+
+        // Negative 1: another referenced vreg anchored to the SelectI64 instruction blocks folding.
+        let mut anchored_other = build(false);
+        std::sync::Arc::make_mut(&mut anchored_other.contracts).virtual_registers[2].origin =
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(6),
+                operand: 1,
+            };
+        assert!(
+            !super::fold_select_range_checks(&mut anchored_other, &env, &keys, gpr_class),
+            "must not rewrite SelectI64 when another virtual register anchors its origin to it"
+        );
+
+        // Negative 2: early_clobber operand on SelectI64 blocks folding.
+        let mut early_clobber_sel = build(false);
+        early_clobber_sel.blocks[0].instructions[4].operands[2].early_clobber = true;
+        assert!(
+            !super::fold_select_range_checks(&mut early_clobber_sel, &env, &keys, gpr_class),
+            "must not fold SelectI64 carrying an early_clobber operand"
+        );
     }
 
     #[test]
