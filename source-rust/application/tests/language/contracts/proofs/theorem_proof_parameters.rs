@@ -8,9 +8,8 @@ mod support;
 use platform_custody::temporary_directory::TemporaryDirectory;
 
 fn project(source_name: &str, change: Option<(&str, &str)>) -> TemporaryDirectory {
-    let fixture = support::repository_root().join(
-        "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/tests/fixtures/proofs/positive/named_implication",
-    );
+    let fixture = support::repository_root()
+        .join("source-rust/application/tests/fixtures/proofs/positive/named_implication");
     let scratch = TemporaryDirectory::create("theorem-proof-parameters", false).unwrap();
     let original = std::fs::read_to_string(fixture.join(source_name)).unwrap();
     let source = if let Some((before, after)) = change {

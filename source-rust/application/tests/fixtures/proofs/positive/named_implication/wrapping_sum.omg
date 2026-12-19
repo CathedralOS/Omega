@@ -1,0 +1,17 @@
+data WrappingSum = machine(x: i8, y: i8)
+    ensures (x +% y) == (y +% x);
+
+machine add_comm(x: i8, y: i8)
+ensures (x +% y) == (y +% x)
+{}
+
+machine use_sum<Law: WrappingSum>(x: i8, y: i8)
+ensures (x +% y) == (y +% x)
+{
+    Law(x, y);
+}
+
+machine entry() -> u8 {
+    use_sum::<add_comm>(127i8, 1i8);
+    0u8
+}
