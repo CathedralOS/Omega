@@ -29,17 +29,22 @@ fn inst_is_unconstrained(inst: &SelectedInstruction) -> bool {
         && inst
             .operands
             .iter()
-            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && !o.early_clobber)
 }
 
 fn row_is_clean_packed(row: &RegisterInstructionConstraint, expected_operands: usize) -> bool {
     row.operands.len() == expected_operands
+        && expected_operands >= 2
         && row.implicit_uses.is_empty()
         && row.implicit_defs.is_empty()
         && row
             .operands
             .iter()
-            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && !o.early_clobber)
+        && row.operands[..expected_operands - 1]
+            .iter()
+            .all(|o| o.access == RegisterOperandAccess::Use)
+        && row.operands[expected_operands - 1].access == RegisterOperandAccess::Def
         && row
             .operands
             .first()
@@ -71,7 +76,7 @@ fn can_transfer_producers(
         if !prod.provenance.work.is_empty()
             && instructions[prod_idx + 1..consumer_idx].iter().any(|mid| {
                 mid.kind.effect().may_trap
-                    || mid.kind.call_target().is_some()
+                    || mid.kind.is_call_or_barrier()
                     || mid.provenance.has_any_obligations()
             })
         {
@@ -100,6 +105,8 @@ pub(super) fn fold_block(
     uses: &StampMap<usize>,
     multi_def: &impl Fn(VirtualRegisterId) -> bool,
     clobbers_safe_at: &impl Fn(&SelectedBlock, usize, &[register_model::RegisterUnitId]) -> bool,
+    origin_index: &selected_instructions::compaction::OriginInstructionIndex,
+    rehomed_origins: &mut Vec<(VirtualRegisterId, SelectedInstructionId, u16)>,
 ) -> bool {
     use SelectedInstructionKind as K;
     if block.instructions.len() < 2 {
@@ -164,7 +171,12 @@ pub(super) fn fold_block(
             let [lhs, rhs, result] = inst.operands.as_slice() else {
                 continue;
             };
-            if lhs.class != rhs.class || lhs.class != result.class {
+            if lhs.access != RegisterOperandAccess::Use
+                || rhs.access != RegisterOperandAccess::Use
+                || result.access != RegisterOperandAccess::Def
+                || lhs.class != rhs.class
+                || lhs.class != result.class
+            {
                 continue;
             }
             let (left, right, dst) = (
@@ -203,12 +215,15 @@ pub(super) fn fold_block(
                 if let Some((xor, and, mask, a, b)) = blend
                     && let Some((key, row)) = bsl_target
                     && row.operands[0].class == op_class
+                    && !origin_index.has_other(block.instructions[index].id, dst)
                     && clobbers_safe_at(block, index, &row.clobbers)
                     && can_transfer_producers(&block.instructions, &[xor, and], index)
                 {
                     let inst = &mut block.instructions[index];
+                    let inst_id = inst.id;
                     inst.kind = K::PackedBitSelectI16x8Reg;
                     replace_operands(inst, key, row, &[mask, a, b, dst]);
+                    rehomed_origins.push((dst, inst_id, 3));
                     transfer_producers(&mut block.instructions, &[xor, and], index);
                     changed = true;
                 } else if track {
@@ -282,12 +297,15 @@ pub(super) fn fold_block(
                 if let Some((and_idx, andnot_idx, mask, if_true, if_false)) = blend
                     && let Some((key, row)) = bsl_target
                     && row.operands[0].class == op_class
+                    && !origin_index.has_other(block.instructions[index].id, dst)
                     && clobbers_safe_at(block, index, &row.clobbers)
                     && can_transfer_producers(&block.instructions, &[and_idx, andnot_idx], index)
                 {
                     let inst = &mut block.instructions[index];
+                    let inst_id = inst.id;
                     inst.kind = K::PackedBitSelectI16x8Reg;
                     replace_operands(inst, key, row, &[mask, if_true, if_false, dst]);
+                    rehomed_origins.push((dst, inst_id, 3));
                     transfer_producers(&mut block.instructions, &[and_idx, andnot_idx], index);
                     changed = true;
                 }

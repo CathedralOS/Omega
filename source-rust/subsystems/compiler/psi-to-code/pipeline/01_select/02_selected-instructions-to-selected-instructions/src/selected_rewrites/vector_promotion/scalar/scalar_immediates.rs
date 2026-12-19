@@ -309,7 +309,10 @@ pub(super) fn fold_scalar_immediates(
                     }
                 }
                 SelectedInstructionKind::BitwiseAndI64Mask { width: 6 }
-                    if inst.operands.len() == 2 =>
+                    if inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                        && inst.operands[0].class == inst.operands[1].class =>
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
@@ -2186,7 +2189,9 @@ pub(super) fn fold_scalar_immediates(
                     | SelectedInstructionKind::WrappingShiftRightU64
                     | SelectedInstructionKind::WrappingShiftRightI64
             ) && inst.operands.len() == 3
+                && inst.operands[1].access == RegisterOperandAccess::Use
                 && inst.operands[1].tied_to.is_none()
+                && !inst.operands[1].early_clobber
                 && !inst.operands.iter().any(|o| o.tied_to == Some(1))
             {
                 let rhs = inst.operands[1].virtual_register;

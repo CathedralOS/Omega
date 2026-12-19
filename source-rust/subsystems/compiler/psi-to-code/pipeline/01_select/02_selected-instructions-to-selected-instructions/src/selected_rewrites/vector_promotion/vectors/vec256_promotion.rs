@@ -141,10 +141,13 @@ impl<'a> WideVectorKeys<'a> {
         let store_row = environment.constraint(store_key)?;
         let copy_row = environment.constraint(copy_key)?;
         let frame_address_row = environment.constraint(frame_address_key)?;
-        if !load_row.implicit_defs.is_empty()
+        if !load_row.implicit_uses.is_empty()
+            || !load_row.implicit_defs.is_empty()
             || !load_row.clobbers.is_empty()
+            || !store_row.implicit_uses.is_empty()
             || !store_row.implicit_defs.is_empty()
             || !store_row.clobbers.is_empty()
+            || !copy_row.implicit_uses.is_empty()
             || !copy_row.implicit_defs.is_empty()
             || !copy_row.clobbers.is_empty()
         {
@@ -153,7 +156,11 @@ impl<'a> WideVectorKeys<'a> {
         let materialize_zero_256_key = keys.packed_materialize_zero_256;
         let materialize_zero_256_row = materialize_zero_256_key
             .and_then(|k| environment.constraint(k))
-            .filter(|row| row.implicit_defs.is_empty() && row.clobbers.is_empty());
+            .filter(|row| {
+                row.implicit_uses.is_empty()
+                    && row.implicit_defs.is_empty()
+                    && row.clobbers.is_empty()
+            });
         if !use_zmm {
             environment.constraint(keys.packed_splat_f32x8_reg?)?;
             environment.constraint(keys.packed_add_f32x8_reg?)?;
@@ -1871,6 +1878,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         let dst = inst.operands[1].virtual_register;
                         let can_forward_load = !obligation_read_insts.contains(&inst.id)
                             && !inst.provenance.has_any_obligations()
+                            && !inst.operands.iter().any(|o| o.early_clobber)
                             && inst.implicit_uses.is_empty()
                             && inst.implicit_defs.is_empty();
                         if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr) {
@@ -2354,6 +2362,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         if use_zmm
                             && !writes
                             && !has_fixed_or_tied(&inst)
+                            && !inst.operands[0].early_clobber
                             && matches!(op0.access, RegisterOperandAccess::Use)
                             && let Some(&address) = sorted_map_get(&local_addr, (slot, base_off))
                         {

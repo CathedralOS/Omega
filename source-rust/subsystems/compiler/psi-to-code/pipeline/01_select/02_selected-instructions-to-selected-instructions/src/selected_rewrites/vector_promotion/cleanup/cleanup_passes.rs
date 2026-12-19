@@ -38,24 +38,34 @@ pub(super) fn fuse_packed_reg_ops(
     let rounding_pack_counts = if is_aarch64 { 1..=16 } else { 18..=31 };
     let clean_row_effects = |row: &RegisterInstructionConstraint, expected_operands: usize| {
         row.operands.len() == expected_operands
+            && expected_operands >= 2
             && row.implicit_uses.is_empty()
             && row.implicit_defs.is_empty()
             && row
                 .operands
                 .iter()
-                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && !o.early_clobber)
+            && row.operands[..expected_operands - 1]
+                .iter()
+                .all(|o| o.access == RegisterOperandAccess::Use)
+            && row.operands[expected_operands - 1].access == RegisterOperandAccess::Def
             && row
                 .operands
                 .first()
                 .is_some_and(|first| row.operands.iter().all(|o| o.class == first.class))
     };
     let inst_is_unconstrained = |inst: &SelectedInstruction| {
-        inst.implicit_uses.is_empty()
+        inst.operands.len() >= 2
+            && inst.implicit_uses.is_empty()
             && inst.implicit_defs.is_empty()
             && inst
                 .operands
                 .iter()
-                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && !o.early_clobber)
+            && inst.operands[..inst.operands.len() - 1]
+                .iter()
+                .all(|o| o.access == RegisterOperandAccess::Use)
+            && inst.operands[inst.operands.len() - 1].access == RegisterOperandAccess::Def
             && inst
                 .operands
                 .first()
@@ -188,6 +198,9 @@ pub(super) fn fuse_packed_reg_ops(
         };
 
     let use_counts = collect_vreg_use_counts(function);
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
+    let mut rehomed_origins: Vec<(VirtualRegisterId, SelectedInstructionId, u16)> = Vec::new();
     let mut changed = false;
     let mut mul_defs: StampMap<(usize, VirtualRegisterId, VirtualRegisterId)> = StampMap::new();
     let mut mul16_defs: StampMap<(usize, VirtualRegisterId, VirtualRegisterId)> = StampMap::new();
@@ -208,6 +221,8 @@ pub(super) fn fuse_packed_reg_ops(
                 &use_counts,
                 &is_multi_def,
                 &clobbers_safe_at,
+                &origin_index,
+                &mut rehomed_origins,
             );
         }
         mul_defs.clear();
@@ -374,11 +389,13 @@ pub(super) fn fuse_packed_reg_ops(
                             None
                         };
                         if let Some((mul_idx, a, b, c)) = matched
+                            && !origin_index.has_other(block.instructions[i_idx].id, dst)
                             && clobbers_safe_at(block, i_idx, &row.clobbers)
                             && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
                         {
                             {
                                 let inst = &mut block.instructions[i_idx];
+                                rehomed_origins.push((dst, inst.id, 3));
                                 inst.kind = SelectedInstructionKind::PackedMulAddI32x4Reg;
                                 inst.constraint = key;
                                 inst.operands = make_operands(row, &[a, b, c, dst]);
@@ -431,10 +448,12 @@ pub(super) fn fuse_packed_reg_ops(
                             None
                         };
                         if let Some((mul_idx, a, b, c)) = matched_umull
+                            && !origin_index.has_other(block.instructions[i_idx].id, dst)
                             && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
                         {
                             {
                                 let inst = &mut block.instructions[i_idx];
+                                rehomed_origins.push((dst, inst.id, 3));
                                 inst.kind =
                                     SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg;
                                 inst.constraint = key;
@@ -454,10 +473,12 @@ pub(super) fn fuse_packed_reg_ops(
                                 None
                             };
                             if let Some((mul_idx, a, b, c)) = matched
+                                && !origin_index.has_other(block.instructions[i_idx].id, dst)
                                 && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
                             {
                                 {
                                     let inst = &mut block.instructions[i_idx];
+                                    rehomed_origins.push((dst, inst.id, 3));
                                     inst.kind = SelectedInstructionKind::PackedMulAddI16x8Reg;
                                     inst.constraint = key;
                                     inst.operands = make_operands(row, &[a, b, c, dst]);
@@ -484,11 +505,13 @@ pub(super) fn fuse_packed_reg_ops(
                             )
                         };
                         if let Some(&(mul_idx, a, b)) = mul16_defs.get(rhs.0)
+                            && !origin_index.has_other(block.instructions[i_idx].id, dst)
                             && clobbers_safe_at(block, i_idx, &row.clobbers)
                             && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
                         {
                             {
                                 let inst = &mut block.instructions[i_idx];
+                                rehomed_origins.push((dst, inst.id, 3));
                                 inst.kind = SelectedInstructionKind::PackedMulSubI16x8Reg;
                                 inst.constraint = key;
                                 inst.operands = make_operands(row, &[a, b, lhs, dst]);
@@ -612,6 +635,26 @@ pub(super) fn fuse_packed_reg_ops(
         }
     }
 
+    if !rehomed_origins.is_empty() {
+        let vregs = &mut std::sync::Arc::make_mut(&mut function.contracts).virtual_registers;
+        for (dst, inst_id, new_operand) in rehomed_origins {
+            let vreg_idx = vregs
+                .get(dst.0 as usize)
+                .is_some_and(|v| v.id == dst)
+                .then_some(dst.0 as usize)
+                .or_else(|| vregs.iter().position(|v| v.id == dst));
+            if let Some(idx) = vreg_idx
+                && let VirtualRegisterOrigin::InstructionScratch {
+                    instruction,
+                    operand,
+                } = &mut vregs[idx].origin
+                && *instruction == inst_id
+            {
+                *operand = new_operand;
+            }
+        }
+    }
+
     changed
 }
 
@@ -639,6 +682,7 @@ pub(super) fn fuse_compare_zero_branches(
         || constraint_row.operands[0].access != RegisterOperandAccess::Use
         || constraint_row.operands[0].fixed_view.is_some()
         || constraint_row.operands[0].tied_to.is_some()
+        || constraint_row.operands[0].early_clobber
         || !constraint_row.clobbers.is_empty()
     {
         return false;
@@ -5330,7 +5374,8 @@ mod tests {
             }
         };
 
-        // Positive case: fuses cleanly to PackedBitSelectI16x8Reg.
+        // Positive case: fuses cleanly to PackedBitSelectI16x8Reg and rehomes
+        // destination InstructionScratch operand index from 2 to 3.
         let mut func_ok = build(false, false, false, false);
         assert!(fuse_packed_reg_ops(
             &mut func_ok,
@@ -5341,6 +5386,18 @@ mod tests {
         assert_eq!(
             func_ok.blocks[0].instructions.last().unwrap().kind,
             SelectedInstructionKind::PackedBitSelectI16x8Reg
+        );
+        assert_eq!(
+            func_ok
+                .virtual_registers
+                .iter()
+                .find(|v| v.id == VirtualRegisterId(5))
+                .unwrap()
+                .origin,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(4),
+                operand: 3,
+            }
         );
 
         // Negative cases: settled block, producer with inlined obligations,
@@ -5362,6 +5419,216 @@ mod tests {
                 "consumer kind must remain unchanged when {label}"
             );
         }
+
+        // Negative: work must not cross an AtomicFence barrier in aarch64_bitops_pack.
+        let mut func_fence = build(false, false, true, false);
+        func_fence.blocks[0].instructions[2] = SelectedInstruction {
+            id: SelectedInstructionId(3),
+            kind: SelectedInstructionKind::AtomicFence,
+            constraint: keys.jump,
+            operands: vec![],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        assert!(
+            !fuse_packed_reg_ops(&mut func_fence, &env, &packed_keys, |_| false),
+            "bitops pack must not move work settlements across AtomicFence"
+        );
+
+        // Negative: early_clobber on consumer operand blocks fusion.
+        let mut func_ec = build(false, false, false, false);
+        func_ec.blocks[0].instructions.last_mut().unwrap().operands[2].early_clobber = true;
+        assert!(
+            !fuse_packed_reg_ops(&mut func_ec, &env, &packed_keys, |_| false),
+            "bitops pack must refuse early_clobber consumer operand"
+        );
+
+        // Negative: another referenced vreg anchored on the 3-op consumer blocks 3->4 rewrite.
+        let mut func_other = build(false, false, false, false);
+        std::sync::Arc::make_mut(&mut func_other.contracts).virtual_registers[0].origin =
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(4),
+                operand: 0,
+            };
+        assert!(
+            !fuse_packed_reg_ops(&mut func_other, &env, &packed_keys, |_| false),
+            "bitops pack must refuse 3-op -> 4-op rewrite when another vreg is anchored on consumer"
+        );
+    }
+
+    #[test]
+    fn fuse_packed_reg_ops_mul_add_rehomes_scratch_origin_and_guards_early_clobber() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let packed_keys = PackedRegKeys::from_keys(&keys, &env).unwrap();
+        let mul_key = packed_keys.mul_i32x4_reg.unwrap();
+        let add_key = packed_keys.add_u32x4_reg.unwrap();
+        let fma_key = packed_keys.fma_f32x4_reg.unwrap();
+        let mul_row = env.constraint(mul_key).unwrap();
+        let add_row = env.constraint(add_key).unwrap();
+        let fma_row = env.constraint(fma_key).unwrap();
+        let vec_class = mul_row.operands[0].class;
+
+        let build = |anchor_other: bool, early_clobber_consumer: bool| {
+            let v_a = VirtualRegisterId(0);
+            let v_b = VirtualRegisterId(1);
+            let v_c = VirtualRegisterId(2);
+            let v_prod = VirtualRegisterId(3);
+            let v_out = VirtualRegisterId(4);
+            let mut add_ops = make_operands(add_row, &[v_c, v_prod, v_out]);
+            if early_clobber_consumer {
+                add_ops[2].early_clobber = true;
+            }
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: vec![],
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![],
+                    boundary_settlements: vec![],
+                    structural_block_parameters: vec![],
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: v_a,
+                            class: vec_class,
+                            scalar_type: packed_vector_scalar_type(),
+                            origin: if anchor_other {
+                                VirtualRegisterOrigin::InstructionScratch {
+                                    instruction: SelectedInstructionId(2),
+                                    operand: 0,
+                                }
+                            } else {
+                                VirtualRegisterOrigin::EntryParameter {
+                                    source_value: ValueId::new(1).unwrap(),
+                                    parameter_index: 0,
+                                }
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_b,
+                            class: vec_class,
+                            scalar_type: packed_vector_scalar_type(),
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(2).unwrap(),
+                                parameter_index: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_c,
+                            class: vec_class,
+                            scalar_type: packed_vector_scalar_type(),
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(3).unwrap(),
+                                parameter_index: 2,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_prod,
+                            class: vec_class,
+                            scalar_type: packed_vector_scalar_type(),
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(1),
+                                operand: 2,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_out,
+                            class: vec_class,
+                            scalar_type: packed_vector_scalar_type(),
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(2),
+                                operand: 2,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![
+                        SelectedInstruction {
+                            id: SelectedInstructionId(1),
+                            kind: SelectedInstructionKind::PackedMulI32x4Reg,
+                            constraint: mul_key,
+                            operands: make_operands(mul_row, &[v_a, v_b, v_prod]),
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        SelectedInstruction {
+                            id: SelectedInstructionId(2),
+                            kind: SelectedInstructionKind::PackedAddU32x4Reg,
+                            constraint: add_key,
+                            operands: add_ops,
+                            implicit_uses: add_row.implicit_uses.clone(),
+                            implicit_defs: add_row.implicit_defs.clone(),
+                            clobbers: fma_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                    ],
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(3),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: keys.return_unit,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]
+                .into(),
+            }
+        };
+
+        let mut ok = build(false, false);
+        assert!(fuse_packed_reg_ops(&mut ok, &env, &packed_keys, |_| false));
+        assert_eq!(
+            ok.blocks[0].instructions[1].kind,
+            SelectedInstructionKind::PackedMulAddI32x4Reg
+        );
+        assert_eq!(
+            ok.virtual_registers[4].origin,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(2),
+                operand: 3,
+            },
+            "3-op -> 4-op PackedMulAddI32x4Reg fusion must rehome dst InstructionScratch operand 2 -> 3"
+        );
+
+        let mut anchored = build(true, false);
+        assert!(
+            !fuse_packed_reg_ops(&mut anchored, &env, &packed_keys, |_| false),
+            "must refuse 3-op -> 4-op fusion when another vreg is anchored on consumer"
+        );
+
+        let mut ec = build(false, true);
+        assert!(
+            !fuse_packed_reg_ops(&mut ec, &env, &packed_keys, |_| false),
+            "must refuse fusion when consumer operand has early_clobber"
+        );
     }
 
     #[test]
