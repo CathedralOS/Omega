@@ -60,6 +60,27 @@ public machine proves(
     }
 }
 
+// With no return place or parameter, only literal truth values
+// and their logical connectives can contribute to the result.
+public machine closed(
+    bytes: @[u8],
+    locals: @|homes|::Locals,
+    pos: @mutable |cursor|::Cursor
+) -> bool {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    let begin: |terms|::TermTableBeginResult = |terms|::term_table_begin(@mutable reader, bytes, 1);
+    mutable stack: |terms|::TermTableStack = begin.stack;
+    mutable values: [bool; 256];
+    transition {
+        begin.status != |err|::CODEC_OK || begin.stack.row_count == 0 -> false,
+        !rows(bytes, @mutable reader, locals, Witness { .. }, @mutable values[..], @mutable stack, begin.stack.row_count) -> false,
+        _ -> {
+            pos.offset = reader.offset;
+            true
+        }
+    }
+}
+
 machine rows(
     bytes: @[u8],
     reader: @mutable |wire|::WireReader,

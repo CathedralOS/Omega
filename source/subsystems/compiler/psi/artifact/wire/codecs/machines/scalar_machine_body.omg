@@ -6037,13 +6037,40 @@ machine valid_initializers(
     }
 }
 
-// Body proofs cannot borrow an ID belonging to a result guarantee or a
-// requirement of another invocation in the same machine.
-machine reserved_obligation(
+// Stage 07 numbers obligations in encounter order. Each call owns a
+// consecutive run, but operations between calls can have their own IDs.
+public machine reserved_obligation(
     body: @ScalarBodyResult,
+    ops: @[ScalarOperation],
     id: u64
 ) -> bool {
-    id != 0 && (id <= body.result_bound.count || (id >= body.first_call_obligation && id <= body.last_call_obligation))
+    transition {
+        id == 0 -> false,
+        id <= body.result_bound.count -> true,
+        id < body.first_call_obligation || id > body.last_call_obligation -> false,
+        id == body.first_call_obligation || id == body.last_call_obligation -> true,
+        _ -> belongs_to_call(ops, id, body.operation_count)
+    }
+
+    machine belongs_to_call(
+        ops: @[ScalarOperation],
+        id: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> false,
+            remaining > ops.length -> true,
+            _ -> {
+                let run: |conditions|::Obligations = ops[remaining - 1].requirements;
+                transition {
+                    run.count != 0 && id >= run.first -> id -| run.first < run.count,
+                    _ -> belongs_to_call(ops, id, remaining - 1)
+                }
+            }
+        }
+    }
 }
 
 machine valid_ops(
@@ -6065,7 +6092,7 @@ machine valid_ops(
         _ -> {
             let op: ScalarOperation = ops[index];
             transition {
-                reserved_obligation(body, op.obligation) || reserved_obligation(body, op.runtime_index.obligation) -> false,
+                reserved_obligation(body, ops, op.obligation) || reserved_obligation(body, ops, op.runtime_index.obligation) -> false,
                 (!op.invoke_no_normal && known_op(ops, index, op.id)) || value_type(params, body.parameter_count, ops, index, op.result.id).tag != 0 -> false,
                 op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && !same_qualified_type(op.result.scalar_type, local_field_type(@body.layout, op.left, op.constant)) ->
                     false,
