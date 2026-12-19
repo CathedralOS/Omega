@@ -105,17 +105,17 @@ machine write_u64_dec(
         count: u64,
         digit_index: u64,
         output: @mutable [u8],
-        dst_base: u64
+        output_start: u64
     )
         requires digit_index <= count && count <= 20u64
-        requires dst_base <= output.length && count <= output.length - dst_base
+        requires output_start <= output.length && count <= output.length - output_start
         terminates by count - digit_index
     {
         transition digit_index < count {
             true -> {
-                let src_index: u64 = (count - 1u64) - digit_index;
-                output[dst_base + digit_index] = digit_buffer[src_index];
-                emit_reversed(digit_buffer, count, digit_index + 1u64, output, dst_base)
+                let digit_source_index: u64 = (count - 1u64) - digit_index;
+                output[output_start + digit_index] = digit_buffer[digit_source_index];
+                emit_reversed(digit_buffer, count, digit_index + 1u64, output, output_start)
             },
             _ -> {}
         }
@@ -205,25 +205,35 @@ public machine u64_decimal_digits(
     }
 }
 
-// Byte length produced by `write_display_diagnostic_path` after stripping Windows verbatim prefixes.
+// Keep the two leading separators of a network path. Both offsets are
+// relative to the path slice, independent of where the pool stores it.
+machine verbatim_path_omission(
+    path: @[u8]
+) -> |st|::Span
+    ensures result.start <= result.end && result.end <= path.length && result.start <= path.length
+{
+    match path.length >= 4u64 && path[0] == 92u8 && path[1] == 92u8 && path[2] == 63u8 && path[3] == 92u8 {
+        true ->
+            match path.length >= 8u64 && path[4] == 85u8 && path[5] == 78u8 && path[6] == 67u8 && path[7] == 92u8 {
+                true -> |st|::Span { start: 2u64, end: 8u64 },
+                false -> |st|::Span { start: 0u64, end: 4u64 }
+            },
+        false -> |st|::Span { start: 0u64, end: 0u64 }
+    }
+}
+
+// Byte length produced by write_display_diagnostic_path.
 public machine display_diagnostic_path_len(
     pool: @[u8],
     path_span: |st|::Span
 ) -> u64 {
-    let start: u64 = path_span.start;
-    let end: u64 = path_span.end;
-    match start <= end && end <= pool.length {
-        true ->
-            match end >= 4u64 && start <= end - 4u64 && pool[start] == 92u8 && pool[start + 1u64] == 92u8 && pool[start + 2u64] == 63u8 && pool[start + 3u64] == 92u8 {
-                true ->
-                    match end >= 8u64 && start <= end - 8u64 && pool[start + 4u64] == 85u8 && pool[start + 5u64] == 78u8 && pool[start + 6u64] == 67u8
-                            && pool[start + 7u64] == 92u8 {
-                        true -> (end - (start + 8u64)) + 2u64,
-                        _ -> end - (start + 4u64)
-                    },
-                _ -> end - start
-            },
-        _ -> 0u64
+    match path_span.start <= path_span.end && path_span.end <= pool.length {
+        true -> {
+            let path: @[u8] = @pool[path_span.start..path_span.end];
+            let omitted: |st|::Span = verbatim_path_omission(path);
+            path.length - (omitted.end - omitted.start)
+        },
+        false -> 0u64
     }
 }
 
@@ -256,30 +266,41 @@ public machine write_located_message(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
+    let after_column: FormatOut = write_path_position(pool, path_span, position.line, position.column, output, write_offset);
+    let after_separator: FormatOut = match after_column.ok {
+        true -> write_two_bytes(58u8, 32u8, output, after_column.next_pos),
+        _ -> after_column
+    };
+    match after_separator.ok {
+        true -> write_slice(message, output, after_separator.next_pos),
+        _ -> after_separator
+    }
+}
+
+machine write_path_position(
+    pool: @[u8],
+    path_span: |st|::Span,
+    line: u64,
+    column: u64,
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
     let after_path: FormatOut = write_display_diagnostic_path(pool, path_span, output, write_offset);
-    let after_c1: FormatOut = match after_path.ok {
+    let after_path_colon: FormatOut = match after_path.ok {
         true -> write_byte(58u8, output, after_path.next_pos),
         _ -> after_path
     };
-    let after_line: FormatOut = match after_c1.ok {
-        true -> write_u64_dec(position.line, output, after_c1.next_pos),
-        _ -> after_c1
+    let after_line: FormatOut = match after_path_colon.ok {
+        true -> write_u64_dec(line, output, after_path_colon.next_pos),
+        _ -> after_path_colon
     };
-    let after_c2: FormatOut = match after_line.ok {
+    let after_line_colon: FormatOut = match after_line.ok {
         true -> write_byte(58u8, output, after_line.next_pos),
         _ -> after_line
     };
-    let after_col: FormatOut = match after_c2.ok {
-        true -> write_u64_dec(position.column, output, after_c2.next_pos),
-        _ -> after_c2
-    };
-    let after_sep: FormatOut = match after_col.ok {
-        true -> write_two_bytes(58u8, 32u8, output, after_col.next_pos),
-        _ -> after_col
-    };
-    match after_sep.ok {
-        true -> write_slice(message, output, after_sep.next_pos),
-        _ -> after_sep
+    match after_line_colon.ok {
+        true -> write_u64_dec(column, output, after_line_colon.next_pos),
+        _ -> after_line_colon
     }
 }
 
@@ -290,33 +311,29 @@ public machine write_display_diagnostic_path(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    let start: u64 = path_span.start;
-    let end: u64 = path_span.end;
-    match start <= end && end <= pool.length {
-        true ->
-            match end >= 4u64 && start <= end - 4u64 && pool[start] == 92u8 && pool[start + 1u64] == 92u8 && pool[start + 2u64] == 63u8 && pool[start + 3u64] == 92u8 {
-                true ->
-                    match end >= 8u64 && start <= end - 8u64 && pool[start + 4u64] == 85u8 && pool[start + 5u64] == 78u8 && pool[start + 6u64] == 67u8
-                            && pool[start + 7u64] == 92u8 {
+    match path_span.start <= path_span.end && path_span.end <= pool.length {
+        true -> {
+            let path: @[u8] = @pool[path_span.start..path_span.end];
+            let omitted: |st|::Span = verbatim_path_omission(path);
+            match omitted.start == 0u64 {
+                true -> write_slice(@path[omitted.end..], output, write_offset),
+                false -> {
+                    // Check both slices before writing either one.
+                    let displayed_length: u64 = path.length - (omitted.end - omitted.start);
+                    match write_offset <= output.length && displayed_length <= output.length - write_offset {
                         true -> {
-                            let unc_tail_len: u64 = end - (start + 8u64);
-                            let needed: u64 = unc_tail_len + 2u64;
-                            match write_offset <= output.length && needed <= output.length - write_offset {
-                                true -> {
-                                    let after_lead: FormatOut = write_two_bytes(92u8, 92u8, output, write_offset);
-                                    match after_lead.ok {
-                                        true -> write_raw(pool, start + 8u64, end, output, after_lead.next_pos),
-                                        _ -> FormatOut { ok: false, next_pos: write_offset }
-                                    }
-                                },
-                                _ -> FormatOut { ok: false, next_pos: write_offset }
+                            let after_prefix: FormatOut = write_slice(@path[..omitted.start], output, write_offset);
+                            match after_prefix.ok {
+                                true -> write_slice(@path[omitted.end..], output, after_prefix.next_pos),
+                                false -> after_prefix
                             }
                         },
-                        _ -> write_raw(pool, start + 4u64, end, output, write_offset)
-                    },
-                _ -> write_raw(pool, start, end, output, write_offset)
-            },
-        _ -> FormatOut { ok: false, next_pos: write_offset }
+                        false -> FormatOut { ok: false, next_pos: write_offset }
+                    }
+                }
+            }
+        },
+        false -> FormatOut { ok: false, next_pos: write_offset }
     }
 }
 
@@ -455,25 +472,9 @@ public machine write_location(
                 write_slice(@at_prefix[..], output, write_offset)
             }
         };
-        let after_path: FormatOut = match after_head.ok {
-            true -> write_display_diagnostic_path(pool, location.path_span, output, after_head.next_pos),
-            _ -> after_head
-        };
-        let after_first_colon: FormatOut = match after_path.ok {
-            true -> write_byte(58u8, output, after_path.next_pos),
-            _ -> after_path
-        };
-        let after_line: FormatOut = match after_first_colon.ok {
-            true -> write_u64_dec(location.line as u64, output, after_first_colon.next_pos),
-            _ -> after_first_colon
-        };
-        let after_second_colon: FormatOut = match after_line.ok {
-            true -> write_byte(58u8, output, after_line.next_pos),
-            _ -> after_line
-        };
-        let after_column: FormatOut = match after_second_colon.ok {
-            true -> write_u64_dec(location.column as u64, output, after_second_colon.next_pos),
-            _ -> after_second_colon
+        let after_column: FormatOut = match after_head.ok {
+            true -> write_path_position(pool, location.path_span, location.line as u64, location.column as u64, output, after_head.next_pos),
+            false -> after_head
         };
         match after_column.ok && diagnostic.build_context != |diag|::BUILD_CTX_NONE && diagnostic.has_source_span {
             true -> write_bytes_range(diagnostic.source_span.span, output, after_column.next_pos),
@@ -789,14 +790,14 @@ public machine write_error_in_context(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    let after_ctx: FormatOut = write_slice(context, output, write_offset);
-    let after_sep: FormatOut = match after_ctx.ok {
-        true -> write_two_bytes(58u8, 32u8, output, after_ctx.next_pos),
-        _ -> after_ctx
+    let after_context: FormatOut = write_slice(context, output, write_offset);
+    let after_separator: FormatOut = match after_context.ok {
+        true -> write_two_bytes(58u8, 32u8, output, after_context.next_pos),
+        _ -> after_context
     };
-    match after_sep.ok {
-        true -> write_slice(message, output, after_sep.next_pos),
-        _ -> after_sep
+    match after_separator.ok {
+        true -> write_slice(message, output, after_separator.next_pos),
+        _ -> after_separator
     }
 }
 

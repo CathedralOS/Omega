@@ -3,6 +3,7 @@
 use crate::{Diagnostic, DiagnosticSeverity};
 use std::borrow::Cow;
 use std::fmt;
+use std::ops::Range;
 use std::path::Path;
 
 const MAXIMUM_MESSAGE_BYTES: usize = 4_096;
@@ -11,26 +12,44 @@ const MAXIMUM_MESSAGE_BYTES: usize = 4_096;
 /// verbatim extended-length prefix (`\\?\` / `\\?\UNC\`) added by
 /// `std::fs::canonicalize`.
 pub fn display_diagnostic_path(path: &Path) -> Cow<'_, str> {
-    match path.to_string_lossy() {
-        Cow::Borrowed(text) => {
-            if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
-                Cow::Owned([r"\\", unc].concat())
-            } else if let Some(stripped) = text.strip_prefix(r"\\?\") {
-                Cow::Borrowed(stripped)
-            } else {
-                Cow::Borrowed(text)
-            }
-        }
+    let text = path.to_string_lossy();
+    let omitted = verbatim_path_omission(&text);
+    match text {
+        Cow::Borrowed(text) if omitted.start == 0 => Cow::Borrowed(&text[omitted.end..]),
+        Cow::Borrowed(text) => Cow::Owned([&text[..omitted.start], &text[omitted.end..]].concat()),
         Cow::Owned(mut text) => {
-            if text.starts_with(r"\\?\UNC\") {
-                // Drop `?\UNC\` so `\\?\UNC\server\share` becomes `\\server\share`.
-                text.drain(2..8);
-            } else if text.starts_with(r"\\?\") {
-                text.drain(..4);
-            }
+            text.drain(omitted);
             Cow::Owned(text)
         }
     }
+}
+
+// Keep both leading separators on network paths. Renderers can write the
+// retained slices directly, even when a single borrowed string cannot hold both.
+fn verbatim_path_omission(text: &str) -> Range<usize> {
+    if let Some(remainder) = text.strip_prefix(r"\\?\") {
+        if remainder.starts_with(r"UNC\") {
+            2..8
+        } else {
+            0..4
+        }
+    } else {
+        0..0
+    }
+}
+
+fn diagnostic_path_parts(text: &str) -> (&str, &str) {
+    let omitted = verbatim_path_omission(text);
+    (&text[..omitted.start], &text[omitted.end..])
+}
+
+fn write_path_position(
+    writer: &mut impl fmt::Write,
+    (prefix, remainder): (&str, &str),
+    line: impl fmt::Display,
+    column: impl fmt::Display,
+) -> fmt::Result {
+    write!(writer, "{prefix}{remainder}:{line}:{column}")
 }
 
 /// Render a frontend error with its file coordinates in one output allocation.
@@ -41,18 +60,26 @@ pub fn located_message(
     position: source_text::SourcePosition,
     message: &str,
 ) -> String {
-    use std::fmt::Write;
-    let path = display_diagnostic_path(path);
+    let path = path.to_string_lossy();
+    let (prefix, remainder) = diagnostic_path_parts(&path);
     let digits = |value: usize| value.checked_ilog10().unwrap_or(0) as usize + 1;
     let mut output = String::with_capacity(
-        path.len() + digits(position.line) + digits(position.column) + "::: ".len() + message.len(),
+        prefix.len()
+            + remainder.len()
+            + digits(position.line)
+            + digits(position.column)
+            + "::: ".len()
+            + message.len(),
     );
-    write!(
-        output,
-        "{path}:{}:{}: {message}",
-        position.line, position.column
+    write_path_position(
+        &mut output,
+        (prefix, remainder),
+        position.line,
+        position.column,
     )
     .expect("writing to a String cannot fail");
+    output.push_str(": ");
+    output.push_str(message);
     output
 }
 
@@ -133,19 +160,17 @@ pub(crate) fn write_location(writer: &mut impl fmt::Write, diagnostic: &Diagnost
         }
     }
     if let Some(location) = &diagnostic.resolved_location {
-        let display_path = display_diagnostic_path(&location.path);
+        let path = location.path.to_string_lossy();
         match &location.package {
-            Some(package) => write!(
-                writer,
-                "\n    in package `{package}`, {display_path}:{}:{}",
-                location.line, location.column
-            ),
-            None => write!(
-                writer,
-                "\n    at {display_path}:{}:{}",
-                location.line, location.column
-            ),
+            Some(package) => write!(writer, "\n    in package `{package}`, "),
+            None => writer.write_str("\n    at "),
         }?;
+        write_path_position(
+            writer,
+            diagnostic_path_parts(&path),
+            location.line,
+            location.column,
+        )?;
         if diagnostic.build_context.is_some()
             && let Some(source) = diagnostic.source_span
         {
@@ -250,6 +275,55 @@ mod tests {
         assert_eq!(
             display_diagnostic_path(Path::new("/home/user/main.omg")),
             "/home/user/main.omg"
+        );
+    }
+
+    #[test]
+    fn located_messages_and_resolved_locations_share_path_display() {
+        let position = source_text::SourcePosition {
+            line: 12,
+            column: 3,
+        };
+        for (path_text, expected) in [
+            (r"\\?\UNC\server\share\α.omg", r"\\server\share\α.omg"),
+            (r"\\?\UNC\", r"\\"),
+            (r"\\?\UNC", "UNC"),
+            (r"\\?\C:\main.omg", r"C:\main.omg"),
+            (r"\\?", r"\\?"),
+            ("", ""),
+        ] {
+            let path = Path::new(path_text);
+            assert_eq!(display_diagnostic_path(path), expected);
+            assert_eq!(
+                located_message(path, position, "failure"),
+                format!("{expected}:12:3: failure")
+            );
+            let mut diagnostic = Diagnostic::error("failure");
+            diagnostic.resolved_location = Some(crate::ResolvedSourceLocation {
+                package: None,
+                path: path.into(),
+                line: 12,
+                column: 3,
+            });
+            assert_eq!(
+                render(&[diagnostic]),
+                format!("error: failure\n    at {expected}:12:3")
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn network_paths_keep_lossy_text_and_leading_separators() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let path = Path::new(OsStr::from_bytes(b"\\\\?\\UNC\\server\\\xff.omg"));
+        assert_eq!(display_diagnostic_path(path), r"\\server\�.omg");
+        let position = source_text::SourcePosition { line: 1, column: 1 };
+        assert_eq!(
+            located_message(path, position, "failure"),
+            r"\\server\�.omg:1:1: failure"
         );
     }
 

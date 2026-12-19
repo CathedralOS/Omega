@@ -1,5 +1,8 @@
 //! Isolate the diagnostic buffers from source storage and proof search.
-use diagnostics::{DiagnosticStage, join_messages, located_message, write_diagnostics};
+use diagnostics::{
+    Diagnostic, DiagnosticStage, ResolvedSourceLocation, join_messages, located_message,
+    write_diagnostics,
+};
 use source_text::SourcePosition;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -41,14 +44,39 @@ fn empty_stage_diagnostics_allocate_zero_bytes() {
 
 #[test]
 fn located_errors_allocate_only_the_finished_message() {
-    let path = Path::new("α.omg");
     let position = SourcePosition {
         line: usize::MAX,
         column: 0,
     };
     let message = "長".repeat(512);
+    for (path, expected_path) in [
+        ("α.omg", "α.omg"),
+        (r"\\?\C:\α.omg", r"C:\α.omg"),
+        (r"\\?\UNC\server\share\α.omg", r"\\server\share\α.omg"),
+    ] {
+        let before = BYTES.get();
+        let rendered = located_message(Path::new(path), position, &message);
+        assert_eq!(BYTES.get() - before, rendered.len());
+        assert_eq!(
+            rendered,
+            format!("{expected_path}:{}:0: {message}", usize::MAX)
+        );
+    }
+}
+
+#[test]
+fn resolved_network_path_writes_into_existing_storage() {
+    let mut diagnostic = Diagnostic::error("failure");
+    diagnostic.resolved_location = Some(ResolvedSourceLocation {
+        package: Some("app".into()),
+        path: r"\\?\UNC\server\share\α.omg".into(),
+        line: 12,
+        column: 3,
+    });
+    let expected = "error: failure\n    in package `app`, \\\\server\\share\\α.omg:12:3";
+    let mut output = String::with_capacity(expected.len());
     let before = BYTES.get();
-    let rendered = located_message(path, position, &message);
-    assert_eq!(BYTES.get() - before, rendered.len());
-    assert_eq!(rendered, format!("α.omg:{}:0: {message}", usize::MAX));
+    write_diagnostics(&mut output, &[diagnostic]).unwrap();
+    assert_eq!(BYTES.get(), before);
+    assert_eq!(output, expected);
 }
