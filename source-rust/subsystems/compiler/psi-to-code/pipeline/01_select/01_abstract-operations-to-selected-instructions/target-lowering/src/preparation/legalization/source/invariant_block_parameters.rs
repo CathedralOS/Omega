@@ -1448,13 +1448,17 @@ fn audit_instruction_places(
                 reject_if_candidate(arg.place, rejected);
             }
         }
+        Kind::RegisterAccess { event, .. } => {
+            if let terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. } = event {
+                reject_if_candidate(*source, rejected);
+            }
+        }
         Kind::EstablishActivationClaim { .. }
         | Kind::EstablishNativeCodeLayout { .. }
         | Kind::ProgramImageAddress { .. }
         | Kind::MachineAddress { .. }
         | Kind::ReadSegmentSelector { .. }
         | Kind::ReadTaskRegister { .. }
-        | Kind::RegisterAccess { .. }
         | Kind::PortWrite { .. }
         | Kind::AtomicFence { .. }
         | Kind::SelectMachine { .. }
@@ -1639,7 +1643,6 @@ fn rewrite_store_destination(
         && let Some(new_dest) = root.store_destination()
     {
         *destination = new_dest;
-        return;
     }
     match destination {
         StructuralScalarStoreDestination::Parameter(decl)
@@ -1856,7 +1859,6 @@ fn rewrite_case_source(
         && let Some(new_source) = root.case_source()
     {
         *source = new_source;
-        return;
     }
     if let LegalizedStructuralCaseSource::BlockParameter { declaration, .. } = source
         && let Some(&new_pos) = renumbered_positions.get(&declaration.place)
@@ -2365,6 +2367,14 @@ fn audit_unsupported_scalar_uses(
             }
             for call in calls {
                 audit_call_unsupported_scalars(call, resolved, rejected);
+                if let Some(sel) = call.target.selector() {
+                    reject(sel, rejected);
+                }
+                for arg in &call.arguments {
+                    if let LegalizedScalarArgument::Scalar { source, .. } = arg {
+                        reject(source.value, rejected);
+                    }
+                }
             }
         }
         Kind::StaticInterrupt { token, indices, .. } => {
@@ -2605,6 +2615,9 @@ fn audit_terminator_scalar_uses(
     let audit_succ = |succ: &LegalizedScalarSuccessor, rejected: &mut DenseIdSet<ValueId>| {
         for (_, call) in &succ.cleanup_calls {
             audit_call_unsupported_scalars(call, resolved, rejected);
+            if let Some(sel) = call.target.selector() {
+                check_dom(sel, rejected);
+            }
             for arg in &call.arguments {
                 if let LegalizedScalarArgument::Scalar { source, .. } = arg {
                     check_dom(source.value, rejected);
@@ -2650,6 +2663,9 @@ fn audit_terminator_scalar_uses(
             }
             for (_, call) in calls {
                 audit_call_unsupported_scalars(call, resolved, rejected);
+                if let Some(sel) = call.target.selector() {
+                    check_dom(sel, rejected);
+                }
                 for arg in &call.arguments {
                     if let LegalizedScalarArgument::Scalar { source, .. } = arg {
                         check_dom(source.value, rejected);
@@ -2668,9 +2684,20 @@ fn audit_terminator_scalar_uses(
                 }
             }
         }
-        Terminator::ExternalCompletion { arguments, .. } => {
+        Terminator::ExternalCompletion {
+            arguments,
+            structural_arguments,
+            ..
+        } => {
             for arg in arguments {
                 reject(arg.source.source_value(), rejected);
+            }
+            for arg in structural_arguments {
+                for seg in &arg.path {
+                    if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
+                        reject(*index, rejected);
+                    }
+                }
             }
         }
         Terminator::EliminateEmpty { path, .. } => {
@@ -2697,6 +2724,9 @@ fn audit_terminator_scalar_uses(
             for case in cases {
                 for (_, call) in &case.cleanup_calls {
                     audit_call_unsupported_scalars(call, resolved, rejected);
+                    if let Some(sel) = call.target.selector() {
+                        check_dom(sel, rejected);
+                    }
                     for arg in &call.arguments {
                         if let LegalizedScalarArgument::Scalar { source, .. } = arg {
                             check_dom(source.value, rejected);
@@ -2725,6 +2755,11 @@ fn audit_terminator_scalar_uses(
                 reject(*operand, rejected);
             }
             if let Some(regs) = restored_registers {
+                for seg in &regs.path {
+                    if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
+                        reject(*index, rejected);
+                    }
+                }
                 for idx in &regs.indices {
                     reject(idx.operand.value, rejected);
                 }
