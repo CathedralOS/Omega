@@ -5143,22 +5143,37 @@ public machine push_zeroed_storage(
                         }
                     }
                 },
-                |stype|::TAG_FIXED_ARRAY -> {
-                    let target: u64 = row.target_type;
-                    // Even an empty array needs its exact scalar element declaration.
-                    match target > 0 && target < storage && target <= input.structural_types.length {
-                        false -> false,
-                        true -> {
-                            let element: PublishedStructuralTypeSpec = input.structural_types[target -| 1];
-                            element.id == target && element.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && element.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED
-                        }
-                    }
-                },
+                |stype|::TAG_FIXED_ARRAY -> zeroable_array_element(input, row.target_type, storage, row.array_length, 8u64),
                 _ -> false
             };
             transition nonlinear && row.id == storage && plain {
                 true -> push_structural_home(input, producer, storage, row.multiplicity, |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL, 0, 0, 0),
                 false -> 0
+            }
+        }
+    }
+
+    machine zeroable_array_element(
+        input: @CanonicalPublishInput,
+        target: u64,
+        parent: u64,
+        parent_extent: u64,
+        depth: u64
+    ) -> bool
+        terminates by depth
+    {
+        transition target > 0 && target < parent && target <= input.structural_types.length {
+            false -> false,
+            true -> {
+                let element: PublishedStructuralTypeSpec = input.structural_types[target -| 1];
+                transition {
+                    element.id != target || element.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED || element.owns_linear_claim -> false,
+                    element.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR -> true,
+                    element.shape_tag == |stype|::TAG_RECORD_PACKED -> parent_extent > 0 && element.field_count > 0,
+                    element.shape_tag == |stype|::TAG_FIXED_ARRAY && parent_extent > 0 && element.array_length > 0 && depth > 0 ->
+                        zeroable_array_element(input, element.target_type, target, element.array_length, depth - 1u64),
+                    _ -> false
+                }
             }
         }
     }

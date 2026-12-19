@@ -1520,7 +1520,10 @@ machine element_value(
     slot: u64,
     inst: |lowered_ir|::LoweredInst
 ) -> u64 {
-    let id: u64 = inst.imm_u64;
+    let id: u64 = match inst.op == |lowered_ir|::OP_FIELD_WRITE {
+        true -> inst.arg_b as u64,
+        false -> inst.imm_u64
+    };
     let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id);
     transition {
         id == 0 || id > slot || id > program.insts.length || id > workspace.val_remap.length || id > workspace.val_types.length -> 0,
@@ -1714,6 +1717,50 @@ machine read_scalar_home(
     }
 }
 
+machine path_has_fixed_index(
+    path: @|projection|::Projection,
+    segment_index: u64
+) -> bool
+    requires segment_index <= path.segments.length
+    terminates by path.segments.length - segment_index
+{
+    transition {
+        segment_index >= path.count || segment_index >= path.segments.length -> false,
+        path.segments[segment_index].tag == |declaration|::SEG_FIXED_INDEX -> true,
+        _ -> path_has_fixed_index(path, segment_index + 1u64)
+    }
+}
+
+machine can_zero_fixed_array(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    ty: u32,
+    depth: u64
+) -> bool
+    terminates by depth
+{
+    transition |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY {
+        false -> false,
+        true ->
+            match |typed_table|::array_length(@typed.pool, ty) {
+                |typed_table|::FixedArrayLength::Literal { value } -> {
+                    let element: u32 = |typed_table|::type_data_a(@typed.pool, ty);
+                    let element_kind: u8 = |typed_table|::type_kind(@typed.pool, element);
+                    let element_owner: u32 = |typed_table|::type_data_a(@typed.pool, element);
+                    transition {
+                        |storage|::scalar_referent(typed, element) -> true,
+                        value == 0u64 -> false,
+                        element_kind == |typed_table|::TY_KIND_DATA -> |lowered_ir|::can_zero_record(program, element_owner),
+                        element_kind == |typed_table|::TY_KIND_GENERIC_INSTANCE -> |lowered_ir|::can_zero_application(program, element_owner, element),
+                        element_kind == |typed_table|::TY_KIND_ARRAY && depth > 0u64 -> can_zero_fixed_array(typed, program, element, depth - 1u64),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
 machine emit_replacement(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
@@ -1726,7 +1773,7 @@ machine emit_replacement(
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS
 {
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
-    let scalar: bool = inst.op == |lowered_ir|::OP_INDEX_WRITE && !|projection|::nominal(@typed.pool, inst.type_id);
+    let scalar: bool = (inst.op == |lowered_ir|::OP_INDEX_WRITE || inst.op == |lowered_ir|::OP_FIELD_WRITE) && !|projection|::nominal(@typed.pool, inst.type_id);
     let replacement: u64 = match scalar {
         true -> element_value(typed, program, workspace, slot, inst),
         false -> replacement_place(program, workspace, slot, inst)
@@ -1881,7 +1928,7 @@ machine emit_projection(
                 !aggregate && !bytes && !|storage|::scalar_field(typed, inst.type_id) -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || (|typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE && |typed_table|::type_data_b(@typed.pool, source) != |projection|::REF_ACCESS_WRITE_ONLY)) && !writable_record_root(program, program.insts[root], place, workspace) ->
                     invalid,
-                aggregate -> emit_replacement(typed, program, slot, place, @path, state, workspace),
+                aggregate || (write && !bytes && path_has_fixed_index(@path, 0u64)) -> emit_replacement(typed, program, slot, place, @path, state, workspace),
                 write && bytes && (stored == 0 || stored == place) -> invalid,
                 write && !bytes && ((inst.arg_b as u64) > slot || stored == 0 || !|scalar_body|::same_type(scalar, lookup_remapped_type(@workspace.val_types[..], inst.arg_b))) ->
                     invalid,
@@ -3197,7 +3244,7 @@ machine emit_place(
             let zero: bool = inst.op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL;
             let kind: u8 = |typed_table|::type_kind(@typed.pool, ty);
             let initialize: bool = inst.op == |lowered_ir|::OP_ARRAY_INIT;
-            let array: bool = kind == |typed_table|::TY_KIND_ARRAY && (initialize || (zero && |typed_table|::scalar_array_extent(@typed.pool, ty) in |typed_table|::FixedArrayLength::Literal));
+            let array: bool = kind == |typed_table|::TY_KIND_ARRAY && (initialize || (zero && can_zero_fixed_array(typed, program, ty, 8u64)));
             transition {
                 initialize && (!array || inst.imm_u64 != b) -> invalid,
                 !array && !|projection|::nominal(@typed.pool, ty) -> invalid,

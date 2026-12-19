@@ -10232,3 +10232,129 @@ public machine test_scalar_byte_and_element_subslices_suffix_and_range()
         }
     }
 }
+
+public machine test_zeroed_record_array_and_indexed_field_write()
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    mutable bufs: CanonicalPsiartTestBufs;
+    check_case(@mutable bufs, true, true);
+    // Negative twin: non-zeroable record element must fail closed on OP_ESTABLISH_ZEROED_STRUCTURAL.
+    check_case(@mutable bufs, false, false);
+
+    machine check_case(
+        bufs: @mutable CanonicalPsiartTestBufs,
+        zeroable_elem: bool,
+        expect_ok: bool
+    )
+        crashes? Trap
+    {
+        mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+        mutable typed: |typed_table|::TypedSyntaxSideTable;
+        mutable program: |lowered_ir|::LoweredProgram;
+        |resolved_table|::init_side_table(@mutable resolved);
+        |typed_table|::init_typed_side_table(@mutable typed);
+        |lowered_ir|::init_lowered_program(@mutable program);
+
+        let item_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Item");
+        let field_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, item_sym, "key");
+        let fn_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "fill_item");
+        let local_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_LOCAL, fn_sym, "items");
+        require_ok(item_sym > 0u32 && (item_sym as u64) <= program.records.length && (item_sym as u64) <= program.zeroable_records.length && (item_sym as u64) <= resolved.multiplicity.length
+            && field_sym > 0u32 && (field_sym as u64) <= typed.sym_types.length && fn_sym > 0u32 && (fn_sym as u64) <= typed.sym_types.length
+            && local_sym > 0u32 && (local_sym as u64) <= typed.sym_types.length);
+
+        let item_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, item_sym, 0u32, 0u32);
+        let arr_ty: u32 = |typed_table|::intern_array(@mutable typed.pool, item_ty, |typed_table|::FixedArrayLength::Literal { value: 2u64 });
+        let fn_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, typed.pool.args_count, 0u32, |typed_table|::TYPE_I32);
+        require_ok(item_ty != |typed_table|::TYPE_NONE && arr_ty != |typed_table|::TYPE_NONE && fn_ty != |typed_table|::TYPE_NONE);
+        typed.sym_types[(field_sym - 1u32) as u64] = |typed_table|::TYPE_U32;
+        typed.sym_types[(fn_sym - 1u32) as u64] = fn_ty;
+        typed.sym_types[(local_sym - 1u32) as u64] = arr_ty;
+
+        resolved.multiplicity[(item_sym - 1u32) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+        program.records[(item_sym - 1u32) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
+        program.zeroable_records[(item_sym - 1u32) as u64] = zeroable_elem;
+        program.fields[0] = |lowered_ir|::SourceField { symbol: field_sym, type_id: |typed_table|::TYPE_U32, .. };
+        program.field_count = 1u64;
+
+        let b0: u32 = |lowered_ir|::append_block(@mutable program);
+        let arr_local: u32 = |lowered_ir|::append_local(@mutable program, local_sym, arr_ty, false, true);
+        require_ok(arr_local > 0u32 && (arr_local as u64) <= program.locals.length);
+        program.locals[(arr_local - 1u32) as u64].defaulted = true;
+
+        let init_zero: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, arr_ty, 0u32, 0u32, 0u64);
+        _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_STORE_LOCAL, arr_ty, arr_local, init_zero, 0u64);
+        let load_local: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_LOAD_LOCAL, arr_ty, arr_local, 0u32, 0u64);
+        let idx_one: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 1u64);
+        let elem_proj: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_INDEX_READ, item_ty, load_local, idx_one, 0u64);
+        let val_42: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U32, 0u32, 0u32, 42u64);
+        _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_FIELD_WRITE, |typed_table|::TYPE_U32, elem_proj, val_42, 0u64);
+        let ret_zero: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_INT, |typed_table|::TYPE_I32, 0u32, 0u32, 0u64);
+        |lowered_ir|::set_block_terminator(@mutable program, b0, |lowered_ir|::TERM_RETURN, ret_zero, 0u32, 0u32, 0u32);
+        _ = |lowered_ir|::append_machine(
+            @mutable program,
+            |lowered_ir|::LoweredMachine {
+                sym_id: fn_sym,
+                spec_id: 1u32,
+                param_start: 0u32,
+                param_count: 0u32,
+                return_type: |typed_table|::TYPE_I32,
+                entry_block: b0,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32
+            }
+        );
+
+        mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+        |checked_verdict|::init_checked_verdict(@mutable verdict);
+        verdict.admitted = true;
+        verdict.checked_machine_count = program.machine_count;
+        require_ok(idx_one > 0u32 && (idx_one as u64) <= verdict.ranges.length && val_42 > 0u32 && (val_42 as u64) <= verdict.ranges.length && ret_zero > 0u32
+            && (ret_zero as u64) <= verdict.ranges.length);
+        verdict.ranges[(idx_one - 1u32) as u64] = |checked_verdict|::Interval { known: true, minimum: 1i128, maximum: 1i128 };
+        verdict.ranges[(val_42 - 1u32) as u64] = |checked_verdict|::Interval { known: true, minimum: 42i128, maximum: 42i128 };
+        verdict.ranges[(ret_zero - 1u32) as u64] = |checked_verdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 };
+
+        let result: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+            @resolved,
+            @typed,
+            @program,
+            @verdict,
+            @mutable bufs.workspace,
+            @mutable bufs.out_bytes[..]
+        );
+        require_ok(result.ok == expect_ok);
+        match expect_ok {
+            true -> {
+                require_ok(result.written > 0u64);
+                require_ok(count_tag(@bufs.workspace.input, |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL, 0u64, 0u64) == 1u64);
+                require_ok(count_tag(@bufs.workspace.input, |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED, 0u64, 0u64) == 1u64);
+            },
+            false -> {}
+        };
+    }
+
+    machine count_tag(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        wanted_tag: u8,
+        op_index: u64,
+        acc: u64
+    ) -> u64
+        requires op_index <= input.struct_ops.length
+        terminates by input.struct_ops.length - op_index
+    {
+        transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
+            true -> acc,
+            false -> {
+                let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
+                    true -> acc +| 1u64,
+                    false -> acc
+                };
+                count_tag(input, wanted_tag, op_index + 1u64, next_acc)
+            }
+        }
+    }
+}
