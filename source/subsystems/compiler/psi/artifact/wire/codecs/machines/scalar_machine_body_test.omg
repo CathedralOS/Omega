@@ -5736,3 +5736,34 @@ public machine test_store_window_crosses_only_disjoint_shared_reads()
     |obligations|::join_stores(@locals, @mutable ops[..], 0, 2, @mutable last);
     require_true(last.data_domain.preceding_ops == 2 && ops[0].data_domain.clauses.end == 0);
 }
+
+public machine test_record_bound_selects_one_fixed_element()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Field 2, element 1 must be at most 60. Wire indices start at zero.
+    mutable bound: [u8; 72];
+    require_true(|bytes|::write_bytes(
+        @mutable bound[..],
+        0,
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    let word: |body|::ScalarType = |body|::signed_type(32);
+    mutable fields: [|predicates|::Field; 2];
+    fields[0].key = |homes|::direct_field(2);
+    fields[0].key.element = 1;
+    fields[0].value = |body|::literal_range(61, word);
+    fields[1].key = |homes|::direct_field(2);
+    fields[1].key.element = 2;
+    fields[1].value = |body|::literal_range(60, word);
+    require_true(|record_rules|::proves(@bound[..], 0, @fields[..]));
+    fields[0].value = |body|::literal_range(60, word);
+    fields[1].value = |body|::literal_range(61, word);
+    require_true(!|record_rules|::proves(@bound[..], 0, @fields[..]));
+    fields[1].value = |body|::literal_range(60, word);
+    fields[1].key.element = 0;
+    require_true(!|record_rules|::proves(@bound[..], 0, @fields[..]));
+    bound[36] = 0;
+    require_true(|record_rules|::proves(@bound[..], 0, @fields[..]));
+    require_true(!|record_rules|::proves(@bound[..], 0, @fields[1..]));
+}

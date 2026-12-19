@@ -8,6 +8,7 @@ use codecs/structural/structural_operation_encode.omg as ops;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as err;
 use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use {psi_declaration_encoding}/terms/integer_values.omg as integers;
 
 public data Subject [copy] {
@@ -129,42 +130,44 @@ machine leaf(
         },
         tag == 35 -> {
             let root: u64 = |wire|::read_id(reader, bytes).value;
-            let depth: u32 = |wire|::read_u32(reader, bytes).value;
-            let payload: bool = subject.selected != 0;
+            mutable path: |homes|::FieldPath;
             mutable key: |homes|::FieldKey;
-            key.depth = match payload {
-                true -> 1,
-                false -> depth as u64
-            };
+            let payload: bool = subject.selected != 0;
             transition {
                 root == 0 || root != subject.root -> invalid,
-                payload && (depth != 2 || |wire|::read_u8(reader, bytes).value != 3 || |wire|::read_id(reader, bytes).value != subject.selected) -> invalid,
-                key.depth == 0 || key.depth > key.ids.length -> invalid,
-                !path(reader, bytes, @mutable key.ids[..key.depth], 0) -> invalid,
+                |homes|::read_field_path(reader, bytes, false, @mutable path) != |err|::CODEC_OK -> invalid,
+                payload && (path.len != 2 || path.segments[0].tag != |paths|::SEG_CASE || path.segments[0].value != subject.selected) -> invalid,
+                !bind_key(@path, @mutable key, match payload { true -> 1, false -> 0 }) -> invalid,
                 _ -> lookup(fields, @key, |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value))
             }
         },
         _ -> invalid
     }
 
-    machine path(
-        reader: @mutable |wire|::WireReader,
-        bytes: @[u8],
-        ids: @mutable [u64],
+    machine bind_key(
+        path: @|homes|::FieldPath,
+        key: @mutable |homes|::FieldKey,
         index: u64
     ) -> bool
-        requires index <= ids.length
-        terminates by ids.length - index
+        requires index <= path.segments.length
+        terminates by path.segments.length - index
     {
         transition {
-            index == ids.length -> true,
-            |wire|::read_u8(reader, bytes).value != 1 -> false,
+            index == path.len -> key.depth != 0,
+            index >= path.segments.length || key.depth >= key.ids.length -> false,
             _ -> {
-                let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                ids[index] = id.value;
-                transition id.status == |err|::CODEC_OK && id.value != 0 {
-                    true -> path(reader, bytes, ids, index + 1),
-                    false -> false
+                let segment: |paths|::CanonicalStructuralSegment = path.segments[index];
+                transition {
+                    segment.tag == |paths|::SEG_FIELD && segment.value != 0 -> {
+                        key.ids[key.depth] = segment.value;
+                        key.depth = key.depth + 1;
+                        bind_key(path, key, index + 1)
+                    },
+                    segment.tag == |paths|::SEG_FIXED_INDEX && index + 1 == path.len && key.depth != 0 && segment.value < 18446744073709551615u64 -> {
+                        key.element = segment.value + 1;
+                        true
+                    },
+                    _ -> false
                 }
             }
         }
@@ -179,7 +182,8 @@ machine leaf(
     {
         transition {
             fields.length == 0 -> Field { .. },
-            fields[0].key.depth == key.depth && same(@fields[0].key, key, key.depth) && |scalar|::same_type(fields[0].value.ty, ty) -> fields[0],
+            fields[0].key.depth == key.depth && fields[0].key.element == key.element && same(@fields[0].key, key, key.depth) && |scalar|::same_type(fields[0].value.ty, ty) ->
+                fields[0],
             _ -> lookup(@fields[1..], key, ty)
         }
     }

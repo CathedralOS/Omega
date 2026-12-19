@@ -294,6 +294,8 @@ data BlockRoot [copy] {
 // expressed in member identities. Keep every enclosing field so that
 // sibling records with the same child type remain distinct.
 public data FieldKey [copy] {
+    // One-based for a fixed-array element. Zero denotes the field itself.
+    element: u64;
     ids: [u64; |places|::PL_MAX_SEGMENTS];
     depth: u64;
 }
@@ -496,7 +498,7 @@ machine read_parameter_layout(
                 && home.extent != 0,
         _ -> {
             home.primitive = records[row].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR;
-            read_slots(bytes, records, @records[row], locals, true, false)
+            read_slots(bytes, records, @records[row], locals, true, array_access(parameter.access, parameter.multiplicity))
         }
     }
 }
@@ -950,7 +952,7 @@ machine read_slots(
                 locals,
                 row.field_count,
                 allow_records,
-                allow_arrays && !h.shape.declares_requires
+                allow_arrays
             ) && reader.offset == input.length
         }
     }
@@ -1215,14 +1217,14 @@ public machine case_fields(
     }
 }
 
-// Reserve consecutive scalar positions for a nonempty fixed array. Only
-// its first position has a field identity. A scalar field access must
-// never select the first element implicitly.
+// Every element has the same enclosing field path and a distinct
+// index. A predicate on a scalar field cannot select an array element.
 machine reserve_array_field(
     bytes: @[u8],
     records: @[|catalog|::StructuralRow],
     locals: @mutable Locals,
-    index: u64
+    index: u64,
+    key: FieldKey
 ) -> bool {
     let first: u64 = locals.total;
     transition {
@@ -1235,7 +1237,7 @@ machine reserve_array_field(
             transition {
                 extent == 0 || extent > locals.scalars.length - first || scalar.tag == 0 -> false,
                 _ -> {
-                    reserve(locals, scalar, extent)
+                    reserve(locals, scalar, key, first, extent)
                 }
             }
         }
@@ -1244,6 +1246,8 @@ machine reserve_array_field(
     machine reserve(
         locals: @mutable Locals,
         scalar: |places|::ScalarTypeWire,
+        key: FieldKey,
+        first: u64,
         remaining: u64
     ) -> bool
         terminates by remaining
@@ -1251,11 +1255,13 @@ machine reserve_array_field(
         let slot: u64 = locals.total;
         transition {
             remaining == 0 -> true,
-            slot >= locals.scalars.length -> false,
+            slot < first || slot >= locals.scalars.length -> false,
             _ -> {
+                locals.keys[slot] = key;
+                locals.keys[slot].element = slot - first + 1;
                 locals.scalars[slot] = scalar;
                 locals.total = slot + 1;
-                reserve(locals, scalar, remaining - 1)
+                reserve(locals, scalar, key, first, remaining - 1)
             }
         }
     }
@@ -1449,8 +1455,11 @@ machine read_fields(
                         }
                     },
                     _ -> {
-                        let ok: bool = match field.field_type {
-                            |fields|::FieldType::Structural { type_id as _ } -> allow_arrays && reserve_array_field(bytes, records, locals, target),
+                        mutable key: FieldKey;
+                        key.depth = depth + 1;
+                        let valid: bool = record_key(@mutable key, @locals.members[..], @parents[..], depth, slot, current.parent);
+                        let ok: bool = valid && match field.field_type {
+                            |fields|::FieldType::Structural { type_id as _ } -> allow_arrays && reserve_array_field(bytes, records, locals, target, key),
                             |fields|::FieldType::Scalar { value } -> {
                                 let carrier: |places|::ScalarTypeWire = match field.header.has_inline_carrier {
                                     true -> scalar_carrier(bytes, records, field.header.inline_carrier, true),
@@ -1458,9 +1467,8 @@ machine read_fields(
                                 };
                                 locals.scalars[first] = value;
                                 locals.total = first + 1;
-                                locals.keys[first].depth = depth + 1;
-                                record_key(@mutable locals.keys[first], @locals.members[..], @parents[..], depth, slot, current.parent) && local_scalar(value)
-                                    && carrier.tag == value.tag && carrier.sub_tag == value.sub_tag && carrier.width_bits == value.width_bits
+                                locals.keys[first] = key;
+                                local_scalar(value) && carrier.tag == value.tag && carrier.sub_tag == value.sub_tag && carrier.width_bits == value.width_bits
                             },
                             _ -> false
                         };
