@@ -1,3 +1,9 @@
+// Package entry point for `package-manager/review/compare/assembly`.
+//
+// Directory map:
+// - `candidate_projection.omg`    — candidate review row validation and projection
+// - `package_change_assembly.omg` — package change assembly
+
 use candidate_projection.omg as cp;
 use package_change_assembly.omg as pca;
 

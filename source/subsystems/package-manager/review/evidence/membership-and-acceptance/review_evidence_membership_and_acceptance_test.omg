@@ -2,7 +2,7 @@
 
 use review_evidence_membership_and_acceptance.omg as ma;
 use flat_declaration_uniqueness.omg as du;
-use membership_and_acceptance_entrypoints.omg as ep;
+use membership_and_acceptance.omg as ep;
 
 public data Bufs {
     digest: [u8; 32];

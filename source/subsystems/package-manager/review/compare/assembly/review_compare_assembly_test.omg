@@ -1,6 +1,6 @@
 use candidate_projection.omg as cp;
 use package_change_assembly.omg as pca;
-use assembly_entrypoints.omg as ep;
+use assembly.omg as ep;
 
 public trait ReviewCompareAssemblyTests {
     machine run()

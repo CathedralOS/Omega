@@ -1,6 +1,6 @@
 use signature_telescope.omg as st;
 use declaration_and_boundary_validation.omg as dbv;
-use signature_and_declaration_validation_entrypoints.omg as ep;
+use signature_and_declaration_validation.omg as ep;
 
 public trait SignatureAndDeclarationValidationTests {
     machine run()

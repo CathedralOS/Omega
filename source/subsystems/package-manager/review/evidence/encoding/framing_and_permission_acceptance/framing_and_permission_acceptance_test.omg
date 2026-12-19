@@ -1,6 +1,6 @@
 use bounded_reader_and_escaped_atoms.omg as bre;
 use permission_acceptance_and_locators.omg as pal;
-use framing_and_permission_acceptance_entrypoints.omg as ep;
+use framing_and_permission_acceptance.omg as ep;
 
 public trait FramingAndPermissionAcceptanceTests {
     machine run()

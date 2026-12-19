@@ -1,6 +1,6 @@
 use boundary_shape_graph.omg as bsg;
 use policy_validation_helpers.omg as pvh;
-use shapes_and_policy_validation_entrypoints.omg as ep;
+use shapes_and_policy_validation.omg as ep;
 
 public trait ShapesAndPolicyValidationTests {
     machine run()

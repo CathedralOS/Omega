@@ -1,3 +1,9 @@
+// Package entry point for `package-manager/review/build_session`.
+//
+// Directory map:
+// - `order.omg`   — dependency-first package closure ordering
+// - `session.omg` — review build session state and execution
+
 use order.omg as ord;
 use session.omg as ses;
 

@@ -1,6 +1,6 @@
 use audit.omg as au;
 use snapshot.omg as sn;
-use audit_entrypoints.omg as ep;
+use audit.omg as ep;
 
 public data ReviewAuditTestBufs {
     out_buf: [u8; 4096];
