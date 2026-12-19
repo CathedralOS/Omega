@@ -171,7 +171,7 @@ machine inventory_rows(
             // Empty scalar arrays have a type even without a readable index.
             transition {
                 !extent.ok || element >= index -> false,
-                records[element].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR ->
+                records[element].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR || (extent.length > 0 && records[element].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY) ->
                     inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
                 extent.length == 0 || record_index(records, row.target_type, false) != element -> false,
                 _ -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1)
@@ -270,6 +270,10 @@ public data Place [copy] {
     projection: |inputs|::Projection;
     // Record arrays flatten one field range per element. Scalar arrays
     // use their argument spans without allocating field slots.
+    // An array of scalar rows keeps each bound until a complete
+    // index path has been checked. Its storage uses the flat fields.
+    dimensions: [u64; |places|::PL_MAX_SEGMENTS];
+    rank: u64;
     record_element: u64;
     fields_per_element: u64;
     extent: u64;
@@ -761,7 +765,7 @@ machine read_places(
         transition !read_storage(bytes, records, place, locals, 0) || locals.total < place.first {
             true -> false,
             false -> {
-                place.count = match place.record_element == 0 {
+                place.count = match place.record_element == 0 || place.rank > 1 {
                     true -> locals.total - place.first,
                     false -> place.fields_per_element
                 };
@@ -883,8 +887,14 @@ machine read_storage(
             let extent: ArrayExtent = array_extent(bytes, @records[index], anonymous);
             place.extent = extent.length;
             let target: u64 = record_index(records, element, false);
+            let row: u64 = storage_index(records, element, 0);
             transition {
                 !extent.ok || (target < records.length && place.extent == 0) -> false,
+                row < records.length && records[row].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
+                    place.record_element = element;
+                    place.dimensions[0] = place.extent;
+                    scalar_rows(bytes, records, place, locals, row, place.extent, 1)
+                },
                 target < records.length -> {
                     let width: u64 = records[target].field_count;
                     let total: u64 = place.extent *| width;
@@ -909,6 +919,77 @@ machine read_storage(
             place.requirements = requirements(@row);
             place.primitive = row.header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR;
             read_slots(bytes, records, @row, locals, true, row.header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)
+        }
+    }
+}
+
+// A row occupies one contiguous range in the existing aggregate layout.
+// Keep the dimensions for bounds checks even when extents have the same product.
+machine scalar_rows(
+    bytes: @[u8],
+    records: @[|catalog|::StructuralRow],
+    place: @mutable Place,
+    locals: @mutable Locals,
+    index: u64,
+    product: u64,
+    axis: u64
+) -> bool
+    requires axis <= place.dimensions.length
+    terminates by place.dimensions.length - axis
+{
+    transition {
+        index >= records.length || axis >= place.dimensions.length -> false,
+        _ -> {
+            let row: |catalog|::StructuralRow = records[index];
+            let anonymous: bool = row.header.declaration_identity == 0;
+            let size: ArrayExtent = array_extent(bytes, @row, anonymous);
+            let total: u64 = product *| size.length;
+            let next: u64 = storage_index(records, row.target_type, 0);
+            place.dimensions[axis] = size.length;
+            transition {
+                !size.ok || total == 0 || total > locals.scalars.length -| locals.total || next >= index -> false,
+                records[next].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> scalar_rows(bytes, records, place, locals, next, total, axis + 1),
+                place.extent == 0 || axis == 0 -> false,
+                _ -> {
+                    let scalar: |places|::ScalarTypeWire = scalar_carrier(bytes, records, row.target_type, anonymous);
+                    place.rank = axis + 1;
+                    place.fields_per_element = total / place.extent;
+                    scalar.tag != 0 && reserve_elements(locals, scalar, FieldKey { .. }, locals.total, total)
+                }
+            }
+        }
+    }
+}
+
+public machine row_position(
+    home: @Place,
+    path: @FieldPath,
+    missing: u64
+) -> u64 {
+    transition home.rank > 1 && home.rank == path.len {
+        true -> offset(home, path, missing, 0, 0),
+        false -> missing
+    }
+
+    machine offset(
+        home: @Place,
+        path: @FieldPath,
+        missing: u64,
+        axis: u64,
+        base: u64
+    ) -> u64
+        requires axis <= path.segments.length
+        terminates by path.segments.length - axis
+    {
+        transition {
+            axis == path.len ->
+                match base < home.count {
+                    true -> base,
+                    false -> missing
+                },
+            axis >= path.segments.length || axis >= home.dimensions.length -> missing,
+            path.segments[axis].tag != |paths|::SEG_FIXED_INDEX || path.segments[axis].value >= home.dimensions[axis] -> missing,
+            _ -> offset(home, path, missing, axis + 1, (base *| home.dimensions[axis]) +| path.segments[axis].value)
         }
     }
 }
@@ -1253,32 +1334,39 @@ machine reserve_array_field(
             transition {
                 extent == 0 || extent > locals.scalars.length - first || scalar.tag == 0 -> false,
                 _ -> {
-                    reserve(locals, scalar, key, first, extent)
+                    reserve_elements(locals, scalar, key, first, extent)
                 }
             }
         }
     }
+}
 
-    machine reserve(
-        locals: @mutable Locals,
-        scalar: |places|::ScalarTypeWire,
-        key: FieldKey,
-        first: u64,
-        remaining: u64
-    ) -> bool
-        terminates by remaining
-    {
-        let slot: u64 = locals.total;
-        transition {
-            remaining == 0 -> true,
-            slot < first || slot >= locals.scalars.length -> false,
-            _ -> {
-                locals.keys[slot] = key;
-                locals.keys[slot].element = slot - first + 1;
-                locals.scalars[slot] = scalar;
-                locals.total = slot + 1;
-                reserve(locals, scalar, key, first, remaining - 1)
-            }
+machine reserve_elements(
+    locals: @mutable Locals,
+    scalar: |places|::ScalarTypeWire,
+    key: FieldKey,
+    first: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let slot: u64 = locals.total;
+    transition {
+        remaining == 0 -> true,
+        slot < first || slot >= locals.scalars.length -> false,
+        _ -> {
+            match key.depth == 0 {
+                true -> {
+                    locals.first_member[slot] = locals.members.length;
+                },
+                false -> {
+                    locals.keys[slot] = key;
+                    locals.keys[slot].element = slot - first + 1;
+                }
+            };
+            locals.scalars[slot] = scalar;
+            locals.total = slot + 1;
+            reserve_elements(locals, scalar, key, first, remaining - 1)
         }
     }
 }
@@ -1830,7 +1918,8 @@ public machine read_record_elements(
     transition {
         element == home.extent -> true,
         slot >= sources.length || read_argument(locals, reader, bytes, @mutable source) != |codec|::CODEC_OK -> false,
-        source.access != |tags|::ACCESS_OWNED || source.path.len != 0 || !stable_record(locals, source.place) -> false,
+        source.access != |tags|::ACCESS_OWNED || source.path.len != 0 -> false,
+        !stable_record(locals, source.place) && !(home.rank > 1 && live_array(locals, source.place)) -> false,
         source.place == 0 || borrowed_parameter(locals, source.place) || source.place > locals.slots.length || locals.slots[source.place - 1].storage != home.record_element ->
             false,
         _ -> {
@@ -1924,7 +2013,7 @@ public machine stable_record(
         true -> {
             let row: Place = locals.slots[place - 1];
             !is_write_only(locals, place) && row.live && row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && row.case_count == 0 && row.count > 0
-                && row.extent == 0 && (!locals.closed || |sets|::contains (locals.copies, place))
+                && (row.extent == 0 || row.rank > 1) && (!locals.closed || |sets|::contains (locals.copies, place))
         }
     }
 }
@@ -2132,7 +2221,7 @@ public machine pass_record(
             transition {
                 !home.live || home.referent != 0 -> false,
                 home.element.tag != 0 && loan -> pass_array(locals, place, access),
-                home.element.tag == 0 && (home.count == 0 || home.extent != 0) -> false,
+                home.element.tag == 0 && (home.count == 0 || (home.extent != 0 && home.rank == 0)) -> false,
                 home.case_count != 0 && (loan || !live_sum(locals, place)) -> false,
                 borrowed_parameter(locals, place) -> permits_loan(locals, place, access),
                 copyable_argument(locals, place) -> {
