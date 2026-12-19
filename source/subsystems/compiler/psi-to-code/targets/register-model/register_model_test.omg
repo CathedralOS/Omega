@@ -13,7 +13,6 @@ use reservation_profiles.omg as rp;
 use constraint_catalog.omg as cc;
 use preservation_storage.omg as ps;
 use derived_rows.omg as dr;
-use register_model_entrypoints.omg as rme;
 
 public data RegModelTestBufs {
     enc: |dde|::DomainDigestEncoder;
@@ -62,9 +61,9 @@ public machine test_vocabulary_and_physical_model_validation(
     mutable raw: [u16; 6] = [5u16, 2u16, 5u16, 1u16, 2u16, 9u16];
     let n: u64 = |rv|::sort_dedup_u16(@mutable raw[..], 6u64);
     require_true(n == 4u64 && raw[0u64] == 1u16 && raw[1u64] == 2u16 && raw[2u64] == 5u16 && raw[3u64] == 9u16);
-    require_true(|rme|::rm_u16_slice_is_strictly_sorted(@raw[0u64..4u64]));
-    require_true(|rme|::rm_u16_slice_contains_sorted(@raw[0u64..4u64], 5u16));
-    require_true(!|rme|::rm_u16_slice_contains_sorted(@raw[0u64..4u64], 3u16));
+    require_true(|rv|::u16_slice_is_strictly_sorted(@raw[0u64..4u64]));
+    require_true(|rv|::u16_slice_contains_sorted(@raw[0u64..4u64], 5u16));
+    require_true(!|rv|::u16_slice_contains_sorted(@raw[0u64..4u64], 3u16));
 
     // Invalid SliceRange must fail closed in encode_string_range and encode_u16_range.
     require_true(|rmi|::encode_string_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 0u64, end: 2u64 }, "ab").ok);
@@ -1410,17 +1409,17 @@ public machine test_wired_all_register_model_entrypoints(
     // 1. constraint_catalog.omg
     let k1: |cc|::RegisterConstraintKey = |cc|::constraint_key(1u8, 2u32);
     let k2: |cc|::RegisterConstraintKey = |cc|::constraint_key(1u8, 3u32);
-    require_true(|rme|::rm_constraint_key_eq(k1, k1));
-    require_true(!|rme|::rm_constraint_key_eq(k1, k2));
+    require_true(|cc|::constraint_key_eq(k1, k1));
+    require_true(!|cc|::constraint_key_eq(k1, k2));
 
     // 2. derived_rows.omg
-    let op_alloc: |cc|::RegisterOperandConstraint = |rme|::rm_operand_allocatable(1u16, 0u8, 3u16);
+    let op_alloc: |cc|::RegisterOperandConstraint = |dr|::operand_allocatable(1u16, 0u8, 3u16);
     require_true(op_alloc.operand == 1u16);
 
     // 3. identities.omg (positive encode vs fail-closed zero-capacity output)
-    let ok_enc: |cb|::WriteResult = |rme|::rm_encode_string(@mutable bufs.scratch[..], 0u64, "reg");
+    let ok_enc: |cb|::WriteResult = |rmi|::encode_string(@mutable bufs.scratch[..], 0u64, "reg");
     require_true(ok_enc.ok && ok_enc.next_pos > 0u64);
-    let bad_enc: |cb|::WriteResult = |rme|::rm_encode_string(@mutable bufs.scratch[0u64..1u64], 0u64, "reg");
+    let bad_enc: |cb|::WriteResult = |rmi|::encode_string(@mutable bufs.scratch[0u64..1u64], 0u64, "reg");
     require_true(!bad_enc.ok);
 
     // 4. preservation_storage.omg (fail-closed empty convention name)
@@ -1461,7 +1460,7 @@ public machine test_wired_all_register_model_entrypoints(
     let empty_groups: [|ps|::PreservationStorageGroup; 0] = [];
     let empty_u8: [u8; 0] = [];
     let empty_u16: [u16; 0] = [];
-    let ps_res: |ps|::PreservationStorageResult = |rme|::rm_compute_preservation_storage_identity(
+    let ps_res: |ps|::PreservationStorageResult = |ps|::compute_preservation_storage_identity(
         @mutable bufs.enc,
         @mutable bufs.scratch[..],
         @zero_id,
@@ -1478,7 +1477,7 @@ public machine test_wired_all_register_model_entrypoints(
     let empty_classes: [|rv|::RegisterClass; 0] = [];
     let empty_convs: [|rm|::PreservationConvention; 0] = [];
     let empty_res: [|rm|::RegisterReservationOverlay; 0] = [];
-    let rm_res: |rm|::PhysicalModelValidationResult = |rme|::rm_compute_physical_register_model_identity(
+    let rm_res: |rm|::PhysicalModelValidationResult = |rm|::compute_physical_register_model_identity(
         @mutable bufs.enc,
         @mutable bufs.scratch[..],
         |tp|::ARCH_X86_64,
@@ -1496,33 +1495,33 @@ public machine test_wired_all_register_model_entrypoints(
     // 6. register_vocabulary.omg (valid vs fail-closed out-of-bounds range + u16 slice helpers)
     let ok_r: |rv|::SliceRange = |rv|::slice_range(0u64, 4u64);
     let bad_r: |rv|::SliceRange = |rv|::slice_range(4u64, 4u64);
-    require_true(|rme|::rm_range_valid(ok_r, 4u64));
-    require_true(!|rme|::rm_range_valid(bad_r, 4u64));
+    require_true(|rv|::range_valid(ok_r, 4u64));
+    require_true(!|rv|::range_valid(bad_r, 4u64));
 
     let sorted_u16: [u16; 4] = [2u16, 4u16, 8u16, 16u16];
     let sorted_u16_same: [u16; 4] = [2u16, 4u16, 8u16, 16u16];
     let sorted_u16_diff: [u16; 4] = [2u16, 4u16, 9u16, 16u16];
     let unsorted_u16: [u16; 4] = [2u16, 8u16, 4u16, 16u16];
     let dup_u16: [u16; 3] = [2u16, 4u16, 4u16];
-    require_true(|rme|::rm_u16_slice_is_strictly_sorted(@empty_u16[..]));
-    require_true(|rme|::rm_u16_slice_is_strictly_sorted(@sorted_u16[0u64..1u64]));
-    require_true(|rme|::rm_u16_slice_is_strictly_sorted(@sorted_u16[..]));
-    require_true(!|rme|::rm_u16_slice_is_strictly_sorted(@unsorted_u16[..]));
-    require_true(!|rme|::rm_u16_slice_is_strictly_sorted(@dup_u16[..]));
+    require_true(|rv|::u16_slice_is_strictly_sorted(@empty_u16[..]));
+    require_true(|rv|::u16_slice_is_strictly_sorted(@sorted_u16[0u64..1u64]));
+    require_true(|rv|::u16_slice_is_strictly_sorted(@sorted_u16[..]));
+    require_true(!|rv|::u16_slice_is_strictly_sorted(@unsorted_u16[..]));
+    require_true(!|rv|::u16_slice_is_strictly_sorted(@dup_u16[..]));
 
-    require_true(|rme|::rm_u16_slice_contains_sorted(@sorted_u16[..], 2u16));
-    require_true(|rme|::rm_u16_slice_contains_sorted(@sorted_u16[..], 16u16));
-    require_true(!|rme|::rm_u16_slice_contains_sorted(@sorted_u16[..], 6u16));
-    require_true(!|rme|::rm_u16_slice_contains_sorted(@empty_u16[..], 2u16));
+    require_true(|rv|::u16_slice_contains_sorted(@sorted_u16[..], 2u16));
+    require_true(|rv|::u16_slice_contains_sorted(@sorted_u16[..], 16u16));
+    require_true(!|rv|::u16_slice_contains_sorted(@sorted_u16[..], 6u16));
+    require_true(!|rv|::u16_slice_contains_sorted(@empty_u16[..], 2u16));
 
-    require_true(|rme|::rm_u16_slice_contains_linear(@unsorted_u16[..], 4u16));
-    require_true(!|rme|::rm_u16_slice_contains_linear(@unsorted_u16[..], 99u16));
-    require_true(!|rme|::rm_u16_slice_contains_linear(@empty_u16[..], 4u16));
+    require_true(|rv|::u16_slice_contains_linear(@unsorted_u16[..], 4u16));
+    require_true(!|rv|::u16_slice_contains_linear(@unsorted_u16[..], 99u16));
+    require_true(!|rv|::u16_slice_contains_linear(@empty_u16[..], 4u16));
 
-    require_true(|rme|::rm_u16_slices_eq(@sorted_u16[..], @sorted_u16_same[..]));
-    require_true(|rme|::rm_u16_slices_eq(@empty_u16[..], @empty_u16[..]));
-    require_true(!|rme|::rm_u16_slices_eq(@sorted_u16[..], @sorted_u16_diff[..]));
-    require_true(!|rme|::rm_u16_slices_eq(@sorted_u16[..], @dup_u16[..]));
+    require_true(|rv|::u16_slices_eq(@sorted_u16[..], @sorted_u16_same[..]));
+    require_true(|rv|::u16_slices_eq(@empty_u16[..], @empty_u16[..]));
+    require_true(!|rv|::u16_slices_eq(@sorted_u16[..], @sorted_u16_diff[..]));
+    require_true(!|rv|::u16_slices_eq(@sorted_u16[..], @dup_u16[..]));
 
     // 7. reservation_profiles.omg (fail-closed empty profile name)
     let empty_ranges: [|rv|::SliceRange; 0] = [];
@@ -1532,7 +1531,7 @@ public machine test_wired_all_register_model_entrypoints(
         pointer_size: 8u64,
         pointer_alignment: 8u64
     };
-    let rp_res: |rp|::ReservationProfileResult = |rme|::rm_validate_register_reservation_profile(
+    let rp_res: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
         @mutable bufs.enc,
         @mutable bufs.scratch[..],
         @mutable bufs.reserved_out[..],
@@ -1618,17 +1617,17 @@ public machine test_vocabulary_heapsort_dedup_and_overlap_fast_paths(
     // 1. 80 descending duplicated u16 values (40 unique) -> exercises heapsort (> 24 cutoff) + dedup.
     mutable vals80: [u16; 80];
     fill_unsorted_u16_dups(@mutable vals80[..], 0u64);
-    let uniq40: u64 = |rme|::rm_sort_dedup_u16(@mutable vals80[..], 80u64);
+    let uniq40: u64 = |rv|::sort_dedup_u16(@mutable vals80[..], 80u64);
     require_true(uniq40 == 40u64);
     require_true(verify_u16_arith_seq(@vals80[..], 40u64, 10u16, 3u16, 0u64));
     // Re-running on strictly sorted prefix hits O(N) fast path unchanged.
-    let uniq40_again: u64 = |rme|::rm_sort_dedup_u16(@mutable vals80[..], 40u64);
+    let uniq40_again: u64 = |rv|::sort_dedup_u16(@mutable vals80[..], 40u64);
     require_true(uniq40_again == 40u64 && verify_u16_arith_seq(@vals80[..], 40u64, 10u16, 3u16, 0u64));
 
     // 2. 64 non-decreasing duplicated u16 values (32 unique) -> skips sort and deduplicates directly.
     mutable vals64: [u16; 64];
     fill_nondec_u16_dups(@mutable vals64[..], 0u64);
-    let uniq32: u64 = |rme|::rm_sort_dedup_u16(@mutable vals64[..], 64u64);
+    let uniq32: u64 = |rv|::sort_dedup_u16(@mutable vals64[..], 64u64);
     require_true(uniq32 == 32u64 && verify_u16_arith_seq(@vals64[..], 32u64, 5u16, 1u16, 0u64));
 
     // 3. view_footprints_overlap: single-unit exact fast path, distinct write_units, multi-unit, and OOB fail-closed.
@@ -1693,12 +1692,12 @@ public machine test_vocabulary_heapsort_dedup_and_overlap_fast_paths(
         write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
         allocatable: true
     };
-    require_true(|rme|::rm_view_footprints_overlap(v_r0, v_r0, @pool[..]));
-    require_true(!|rme|::rm_view_footprints_overlap(v_r0, v_r1, @pool[..]));
-    require_true(|rme|::rm_view_footprints_overlap(v_low32, v_r1, @pool[..]));
-    require_true(|rme|::rm_view_footprints_overlap(v_r1, v_low32, @pool[..]));
-    require_true(!|rme|::rm_view_footprints_overlap(v_low32, v_r0, @pool[..]));
-    require_true(|rme|::rm_view_footprints_overlap(v_wide_a, v_wide_b, @pool[..]));
-    require_true(!|rme|::rm_view_footprints_overlap(v_wide_a, v_r0, @pool[..]));
-    require_true(!|rme|::rm_view_footprints_overlap(v_oob, v_r0, @pool[..]));
+    require_true(|rv|::view_footprints_overlap(v_r0, v_r0, @pool[..]));
+    require_true(!|rv|::view_footprints_overlap(v_r0, v_r1, @pool[..]));
+    require_true(|rv|::view_footprints_overlap(v_low32, v_r1, @pool[..]));
+    require_true(|rv|::view_footprints_overlap(v_r1, v_low32, @pool[..]));
+    require_true(!|rv|::view_footprints_overlap(v_low32, v_r0, @pool[..]));
+    require_true(|rv|::view_footprints_overlap(v_wide_a, v_wide_b, @pool[..]));
+    require_true(!|rv|::view_footprints_overlap(v_wide_a, v_r0, @pool[..]));
+    require_true(!|rv|::view_footprints_overlap(v_oob, v_r0, @pool[..]));
 }
