@@ -31,3 +31,8 @@ fn a_write_to_the_untaken_lender_while_the_match_is_live_is_refused() {
     assert!(!output.status.success(), "{report}");
     assert!(report.contains(expected.trim()), "{report}");
 }
+
+#[test]
+fn a_match_dereferencing_borrowed_parameters_returns_plain_values() {
+    assert_runs("source-rust/application/tests/fixtures/ownership/run/dereferenced_borrow_match");
+}
