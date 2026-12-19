@@ -1830,14 +1830,6 @@ fn compile_product_for_extent_target(
         .chain(prepared_product.default_providers.iter())
         .chain(prepared_product.provider_exports.iter())
     {
-        let selected_for_static_slot = prepared_product
-            .providers
-            .iter()
-            .chain(prepared_product.default_providers.iter())
-            .any(|candidate| {
-                candidate.subject.same_slot(&selection.subject)
-                    && candidate.provider.symbol == selection.provider.symbol
-            });
         let exported = prepared_product.provider_exports.iter().any(|candidate| {
             candidate.subject.same_slot(&selection.subject)
                 && candidate.provider.symbol == selection.provider.symbol
@@ -1887,12 +1879,14 @@ fn compile_product_for_extent_target(
             )]);
         }
         let conf_sym = selection.provider.symbol.raw();
-        if !provider_conformance_symbols
-            .iter()
-            .any(|&(symbol, _)| symbol == conf_sym)
+        let rooted = prepared_product.providers.contains(selection) || exported;
+        if let Some((_, prior_rooted)) = provider_conformance_symbols
+            .iter_mut()
+            .find(|(symbol, _)| *symbol == conf_sym)
         {
-            provider_conformance_symbols
-                .push((conf_sym, prepared_product.providers.contains(selection)));
+            *prior_rooted |= rooted;
+        } else {
+            provider_conformance_symbols.push((conf_sym, rooted));
         }
         let schema_name = trait_def.name.as_str(&typed.ast).to_owned();
         let provider_name = conformance
@@ -1945,6 +1939,17 @@ fn compile_product_for_extent_target(
             None => fallback_targets.clone(),
         };
         for target_name in target_names {
+            let selected_for_static_slot = prepared_product
+                .providers
+                .iter()
+                .chain(prepared_product.default_providers.iter())
+                .any(|candidate| {
+                    candidate.subject.same_slot(&selection.subject)
+                        && candidate.provider.symbol == selection.provider.symbol
+                        && candidate
+                            .target
+                            .is_none_or(|target| target.canonical_name() == target_name)
+                });
             if prepared_provider_selections.iter().any(|row| {
                 row.selected == selected_for_static_slot
                     && row.target_name == target_name
@@ -4592,21 +4597,24 @@ machine main() { }
             operands: provider_req.operands.clone(),
         });
         let declared = vec![Arc::clone(&provider_req), Arc::clone(&export_req)];
-        let executed = vec![ExecutedProductSelection {
-            test_group: None,
-            static_environment: None,
-            target: Some(ProductTarget::LinuxX86_64),
-            request: provider_req,
-            selecting_machine: Some(build_span),
-            composition: None,
-        }, ExecutedProductSelection {
-            test_group: None,
-            static_environment: None,
-            target: None,
-            request: export_req,
-            selecting_machine: Some(build_span),
-            composition: None,
-        }];
+        let executed = vec![
+            ExecutedProductSelection {
+                test_group: None,
+                static_environment: None,
+                target: Some(ProductTarget::LinuxX86_64),
+                request: provider_req,
+                selecting_machine: Some(build_span),
+                composition: None,
+            },
+            ExecutedProductSelection {
+                test_group: None,
+                static_environment: None,
+                target: None,
+                request: export_req,
+                selecting_machine: Some(build_span),
+                composition: None,
+            },
+        ];
         let targets = vec![SourceTarget {
             name: "linux_x86_64",
             entry: ProgramEntrySourceContract {

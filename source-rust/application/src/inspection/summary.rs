@@ -38,6 +38,31 @@ pub fn terminal_summary(selected_machine: &str, module: &TerminalModule) -> Stri
             candidate.candidate.get(),
         );
     }
+    for export in &module.interfaces.provider_exports {
+        let schema = module
+            .identities
+            .text(export.schema_declaration)
+            .unwrap_or_default();
+        let application = module
+            .identities
+            .text(export.schema_application)
+            .unwrap_or_default();
+        let provider = module
+            .identities
+            .text(export.provider_identity)
+            .unwrap_or_default();
+        for member in &export.members {
+            let _ = writeln!(
+                output,
+                "provider_export schema={} application={} provider={} boundary=boundary:{} callable=machine:{}",
+                schema,
+                application,
+                provider,
+                member.boundary.get(),
+                member.machine.get(),
+            );
+        }
+    }
     for input in &module.access.access_view_inputs {
         let _ = writeln!(output, "access_input {input:?}");
     }

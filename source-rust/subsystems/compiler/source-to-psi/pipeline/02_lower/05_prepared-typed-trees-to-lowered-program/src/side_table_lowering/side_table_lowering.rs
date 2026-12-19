@@ -1337,7 +1337,7 @@ fn attach_provider_contracts(
         }
         let schema_declaration = identities.intern(selection.schema_name);
         let schema_application = identities.intern(selection.schema_name);
-        if selection.selected
+        if (selection.selected || selection.exported)
             && !elaboration
                 .module
                 .interfaces
@@ -1535,17 +1535,24 @@ fn attach_provider_contracts(
                 .methods
                 .iter()
                 .filter_map(|method| {
-                    method.boundary_id.map(|boundary| terminal_psi::ProviderExportMember {
-                        boundary,
-                        machine: method.candidate_machine,
-                    })
+                    method
+                        .boundary_id
+                        .map(|boundary| terminal_psi::ProviderExportMember {
+                            boundary,
+                            machine: method.candidate_machine,
+                        })
                 })
                 .collect::<Vec<_>>();
             members.sort_unstable();
-            let existing = elaboration.module.interfaces.provider_exports.iter().find(|row| {
-                row.schema_declaration == schema_declaration
-                    && row.schema_application == schema_application
-            });
+            let existing = elaboration
+                .module
+                .interfaces
+                .provider_exports
+                .iter()
+                .find(|row| {
+                    row.schema_declaration == schema_declaration
+                        && row.schema_application == schema_application
+                });
             if let Some(existing) = existing {
                 if existing.provider_declaration != provider_declaration
                     || existing.provider_identity != provider_identity
@@ -1563,9 +1570,11 @@ fn attach_provider_contracts(
                         members,
                     },
                 );
-                elaboration.module.interfaces.provider_exports.sort_unstable_by_key(|row| {
-                    (row.schema_declaration, row.schema_application)
-                });
+                elaboration
+                    .module
+                    .interfaces
+                    .provider_exports
+                    .sort_unstable_by_key(|row| (row.schema_declaration, row.schema_application));
             }
         }
 
