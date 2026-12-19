@@ -554,13 +554,21 @@ machine describe_view(
     }
 }
 
-// Both forms use immutable backing. Mutable and write-only loans need
-// storage with a writeback path, which this layout does not provide.
+// Embedded fixed-array fields inside records still use immutable backing.
 machine array_access(
     access: u8,
     multiplicity: u8
 ) -> bool {
     multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && (access == |tags|::ACCESS_OWNED || access == |tags|::ACCESS_SHARED_BORROW)
+}
+
+// Top-level fixed scalar arrays are passed by address, so mutable borrows
+// mutate the caller's backing storage directly. Write-only loans remain refused.
+machine fixed_array_parameter_access(
+    access: u8,
+    multiplicity: u8
+) -> bool {
+    multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && (access == |tags|::ACCESS_OWNED || access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_MUTABLE_BORROW)
 }
 
 machine read_parameter_layout(
@@ -597,7 +605,7 @@ machine read_parameter_layout(
             (parameter.access == |tags|::ACCESS_OWNED || (parameter.access == |tags|::ACCESS_MUTABLE_BORROW && plain_sum(@records[row]) && records[row].header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED))
                 && read_storage(bytes, records, home, locals, row),
         records[row].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY ->
-            array_access(parameter.access, parameter.multiplicity) && read_storage(bytes, records, home, locals, row) && home.element.tag != 0
+            fixed_array_parameter_access(parameter.access, parameter.multiplicity) && read_storage(bytes, records, home, locals, row) && home.element.tag != 0
                 && home.extent != 0,
         _ -> {
             home.primitive = records[row].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR;
@@ -2380,7 +2388,7 @@ public machine pass_array(
         borrowed_parameter(locals, place) && !permits_loan(locals, place, access) -> false,
         _ -> {
             let home: Place = locals.slots[place - 1];
-            live_array(locals, place) && home.extent != 0 && array_access(access, home.multiplicity)
+            live_array(locals, place) && home.extent != 0 && fixed_array_parameter_access(access, home.multiplicity)
         }
     }
 }
