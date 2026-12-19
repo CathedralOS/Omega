@@ -752,7 +752,8 @@ pub(super) fn derive_normalized_foreign_child(
                 plan.unresolved_normalized_foreign_calls
                     .iter()
                     .filter(|candidate| {
-                        usize::try_from(candidate.resolution.field_section_offset).is_ok_and(
+                        usize::try_from(candidate.resolution.field_section_offset).map_or(
+                            true,
                             |offset| {
                                 intervals.overlaps_object_span(
                                     offset,
@@ -1266,15 +1267,22 @@ impl CoveredInvocationIntervals {
     }
 
     fn has_text_relocation(&self, object: &image_emission::ObjectArtifact) -> bool {
+        self.has_text_relocation_with(|start, end| object.has_text_relocation_in_range(start, end))
+    }
+
+    fn has_text_relocation_with(
+        &self,
+        mut has_relocation: impl FnMut(usize, usize) -> bool,
+    ) -> bool {
         self.object.iter().any(|span| {
             span.offset()
                 .checked_add(span.byte_count())
-                .is_some_and(|end| object.has_text_relocation_in_range(span.offset(), end))
+                .is_none_or(|end| has_relocation(span.offset(), end))
         })
     }
 
     fn overlaps_object_span(&self, offset: usize, count: usize) -> bool {
-        offset.checked_add(count).is_some_and(|end| {
+        offset.checked_add(count).is_none_or(|end| {
             let index = self.object.partition_point(|span| {
                 span.offset()
                     .checked_add(span.byte_count())
@@ -1283,7 +1291,7 @@ impl CoveredInvocationIntervals {
             self.object.get(index).is_some_and(|span| {
                 span.offset()
                     .checked_add(span.byte_count())
-                    .is_some_and(|span_end| ranges_overlap(span.offset(), span_end, offset, end))
+                    .is_none_or(|span_end| ranges_overlap(span.offset(), span_end, offset, end))
             })
         })
     }
@@ -1421,3 +1429,27 @@ impl CoveredInvocationIntervals {
 }
 
 pub(super) mod floating_control;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlaps_object_span_fails_closed_on_integer_overflow() {
+        let intervals = CoveredInvocationIntervals {
+            machine: vec![native_byte_span(0, 8)],
+            object: vec![native_byte_span(16, 8)],
+        };
+        assert!(!intervals.overlaps_object_span(0, 16));
+        assert!(intervals.overlaps_object_span(20, 4));
+        assert!(!intervals.overlaps_object_span(24, 4));
+        assert!(intervals.overlaps_object_span(usize::MAX - 1, 4));
+
+        let overflowing_span_intervals = CoveredInvocationIntervals {
+            machine: vec![native_byte_span(0, 8)],
+            object: vec![native_byte_span(usize::MAX - 2, 8)],
+        };
+        assert!(overflowing_span_intervals.overlaps_object_span(0, 4));
+        assert!(overflowing_span_intervals.has_text_relocation_with(|_, _| false));
+    }
+}

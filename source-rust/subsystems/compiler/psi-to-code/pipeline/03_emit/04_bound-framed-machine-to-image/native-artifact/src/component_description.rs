@@ -175,7 +175,8 @@ fn describe_decoded_component_facts(
         });
         // Requirements not sealed by a retained provider plan remain open import slots that installation must bind.
         if sealed_digest.is_none() {
-            let slot = u32::try_from(imports.len()).unwrap_or(u32::MAX);
+            let slot = u32::try_from(imports.len())
+                .map_err(|_| DescribeError::BoundExceeded("import slot count"))?;
             imports.push(ImportSlot {
                 slot,
                 requirement_identity: requirement_identity.clone(),

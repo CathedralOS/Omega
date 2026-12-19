@@ -135,12 +135,12 @@ fn derive_checked_call_span(
         .map(|(_, relocation)| relocation)
         .filter(|relocation| {
             relocation.section == SectionKind::Text
-                && ranges_overlap(
-                    object_offset,
-                    object_end,
-                    relocation.offset,
-                    relocation.offset.saturating_add(relocation.byte_width),
-                )
+                && relocation
+                    .offset
+                    .checked_add(relocation.byte_width)
+                    .is_none_or(|relocation_end| {
+                        ranges_overlap(object_offset, object_end, relocation.offset, relocation_end)
+                    })
         });
     let Some(relocation) = overlapping.next() else {
         return Err("D29 checked call does not contain one exact internal relocation");
@@ -207,7 +207,10 @@ fn validate_checked_call_relocation(
         || relocation.kind != expected_kind
         || relocation.byte_width != 4
         || relocation.offset < object_offset
-        || relocation.offset.saturating_add(relocation.byte_width) > object_end
+        || relocation
+            .offset
+            .checked_add(relocation.byte_width)
+            .is_none_or(|relocation_end| relocation_end > object_end)
     {
         return Err(
             "D29 checked call relocation changed callee, owner, target, addend, kind, or span",
