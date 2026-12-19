@@ -141,7 +141,7 @@ machine leaf(
                 |homes|::read_field_path(reader, bytes, false, @mutable path) != |err|::CODEC_OK -> invalid,
                 payload && (path.len != 2 || path.segments[0].tag != |paths|::SEG_CASE || path.segments[0].value != subject.selected) -> invalid,
                 !bind_key(@path, @mutable key, match payload { true -> 1, false -> 0 }) -> invalid,
-                _ -> lookup(fields, @key, |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value))
+                _ -> lookup(fields, 0, @key, |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value))
             }
         },
         _ -> invalid
@@ -178,16 +178,18 @@ machine leaf(
 
     machine lookup(
         fields: @[Field],
+        index: u64,
         key: @|homes|::FieldKey,
         ty: |scalar|::ScalarType
     ) -> Field
-        terminates by fields.length
+        requires index <= fields.length
+        terminates by fields.length - index
     {
         transition {
-            fields.length == 0 -> Field { .. },
-            fields[0].key.depth == key.depth && fields[0].key.element == key.element && same(@fields[0].key, key, key.depth) && |scalar|::same_type(fields[0].value.ty, ty) ->
-                fields[0],
-            _ -> lookup(@fields[1..], key, ty)
+            index == fields.length -> Field { .. },
+            fields[index].key.depth == key.depth && fields[index].key.element == key.element && same(@fields[index].key, key, key.depth) && |scalar|::same_type(fields[index].value.ty, ty) ->
+                fields[index],
+            _ -> lookup(fields, index + 1, key, ty)
         }
     }
 
