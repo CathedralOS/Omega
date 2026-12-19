@@ -510,8 +510,11 @@ machine build(plan: @mutable BuildPlan) blocks? {
     assert!(report.contains("board-input-was-absent.omg"), "{report}");
 
     let copy = sandbox.path().join("another-system");
-    fs::create_dir(&copy).unwrap();
-    for name in ["filesystem.omg", "filesystem_host.omg"] {
+    fs::create_dir_all(copy.join("filesystem")).unwrap();
+    for name in [
+        "filesystem/filesystem.omg",
+        "filesystem/filesystem_host.omg",
+    ] {
         fs::copy(system.join(name), copy.join(name)).unwrap();
     }
     fs::write(

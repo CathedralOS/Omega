@@ -36,11 +36,11 @@ public machine select_owned_entry(
     crashes? Trap
 {
     let file_index: u64 = owned_file(profile.entry_contract, files, input, 0, files.length);
-    let path_start: u64 = profile.entry_contract.relative_source.offset;
-    let path_size: u64 = profile.entry_contract.relative_source.length;
+    let manifest_start: u64 = profile.entry_contract.manifest_identity.offset;
+    let manifest_size: u64 = profile.entry_contract.manifest_identity.length;
     transition {
         !profile.has_entry_contract || generation == 0 || file_index >= files.length -> Selection::InvalidSource,
-        path_start > input.length || path_size > input.length - path_start -> Selection::InvalidSource,
+        manifest_start > input.length || manifest_size > input.length - manifest_start -> Selection::InvalidSource,
         _ -> {
             let file: |targets|::EntryContractSourceFile = files[file_index];
             let start: u64 = file.source.offset;
@@ -59,7 +59,7 @@ public machine select_owned_entry(
                             @mutable workspace.page
                         ) {
                         |syntax|::ParseResult::Complete -> {
-                            let leaf: u64 = module_prefix(@input[path_start..path_start + path_size], schema, 0, 0);
+                            let leaf: u64 = schema_leaf(@input[manifest_start..manifest_start + manifest_size], schema);
                             transition leaf < schema.length {
                                 false -> Selection::InvalidDeclaration,
                                 true -> select_declaration(profile, input, files, file.source_id, @schema[leaf..], source, workspace)
@@ -116,27 +116,27 @@ machine unique_id(
     }
 }
 
-// All declarations on this page share the same module path. Check its
-// complete prefix before comparing leaf names in one Stage 02 name pool.
-machine module_prefix(
-    relative: @[u8],
-    schema: @[u8],
-    i: u64,
-    j: u64
-) -> u64
-    requires i <= relative.length && j <= schema.length
-    terminates by relative.length - i
-{
+// The manifest names the logical target module. Its installation path is
+// checked separately by entry_contract_owns_file and does not name the schema.
+machine schema_leaf(
+    manifest: @[u8],
+    schema: @[u8]
+) -> u64 {
+    let prefix: @[u8] = "omega::language::system::";
+    let suffix: @[u8] = "entry";
     transition {
-        |keywords|::lexeme_equals(@relative[i..], "entry.omg") -> j,
-        i >= relative.length || j >= schema.length -> schema.length,
-        relative[i] == 47 ->
-            match j + 1 < schema.length && schema[j] == 58 && schema[j + 1] == 58 {
-                true -> module_prefix(relative, schema, i + 1, j + 2),
-                false -> schema.length
-            },
-        relative[i] != schema[j] -> schema.length,
-        _ -> module_prefix(relative, schema, i + 1, j + 1)
+        manifest.length < prefix.length + suffix.length -> schema.length,
+        _ -> {
+            let end: u64 = manifest.length - suffix.length;
+            let size: u64 = end - prefix.length;
+            transition {
+                size == 0 || size >= schema.length -> schema.length,
+                !|keywords|::lexeme_equals(@manifest[..prefix.length], prefix) -> schema.length,
+                !|keywords|::lexeme_equals(@manifest[end..], suffix) -> schema.length,
+                !|keywords|::lexeme_equals(@manifest[prefix.length..end], @schema[..size]) -> schema.length,
+                _ -> size
+            }
+        }
     }
 }
 

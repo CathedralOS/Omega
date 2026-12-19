@@ -607,8 +607,17 @@ fn facts(body: &str) -> BTreeSet<String> {
             && after.starts_with(|c: char| c.is_whitespace())
         {
             let clause = after.trim_start();
-            let end = clause.find(['{', '\n']).unwrap_or(clause.len());
-            limits(&clause[..end], &mut out);
+            for (index, line) in clause.lines().enumerate() {
+                let line = line.trim_start();
+                if index != 0 && !line.starts_with("&&") && !line.starts_with("||") {
+                    break;
+                }
+                if let Some((guard, _)) = line.split_once('{') {
+                    limits(guard, &mut out);
+                    break;
+                }
+                limits(line, &mut out);
+            }
         }
         if is_lower_ident(word)
             && !matches!(word, "transition" | "match")
@@ -643,8 +652,15 @@ fn limits(clause: &str, out: &mut BTreeSet<String>) {
             continue;
         };
         let rhs_text = clause[at + op.len()..].trim_start();
-        if let Some(rhs) = comparison_operand(rhs_text)
-            && !matches!(rhs, "0" | "1" | "-1")
+        if let Some(magnitude) = rhs_text.strip_prefix('-') {
+            if let Some(digits) = comparison_operand(magnitude.trim_start())
+                && digits.as_bytes()[0].is_ascii_digit()
+                && !matches!(digits, "0" | "1")
+            {
+                out.insert(format!("limit {op} -{digits}"));
+            }
+        } else if let Some(rhs) = comparison_operand(rhs_text)
+            && !matches!(rhs, "0" | "1")
         {
             out.insert(format!("limit {op} {rhs}"));
         }
@@ -652,16 +668,12 @@ fn limits(clause: &str, out: &mut BTreeSet<String>) {
     }
 }
 
-/// A signed integer literal or `name.length` that ends at a word boundary.
+/// An integer magnitude or `name.length` that ends at a word boundary.
 fn comparison_operand(text: &str) -> Option<&str> {
     let bytes = text.as_bytes();
-    let digits_from = usize::from(bytes.first() == Some(&b'-'));
-    let digits = bytes[digits_from..]
-        .iter()
-        .take_while(|b| b.is_ascii_digit())
-        .count();
+    let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
     let end = if digits > 0 {
-        digits_from + digits
+        digits
     } else {
         let name = bytes
             .iter()
@@ -745,6 +757,16 @@ mod tests {
                 "limit > 4294967295",
                 "refuse InvalidInput",
             ]
+        );
+    }
+
+    #[test]
+    fn guard_facts_survive_source_formatting() {
+        let original = facts("transition rc > -2147483648 && tag == 78 {");
+        assert_eq!(original.len(), 2);
+        assert_eq!(
+            original,
+            facts("transition rc > - 2147483648\n    && tag == 78 {")
         );
     }
 

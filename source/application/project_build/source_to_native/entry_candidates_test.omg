@@ -225,7 +225,7 @@ public machine physical_slot_and_storage_parent(
         @storage.names,
         37,
         6,
-        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(targets::linux_x86_64::LinuxX86_64Application))",
+        "nominal(toolchain-source-owner(32:38c9815b6cad2cba71c8daaeae0b5b92ff53c56146f575bd4f4991b6b380624a),path(targets::linux_x86_64::LinuxX86_64Application))",
         "toolchain-contract::targets::linux_x86_64::LinuxX86_64Application",
         "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_x86_64::LinuxX86_64Application\\)\\)),arguments(),lifetimes())"
     );
@@ -351,7 +351,7 @@ public machine cli_slot_and_selected_roots(
         @storage.names,
         37,
         8,
-        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(targets::linux_x86_64::LinuxX86_64CliApplication))",
+        "nominal(toolchain-source-owner(32:38c9815b6cad2cba71c8daaeae0b5b92ff53c56146f575bd4f4991b6b380624a),path(targets::linux_x86_64::LinuxX86_64CliApplication))",
         "toolchain-contract::targets::linux_x86_64::LinuxX86_64CliApplication",
         "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_x86_64::LinuxX86_64CliApplication\\)\\)),arguments(),lifetimes())"
     );
@@ -377,7 +377,7 @@ machine selected(
         |frontend|::Selection::Selected { source_id, symbol, root_index, physical_source_digest } -> {
             // Rust --emit-psi physical source commitment for linux_x86_64.
             let expected: |blake3|::Hash = |blake3|::Hash {
-                bytes: "\x43\x06\x3f\x34\xce\x8c\x87\xca\x08\x6a\x4f\xe9\xe8\x2e\x3b\xe3\x2e\x99\x06\xf8\xc0\x22\xa7\xc4\x75\xca\x7f\x54\x8e\xcb\xd6\xad"
+                bytes: "\xb3\x2c\x1e\x44\xc9\x47\x4d\xb0\x31\xfc\xcd\x4c\x61\xfb\xf8\x95\xe4\xc3\x00\x00\x58\xd6\xfe\xb6\x43\x6a\xf6\x83\x0c\x90\x51\x40"
             };
             let actual: |blake3|::Hash = |blake3|::Hash { bytes: physical_source_digest };
             require_true(|blake3|::hash_eq(@expected, @actual));
@@ -478,7 +478,7 @@ public machine typed_parent_requirements(
         @storage.names,
         81,
         2,
-        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(targets::linux_arm64::LinuxArm64Application))",
+        "nominal(toolchain-source-owner(32:4406b0eed48a4cd0ccc13baa02b581f66cdce41cbabfdfe32382ff334e9f426e),path(targets::linux_arm64::LinuxArm64Application))",
         "toolchain-contract::targets::linux_arm64::LinuxArm64Application",
         "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_arm64::LinuxArm64Application\\)\\)),arguments(),lifetimes())"
     );
@@ -523,7 +523,7 @@ public machine typed_parent_requirements(
         @storage.names,
         81,
         3,
-        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(targets::linux_arm64::LinuxArm64CliApplication))",
+        "nominal(toolchain-source-owner(32:4406b0eed48a4cd0ccc13baa02b581f66cdce41cbabfdfe32382ff334e9f426e),path(targets::linux_arm64::LinuxArm64CliApplication))",
         "toolchain-contract::targets::linux_arm64::LinuxArm64CliApplication",
         "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_arm64::LinuxArm64CliApplication\\)\\)),arguments(),lifetimes())"
     );
@@ -913,11 +913,11 @@ machine verify_x64(
 {
     require_true(same(
         @storage.names.policy_machine,
-        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(entry/platforms/linux/x86_64/entry.omg::plan))"
+        "nominal(toolchain-source-owner(32:38c9815b6cad2cba71c8daaeae0b5b92ff53c56146f575bd4f4991b6b380624a),path(entry/platforms/linux/x86_64/entry.omg::plan))"
     ));
     require_true(same(
         @storage.names.policy_entry,
-        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(entry/platforms/linux/x86_64/entry.omg::plan::plan))"
+        "nominal(toolchain-source-owner(32:38c9815b6cad2cba71c8daaeae0b5b92ff53c56146f575bd4f4991b6b380624a),path(entry/platforms/linux/x86_64/entry.omg::plan::plan))"
     ));
     check_realization(storage)
 }
@@ -929,11 +929,11 @@ machine verify_arm(
 {
     require_true(same(
         @storage.names.policy_machine,
-        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(entry/platforms/linux/arm64/entry.omg::plan))"
+        "nominal(toolchain-source-owner(32:4406b0eed48a4cd0ccc13baa02b581f66cdce41cbabfdfe32382ff334e9f426e),path(entry/platforms/linux/arm64/entry.omg::plan))"
     ));
     require_true(same(
         @storage.names.policy_entry,
-        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(entry/platforms/linux/arm64/entry.omg::plan::plan))"
+        "nominal(toolchain-source-owner(32:4406b0eed48a4cd0ccc13baa02b581f66cdce41cbabfdfe32382ff334e9f426e),path(entry/platforms/linux/arm64/entry.omg::plan::plan))"
     ));
     check_realization(storage)
 }

@@ -201,7 +201,7 @@ mod windows_tests {
     fn copy_transfer_calling_files(directory: &Path) {
         let system = repository_root().join("source/library/system");
         for relative in [
-            "calling.omg",
+            "calling/calling.omg",
             "calling/platforms/windows/x86_64/calling.omg",
             "filesystem/platforms/windows/x86_64/filesystem_calling_plan.omg",
             "filesystem/platforms/windows/x86_64/filesystem_calling.omg",

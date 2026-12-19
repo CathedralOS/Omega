@@ -82,6 +82,14 @@ framework or a list of unimplemented features.
 - Cost: Both footprints can agree while missing a control or segment clobber. Require each catalog family to declare its implicit state, including an explicit empty set, and check decoded effects independently.
 - Reported: 2026-12-19, Codex, while auditing compiler stage contracts
 
+### Connected datagram sends inherit stream limits and inconsistent socket checks
+- Category: One idea, several implementations
+- Where: [Windows send](source/library/system/network/platforms/windows/network_adapter.omg#L745), [Winsock staging](source/library/system/network/platforms/windows/network_native.omg#L543), [POSIX send](source/library/system/network/platforms/posix/network_adapter.omg#L739)
+- Saw: For a valid unconnected socket, `send_datagram` returns `InvalidInput` on Windows and `Closed` on POSIX. Windows also routes a connected datagram through the stream helper that clamps to 16 KiB before sending. The addressed datagram path instead stages up to 64 KiB.
+- Cost: A portable caller can see a different error or send just a prefix of a message. Check connection state consistently and preserve datagram boundaries. Exercise a valid unconnected socket and a 16 KiB + 1 byte connected send on both implementations.
+- Reported: 2026-12-19, Codex, while checking system service selections
+
+
 ### Wasm and interpreter dependencies disagree with the subsystem audit
 - Category: Knowledge crossing a boundary
 - Where: [Wasm build](source/subsystems/compiler/psi-to-code/targets/wasm/build.omg#L18), [interpreter build](source/subsystems/interpreter/build.omg#L17), [boundary rules](tools/xtask/src/boundary.rs#L1750)
