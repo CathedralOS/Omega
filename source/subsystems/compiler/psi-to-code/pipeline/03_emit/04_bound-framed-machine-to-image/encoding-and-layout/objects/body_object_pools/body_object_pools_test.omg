@@ -1,5 +1,4 @@
 use body_object_pools.omg as bop;
-use body_object_pools_entrypoints.omg as bopep;
 use descriptors_and_imports.omg as di;
 use private_and_fixed_activations.omg as pfa;
 
@@ -483,22 +482,22 @@ public machine test_body_object_pools_entrypoints()
     crashes? Trap
 {
     // body_object_pools
-    assert_true(|bopep|::validate_image_residence_profile(true, |bop|::PROFILE_UEFI_X64, |bop|::TARGET_WINDOWS_UEFI_X64));
-    assert_true(!|bopep|::validate_image_residence_profile(true, |bop|::PROFILE_UEFI_X64, 0u64));
+    assert_true(|bop|::validate_image_residence_profile(true, |bop|::PROFILE_UEFI_X64, |bop|::TARGET_WINDOWS_UEFI_X64));
+    assert_true(!|bop|::validate_image_residence_profile(true, |bop|::PROFILE_UEFI_X64, 0u64));
     let lens: [u64; 1] = [64u64];
     mutable meta_buf: [u8; 64];
-    assert_true(|bopep|::encode_native_code_layout_metadata(@lens[..], @mutable meta_buf[..], 0u64) == 40u64);
+    assert_true(|bop|::encode_native_code_layout_metadata(@lens[..], @mutable meta_buf[..], 0u64) == 40u64);
     mutable tiny_buf: [u8; 16];
-    assert_true(|bopep|::encode_native_code_layout_metadata(@lens[..], @mutable tiny_buf[..], 0u64) == 0u64);
+    assert_true(|bop|::encode_native_code_layout_metadata(@lens[..], @mutable tiny_buf[..], 0u64) == 0u64);
 
     // descriptors_and_imports
     let fns: [|di|::FunctionLocationRow; 1] = [|di|::FunctionLocationRow { machine_id: 7u64, symbol_handle: 11u64, text_offset: 32u64, byte_count: 16u64 }];
-    let found: |di|::FunctionLookup = |bopep|::find_object_function(@fns[..], 7u64);
+    let found: |di|::FunctionLookup = |di|::find_object_function(@fns[..], 7u64);
     assert_true(found.found && found.symbol_handle == 11u64 && found.text_offset == 32u64);
-    let missing: |di|::FunctionLookup = |bopep|::find_object_function(@fns[..], 99u64);
+    let missing: |di|::FunctionLookup = |di|::find_object_function(@fns[..], 99u64);
     assert_true(!missing.found);
     mutable ids: [u64; 4] = [30u64, 10u64, 30u64, 20u64];
-    let uniq: u64 = |bopep|::sort_and_dedup_descriptor_ids(@mutable ids[..], 4u64);
+    let uniq: u64 = |di|::sort_and_dedup_descriptor_ids(@mutable ids[..], 4u64);
     assert_true(uniq == 3u64 && ids[0u64] == 10u64 && ids[1u64] == 20u64 && ids[2u64] == 30u64);
 
     // private_and_fixed_activations
@@ -511,10 +510,10 @@ public machine test_body_object_pools_entrypoints()
         field_byte_width: 4u64,
         addend: 0i64
     };
-    assert_true(|bopep|::validate_fixed_activation_field_layout(|pfa|::ARCH_AARCH64, good_field, 16u64));
+    assert_true(|pfa|::validate_fixed_activation_field_layout(|pfa|::ARCH_AARCH64, good_field, 16u64));
     mutable bad_field: |pfa|::FixedActivationField = good_field;
     bad_field.field_byte_width = 2u64;
-    assert_true(!|bopep|::validate_fixed_activation_field_layout(|pfa|::ARCH_AARCH64, bad_field, 16u64));
+    assert_true(!|pfa|::validate_fixed_activation_field_layout(|pfa|::ARCH_AARCH64, bad_field, 16u64));
 }
 
 public machine test_sorted_and_unsorted_function_location_index_lookup()
@@ -637,7 +636,7 @@ public machine test_unbounded_layout_metadata_and_indexed_byte_literal_packing()
     mutable region_lens: [u64; 100];
     init_100_regions(@mutable region_lens[..], 0u64);
     mutable meta_buf: [u8; 1624];
-    let written: u64 = |bopep|::encode_native_code_layout_metadata(@region_lens[..], @mutable meta_buf[..], 0u64);
+    let written: u64 = |bop|::encode_native_code_layout_metadata(@region_lens[..], @mutable meta_buf[..], 0u64);
     assert_true(written == 1624u64);
     assert_true(read_u64_le_test(@meta_buf[..], 16u64) == 100u64);
     assert_true(read_u64_le_test(@meta_buf[..], 32u64) == 16u64);
@@ -645,9 +644,9 @@ public machine test_unbounded_layout_metadata_and_indexed_byte_literal_packing()
     assert_true(read_u64_le_test(@meta_buf[..], 24u64 + (99u64 * 16u64) + 8u64) == 1600u64);
 
     // Negative twins: misaligned data_offset and undersized buffer fail closed.
-    assert_true(|bopep|::encode_native_code_layout_metadata(@region_lens[..], @mutable meta_buf[..], 4u64) == 0u64);
+    assert_true(|bop|::encode_native_code_layout_metadata(@region_lens[..], @mutable meta_buf[..], 4u64) == 0u64);
     mutable short_meta: [u8; 1623];
-    assert_true(|bopep|::encode_native_code_layout_metadata(@region_lens[..], @mutable short_meta[..], 0u64) == 0u64);
+    assert_true(|bop|::encode_native_code_layout_metadata(@region_lens[..], @mutable short_meta[..], 0u64) == 0u64);
 
     // 2. Indexed byte-literal packing: alignment upgrade matches Rust pack_octets (updates entry offset).
     let upgrade_src: [u8; 4] = [0x47u8, 0x61u8, 0x74u8, 0x65u8];
@@ -662,7 +661,7 @@ public machine test_unbounded_layout_metadata_and_indexed_byte_literal_packing()
     mutable upgrade_entry_lits: [u32; 3];
     mutable upgrade_entry_offs: [u64; 3];
     poison_u32_slots(@mutable upgrade_buckets[..], 0u64);
-    let up_res: |bop|::PackResult = |bopep|::pack_byte_literals_indexed(
+    let up_res: |bop|::PackResult = |bop|::pack_byte_literals_indexed(
         @upgrade_src[..],
         @upgrade_lits[..],
         21u64,
@@ -684,7 +683,7 @@ public machine test_unbounded_layout_metadata_and_indexed_byte_literal_packing()
     mutable entry_lits_120: [u32; 120];
     mutable entry_offs_120: [u64; 120];
     poison_u32_slots(@mutable buckets_256[..], 0u64);
-    let pack_120: |bop|::PackResult = |bopep|::pack_byte_literals_indexed(
+    let pack_120: |bop|::PackResult = |bop|::pack_byte_literals_indexed(
         @src_120[..],
         @lits_120[..],
         16u64,
@@ -699,7 +698,7 @@ public machine test_unbounded_layout_metadata_and_indexed_byte_literal_packing()
 
     // Negative twins: undersized bucket table exhausts probes, undersized entry table rejects.
     mutable tiny_buckets: [u32; 16];
-    let exhaust_res: |bop|::PackResult = |bopep|::pack_byte_literals_indexed(
+    let exhaust_res: |bop|::PackResult = |bop|::pack_byte_literals_indexed(
         @src_120[..],
         @lits_120[..],
         16u64,
@@ -711,7 +710,7 @@ public machine test_unbounded_layout_metadata_and_indexed_byte_literal_packing()
     );
     assert_true(!exhaust_res.ok);
     mutable tiny_entry_lits: [u32; 10];
-    let short_entry_res: |bop|::PackResult = |bopep|::pack_byte_literals_indexed(
+    let short_entry_res: |bop|::PackResult = |bop|::pack_byte_literals_indexed(
         @src_120[..],
         @lits_120[..],
         16u64,
