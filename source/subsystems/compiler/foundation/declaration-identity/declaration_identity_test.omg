@@ -54,6 +54,18 @@ machine slice_eq(
     }
 }
 
+public machine decimal_boolean_spellings_are_reserved_before_width_validation()
+    satisfies DeclIdTests::run
+    crashes? Trap
+{
+    let bool8: bool = |bi|::atom_is_builtin_type_spelling("bool8");
+    require_true(bool8 && |bi|::atom_is_builtin_type_spelling("bool") && |bi|::atom_is_builtin_type_spelling("bool1"));
+    require_true(|bi|::atom_is_builtin_type_spelling("bool013") && |bi|::atom_is_builtin_type_spelling("bool0"));
+    require_true(|bi|::atom_is_builtin_type_spelling("bool18446744073709551616"));
+    require_true(!|bi|::atom_is_builtin_type_spelling("boo") && !|bi|::atom_is_builtin_type_spelling("book8") && !|bi|::atom_is_builtin_type_spelling("Bool8"));
+    require_true(!|bi|::atom_is_builtin_type_spelling("bool8x") && !|bi|::atom_is_builtin_type_spelling("bool_8") && !|bi|::atom_is_builtin_type_spelling("bool<8>"));
+}
+
 // 1:1 port of `tests/builtin_contracts.rs::integer_atoms_are_carriers_and_only_roster_spellings_have_slots`
 public machine decl_id_builtin_roster_and_integer_carriers()
     satisfies DeclIdTests::run

@@ -51,6 +51,23 @@ fn integer_atoms_are_carriers_and_only_roster_spellings_have_slots() {
 }
 
 #[test]
+fn decimal_boolean_spellings_are_reserved_before_width_validation() {
+    for name in [
+        "bool",
+        "bool1",
+        "bool8",
+        "bool013",
+        "bool0",
+        "bool18446744073709551616",
+    ] {
+        assert!(BuiltinTypeAtom::is_builtin_type_spelling(name), "{name}");
+    }
+    for name in ["boo", "book8", "Bool8", "bool8x", "bool_8", "bool<8>"] {
+        assert!(!BuiltinTypeAtom::is_builtin_type_spelling(name), "{name}");
+    }
+}
+
+#[test]
 fn direct_lookup_matches_builtin_spellings_and_core_declarations() {
     use symbols::FixedCoreDeclaration;
 
