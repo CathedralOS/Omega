@@ -887,7 +887,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     return_reference_access: Option<language_core::ReferenceAccess>,
     saved_subjects: &'a mut Vec<(Handle<MatchSubjectCapture>, Expression)>,
     pub(super) collected_calls: &'a mut Vec<SideTableCallSite>,
-    names: &'a mut crate::MachineNames,
+    pub(super) names: &'a mut crate::MachineNames,
     self_substitution: Option<Expression>, // Active `self` value while expanding a domain predicate.
     active_domains: Vec<&'ctx str>, // Cycle guard (capped at depth 64) for domain membership expansion.
     borrowed_local_names: Vec<String>, // Locals whose address or borrow is taken in this state.
@@ -1277,41 +1277,150 @@ fn lower_single_machine(
         }
     }
     if let Some(ValueType::Record(expected_record, expected_qual, _)) = signature.result {
+        let expected_referent = match lowerer
+            .context
+            .records
+            .get(expected_record)
+            .map(|r| &r.shape)
+        {
+            Some(StorageShape::Reference { referent, .. }) => Some(*referent),
+            _ => None,
+        };
         for statement in &lowered_statements {
             if let Statement::Arm {
                 target: Target::Value(value),
                 ..
             } = statement
-                && let Some(ValueType::Record(actual_record, actual_qual, _)) = value.result
-                && actual_record == expected_record
-                && actual_qual.domains != expected_qual.domains
             {
-                let carrier = super::contracts::carrier_name_for_type_reference(
-                    lowerer.context,
-                    state.return_type,
-                )
-                .unwrap_or_else(|| "value".to_owned());
-                let format_domains = |domains| lowerer.context.format_domain_set(domains, &carrier);
-                let body_owner = lowerer.names.machine.clone();
-                let detail = match (
-                    actual_qual.domains.is_empty(),
-                    expected_qual.domains.is_empty(),
-                ) {
-                    (true, false) => format!(
-                        "this value's type carries no domain and the machine's result declares {} while reading the body of `{body_owner}`",
-                        format_domains(expected_qual.domains),
-                    ),
-                    (false, true) => format!(
-                        "this value's type carries {} and the machine's result declares no domain while reading the body of `{body_owner}`",
-                        format_domains(actual_qual.domains),
-                    ),
-                    _ => format!(
-                        "this value's type carries {} and the machine's result declares {} while reading the body of `{body_owner}`",
-                        format_domains(actual_qual.domains),
-                        format_domains(expected_qual.domains),
-                    ),
+                let (actual_domains_opt, is_borrow_referent) = if let Some(referent) =
+                    expected_referent
+                {
+                    if let ExpressionKind::Borrow { place, .. } = &value.kind
+                        && let Some(ValueType::Record(place_record, place_qual, _)) = place.result
+                        && place_record == referent
+                    {
+                        (Some(place_qual.domains), true)
+                    } else if let Some(ValueType::Record(actual_record, actual_qual, _)) =
+                        value.result
+                        && actual_record == expected_record
+                    {
+                        (Some(actual_qual.domains), true)
+                    } else {
+                        (None, false)
+                    }
+                } else if let Some(ValueType::Record(actual_record, actual_qual, _)) = value.result
+                    && actual_record == expected_record
+                {
+                    (Some(actual_qual.domains), false)
+                } else {
+                    (None, false)
                 };
-                return Err(crate::reject(lowerer.machine_id, value.source, detail));
+                if let Some(actual_domains) = actual_domains_opt
+                    && actual_domains != expected_qual.domains
+                {
+                    let exposes_hidden_type = actual_domains.members().any(|domain| {
+                        !expected_qual.domains.contains(domain)
+                            && domain.declaration.generation() == 2
+                            && lowerer
+                                .context
+                                .generic_access_domains
+                                .get(domain.identity.0.saturating_sub(1) as usize)
+                                .is_some_and(|(_, canonical_args, _, _)| {
+                                    canonical_args.iter().any(|arg| {
+                                        let super::context::CanonicalGenericArg::Raw(raw) = arg
+                                        else {
+                                            return false;
+                                        };
+                                        typed_trees::side_table::TypeId::new(*raw)
+                                            .and_then(|ty| lowerer.context.typed.type_pool.row(ty))
+                                            .is_some_and(|row| {
+                                                row.kind
+                                                    == typed_trees::side_table::TypeKind::GenericParam
+                                                    && (lowerer
+                                                        .context
+                                                        .some_witness_for_owner_param(
+                                                            row.data_first,
+                                                            row.data_second as usize,
+                                                        )
+                                                        .is_some()
+                                                        || lowerer.context.syntax.root_items().any(
+                                                            |item| {
+                                                                matches!(
+                                                                    item,
+                                                                    syntax_trees::item::Item::Data(
+                                                                        data
+                                                                    ) if lowerer
+                                                                        .context
+                                                                        .syntax
+                                                                        .items
+                                                                        .type_parameters(
+                                                                            data.type_parameters
+                                                                        )
+                                                                        .iter()
+                                                                        .any(|param| {
+                                                                            matches!(
+                                                                                param.kind,
+                                                                                syntax_trees::item::TypeParameterKind::SomeType
+                                                                            ) && lowerer
+                                                                                .context
+                                                                                .resolved
+                                                                                .parameter_symbol(
+                                                                                    param
+                                                                                        .name
+                                                                                        .source_span()
+                                                                                )
+                                                                                .map(
+                                                                                    symbol_resolved_trees::side_table::SymbolId::raw
+                                                                                )
+                                                                                == Some(
+                                                                                    row.data_first
+                                                                                )
+                                                                        })
+                                                                )
+                                                            },
+                                                        ))
+                                            })
+                                    })
+                                })
+                    });
+                    if exposes_hidden_type {
+                        return Err(crate::reject(
+                            lowerer.machine_id,
+                            value.source,
+                            "returned value exposes a hidden type outside its package opening",
+                        ));
+                    }
+                    let carrier = super::contracts::carrier_name_for_type_reference(
+                        lowerer.context,
+                        state.return_type,
+                    )
+                    .unwrap_or_else(|| "value".to_owned());
+                    let format_domains =
+                        |domains| lowerer.context.format_domain_set(domains, &carrier);
+                    let body_owner = lowerer.names.machine.clone();
+                    let subject = if is_borrow_referent {
+                        "the borrow's referent type declares"
+                    } else {
+                        "the machine's result declares"
+                    };
+                    let detail = match (actual_domains.is_empty(), expected_qual.domains.is_empty())
+                    {
+                        (true, false) => format!(
+                            "this value's type carries no domain and {subject} {} while reading the body of `{body_owner}`",
+                            format_domains(expected_qual.domains),
+                        ),
+                        (false, true) => format!(
+                            "this value's type carries {} and {subject} no domain while reading the body of `{body_owner}`",
+                            format_domains(actual_domains),
+                        ),
+                        _ => format!(
+                            "this value's type carries {} and {subject} {} while reading the body of `{body_owner}`",
+                            format_domains(actual_domains),
+                            format_domains(expected_qual.domains),
+                        ),
+                    };
+                    return Err(crate::reject(lowerer.machine_id, value.source, detail));
+                }
             }
         }
     }

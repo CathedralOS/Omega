@@ -1045,6 +1045,26 @@ impl SideTableSymbolIndex {
                     "IntervalSet" => Intrinsic::IntervalSet,
                     _ => continue,
                 },
+                SideTableSymbolKind::Data
+                    if module == Some(BundledFile::CoreRun) && name == "Run" =>
+                {
+                    Intrinsic::Run
+                }
+                SideTableSymbolKind::Domain
+                    if (name == "Resident" || name == "Extent::Resident")
+                        && (module == Some(BundledFile::CoreExtent)
+                            || record
+                                .parent
+                                .and_then(|parent| self.record(parent))
+                                .and_then(|owner| owner.parent)
+                                .is_some_and(|grandparent| {
+                                    self.builtin_modules.iter().any(|&(m, f)| {
+                                        m == grandparent && f == BundledFile::CoreExtent
+                                    })
+                                })) =>
+                {
+                    Intrinsic::ExtentResident
+                }
                 SideTableSymbolKind::Variant
                     if record
                         .parent

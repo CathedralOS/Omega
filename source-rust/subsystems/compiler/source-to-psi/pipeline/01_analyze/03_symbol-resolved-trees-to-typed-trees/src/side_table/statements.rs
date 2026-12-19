@@ -754,6 +754,122 @@ impl<'input> SideTableTyper<'input> {
         value: ExpressionHandle,
         destination: Destination,
     ) {
+        if let Some(row) = self.typed.type_pool.row(carrier)
+            && row.kind == TypeKind::GenericInstance
+        {
+            let unwrap_to_generic = |mut r: TypeReferenceHandle| {
+                for _ in 0..16 {
+                    r = self.unwrap_transparent_alias_ref(r);
+                    if !r.is_valid() {
+                        break;
+                    }
+                    match *self.ast.type_references.type_reference(r) {
+                        TypeReferenceNode::Reference { referee, .. } => r = referee,
+                        TypeReferenceNode::Constrained { base_type, .. } => r = base_type,
+                        TypeReferenceNode::FixedArray { .. }
+                        | TypeReferenceNode::Slice { .. }
+                        | TypeReferenceNode::Generic { .. }
+                        | TypeReferenceNode::StaticSelection(_)
+                        | TypeReferenceNode::ConstructorCarrier(_)
+                        | TypeReferenceNode::Callable { .. }
+                        | TypeReferenceNode::ConstExpression(_)
+                        | TypeReferenceNode::Named(_)
+                        | TypeReferenceNode::SomeOpening(_)
+                        | TypeReferenceNode::Unit => break,
+                    }
+                }
+                r
+            };
+            let actual_ref = self.named_binding(value).and_then(|binding| {
+                self.state_binding_type_refs
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| *name == binding.name_text)
+                    .map(|(_, type_ref)| *type_ref)
+            });
+            if let Some(actual_ref) = actual_ref {
+                let exp_gen = unwrap_to_generic(expected_ref);
+                let act_gen = unwrap_to_generic(actual_ref);
+                if let (
+                    TypeReferenceNode::Generic {
+                        arguments: exp_args,
+                        ..
+                    },
+                    TypeReferenceNode::Generic {
+                        arguments: act_args,
+                        ..
+                    },
+                ) = (
+                    self.ast.type_references.type_reference(exp_gen).clone(),
+                    self.ast.type_references.type_reference(act_gen).clone(),
+                ) {
+                    let exp_handles: Vec<TypeReferenceHandle> = self
+                        .ast
+                        .type_references
+                        .type_reference_handles(exp_args)
+                        .to_vec();
+                    let act_handles: Vec<TypeReferenceHandle> = self
+                        .ast
+                        .type_references
+                        .type_reference_handles(act_args)
+                        .to_vec();
+                    let owner_sym = row.data_first;
+                    for (index, (&e_arg, &a_arg)) in
+                        exp_handles.iter().zip(act_handles.iter()).enumerate()
+                    {
+                        let is_open_param = |arg_ref: TypeReferenceHandle| {
+                            self.dense_index
+                                .type_reference_slot(arg_ref)
+                                .and_then(|slot| self.typed.type_reference_type(slot))
+                                .is_some_and(|ty| {
+                                    self.typed.type_pool.kind(ty) == Some(TypeKind::GenericParam)
+                                })
+                                || (matches!(
+                                    self.ast.type_references.type_reference(arg_ref),
+                                    TypeReferenceNode::Named(_)
+                                ) && self
+                                    .resolved
+                                    .type_symbol(self.dense_index, arg_ref)
+                                    .is_some_and(|sym| {
+                                        self.generic_params
+                                            .iter()
+                                            .any(|gp| gp.param_symbol == Some(sym))
+                                    }))
+                        };
+                        if is_open_param(e_arg) || is_open_param(a_arg) {
+                            continue;
+                        }
+                        let e_doms = self.type_ref_domain_constraints(e_arg);
+                        let a_doms = self.type_ref_domain_constraints(a_arg);
+                        if e_doms != a_doms {
+                            let owner_name =
+                                self.data_names.get(owner_sym).copied().unwrap_or("value");
+                            let param_name = self
+                                .generic_params
+                                .iter()
+                                .find(|p| {
+                                    p.owner_symbol == owner_sym && p.param_index as usize == index
+                                })
+                                .map(|p| p.param_name.clone())
+                                .unwrap_or_else(|| format!("T{index}"));
+                            let e_desc = self.format_type_ref_with_domains(e_arg);
+                            let a_desc = self.format_type_ref_with_domains(a_arg);
+                            self.record_diagnostic(
+                                TypeRefusalKind::DomainConstraint,
+                                self.ast.expressions.source_span(value),
+                                Some(carrier),
+                                Some(carrier),
+                                format!(
+                                    "requires `{owner_name}` with `{param_name} = {e_desc}`, but this value carries `{a_desc}`"
+                                ),
+                            );
+                            return;
+                        }
+                    }
+                }
+            }
+            return;
+        }
         if !matches!(
             self.typed.type_pool.kind(carrier),
             Some(TypeKind::Int | TypeKind::Bool | TypeKind::Float)

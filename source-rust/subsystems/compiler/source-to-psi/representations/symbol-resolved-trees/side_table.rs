@@ -684,6 +684,8 @@ pub enum IntrinsicDeclaration {
     CountedQuantity,
     IntervalSet,
     MachineControl,
+    Run,
+    ExtentResident,
 }
 
 impl IntrinsicDeclaration {

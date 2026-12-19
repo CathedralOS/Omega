@@ -582,6 +582,56 @@ impl<'input> SideTableTyper<'input> {
                 explicit_args.push(argument_type.raw());
             }
         }
+        if let Some(owner) = generic_owner
+            && let Some(owner_sym) = SymbolId::new(owner)
+            && !call.machine_arguments.is_empty()
+            && let Some((param_syms, sig_refs)) =
+                self.ast.roots.items.iter().find_map(|&item_handle| {
+                    if self.resolved.item_symbol(self.dense_index, item_handle) != Some(owner_sym) {
+                        return None;
+                    }
+                    let Item::Machine(machine) = self.ast.items.item(item_handle) else {
+                        return None;
+                    };
+                    let syms: Vec<Option<SymbolId>> = self
+                        .ast
+                        .items
+                        .type_parameters(machine.type_parameters)
+                        .iter()
+                        .map(|param| self.resolved.parameter_symbol(param.name.source_span()))
+                        .collect();
+                    let mut refs = Vec::new();
+                    if let Some(&state_handle) =
+                        self.ast.items.state_handles(machine.states).first()
+                    {
+                        let state = self.ast.items.state(state_handle);
+                        for &p in self.ast.items.state_parameters(state.parameters) {
+                            refs.push(self.ast.items.state_parameter(p).type_reference);
+                        }
+                        if state.return_type.is_valid() {
+                            refs.push(state.return_type);
+                        }
+                    }
+                    Some((syms, refs))
+                })
+        {
+            let bindings: Vec<(SymbolId, TypeReferenceHandle)> = param_syms
+                .into_iter()
+                .zip(call.machine_arguments.iter())
+                .filter_map(|(sym, arg)| {
+                    if arg.type_reference.is_valid() {
+                        sym.map(|s| (s, arg.type_reference))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if !bindings.is_empty() {
+                for sig_ref in sig_refs {
+                    self.validate_nested_run_placements_in_ref(sig_ref, &bindings, span, 0);
+                }
+            }
+        }
         explicit_args
     }
 

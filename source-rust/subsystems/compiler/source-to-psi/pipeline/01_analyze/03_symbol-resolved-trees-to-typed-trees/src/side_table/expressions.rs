@@ -122,18 +122,30 @@ impl<'input> SideTableTyper<'input> {
         expected: TypeId,
     ) -> bool {
         let pool = &self.typed.type_pool;
-        if pool.kind(actual) != Some(TypeKind::Reference)
+        let Some(actual_row) = pool.row(actual) else {
+            return false;
+        };
+        if actual_row.kind != TypeKind::Reference
             || pool.kind(expected) == Some(TypeKind::Reference)
             || pool.peel_references(actual) != expected
         {
             return false;
         }
+        let message = if actual_row.data_second == REFERENCE_ACCESS_SHARED
+            && self
+                .type_multiplicity(expected, 0)
+                .is_some_and(|m| m != language_core::Multiplicity::Unrestricted)
+        {
+            "cannot move a non-copyable value out of non-mutable borrowed storage".into()
+        } else {
+            "this value is a reference. Omega never inserts a dereference. Use `$` to read the referenced value (TypeMismatch)".into()
+        };
         self.record_diagnostic(
             TypeRefusalKind::TypeMismatch,
             self.ast.expressions.source_span(expression),
             Some(expected),
             Some(actual),
-            "this value is a reference. Omega never inserts a dereference. Use `$` to read the referenced value (TypeMismatch)".into(),
+            message,
         );
         true
     }
