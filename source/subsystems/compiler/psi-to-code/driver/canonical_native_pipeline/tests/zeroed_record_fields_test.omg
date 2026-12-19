@@ -3485,3 +3485,35 @@ public machine test_reference_edges_bind_the_selected_pointer(
     ));
     require_ok(bindings.count == 1);
 }
+
+public machine test_mutable_sum_reads_tag_from_the_borrowed_home(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    locals.layout.fields[0] = |scalar_body|::unsigned_type(64);
+    locals.layout.fields[1] = |scalar_body|::unsigned_type(32);
+    locals.next_register = 2;
+    let row: |inputs|::Input = |inputs|::Input {
+        place: 1,
+        storage: 2,
+        count: 2,
+        access: |selectors|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    bufs.publish_input.blocks.records.count = 0;
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable locals.layout.parameters.span, row));
+    mutable blocks: [|inputs|::BlockInputs; 0];
+    require_ok(|places|::bind_parameters(@mutable locals, @bufs.publish_input.blocks.records, @blocks[..]));
+    mutable operations: [|abstract_ir|::AdmittedOpInput; 3];
+    mutable cursor: u64 = 0;
+    let result: u64 = |places|::case_test(@mutable locals, 1, 7, @mutable operations[..], @mutable cursor);
+    require_ok(cursor == 3 && result == 2);
+    require_ok(operations[1].operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && operations[1].left_value_id == 1);
+    require_ok(operations[1].storage_byte_offset == 0 && operations[1].storage_access_bytes == 8);
+    require_ok(operations[2].operation_kind == |abstract_ir|::ADMIT_OP_COMPARE && operations[2].left_value_id == operations[1].result_value_id);
+    cursor = 0;
+    require_ok(|places|::case_test(@mutable locals, 1, 7, @mutable operations[..2], @mutable cursor) == 0);
+}

@@ -1,3 +1,4 @@
+use codecs/layout/place_set.omg as sets;
 // Decode a machine's ordered predicates once. Caller substitution operates
 // on typed operands and never has to reopen a wire span.
 use codecs/layout/native_record_places.omg as homes;
@@ -591,6 +592,42 @@ machine math_operand(
             }
         },
         _ -> Term::Invalid
+    }
+}
+
+// A case requirement selects its payload at entry. Use the same
+// discriminant equality at call sites, where the caller must prove it.
+public machine read_entry(
+    bytes: @[u8],
+    locals: @mutable |homes|::Locals,
+    formals: u64,
+    pos: @mutable |cursor|::Cursor
+) -> Comparison {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    let row: |proposition|::Statement = |proposition|::read(@mutable reader, bytes);
+    pos.offset = reader.offset;
+    transition {
+        row.tag != |proposition|::CASE_MEMBERSHIP -> comparison(bytes, locals, formals, row),
+        row.status != |err|::CODEC_OK || row.rows != 1 -> Comparison { .. },
+        _ -> {
+            reader.offset = row.start +| 1;
+            let root: u64 = |wire|::read_id(@mutable reader, bytes).value;
+            let depth: u32 = |wire|::read_u32(@mutable reader, bytes).value;
+            let key: u64 = |wire|::read_id(@mutable reader, bytes).value;
+            let place: u64 = |homes|::local_id(locals, root);
+            transition {
+                depth != 0 || reader.offset != row.end || place == 0 || place > formals -> Comparison { .. },
+                !|homes|::live_sum(locals, place) || |sets|::contains (locals.readable_parameters, place) -> Comparison { .. },
+                !|homes|::bind_case(locals, place, key) -> Comparison { .. },
+                _ ->
+                    Comparison {
+                        relation: |proposition|::EQUAL,
+                        ty: |scalar|::unsigned_type(64),
+                        left: Term::Field { place: place, slot: 0 },
+                        right: Term::Constant { bits: key }
+                    }
+            }
+        }
     }
 }
 

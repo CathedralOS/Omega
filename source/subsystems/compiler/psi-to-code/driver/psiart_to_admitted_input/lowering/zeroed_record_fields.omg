@@ -1671,13 +1671,15 @@ machine discriminant(
         _ -> {
             operations[dest] = constant(id, tag);
             locals.next_register = id + 1;
-            let next: u64 = dest + 1;
+            mutable next: u64 = dest + 1;
             transition {
                 constructor -> FieldStep { ok: store_field(locals, field, id), next_dest: next },
-                next >= operations.length || result == 0 -> rejected,
+                next >= operations.length || result == 0 || (field.address == 0 && !field.written) -> rejected,
                 _ -> {
-                    let subject: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
-                    transition !subject.found || subject.value_register == 0 {
+                    // A mutable sum carries its current tag in the same
+                    // frame as its payload. It may have been replaced.
+                    let subject: u64 = operand(locals, field, operations, @mutable next);
+                    transition subject == 0 || next >= operations.length {
                         true -> rejected,
                         false -> {
                             operations[next] = |ir|::AdmittedOpInput {
@@ -1690,7 +1692,7 @@ machine discriminant(
                                     left_type: |ir|::SCALAR_TYPE_U64,
                                     right_type: |ir|::SCALAR_TYPE_U64
                                 },
-                                left_value_id: subject.value_register as u64,
+                                left_value_id: subject,
                                 right_value_id: id,
                                 register_class: |ir|::REG_CLASS_GPR64,
                                 ..

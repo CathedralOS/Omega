@@ -172,7 +172,7 @@ machine walk(
                     walk(table, body, args, ops, write.right, field, block, end - 1, remaining - 1),
                 |scalar|::direct_call(write.kind) && write.record_result.place == place && field < write.returned.count && field < write.record_result.count ->
                     |conditions|::Term::Returned { index: write.returned.first +| field },
-                |scalar|::direct_call(write.kind) && write.preserves_inputs && write.record_result.place != place ->
+                |scalar|::direct_call(write.kind) && write.record_result.place != place && (write.preserves_inputs || (write.record_arguments.count != 0 && !|inputs|::may_replace(@table.records, write.record_arguments, place))) ->
                     walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
                 |scalar|::direct_call(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && write.kind != |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL) ->
                     invalid,
@@ -213,6 +213,7 @@ public machine constructor(
     let span: |inputs|::Span = op.record_arguments;
     let pos: u64 = nested(records, span, field, span.count as u64);
     transition {
+        field == 0 && |scalar|::case_constructor(op.kind) -> |conditions|::Term::Constant { bits: op.right },
         pos < records.count && pos < records.rows.length -> {
             let input: |inputs|::Input = records.rows[pos];
             |conditions|::Term::Field { place: input.place, slot: field -| input.destination_field }

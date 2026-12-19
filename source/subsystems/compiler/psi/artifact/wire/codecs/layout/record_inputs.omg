@@ -116,6 +116,35 @@ public machine borrowed(
     access == |tags|::ACCESS_SHARED_BORROW || writable(access)
 }
 
+// A loan of a projected field can change the owning place. An
+// indirect reference cannot establish disjointness by local ID alone.
+public machine may_replace(
+    records: @Table,
+    span: Span,
+    place: u64
+) -> bool {
+    touches(records, span, place, span.count as u64)
+    machine touches(
+        records: @Table,
+        inputs: Span,
+        place: u64,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        let at: u64 = (inputs.first as u64) +| (count -| 1);
+        transition {
+            count == 0 -> false,
+            at >= records.count || at >= records.rows.length -> true,
+            // Only a well-formed argument can establish disjointness.
+            records.rows[at].place == 0 || records.rows[at].destination_field != 0 -> true,
+            records.rows[at].access != |tags|::ACCESS_OWNED && !borrowed(records.rows[at].access) -> true,
+            writable(records.rows[at].access) && (records.rows[at].place == place || records.rows[at].via != 0 || records.rows[at].reference) -> true,
+            _ -> touches(records, inputs, place, count - 1)
+        }
+    }
+}
+
 // Whole record arguments have no projection that could prove disjointness.
 // A mutable loan excludes every other use of its root in the call.
 public data Uses [copy] {

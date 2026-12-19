@@ -6921,3 +6921,165 @@ public machine test_reference_edge_moves_one_local_loan_without_exporting_its_or
     require_true(|homes|::finish_reference(@mutable locals, 3, false));
     require_true(!|homes|::finish_reference(@mutable locals, 3, false));
 }
+
+public machine test_mutable_sum_invalidates_only_the_borrowed_case()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.case_count = 4;
+    locals.copies = |sets|::set(|sets|::single(1), 2, true);
+    locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 8, bit: 2, place_start: 1, count: 1 };
+    locals.cases[2] = |homes|::CaseFields { case_id: 7, bit: 4, .. };
+    locals.cases[3] = |homes|::CaseFields { case_id: 8, bit: 8, place_start: 3, count: 1 };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 17,
+        count: 2,
+        case_count: 2,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = locals.slots[0];
+    locals.slots[1].first = 2;
+    locals.slots[1].first_case = 2;
+    locals.member_count = 2;
+    locals.members[0] = |homes|::Member { id: 14, identity: 23, first: 1, width: 1, next: 1, .. };
+    locals.members[1] = |homes|::Member { id: 14, identity: 23, first: 3, width: 1, next: 2, .. };
+    locals.first_member[3] = 1;
+    require_true(|homes|::bind_case(@mutable locals, 1, 8));
+    require_true(|homes|::bind_case(@mutable locals, 2, 8));
+    |homes|::refine_cases(@mutable locals, 1, 8, true);
+    |homes|::refine_cases(@mutable locals, 2, 8, true);
+    mutable projection: |places|::StructuralPathList;
+    projection.len = 1;
+    projection.segments[0].tag = |places|::SEG_CASE;
+    projection.segments[0].u64_a = 8;
+    mutable path: |homes|::FieldPath;
+    require_true(|homes|::operand_field_path(@projection, @mutable path) == 0);
+    require_true(|homes|::field_position(@locals, 1, @path, 23, true) == 1);
+    require_true(|homes|::field_position(@locals, 1, @path, 14, true) == locals.scalars.length);
+    require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
+    require_true(|homes|::field_position(@locals, 1, @path, 23, true) == locals.scalars.length);
+    require_true(|homes|::field_position(@locals, 2, @path, 23, true) == 1);
+    |homes|::refine_cases(@mutable locals, 1, 8, true);
+    require_true(|homes|::field_position(@locals, 1, @path, 23, true) == 1);
+    let source: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_OWNED, .. };
+    require_true(|homes|::replace_record(@mutable locals, 1, @source));
+    require_true(|homes|::field_position(@locals, 1, @path, 23, true) == locals.scalars.length);
+}
+
+public machine test_membership_guard_cannot_cross_a_write_to_its_subject()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable records: |inputs|::Table;
+    mutable ops: [|body|::ScalarOperation; 2];
+    ops[0].kind = |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP;
+    ops[0].left = 1;
+    ops[1].kind = |body|::SCALAR_CALL;
+    let arg: |inputs|::Input = |inputs|::Input { place: 2, count: 2, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
+    require_true(|inputs|::append(@mutable records, @mutable ops[1].record_arguments, arg));
+    require_true(|body|::fresh_case_test(@ops[..], @records, 0, 0, 2));
+    records.rows[0].place = 1;
+    require_true(!|body|::fresh_case_test(@ops[..], @records, 0, 0, 2));
+    records.rows[0].access = |tags|::ACCESS_OWNED;
+    require_true(|body|::fresh_case_test(@ops[..], @records, 0, 0, 2));
+}
+
+public machine test_case_requirement_selects_only_a_declared_by_value_parameter()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // One CaseMembership row. The machine's place numbering starts at 6.
+    mutable wire: [u8; 25];
+    wire[0] = 1;
+    wire[4] = 13;
+    wire[5] = 6;
+    wire[17] = 8;
+    mutable locals: |homes|::Locals;
+    locals.wire_base = 5;
+    locals.count = 1;
+    locals.case_count = 2;
+    locals.copies = |sets|::single(1);
+    locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 8, bit: 2, place_start: 1, count: 1 };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        count: 2,
+        case_count: 2,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    require_true(read(@wire[..], @mutable locals, 0).relation == 0);
+    wire[17] = 9;
+    require_true(read(@wire[..], @mutable locals, 1).relation == 0);
+    wire[17] = 8;
+    require_true(read(@wire[..24], @mutable locals, 1).relation == 0);
+    locals.readable_parameters = |sets|::single(1);
+    require_true(read(@wire[..], @mutable locals, 1).relation == 0);
+    locals.readable_parameters = |sets|::PlaceSet { .. };
+    require_true(locals.slots[0].selected_case == 0);
+    let goal: |conditions|::Comparison = read(@wire[..], @mutable locals, 1);
+    require_true(goal.relation == 4 && |body|::same_type(goal.ty, |body|::unsigned_type(64)));
+    require_true(|conditions|::same(goal.left, |conditions|::Term::Field { place: 1, slot: 0 }));
+    require_true(|conditions|::same(goal.right, |conditions|::Term::Constant { bits: 8 }));
+    require_true(locals.slots[0].selected_case == 8);
+
+    machine read(
+        bytes: @[u8],
+        locals: @mutable |homes|::Locals,
+        formals: u64
+    ) -> |conditions|::Comparison {
+        mutable pos: |cursor|::Cursor;
+        |conditions|::read_entry(bytes, locals, formals, @mutable pos)
+    }
+}
+
+public machine test_case_proof_tracks_a_copy_before_a_later_argument_writes()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 3,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
+    };
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult { entry_block: 1, block_count: 1, operation_count: 3, .. };
+    mutable args: [u64; 0];
+    mutable ops: [|body|::ScalarOperation; 3];
+    ops[0] = |body|::ScalarOperation {
+        kind: |structural|::OP_ESTABLISH_SCALAR_CASE,
+        left: 1,
+        right: 8,
+        constant: 2,
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
+        left: 2,
+        right: 1,
+        constant: 2,
+        ..
+    };
+    ops[2].kind = |body|::SCALAR_CALL;
+    let input: |inputs|::Input = |inputs|::Input { place: 1, count: 2, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
+    require_true(|inputs|::append(@mutable table.records, @mutable ops[2].record_arguments, input));
+    let saved: |conditions|::Term = |sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0);
+    require_true(|conditions|::same(saved, |conditions|::Term::Constant { bits: 8 }));
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 0, 0) in |conditions|::Term::Invalid);
+    table.records.rows[0].access = 0;
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0) in |conditions|::Term::Invalid);
+    table.records.rows[0].access = |tags|::ACCESS_MUTABLE_BORROW;
+    table.records.rows[0].via = 3;
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0) in |conditions|::Term::Invalid);
+    table.records.rows[0].via = 0;
+    ops[2].record_result.place = 2;
+    require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0) in |conditions|::Term::Invalid);
+}

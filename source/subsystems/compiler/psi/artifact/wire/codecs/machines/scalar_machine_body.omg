@@ -3419,7 +3419,13 @@ machine read_ordinary_exit(
             let excluded: u64 = locals.excluded;
             let test: BooleanGuard = normalize_guard(ops, ops.length, BooleanGuard { value: head.primary_id, expected: true });
             let producer_slot: u64 = producer(ops, ops.length, test.value);
-            let subject: u64 = match producer_slot < ops.length && ops[producer_slot].kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP {
+            let subject: u64 = match producer_slot < ops.length && ops[producer_slot].kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && fresh_case_test(
+                    ops,
+                    records,
+                    producer_slot,
+                    row.first_op,
+                    ops.length
+                ) {
                 true -> ops[producer_slot].left,
                 false -> 0
             };
@@ -3440,6 +3446,32 @@ machine read_ordinary_exit(
             ok && yes.edge != no.edge && edge_cleanup(bytes, pos, locals, no, false) && byte_is(bytes, pos, 0)
         },
         _ -> false
+    }
+}
+
+// A comparison result remains a boolean after the owner changes.
+// Only a current comparison can establish a payload selection.
+public machine fresh_case_test(
+    ops: @[ScalarOperation],
+    records: @|inputs|::Table,
+    test: u64,
+    first: u64,
+    end: u64
+) -> bool
+    terminates by end
+{
+    transition {
+        test < first || test >= end || end > ops.length -> false,
+        end - test == 1 -> true,
+        _ -> {
+            let op: ScalarOperation = ops[end - 1];
+            let place: u64 = ops[test].left;
+            transition {
+                op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && op.left == place -> false,
+                direct_call(op.kind) && |inputs|::may_replace(records, op.record_arguments, place) -> false,
+                _ -> fresh_case_test(ops, records, test, first, end - 1)
+            }
+        }
     }
 }
 
@@ -3488,6 +3520,7 @@ machine scalar_parameters(
 // A zero offset means the caller supplied no records for that lane.
 // Each nonzero offset points to a counted list in the semantic slice.
 public data ContractSpans [copy] {
+    requirements: |inputs|::RequirementSpan;
     structural_parameters: u64;
     services: u64;
 }
@@ -4026,27 +4059,32 @@ public machine proves_normal_bound(
 
 // Validate every formal reference now, including forward callees. The
 // link step substitutes actual arguments at the specific invocation.
-machine requirements(
+// The catalogue locates the predicates before the operations are
+// decoded. Parameter homes still carry their entry values here.
+machine entry_requirements(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
-    params: @[ScalarValue],
-    locals: @|local_records|::Locals,
+    span: |inputs|::RequirementSpan,
+    locals: @mutable |local_records|::Locals,
     body: @mutable ScalarBodyResult
 ) -> bool {
-    let size: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: span.start };
+    let size: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable pos);
     let count: u64 = size.value as u64;
     let formals: u64 = body.layout.parameters.span.count as u64;
-    let n: u64 = body.parameter_count;
     let start: u64 = pos.offset;
-    body.requirements.count = count;
-    size.ok && count <= body.requirements.rows.length && clauses(bytes, pos, params, n, locals, formals, @mutable body.requirements.rows[..], 0, count, start)
+    transition {
+        span.start == 0 -> span.end == 0,
+        !size.ok || count > body.requirements.rows.length || span.end > bytes.length || start > span.end -> false,
+        _ -> {
+            body.requirements.count = count;
+            clauses(bytes, @mutable pos, locals, formals, @mutable body.requirements.rows[..], 0, count, start) && pos.offset == span.end
+        }
+    }
 
     machine clauses(
         bytes: @[u8],
         pos: @mutable |cursor|::Cursor,
-        params: @[ScalarValue],
-        n: u64,
-        locals: @|local_records|::Locals,
+        locals: @mutable |local_records|::Locals,
         formals: u64,
         rows: @mutable [|conditions|::Comparison],
         index: u64,
@@ -4060,15 +4098,53 @@ machine requirements(
             index >= rows.length -> false,
             _ -> {
                 let start: u64 = pos.offset;
-                let c: |conditions|::Comparison = |conditions|::read(bytes, locals, formals, pos);
-                let ty: ScalarType = c.ty;
+                let c: |conditions|::Comparison = |conditions|::read_entry(bytes, locals, formals, pos);
                 transition {
                     c.relation == 0 || (previous != start && !|conditions|::before(bytes, previous, start, pos.offset)) -> false,
-                    !typed(params, n, c.left, ty) || !typed(params, n, c.right, ty) -> false,
                     _ -> {
                         rows[index] = c;
-                        clauses(bytes, pos, params, n, locals, formals, rows, index + 1, remaining - 1, start)
+                        clauses(bytes, pos, locals, formals, rows, index + 1, remaining - 1, start)
                     }
+                }
+            }
+        }
+    }
+}
+
+// The signature supplies the scalar types. Confirm this is the same
+// span and check its typed operands without decoding a second time.
+machine requirements(
+    span: |inputs|::RequirementSpan,
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    params: @[ScalarValue],
+    body: @ScalarBodyResult
+) -> bool {
+    transition {
+        span.start == 0 -> count_is(bytes, pos, 0),
+        pos.offset != span.start || !check(params, body.parameter_count, @body.requirements, body.requirements.count) -> false,
+        _ -> {
+            pos.offset = span.end;
+            true
+        }
+    }
+
+    machine check(
+        params: @[ScalarValue],
+        n: u64,
+        clauses: @|conditions|::Conditions,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            count > clauses.rows.length -> false,
+            _ -> {
+                let c: |conditions|::Comparison = clauses.rows[count - 1];
+                transition typed(params, n, c.left, c.ty) && typed(params, n, c.right, c.ty) {
+                    false -> false,
+                    true -> check(params, n, clauses, count - 1)
                 }
             }
         }
@@ -4096,7 +4172,7 @@ machine contract_tail(
     table: @|inputs|::Table,
     header: @|declaration|::CheckedMachineDeclaration,
     operations: @mutable [ScalarOperation],
-    services: u64,
+    contract: ContractSpans,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     params: @[ScalarValue],
@@ -4106,7 +4182,7 @@ machine contract_tail(
     mutable effects: |callbacks|::Effects;
     body.semantic_declaration = header.semantic_declaration;
     body.contract = header.contract;
-    body.has_services = services != 0;
+    body.has_services = contract.services != 0;
     let blocking: u8 = match header.published_may_block {
         true -> 1u8,
         false -> 0u8
@@ -4116,7 +4192,7 @@ machine contract_tail(
     // non-suspending promises. The blocking ceiling must match publication.
     transition {
         !byte_is(bytes, pos, 0) || !count_is(bytes, pos, 0) -> false,
-        !service_ceiling(bytes, pos, services, true) || !service_ceiling(bytes, pos, 0, true) -> false,
+        !service_ceiling(bytes, pos, contract.services, true) || !service_ceiling(bytes, pos, 0, true) -> false,
         !byte_is(bytes, pos, 1) -> false,
         _ -> {
             mutable declared: |crash_routes|::RoutePredicates;
@@ -4130,7 +4206,7 @@ machine contract_tail(
                 !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, blocking) || !|callbacks|::read(bytes, pos, header, operations, body, table, @mutable effects) ->
                     false,
                 // Checked service ceiling and no synchronous entries, then optional writes.
-                !service_ceiling(bytes, pos, services, false) || !count_is(bytes, pos, 0) || !published_writes(bytes, pos, locals, body) -> false,
+                !service_ceiling(bytes, pos, contract.services, false) || !count_is(bytes, pos, 0) || !published_writes(bytes, pos, locals, body) -> false,
                 !termination_promise(bytes, pos, body) -> false,
                 header.has_specialization && (!|callbacks|::published(effects.writes, body) || body.termination_guaranteed != effects.terminates || declared_mask != effects.crashes) ->
                     false,
@@ -4143,10 +4219,10 @@ machine contract_tail(
                         declared.abort,
                         body.routes.abort
                     ) && valid_route(body, params, declared.trap) && valid_route(body, params, declared.abort) && empty_lists(bytes, pos, 5) && requirements(
+                        contract.requirements,
                         bytes,
                         pos,
                         params,
-                        locals,
                         body
                     ) && count_is(bytes, pos, 0)
                 }
@@ -4447,7 +4523,7 @@ public machine supports_declaration(
 machine signature(
     operations: @mutable [ScalarOperation],
     qualifications: @|prelude|::QualificationRows,
-    services: u64,
+    contract: ContractSpans,
     bytes: @[u8],
     identities: @[|names|::IdentitySlot],
     pos: @mutable |cursor|::Cursor,
@@ -4489,15 +4565,15 @@ machine signature(
                                 decl.declaration.result_type,
                                 multiplicity.value
                             ) && empty_lists(bytes, pos, 2) && result_origins(bytes, pos, locals, body.record_result.reference, @mutable body.origins)
-                                && contract_tail(table, @decl.declaration, operations, services, bytes, pos, values, locals, body)
+                                && contract_tail(table, @decl.declaration, operations, contract, bytes, pos, values, locals, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_UNIT -> {
                             body.result = ScalarValue { id: 0, scalar_type: unit_result_type() };
-                            contract_tail(table, @decl.declaration, operations, services, bytes, pos, values, locals, body)
+                            contract_tail(table, @decl.declaration, operations, contract, bytes, pos, values, locals, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_SCALAR -> {
                             body.result = value_decl(qualifications, bytes, pos);
-                            body.result.id != 0 && contract_tail(table, @decl.declaration, operations, services, bytes, pos, values, locals, body)
+                            body.result.id != 0 && contract_tail(table, @decl.declaration, operations, contract, bytes, pos, values, locals, body)
                         },
                         _ -> false
                     }
@@ -6301,10 +6377,11 @@ public machine read_with_records(
         !native_admission && locals.count != 0 -> body,
         !field_layout(@locals, @mutable body.layout, 0) || !field_memberships(qualifications, @locals, @mutable body.layout, locals.member_count) -> body,
         !read_formations(bytes, @mutable pos, sites, machine_id, @mutable tails, native_admission) || !empty_lists(bytes, @mutable pos, 3) -> body,
+        !entry_requirements(bytes, contract.requirements, @mutable locals, @mutable body) -> body,
         !read_blocks(qualifications, @mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established +| match locals.result_place != 0 { true -> 1u64, false -> 0u64 } != locals.count || !|sets|::empty(locals.roots) ->
             body,
         locals.ordered && !ordered_homes(table, body.first_block, body.entry_block, body.block_count) -> body,
-        !signature(operations, qualifications, contract.services, bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) ->
+        !signature(operations, qualifications, contract, bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) ->
             body,
         !native_admission && (body.has_guarded_call || !|crash_routes|::unconditional(body.routes)) -> body,
         !prepare_flow(table, @mutable body) || (locals.count != 0 && body.cyclic) -> body,
