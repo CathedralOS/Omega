@@ -1,7 +1,15 @@
-// Package facade wiring all 19 direct public-API modules of `backend_wasm`
-// (`binary/*` (4), `components/*` (5), `emit` (which transitively wires
-// `component_binary`, `component_interface`, `core_module`, and
-// `integer_arithmetic`), `lowering/*` (7), and `simd/*` (2)).
+// Package entry point for `backend_wasm`: wires binary encoding/validation,
+// Component Model & WIT/WASI support, emission, lowering, and SIMD modules
+// behind one target surface.
+//
+// Directory map (`source/subsystems/compiler/psi-to-code/targets/wasm/`):
+// - `wasm.omg` (this file) — package entry point
+// - `core_module.omg`, `emit.omg`, `integer_arithmetic.omg`, `wasm_envelope.omg` — core module and emission
+// - `binary/` — LEB128, module codec, and binary/section/body validators
+// - `components/` — Component Model, WIT/WASI P2, and CABI realloc
+// - `lowering/` — CFG stackifier, activation/function/operation/scalar/storage lowering
+// - `simd/` — WebAssembly SIMD lowering and encoding
+// - `wasm_test.omg`, `wasm_envelope_test.omg` — package tests
 
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use binary/leb128.omg as leb;

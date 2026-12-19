@@ -1,5 +1,5 @@
 use wasm_envelope.omg as env;
-use wasm_entrypoints.omg as wasm_ep;
+use wasm.omg as wasm_ep;
 use {backend_wasm_lower_ops}/lower_ops.omg as wasm_ops;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use lowering/atomics_and_memory64.omg as am;

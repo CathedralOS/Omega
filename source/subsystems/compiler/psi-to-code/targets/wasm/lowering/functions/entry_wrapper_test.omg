@@ -4,7 +4,7 @@ use binary/module_codec.omg as mc;
 use lowering/atomics_and_memory64.omg as am;
 use lowering/functions/entry_wrapper.omg as ew;
 use lowering/scalar/peephole.omg as peep;
-use wasm_entrypoints.omg as entry;
+use wasm.omg as entry;
 
 public data EntryWrapperTestBufs {
     ops: [|am|::WasmOp; 64];

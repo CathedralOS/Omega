@@ -3,7 +3,7 @@ use binary/module_codec.omg as mc;
 use lowering/atomics_and_memory64.omg as am;
 use lowering/lower_activation.omg as la;
 use lowering/memory_layout.omg as mlay;
-use wasm_entrypoints.omg as entry;
+use wasm.omg as entry;
 
 public data ActivationTestBufs {
     ops: [|am|::WasmOp; 64];

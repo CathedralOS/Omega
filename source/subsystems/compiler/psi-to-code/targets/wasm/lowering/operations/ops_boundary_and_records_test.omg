@@ -1,7 +1,7 @@
 use lowering/atomics_and_memory64.omg as am;
 use lowering/memory_layout.omg as mlay;
 use lowering/operations/ops_boundary_and_records.omg as obr;
-use wasm_entrypoints.omg as entry;
+use wasm.omg as entry;
 
 public data OpsBoundaryTestBufs {
     ops: [|am|::WasmOp; 64];
