@@ -1360,12 +1360,22 @@
     </g>
   </g>
   <g clip-path="url(#hero-light-win-r2)">
+    <defs>
+      <linearGradient id="ws-fade" x1="0" y1="0" x2="0" y2="1"><stop offset=".72" stop-color="white"/><stop offset="1" stop-color="black"/></linearGradient>
+      <mask id="ws-arch" maskUnits="userSpaceOnUse" x="669" y="174" width="70" height="64"><rect x="669" y="174" width="70" height="64" fill="url(#ws-fade)"/></mask>
+      <radialGradient id="ws-fog"><stop stop-color="#fff8de" stop-opacity="1"/><stop offset=".38" stop-color="#ffc579" stop-opacity=".83"/><stop offset=".8" stop-color="#f96a53" stop-opacity=".2"/><stop offset="1" stop-color="#f35e61" stop-opacity="0"/></radialGradient>
+    </defs>
+    <g mask="url(#ws-arch)">
+      <g class="w-r2-c"><ellipse cx="692" cy="216" rx="46" ry="9" fill="url(#ws-fog)" transform="rotate(-13 692 216)"/></g>
+      <g class="w-r2-a"><ellipse cx="705" cy="207" rx="49" ry="9" fill="url(#ws-fog)" transform="rotate(19 705 207)"/></g>
+      <g class="w-r2-b"><ellipse cx="700" cy="199" rx="50" ry="10" fill="url(#ws-fog)" transform="rotate(-18 698 201)"/></g>
+    </g>
     <g class="w-r2-a">
       <ellipse cx="698" cy="274" rx="76" ry="44" fill="url(#hero-light-vc-sh)"/>
       <ellipse cx="716" cy="234" rx="68" ry="38" fill="url(#hero-light-vc-gold)"/>
       <ellipse cx="682" cy="192" rx="60" ry="34" fill="url(#hero-light-vc-body)"/>
     </g>
-    <g class="w-r2-b"><ellipse cx="694" cy="253" rx="42" ry="14" fill="url(#o-haze)" transform="rotate(17 694 253)"/>
+    <g class="w-r2-b">
 
       <ellipse cx="714" cy="214" rx="72" ry="40" fill="url(#hero-light-vc-sh)"/>
       <ellipse cx="692" cy="254" rx="68" ry="38" fill="url(#hero-light-vc-gold)"/>
@@ -2288,7 +2298,6 @@
   <defs>
     <linearGradient id="ws-silk" x1="0" y1=".3" x2="1" y2=".6"><stop offset="0.000" stop-color="#fffde4"/><stop offset="0.333" stop-color="#fff1ac"/><stop offset="0.667" stop-color="#ffbb43"/><stop offset="1.000" stop-color="#d66326"/></linearGradient>
     <linearGradient id="ws-light" x1=".5" y1="0" x2=".25" y2="1"><stop offset="0.000" stop-color="#fffdef"/><stop offset="0.333" stop-color="#fff9d3"/><stop offset="0.667" stop-color="#ffe899"/><stop offset="1.000" stop-color="#e79b52"/></linearGradient>
-    <linearGradient id="ws-sable" x1=".25" y1="0" x2=".82" y2="1"><stop offset="0.000" stop-color="#260f25"/><stop offset="0.500" stop-color="#481232"/><stop offset="1.000" stop-color="#260e23"/></linearGradient>
     <linearGradient id="ws-evening" x1=".5" y1="1" x2=".5" y2="0"><stop offset="0.000" stop-color="#282249"/><stop offset="0.500" stop-color="#211a3e"/><stop offset="1.000" stop-color="#100f24"/></linearGradient>
     <radialGradient id="ws-amberWing" cx=".56" cy=".06" r=".94"><stop offset="0.000" stop-color="#ffffa0"/><stop offset="0.250" stop-color="#ffd35a"/><stop offset="0.500" stop-color="#f58a2b"/><stop offset="0.750" stop-color="#c44c1e"/><stop offset="1.000" stop-color="#6e2d1e"/></radialGradient>
     <linearGradient id="ws-innerWing" x1=".05" y1=".17" x2=".89" y2=".75"><stop offset="0.000" stop-color="#ffde67"/><stop offset="0.333" stop-color="#f37a1d"/><stop offset="0.667" stop-color="#ba421e"/><stop offset="1.000" stop-color="#6c1d28"/></linearGradient>
@@ -2300,50 +2309,70 @@
     <linearGradient id="ws-goldFold" x1=".18" y1=".12" x2=".85" y2=".62"><stop offset="0.000" stop-color="#fffdcf"/><stop offset="0.333" stop-color="#ffe884"/><stop offset="0.667" stop-color="#f5b434"/><stop offset="1.000" stop-color="#b45620"/></linearGradient>
     <linearGradient id="ws-flax" x1=".02" y1="0" x2=".87" y2=".56"><stop offset="0.000" stop-color="#fffff4"/><stop offset="0.333" stop-color="#fff7a7"/><stop offset="0.667" stop-color="#f9c94e"/><stop offset="1.000" stop-color="#d67216"/></linearGradient>
     <radialGradient id="ws-lightpool"><stop stop-color="#fffde6"/><stop offset=".43" stop-color="#ffed7a" stop-opacity=".88"/><stop offset=".76" stop-color="#fca62a" stop-opacity=".32"/><stop offset="1" stop-color="#ffbb4b" stop-opacity="0"/></radialGradient>
-    <linearGradient id="ws-darklimb" x1=".13" y1="0" x2=".75" y2="1"><stop offset="0.000" stop-color="#a92231"/><stop offset="0.333" stop-color="#701632"/><stop offset="0.667" stop-color="#481328"/><stop offset="1.000" stop-color="#241431"/></linearGradient>
-    <linearGradient id="ws-heather" x1=".08" y1=".19" x2=".99" y2=".83"><stop offset="0.000" stop-color="#7d0622"/><stop offset="0.333" stop-color="#c20e28"/><stop offset="0.667" stop-color="#fd2928"/><stop offset="1.000" stop-color="#ff9051"/></linearGradient>
-    <linearGradient id="ws-rose" x1=".8" y1=".04" x2=".4" y2=".99"><stop offset="0.000" stop-color="#fb312c"/><stop offset="0.333" stop-color="#b3142c"/><stop offset="0.667" stop-color="#710529"/><stop offset="1.000" stop-color="#3c0222"/></linearGradient>
-    <linearGradient id="ws-sienna" x1=".6" y1=".92" x2=".5" y2=".09"><stop offset="0.000" stop-color="#ffa652"/><stop offset="0.333" stop-color="#ff3d28"/><stop offset="0.667" stop-color="#a6092b"/><stop offset="1.000" stop-color="#520425"/></linearGradient>
-    <linearGradient id="ws-shell" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0.000" stop-color="#ff6c3d"/><stop offset="0.333" stop-color="#e42b27"/><stop offset="0.667" stop-color="#b41129"/><stop offset="1.000" stop-color="#560725"/></linearGradient>
-    <radialGradient id="ws-dusk" cx=".62" cy=".42" r=".75"><stop offset="0.000" stop-color="#fd6745"/><stop offset="0.333" stop-color="#c12a2b"/><stop offset="0.667" stop-color="#741228"/><stop offset="1.000" stop-color="#380828"/></radialGradient>
+    <linearGradient id="ws-darklimb" x1=".13" y1="0" x2=".75" y2="1"><stop offset="0.000" stop-color="#a42533"/><stop offset="0.333" stop-color="#6d1833"/><stop offset="0.667" stop-color="#461428"/><stop offset="1.000" stop-color="#241530"/></linearGradient>
     <linearGradient id="ws-bronz" x1=".75" y1=".97" x2=".28" y2=".15"><stop offset="0.000" stop-color="#efc88c"/><stop offset="0.333" stop-color="#e6a358"/><stop offset="0.667" stop-color="#af653e"/><stop offset="1.000" stop-color="#653635"/></linearGradient>
     <linearGradient id="ws-lightHorn" x1=".23" y1=".8" x2=".88" y2=".03"><stop offset="0.000" stop-color="#ffe5a2"/><stop offset="0.333" stop-color="#f7bc6b"/><stop offset="0.667" stop-color="#e49046"/><stop offset="1.000" stop-color="#ab582b"/></linearGradient>
     <linearGradient id="ws-sideHorn" x1=".8" y1=".04" x2=".4" y2=".99"><stop offset="0.000" stop-color="#eeb879"/><stop offset="0.500" stop-color="#c58145"/><stop offset="1.000" stop-color="#784836"/></linearGradient>
-    <linearGradient id="ws-beast" x1=".16" y1=".08" x2=".65" y2=".85"><stop offset="0.000" stop-color="#ff9150"/><stop offset="0.333" stop-color="#ff472e"/><stop offset="0.667" stop-color="#b71c24"/><stop offset="1.000" stop-color="#680927"/></linearGradient>
-    <radialGradient id="ws-backplane" cx=".74" cy=".28" r=".85"><stop offset="0.000" stop-color="#ff8c54"/><stop offset="0.333" stop-color="#e83e2a"/><stop offset="0.667" stop-color="#aa162a"/><stop offset="1.000" stop-color="#570522"/></radialGradient>
-    <linearGradient id="ws-membrane" x1=".44" y1=".05" x2=".52" y2=".94"><stop offset="0.000" stop-color="#af2434"/><stop offset="0.333" stop-color="#7a1834"/><stop offset="0.667" stop-color="#451532"/><stop offset="1.000" stop-color="#241533"/></linearGradient>
-    <linearGradient id="ws-veil" x1=".26" y1="0" x2=".35" y2=".98"><stop offset="0.000" stop-color="#922835"/><stop offset="0.333" stop-color="#741a31"/><stop offset="0.667" stop-color="#411431"/><stop offset="1.000" stop-color="#251531"/></linearGradient>
-    <linearGradient id="ws-behind" x1=".55" y1=".88" x2=".38" y2=".07"><stop offset="0.000" stop-color="#bd3432"/><stop offset="0.333" stop-color="#94192a"/><stop offset="0.667" stop-color="#6b0e2a"/><stop offset="1.000" stop-color="#530e28"/></linearGradient>
-    <linearGradient id="ws-loop" x1=".16" y1=".06" x2=".64" y2=".85"><stop offset="0.000" stop-color="#ff693e"/><stop offset="0.333" stop-color="#fb2124"/><stop offset="0.667" stop-color="#b20925"/><stop offset="1.000" stop-color="#7d011e"/></linearGradient>
-    <linearGradient id="ws-tip" x1=".23" y1=".94" x2=".75" y2=".14"><stop offset="0.000" stop-color="#fc8c4e"/><stop offset="0.333" stop-color="#c22225"/><stop offset="0.667" stop-color="#7b1329"/><stop offset="1.000" stop-color="#46112a"/></linearGradient>
-    <linearGradient id="ws-armsun" x1=".25" y1=".28" x2=".47" y2=".68"><stop offset="0.000" stop-color="#ffba6b"/><stop offset="0.333" stop-color="#f6663d"/><stop offset="0.667" stop-color="#c4342f"/><stop offset="1.000" stop-color="#630b28"/></linearGradient>
-    <radialGradient id="ws-barrel" cx=".4" cy=".2" r=".81"><stop offset="0.000" stop-color="#ff934f"/><stop offset="0.250" stop-color="#f65e3c"/><stop offset="0.500" stop-color="#be2b2c"/><stop offset="0.750" stop-color="#6a0b28"/><stop offset="1.000" stop-color="#3a0524"/></radialGradient>
-    <linearGradient id="ws-sleeve" x1=".2" y1=".2" x2=".69" y2=".86"><stop offset="0.000" stop-color="#ffb571"/><stop offset="0.333" stop-color="#e46b4b"/><stop offset="0.667" stop-color="#ad3435"/><stop offset="1.000" stop-color="#5b122c"/></linearGradient>
+    <linearGradient id="ws-membrane" x1=".44" y1=".05" x2=".52" y2=".94"><stop offset="0.000" stop-color="#aa2736"/><stop offset="0.333" stop-color="#771a35"/><stop offset="0.667" stop-color="#441632"/><stop offset="1.000" stop-color="#241632"/></linearGradient>
+    <linearGradient id="ws-veil" x1=".26" y1="0" x2=".35" y2=".98"><stop offset="0.000" stop-color="#8e2a36"/><stop offset="0.333" stop-color="#711c32"/><stop offset="0.667" stop-color="#401531"/><stop offset="1.000" stop-color="#251630"/></linearGradient>
+    <linearGradient id="ws-loop" x1=".16" y1=".06" x2=".64" y2=".85"><stop offset="0.000" stop-color="#f96b43"/><stop offset="0.333" stop-color="#f32528"/><stop offset="0.667" stop-color="#ac0d27"/><stop offset="1.000" stop-color="#79041f"/></linearGradient>
+    <linearGradient id="ws-tip" x1=".23" y1=".94" x2=".75" y2=".14"><stop offset="0.000" stop-color="#f78d53"/><stop offset="0.333" stop-color="#bc2528"/><stop offset="0.667" stop-color="#78152a"/><stop offset="1.000" stop-color="#44122a"/></linearGradient>
+    <linearGradient id="ws-armsun" x1=".25" y1=".28" x2=".47" y2=".68"><stop offset="0.000" stop-color="#fbba70"/><stop offset="0.333" stop-color="#f06841"/><stop offset="0.667" stop-color="#bf3732"/><stop offset="1.000" stop-color="#600d28"/></linearGradient>
+    <linearGradient id="ws-sleeve" x1=".2" y1=".2" x2=".69" y2=".86"><stop offset="0.000" stop-color="#fbb575"/><stop offset="0.333" stop-color="#df6d4f"/><stop offset="0.667" stop-color="#a93637"/><stop offset="1.000" stop-color="#59142c"/></linearGradient>
     <radialGradient id="ws-honeyGlass" cx=".08" cy=".25" r=".83"><stop offset="0.000" stop-color="#fff2a6"/><stop offset="0.250" stop-color="#ffd765"/><stop offset="0.500" stop-color="#e68b2d"/><stop offset="0.750" stop-color="#c65d26"/><stop offset="1.000" stop-color="#883326"/></radialGradient>
-    <!-- Share each outline between its glass and the openings in the panes behind it. -->
-    <path id="sun-cut-chest" d="M79 134C78 151 88 157 100 164C113 159 122 147 120 136Z"/>
-    <path id="sun-cut-outer-coil" d="M108.62 135.65C116.13 137.21 122.62 140.47 127.74 144.73C132.87 148.99 136.67 154.23 138.98 159.85C141.29 165.47 142.13 171.5 141.16 177.32C140.18 183.13 137.25 188.73 132.46 192.81C127.68 196.89 121.23 199.36 113.65 199.97L112.35 186.03C117.57 185.44 120.8 183.75 122.82 181.85C124.83 179.94 125.82 177.73 126.12 175.05C126.43 172.37 125.91 169.22 124.46 166.1C123.01 162.98 120.65 159.94 117.46 157.5C114.26 155.05 110.27 153.19 105.38 152.35Z"/>
-    <path id="sun-cut-middle-coil" d="M86.36 153.54C90.84 153.05 95.11 154.06 98.15 156.64C101.19 159.22 102.62 162.98 102.82 166.62C103.02 170.26 102.14 173.95 100.43 177.47C98.73 180.98 96.17 184.34 92.8 187.19C89.43 190.03 85.24 192.35 80.35 193.71L77.65 184.29C81.16 183.25 84.01 181.57 86.25 179.58C88.5 177.59 90.14 175.29 91.14 173.08C92.13 170.87 92.46 168.76 92.33 167.31C92.19 165.87 91.74 165.25 91.27 164.91C90.81 164.58 89.96 164.15 87.64 164.46Z"/>
-    <path id="sun-cut-inner-coil" d="M52.4 160.61C56.39 158.78 60.14 158.28 63.37 159.26C66.6 160.23 68.98 162.72 70.12 165.56C71.26 168.4 71.36 171.58 70.63 174.73C69.91 177.87 68.33 181 65.89 183.7C63.44 186.4 60.12 188.66 56 189.99L54 184.01C57.08 182.94 59.36 181.28 60.99 179.37C62.63 177.46 63.61 175.3 64.01 173.29C64.4 171.28 64.18 169.46 63.64 168.26C63.1 167.07 62.44 166.5 61.35 166.23C60.26 165.96 58.41 166.02 55.6 167.39Z"/>
-    <path id="sun-cut-tail-tip" d="M38.21 167.16C39.98 166.54 41.67 166.5 43.1 166.91C44.53 167.31 45.66 168.14 46.46 169.14C47.26 170.14 47.74 171.3 47.9 172.46C48.06 173.62 47.9 174.79 47.42 175.78C46.94 176.78 46.14 177.58 45.05 178.09L44.95 177.91C45.86 177.22 46.34 176.34 46.52 175.47C46.69 174.59 46.56 173.69 46.23 172.88C45.9 172.08 45.35 171.37 44.69 170.88C44.03 170.38 43.28 170.11 42.48 170.09C41.69 170.06 40.82 170.26 39.79 170.84Z"/>
-    <path id="sun-cut-inner-turn" d="M56.04 189.97C51.6 191.45 47.58 191.73 44.13 191.08C40.67 190.44 37.82 188.86 35.73 186.81C33.64 184.76 32.3 182.24 31.73 179.68C31.17 177.11 31.38 174.46 32.48 172.17C33.58 169.89 35.62 168.02 38.32 167.12L39.68 170.88C37.98 171.58 37.06 172.67 36.56 173.99C36.06 175.3 36.03 176.89 36.51 178.48C36.98 180.08 37.96 181.64 39.39 182.87C40.82 184.1 42.69 185 45.07 185.32C47.46 185.63 50.4 185.35 53.96 184.03Z"/>
-    <path id="sun-cut-middle-turn" d="M80.29 193.73C75.1 195.06 70.05 194.99 65.53 193.94C61.02 192.9 57.01 190.9 53.73 188.38C50.45 185.85 47.87 182.81 46.24 179.48C44.61 176.16 43.9 172.45 44.87 168.9C45.83 165.36 48.58 162.31 52.41 160.6L55.59 167.4C53.42 168.49 52.81 169.6 52.59 170.82C52.37 172.04 52.65 173.71 53.72 175.62C54.8 177.53 56.63 179.57 59.02 181.24C61.4 182.91 64.31 184.21 67.49 184.81C70.67 185.41 74.1 185.34 77.71 184.27Z"/>
-    <path id="sun-cut-outer-turn" d="M113.77 199.96C107.11 200.6 100.92 199.34 95.64 196.96C90.37 194.58 85.99 191.11 82.57 187.22C79.15 183.34 76.66 179.04 75.27 174.69C73.87 170.33 73.44 165.8 75.16 161.54C76.88 157.27 81.39 154.02 86.36 153.54L87.64 164.46C85.81 164.78 86.16 164.97 86.01 165.65C85.86 166.32 85.84 168.24 86.8 170.71C87.75 173.17 89.56 176.05 92.01 178.58C94.46 181.11 97.53 183.29 100.95 184.66C104.36 186.02 108.09 186.6 112.23 186.04Z"/>
-    <path id="sun-cut-arm" d="M98 101Q81 99 66 109C59 108 52 112 47 117C37 120 32 128 29 134L21 144L18 151Q18 156 23 155L26 153L28 149L31 149L34 142Q41 141 49 136C59 138 65 133 70 132L86 133L96 135Z"/>
-    <path id="sun-cut-forearm" d="M22 152Q26 141 33 137C41 133 44 127 52 128C47 137 38 138 33 140L29 147L29 142L24 151Z"/>
-    <path id="sun-cut-claw" d="M24 146Q31 137 34 137C30 140 31 145 29 148L29 143L25 151L20 154Z"/>
-    <path id="sun-cut-shoulder" d="M45 130C44 121 52 109 65 109Q74 107 83 112L80 132C69 130 66 143 48 137C55 134 59 128 59 126C56 130 48 133 45 130Z"/>
-    <path id="sun-cut-back" d="M61 111C75 108 82 102 87 98L100 102L100 130L74 123C73 118 70 113 61 111Z"/>
-    <path id="sun-cut-neck" d="M100 100C95 96 92 92 87 95C80 100 80 105 70 109C77 106 82 109 86 116L100 124Z"/>
-    <path id="sun-cut-head" d="M82 112Q93 114 100 105Q107 114 118 112L121 127L110 149L100 160L90 149L79 127Z"/>
-    <path id="sun-cut-forehead" d="M80 123L88 114Q94 112 100 115Q108 112 112 114L120 123L112 137L100 145L88 137Z"/>
-    <path id="sun-cut-jaw" d="M80 126Q85 133 92 134Q98 135 100 138Q102 135 108 134Q115 133 120 126L110 150L100 159L90 150Z"/>
-    <path id="sun-cut-chin" d="M82 129C87 138 97 132 100 145C103 132 113 138 118 129L115 148L100 157L85 148Z"/>
-    <path id="sun-cut-temple" d="M74 120C82 126 78 136 93 136L88 144L73 140Z"/>
-    <path id="sun-cut-horn" d="M61 132C60.8 143 66 151 75 154C83 156.8 91 155.1 95 150C99.5 144 97.5 134.4 91 136.4C87 137.5 85 138 82 138C78 138 76 136 76 131Z"/>
-    <path id="sun-cut-horn-ridge" d="M61 132C60.8 143 66 151 75 154Q76 144 82 138C78 138 76 136 76 131Z"/>
-    <path id="sun-cut-horn-curve" d="M61 132Q61 116 74 111Q88 106 92 128Q74 111 76 131Z"/>
-    <path id="sun-cut-horn-tip" d="M74 111Q88 106 92 128Q83 119 78 122Z"/>
+    <radialGradient id="ws-starlight" gradientUnits="userSpaceOnUse" cx="100" cy="59" r="20"><stop offset="0" stop-color="#ffffff"/><stop offset="0.095" stop-color="#fffefa"/><stop offset="0.12" stop-color="#fff4ba"/><stop offset="0.2" stop-color="#ffb52c"/><stop offset="0.5" stop-color="#ff8c09"/><stop offset="1" stop-color="#ffe395"/></radialGradient>
+    <linearGradient id="ws-amber" x1="0.14" y1="0.2" x2="0.85" y2="0.82"><stop offset="0" stop-color="#ffce83"/><stop offset="0.5" stop-color="#e6964e"/><stop offset="1" stop-color="#8a4030"/></linearGradient>
+    <linearGradient id="ws-russet" x1="0.2" y1="0.2" x2="0.75" y2="0.82"><stop offset="0" stop-color="#fae09b"/><stop offset="0.5" stop-color="#f6ae5f"/><stop offset="1" stop-color="#8b412e"/></linearGradient>
+    <radialGradient id="ws-neckline" gradientUnits="userSpaceOnUse" cx="72" cy="104" r="15"><stop offset="0" stop-color="#fbb476"/><stop offset="0.23" stop-color="#f96b3a"/><stop offset="0.65" stop-color="#9d1622"/><stop offset="1" stop-color="#531122"/></radialGradient>
+    <radialGradient id="ws-necklineR" gradientUnits="userSpaceOnUse" cx="128" cy="104" r="15"><stop offset="0" stop-color="#fbb476"/><stop offset="0.23" stop-color="#f96b3a"/><stop offset="0.65" stop-color="#9d1622"/><stop offset="1" stop-color="#531122"/></radialGradient>
+    <linearGradient id="ws-flight" x1="0.18" y1="0.1" x2="0.87" y2="0.9"><stop offset="0" stop-color="#5e0923"/><stop offset="0.39" stop-color="#c81e31"/><stop offset="0.64" stop-color="#f33626"/><stop offset="1" stop-color="#fba45e"/></linearGradient>
+    <linearGradient id="ws-flightR" x1="0.82" y1="0.1" x2="0.13" y2="0.9"><stop offset="0" stop-color="#5e0923"/><stop offset="0.39" stop-color="#c81e31"/><stop offset="0.64" stop-color="#f33626"/><stop offset="1" stop-color="#fba45e"/></linearGradient>
+    <linearGradient id="ws-fold3" x1="0.24" y1="0.15" x2="0.82" y2="0.91"><stop offset="0" stop-color="#bc2836"/><stop offset="0.63" stop-color="#6a1228"/><stop offset="1" stop-color="#301029"/></linearGradient>
+    <linearGradient id="ws-fold3R" x1="0.76" y1="0.15" x2="0.18" y2="0.91"><stop offset="0" stop-color="#bc2836"/><stop offset="0.63" stop-color="#6a1228"/><stop offset="1" stop-color="#301029"/></linearGradient>
+    <linearGradient id="ws-lacquer" x1="0.26" y1="0.46" x2="0.6" y2="0.87"><stop offset="0" stop-color="#741827"/><stop offset="0.29" stop-color="#42081f"/><stop offset="0.7" stop-color="#210c1c"/><stop offset="1" stop-color="#170f23"/></linearGradient>
+    <radialGradient id="ws-tailhot" gradientUnits="userSpaceOnUse" cx="137" cy="181" r="21"><stop offset="0" stop-color="#fa9249"/><stop offset="0.44" stop-color="#f8482e"/><stop offset="0.68" stop-color="#e22a24"/><stop offset="1" stop-color="#6b0928"/></radialGradient>
+    <linearGradient id="ws-shadow" x1="0.18" y1="0.01" x2="0.68" y2="0.71"><stop offset="0" stop-color="#c22633"/><stop offset="0.35" stop-color="#820626"/><stop offset="0.84" stop-color="#420822"/><stop offset="1" stop-color="#370620"/></linearGradient>
+    <linearGradient id="ws-reds" x1="0.43" y1="0.33" x2="0.56" y2="0.81"><stop offset="0" stop-color="#e62628"/><stop offset="0.33" stop-color="#b01020"/><stop offset="0.62" stop-color="#5e051d"/><stop offset="1" stop-color="#260c1d"/></linearGradient>
+    <linearGradient id="ws-ray" x1="0.44" y1="0.99" x2="0.63" y2="0.08"><stop offset="0" stop-color="#fa924f"/><stop offset="0.25" stop-color="#f83f27"/><stop offset="0.59" stop-color="#9f1426"/><stop offset="0.79" stop-color="#6e0825"/><stop offset="1" stop-color="#da3b20"/></linearGradient>
+    <linearGradient id="ws-rayR" x1="0.56" y1="0.99" x2="0.37" y2="0.08"><stop offset="0" stop-color="#fa924f"/><stop offset="0.25" stop-color="#f83f27"/><stop offset="0.59" stop-color="#9f1426"/><stop offset="0.79" stop-color="#6e0825"/><stop offset="1" stop-color="#da3b20"/></linearGradient>
+    <linearGradient id="ws-saff" x1="0.21" y1="0.95" x2="0.55" y2="0.08"><stop offset="0" stop-color="#910b24"/><stop offset="0.14" stop-color="#d41e27"/><stop offset="0.61" stop-color="#f54a27"/><stop offset="0.73" stop-color="#fa8c43"/><stop offset="0.94" stop-color="#f85d2b"/></linearGradient>
+    <linearGradient id="ws-saffR" x1="0.79" y1="0.95" x2="0.45" y2="0.08"><stop offset="0" stop-color="#910b24"/><stop offset="0.14" stop-color="#d41e27"/><stop offset="0.61" stop-color="#f54a27"/><stop offset="0.73" stop-color="#fa8c43"/><stop offset="0.94" stop-color="#f85d2b"/></linearGradient>
+    <linearGradient id="ws-cuff" x1="0.19" y1="0.29" x2="0.7" y2="0.65"><stop offset="0" stop-color="#fbb769"/><stop offset="0.22" stop-color="#f97330"/><stop offset="0.54" stop-color="#d41d22"/><stop offset="0.78" stop-color="#a90d1e"/><stop offset="1" stop-color="#641223"/></linearGradient>
+    <linearGradient id="ws-cuffR" x1="0.81" y1="0.29" x2="0.3" y2="0.65"><stop offset="0" stop-color="#fbb769"/><stop offset="0.22" stop-color="#f97330"/><stop offset="0.54" stop-color="#d41d22"/><stop offset="0.78" stop-color="#a90d1e"/><stop offset="1" stop-color="#641223"/></linearGradient>
+    <linearGradient id="ws-undercut" x1="0.35" y1="0.2" x2="0.49" y2="0.8"><stop offset="0" stop-color="#1f0919"/><stop offset="0.6" stop-color="#36091b"/><stop offset="1" stop-color="#5a1328"/></linearGradient>
+    <linearGradient id="ws-topaz" x1="0.18" y1="0.04" x2="0.44" y2="0.98"><stop offset="0" stop-color="#fef0ae"/><stop offset="0.44" stop-color="#fcc76d"/><stop offset="0.85" stop-color="#d98643"/><stop offset="1" stop-color="#833620"/></linearGradient>
+    <linearGradient id="ws-rift" x1="0.1" y1="0.29" x2="0.84" y2="0.6"><stop offset="0" stop-color="#961126"/><stop offset="0.32" stop-color="#d72c23"/><stop offset="0.43" stop-color="#f97c39"/><stop offset="0.48" stop-color="#fcc685"/><stop offset="0.55" stop-color="#f37a3d"/><stop offset="0.73" stop-color="#c72321"/><stop offset="1" stop-color="#5f0724"/></linearGradient>
+    <linearGradient id="ws-riftR" x1="0.9" y1="0.29" x2="0.16" y2="0.6"><stop offset="0" stop-color="#961126"/><stop offset="0.32" stop-color="#d72c23"/><stop offset="0.43" stop-color="#f97c39"/><stop offset="0.48" stop-color="#fcc685"/><stop offset="0.55" stop-color="#f37a3d"/><stop offset="0.73" stop-color="#c72321"/><stop offset="1" stop-color="#5f0724"/></linearGradient>
+    <linearGradient id="ws-burnish" x1="0.42" y1="0.13" x2="0.54" y2="0.76"><stop offset="0" stop-color="#8e1026"/><stop offset="0.24" stop-color="#cf1a24"/><stop offset="0.46" stop-color="#f8562f"/><stop offset="0.53" stop-color="#fa9650"/><stop offset="0.59" stop-color="#c12126"/><stop offset="1" stop-color="#720723"/></linearGradient>
+    <linearGradient id="ws-burnishR" x1="0.58" y1="0.13" x2="0.46" y2="0.76"><stop offset="0" stop-color="#8e1026"/><stop offset="0.24" stop-color="#cf1a24"/><stop offset="0.46" stop-color="#f8562f"/><stop offset="0.53" stop-color="#fa9650"/><stop offset="0.59" stop-color="#c12126"/><stop offset="1" stop-color="#720723"/></linearGradient>
+    <linearGradient id="ws-pleat" x1="0.6" y1="0.26" x2="0.41" y2="0.74"><stop offset="0" stop-color="#de2b22"/><stop offset="0.26" stop-color="#f9784c"/><stop offset="0.33" stop-color="#fcbc88"/><stop offset="0.41" stop-color="#f85837"/><stop offset="0.62" stop-color="#d11d28"/><stop offset="1" stop-color="#9e0d25"/></linearGradient>
+    <linearGradient id="ws-pleatR" x1="0.4" y1="0.26" x2="0.59" y2="0.74"><stop offset="0" stop-color="#de2b22"/><stop offset="0.26" stop-color="#f9784c"/><stop offset="0.33" stop-color="#fcbc88"/><stop offset="0.41" stop-color="#f85837"/><stop offset="0.62" stop-color="#d11d28"/><stop offset="1" stop-color="#9e0d25"/></linearGradient>
+    <linearGradient id="ws-socket" x1="0.38" y1="0.63" x2="0.58" y2="0.45"><stop offset="0" stop-color="#2f0a1e"/><stop offset="0.28" stop-color="#521326"/><stop offset="0.43" stop-color="#881522"/><stop offset="0.5" stop-color="#d12726"/><stop offset="0.57" stop-color="#6a0e23"/><stop offset="0.73" stop-color="#37071b"/><stop offset="1" stop-color="#1a0b1b"/></linearGradient>
+    <linearGradient id="ws-socketR" x1="0.62" y1="0.63" x2="0.42" y2="0.45"><stop offset="0" stop-color="#2f0a1e"/><stop offset="0.28" stop-color="#521326"/><stop offset="0.43" stop-color="#881522"/><stop offset="0.5" stop-color="#d12726"/><stop offset="0.57" stop-color="#6a0e23"/><stop offset="0.73" stop-color="#37071b"/><stop offset="1" stop-color="#1a0b1b"/></linearGradient>
+    <linearGradient id="ws-garnet" x1="0.28" y1="0.18" x2="0.51" y2="0.92"><stop offset="0" stop-color="#79091d"/><stop offset="0.29" stop-color="#c11920"/><stop offset="0.63" stop-color="#ed3327"/><stop offset="1" stop-color="#f98143"/></linearGradient>
+    <linearGradient id="ws-garnetR" x1="0.72" y1="0.18" x2="0.49" y2="0.92"><stop offset="0" stop-color="#79091d"/><stop offset="0.29" stop-color="#c11920"/><stop offset="0.63" stop-color="#ed3327"/><stop offset="1" stop-color="#f98143"/></linearGradient>
+    <linearGradient id="ws-flare" x1="0.43" y1="0.72" x2="0.59" y2="0.21"><stop offset="0" stop-color="#f64424"/><stop offset="0.42" stop-color="#f97a38"/><stop offset="0.56" stop-color="#fbad6d"/><stop offset="0.68" stop-color="#ed3b25"/><stop offset="1" stop-color="#990d22"/></linearGradient>
+    <linearGradient id="ws-flareR" x1="0.57" y1="0.72" x2="0.41" y2="0.21"><stop offset="0" stop-color="#f64424"/><stop offset="0.42" stop-color="#f97a38"/><stop offset="0.56" stop-color="#fbad6d"/><stop offset="0.68" stop-color="#ed3b25"/><stop offset="1" stop-color="#990d22"/></linearGradient>
+    <linearGradient id="ws-redFold" x1="0.17" y1="0.36" x2="0.91" y2="0.68"><stop offset="0" stop-color="#4d061e"/><stop offset="0.35" stop-color="#a81223"/><stop offset="0.76" stop-color="#f8462d"/><stop offset="1" stop-color="#d61c23"/></linearGradient>
+    <linearGradient id="ws-taildepth" x1="0.23" y1="0" x2="0.72" y2="1"><stop offset="0" stop-color="#5a0a1f"/><stop offset="0.6" stop-color="#92111d"/><stop offset="0.71" stop-color="#b31324"/><stop offset="1" stop-color="#520322"/></linearGradient>
+    <linearGradient id="ws-coral" x1="0.1" y1="0.41" x2="0.52" y2="0.87"><stop offset="0" stop-color="#eb4f26"/><stop offset="0.3" stop-color="#ea642c"/><stop offset="0.68" stop-color="#e72b21"/><stop offset="1" stop-color="#85031e"/></linearGradient>
+    <linearGradient id="ws-faceSun" x1="0.54" y1="0.05" x2="0.56" y2="0.98"><stop offset="0" stop-color="#951126"/><stop offset="0.2" stop-color="#c82628"/><stop offset="0.46" stop-color="#f9734a"/><stop offset="0.61" stop-color="#f5462f"/><stop offset="0.84" stop-color="#ac131f"/><stop offset="1" stop-color="#500923"/></linearGradient>
+    <linearGradient id="ws-cruxRed" x1="0.09" y1="0.54" x2="0.91" y2="0.91"><stop offset="0" stop-color="#61021d"/><stop offset="0.37" stop-color="#b8091e"/><stop offset="0.7" stop-color="#e74225"/><stop offset="1" stop-color="#7e091b"/></linearGradient>
+    <linearGradient id="ws-scarletTurn" x1="0.23" y1="0.18" x2="0.7" y2="0.86"><stop offset="0" stop-color="#ad0e20"/><stop offset="0.45" stop-color="#ef3623"/><stop offset="0.86" stop-color="#f66c39"/><stop offset="1" stop-color="#fa8e4a"/></linearGradient>
+    <linearGradient id="ws-tailTop" x1="0.23" y1="0.21" x2="0.46" y2="0.98"><stop offset="0" stop-color="#99121f"/><stop offset="0.61" stop-color="#cf1d23"/><stop offset="0.91" stop-color="#e13921"/><stop offset="1" stop-color="#930624"/></linearGradient>
+    <style>
+      #ws-cuts { fill-opacity:var(--ruby) }
+      #ws-cuts .ws-bright { fill-opacity:calc(0.96 + 0.04 * var(--ruby)) }
+      #ws-cuts .ws-honey { fill-opacity:calc(0.59 + 0.41 * var(--ruby)) }
+      #ws-cuts .ws-core { fill-opacity:calc(0.41 + 0.59 * var(--ruby)) }
+      #ws-cuts .ws-limb { fill-opacity:calc(0.32 + 0.68 * var(--ruby)) }
+      #ws-cuts .ws-coil { fill-opacity:calc(0.18 + 0.82 * var(--ruby)) }
+      #ws-cuts .ws-sky { fill-opacity:calc(0.15 + 0.85 * var(--ruby)) }
+      #ws-cuts .ws-sweep { fill-opacity:calc(0.19 + 0.81 * var(--ruby)) }
+      #ws-cuts .ws-ember { fill-opacity:calc(0.12 + 0.88 * var(--ruby)) }
+      #ws-cuts .ws-deep { fill-opacity:calc(0.65 + 0.35 * var(--ruby)) }
+      #ws-cuts .ws-spark { fill-opacity:calc(0.28 + 0.72 * var(--ruby)) }
+    </style>
     <path id="sun-cut-left-wing" d="M100 255C74 231 90 194 55 196Q13 198 10 245C7 303 43 328 88 347L108 338Z"/>
     <path id="sun-cut-right-wing" d="M96 260Q95 230 117 216C140 203 142 191 161 200C179 207 189 222 191 239C196 286 158 318 116 350L95 330Z"/>
     <path id="sun-cut-left-edge" d="M56 196C21 214 14 263 36 296Q14 277 11 246C9 217 32 196 56 196Z"/>
@@ -2367,47 +2396,8 @@
     <path id="sun-cut-hem" d="M124 307Q149 341 97 350Q128 333 124 307Z"/>
     <path id="sun-cut-train" d="M53 339Q21 337 26 356Q30 348 41 351L59 348Q40 347 53 339Z"/>
     <path id="sun-cut-crescent" d="M51 305C59 325 77 341 95 341C120 341 140 319 144 302C144 336 120 353 94 354C70 352 51 334 51 305Z"/>
-    <path id="sun-cut-pinion" d="M0 98L55 109L95 124L94 151L70 156Q51 147 26 172Q18 162 0 169Z"/>
-    <!-- The white field passes the background through. Black silhouettes remove hidden glass. -->
     <mask id="sun-mask-sky" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
       <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-pinion"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-pinion"/>
-      </g>
-      <use href="#sun-cut-chest"/>
-      <use href="#sun-cut-arm"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-arm"/>
-      </g>
-      <use href="#sun-cut-shoulder"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-shoulder"/>
-      </g>
-      <use href="#sun-cut-back"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-back"/>
-      </g>
-      <use href="#sun-cut-neck"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-neck"/>
-      </g>
-      <use href="#sun-cut-horn"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-horn"/>
-      </g>
-      <use href="#sun-cut-horn-curve"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-horn-curve"/>
-      </g>
-      <use href="#sun-cut-head"/>
-      <use href="#sun-cut-outer-coil"/>
-      <use href="#sun-cut-middle-coil"/>
-      <use href="#sun-cut-inner-coil"/>
-      <use href="#sun-cut-tail-tip"/>
-      <use href="#sun-cut-inner-turn"/>
-      <use href="#sun-cut-middle-turn"/>
-      <use href="#sun-cut-outer-turn"/>
       <use href="#sun-cut-left-wing"/>
       <use href="#sun-cut-right-wing"/>
       <use href="#sun-cut-left-edge"/>
@@ -2431,164 +2421,6 @@
       <use href="#sun-cut-hem"/>
       <use href="#sun-cut-train"/>
       <use href="#sun-cut-crescent"/>
-      <path d="M0 21H59L84 52L100 83V104L93 120L91 132L45 118L29 104L0 76Z"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <path d="M0 21H59L84 52L100 83V104L93 120L91 132L45 118L29 104L0 76Z"/>
-      </g>
-    </mask>
-    <mask id="sun-mask-pinions" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-pinion"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-pinion"/>
-      </g>
-    </mask>
-    <mask id="sun-mask-coils" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-outer-coil"/>
-      <use href="#sun-cut-middle-coil"/>
-      <use href="#sun-cut-inner-coil"/>
-      <use href="#sun-cut-tail-tip"/>
-      <use href="#sun-cut-inner-turn"/>
-      <use href="#sun-cut-middle-turn"/>
-      <use href="#sun-cut-outer-turn"/>
-    </mask>
-    <mask id="sun-mask-dragon" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-arm"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-arm"/>
-      </g>
-      <use href="#sun-cut-shoulder"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-shoulder"/>
-      </g>
-      <use href="#sun-cut-back"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-back"/>
-      </g>
-      <use href="#sun-cut-neck"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-neck"/>
-      </g>
-      <use href="#sun-cut-horn"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-horn"/>
-      </g>
-      <use href="#sun-cut-horn-curve"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-horn-curve"/>
-      </g>
-      <use href="#sun-cut-head"/>
-    </mask>
-    <mask id="sun-mask-middle-coil" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-outer-turn"/>
-    </mask>
-    <mask id="sun-mask-inner-coil" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-middle-turn"/>
-    </mask>
-    <mask id="sun-mask-tail-tip" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-inner-turn"/>
-      <use href="#sun-cut-middle-turn"/>
-    </mask>
-    <mask id="sun-mask-tail" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-arm"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-arm"/>
-      </g>
-      <use href="#sun-cut-shoulder"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-shoulder"/>
-      </g>
-      <use href="#sun-cut-back"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-back"/>
-      </g>
-      <use href="#sun-cut-neck"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-neck"/>
-      </g>
-      <use href="#sun-cut-horn"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-horn"/>
-      </g>
-      <use href="#sun-cut-horn-curve"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-horn-curve"/>
-      </g>
-      <use href="#sun-cut-head"/>
-      <use href="#sun-cut-left-arm"/>
-    </mask>
-    <mask id="sun-mask-arm" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-forearm"/>
-      <use href="#sun-cut-claw"/>
-      <use href="#sun-cut-shoulder"/>
-      <use href="#sun-cut-back"/>
-      <use href="#sun-cut-neck"/>
-    </mask>
-    <mask id="sun-mask-forearm" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-claw"/>
-      <use href="#sun-cut-shoulder"/>
-    </mask>
-    <mask id="sun-mask-shoulder" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-back"/>
-      <use href="#sun-cut-neck"/>
-    </mask>
-    <mask id="sun-mask-back" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-neck"/>
-    </mask>
-    <mask id="sun-mask-horn" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-horn-ridge"/>
-    </mask>
-    <mask id="sun-mask-horn-curve" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-horn-tip"/>
-    </mask>
-    <mask id="sun-mask-head" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-forehead"/>
-      <use href="#sun-cut-jaw"/>
-      <use href="#sun-cut-chin"/>
-    </mask>
-    <mask id="sun-mask-forehead" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-jaw"/>
-      <use href="#sun-cut-chin"/>
-    </mask>
-    <mask id="sun-mask-jaw" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-chin"/>
-    </mask>
-    <mask id="sun-mask-brow" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-head"/>
-      <use href="#sun-cut-forehead"/>
-      <use href="#sun-cut-jaw"/>
-      <use href="#sun-cut-chin"/>
-      <use href="#sun-cut-temple"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-temple"/>
-      </g>
-    </mask>
-    <mask id="sun-mask-horns" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
-      <rect x="-5" y="-5" width="210" height="770" fill="white"/>
-      <use href="#sun-cut-horn"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-horn"/>
-      </g>
-      <use href="#sun-cut-horn-curve"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-horn-curve"/>
-      </g>
     </mask>
     <mask id="sun-mask-hair" maskUnits="userSpaceOnUse" x="-5" y="-5" width="210" height="770">
       <rect x="-5" y="-5" width="210" height="770" fill="white"/>
@@ -2637,19 +2469,12 @@
       <path d="M0 570L100 480V660Z" fill="url(#v-field0)" stroke="#111635" stroke-width="2.3" fill-opacity="0.51"/>
       <path d="M0 570L100 660L0 750Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.3" fill-opacity="0.545"/>
       <path d="M100 660L0 750H100Z" fill="url(#v-field2)" stroke="#111635" stroke-width="2.3" fill-opacity="0.51"/>
-      <path d="M100 0V59L58 84L0 27V0Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.4" fill-opacity="0.41"/>
-      <path d="M0 27L58 84L44 108H0Z" fill="url(#v-field3)" stroke="#111635" stroke-width="2.4" fill-opacity="0.46"/>
-      <path d="M100 59L58 84L44 108H100Z" fill="url(#v-field0)" stroke="#111635" stroke-width="2.4" fill-opacity="0.35"/>
       <g transform="translate(200 0) scale(-1 1)">
         <path d="M0 416L100 359V480L0 570Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.3" fill-opacity="0.56"/>
         <path d="M0 570L100 480V660Z" fill="url(#v-field0)" stroke="#111635" stroke-width="2.3" fill-opacity="0.51"/>
         <path d="M0 570L100 660L0 750Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.3" fill-opacity="0.545"/>
         <path d="M100 660L0 750H100Z" fill="url(#v-field2)" stroke="#111635" stroke-width="2.3" fill-opacity="0.51"/>
-        <path d="M100 0V59L58 84L0 27V0Z" fill="url(#v-field1)" stroke="#111635" stroke-width="2.4" fill-opacity="0.41"/>
-        <path d="M0 27L58 84L44 108H0Z" fill="url(#v-field3)" stroke="#111635" stroke-width="2.4" fill-opacity="0.46"/>
-        <path d="M100 59L58 84L44 108H100Z" fill="url(#v-field0)" stroke="#111635" stroke-width="2.4" fill-opacity="0.35"/>
       </g>
-      <path d="M0 108L100 90L200 108V245L100 263L0 245Z" fill="url(#ws-evening)" fill-opacity="0.64"/>
       <path d="M0 245L100 263L200 245V290L152 312L100 307L48 312L0 290Z" fill="url(#v-field3)" fill-opacity=".48"/>
       <path d="M0 290L48 312L0 340Z" fill="url(#v-field2)" stroke="#131737" stroke-width="2.25" fill-opacity=".48"/>
       <path d="M0 340L48 312L100 307V350L42 346L0 364Z" fill="url(#v-field1)" stroke="#17132c" stroke-width="2.3" fill-opacity=".42"/>
@@ -2662,165 +2487,130 @@
       <path d="M0 362L38 356L55 377L0 405Z" fill="url(#v-field0)" stroke="#101332" stroke-width="2" fill-opacity="0.6"/>
       <path d="M146 349L188 334L180 347L200 352L157 356Z" fill="url(#v-field2)" stroke="#12112b" stroke-width="2.3" fill-opacity="0.56"/>
     </g>
-    <!-- Dragon wings -->
-    <g mask="url(#sun-mask-dragon)">
-      <g mask="url(#sun-mask-coils)">
-        <g mask="url(#sun-mask-pinions)">
-          <g id="sun-upper-wing">
-            <g stroke="#2b152b" stroke-width="2.24">
-              <path d="M0 21L44 21L69 51L84 77L61 65L38 61Z" fill="url(#ws-rose)" fill-opacity="0.84"/>
-              <path d="M44 21H59L84 52L100 83V104L84 77L69 51Z" fill="url(#ws-sienna)" fill-opacity="0.77"/>
-              <path d="M0 21L38 61L61 65L84 77L100 104L75 85L49 71L29 63Z" fill="url(#ws-heather)" fill-opacity="0.75"/>
-              <path d="M0 21L29 63L49 71L75 85L100 104L73 88L38 76L0 50Z" fill="url(#ws-sienna)" fill-opacity="0.82"/>
-              <path d="M0 50L38 76L73 88L100 104L73 100L44 91L0 76Z" fill="url(#ws-shell)" fill-opacity="0.69"/>
-              <path d="M0 76L44 91L73 100L100 104L93 120L52 108L29 104Z" fill="url(#ws-sienna)" fill-opacity="0.8"/>
-              <path d="M29 104L52 108L93 120L91 132L45 118Z" fill="url(#ws-rose)" fill-opacity="0.82"/>
-            </g>
-            <path d="M62 32L81 53L95 81L79 58Z M39 62L61 66L81 78L62 70Z M39 77L72 89L84 96L62 88Z M22 84L59 97L72 101L51 98Z" fill="#ffd299" fill-opacity=".75"/>
-          </g>
-          <use href="#sun-upper-wing" transform="translate(200 0) scale(-1 1)"/>
-        </g>
-        <g id="sun-lower-wing">
-          <path d="M0 98L55 109L64 126Q29 141 0 169Z" fill="url(#ws-membrane)" fill-opacity="0.8" stroke="#2a132b" stroke-width="1.9"/>
-          <path d="M0 169Q29 141 64 126L49 144L26 172Q18 162 0 169Z" fill="url(#ws-darklimb)" fill-opacity="0.85" stroke="#2a132b" stroke-width="1.9"/>
-          <path d="M26 172L49 144L64 126L72 116L82 120L64 139L49.5 155.5Q38.5 159.5 26 172Z" fill="url(#ws-rose)" fill-opacity="0.77" stroke="#2a132b" stroke-width="1.9"/>
-          <path d="M55 109L95 124L94 151L70 156Q60.5 151.5 49.5 155.5L64 139L82 120L72 116L64 126Z" fill="url(#ws-veil)" fill-opacity="0.84" stroke="#2a132b" stroke-width="1.9"/>
-          <path d="M30 160L36 151L51 140L40 151Z" fill="#ff9463" fill-opacity=".62" stroke="none"/>
-          <use href="#sun-cut-pinion" stroke="#241328" stroke-width="2.45" fill="none"/>
-        </g>
-        <use href="#sun-lower-wing" transform="translate(200 0) scale(-1 1)"/>
-        <g mask="url(#sun-mask-pinions)">
-          <use href="#sun-cut-chest" fill="url(#ws-darklimb)" stroke="#271327" stroke-width="2.2" fill-opacity="0.98"/>
-        </g>
-      </g>
-    </g>
-    <!-- Tail coils, with the foreground arcs drawn over the crossings -->
-    <g mask="url(#sun-mask-tail)">
-      <path d="M108.62 135.65L118.11 138.72L126.16 143.48L132.63 149.54L137.42 156.53L140.43 164.13L134.26 161.21L121.03 160.85L116.94 157.11L111.73 154.18L105.38 152.35L108.62 135.65Z" fill="url(#ws-rose)" fill-opacity="0.79"/>
-      <path d="M140.43 164.13L141.55 172.1L140.56 180.03L137.21 187.42L134.79 182.96L125.3 178.33L126.17 174.52L125.82 170.1L124.12 165.4L121.03 160.85L134.26 161.21L140.43 164.13Z" fill="url(#ws-heather)" fill-opacity="0.79"/>
-      <path d="M137.21 187.42L131.38 193.68L123.4 197.95L113.65 199.97L112.35 186.03L118.99 184.34L123.06 181.62L125.3 178.33L134.79 182.96L137.21 187.42Z" fill="url(#ws-beast)" fill-opacity="0.79"/>
-      <path d="M136 164L139 171L137 180L137 171Z" fill="#ffbe84" fill-opacity=".49" stroke="none"/>
-      <path d="M108.62 135.65L105.38 152.35M140.43 164.13L134.26 161.21L121.03 160.85M137.21 187.42L134.79 182.96L125.3 178.33" fill="none" stroke="#52172b" stroke-width="1.5"/>
-      <path d="M108.62 135.65L118.11 138.72L126.16 143.48L132.63 149.54L137.42 156.53L140.43 164.13L141.55 172.1L140.56 180.03L137.21 187.42L131.38 193.68L123.4 197.95L113.65 199.97M105.38 152.35L111.73 154.18L116.94 157.11L121.03 160.85L124.12 165.4L125.82 170.1L126.17 174.52L125.3 178.33L123.06 181.62L118.99 184.34L112.35 186.03" fill="none" stroke="#2a122a" stroke-width="2.28"/>
-      <g mask="url(#sun-mask-middle-coil)">
-        <path d="M86.36 153.54L92.67 153.91L97.97 156.49L101.41 160.92L102.79 166.18L102.46 171.54L98.78 173.53L90.65 174.08L91.86 171.13L92.34 168.51L92.21 166.54L91.74 165.39L91.12 164.81L89.98 164.41L87.64 164.46L86.36 153.54Z" fill="url(#ws-behind)" fill-opacity="0.88"/>
-        <path d="M102.46 171.54L101.03 176.14L98.67 180.58L95.4 184.73L91.23 188.43L86.2 191.49L80.35 193.71L77.65 184.29L82.1 182.47L85.74 180.02L88.59 177.15L90.65 174.08L98.78 173.53L102.46 171.54Z" fill="url(#ws-rose)" fill-opacity="0.88"/>
-        <path d="M86.36 153.54L87.64 164.46M102.46 171.54L98.78 173.53L90.65 174.08" fill="none" stroke="#52172b" stroke-width="1.5"/>
-        <path d="M86.36 153.54L92.67 153.91L97.97 156.49L101.41 160.92L102.79 166.18L102.46 171.54L101.03 176.14L98.67 180.58L95.4 184.73L91.23 188.43L86.2 191.49L80.35 193.71M87.64 164.46L89.98 164.41L91.12 164.81L91.74 165.39L92.21 166.54L92.34 168.51L91.86 171.13L90.65 174.08L88.59 177.15L85.74 180.02L82.1 182.47L77.65 184.29" fill="none" stroke="#2a122a" stroke-width="2.28"/>
-      </g>
-      <g mask="url(#sun-mask-inner-coil)">
-        <use href="#sun-cut-inner-coil" fill="url(#ws-behind)" stroke="#982331" stroke-width="0.65" fill-opacity="0.87"/>
-        <path d="M52.4 160.61C56.39 158.78 60.14 158.28 63.37 159.26C66.6 160.23 68.98 162.72 70.12 165.56C71.26 168.4 71.36 171.58 70.63 174.73C69.91 177.87 68.33 181 65.89 183.7C63.44 186.4 60.12 188.66 56 189.99M55.6 167.39C58.41 166.02 60.26 165.96 61.35 166.23C62.44 166.5 63.1 167.07 63.64 168.26C64.18 169.46 64.4 171.28 64.01 173.29C63.61 175.3 62.63 177.46 60.99 179.37C59.36 181.28 57.08 182.94 54 184.01" fill="none" stroke="#260f27" stroke-width="2.35"/>
-      </g>
-      <g mask="url(#sun-mask-tail-tip)">
-        <use href="#sun-cut-tail-tip" fill="url(#ws-tip)" stroke="#982331" stroke-width="0.65" fill-opacity="0.87"/>
-        <path d="M38.21 167.16C39.98 166.54 41.67 166.5 43.1 166.91C44.53 167.31 45.66 168.14 46.46 169.14C47.26 170.14 47.74 171.3 47.9 172.46C48.06 173.62 47.9 174.79 47.42 175.78C46.94 176.78 46.14 177.58 45.05 178.09M39.79 170.84C40.82 170.26 41.69 170.06 42.48 170.09C43.28 170.11 44.03 170.38 44.69 170.88C45.35 171.37 45.9 172.08 46.23 172.88C46.56 173.69 46.69 174.59 46.52 175.47C46.34 176.34 45.86 177.22 44.95 177.91" fill="none" stroke="#260f27" stroke-width="1.2"/>
-      </g>
-      <g mask="url(#sun-mask-inner-coil)">
-        <use href="#sun-cut-inner-turn" fill="url(#ws-loop)" stroke="#982331" stroke-width="0.65" fill-opacity="0.77"/>
-        <path d="M56.04 189.97C51.6 191.45 47.58 191.73 44.13 191.08C40.67 190.44 37.82 188.86 35.73 186.81C33.64 184.76 32.3 182.24 31.73 179.68C31.17 177.11 31.38 174.46 32.48 172.17C33.58 169.89 35.62 168.02 38.32 167.12M53.96 184.03C50.4 185.35 47.46 185.63 45.07 185.32C42.69 185 40.82 184.1 39.39 182.87C37.96 181.64 36.98 180.08 36.51 178.48C36.03 176.89 36.06 175.3 36.56 173.99C37.06 172.67 37.98 171.58 39.68 170.88" fill="none" stroke="#260f27" stroke-width="2.35"/>
-      </g>
-      <g mask="url(#sun-mask-middle-coil)">
-        <path d="M80.29 193.73L73.55 194.71L67.18 194.27L61.36 192.66L56.21 190.1L51.85 186.8L51.21 182.2L52.96 173.97L54.34 176.61L56.68 179.33L59.86 181.8L63.7 183.73L68.04 184.91L72.73 185.15L77.71 184.27L80.29 193.73Z" fill="url(#ws-loop)" fill-opacity="0.75"/>
-        <path d="M51.85 186.8L48.18 182.71L45.64 178.13L44.46 173.2L45.09 168.2L47.83 163.78L52.41 160.6L55.59 167.4L53.58 168.81L52.72 170.28L52.53 171.92L52.96 173.97L51.21 182.2L51.85 186.8Z" fill="url(#ws-heather)" fill-opacity="0.75"/>
-        <path d="M48 172L51 179L56 185L51 181Z" fill="#ffbe84" fill-opacity=".49" stroke="none"/>
-        <path d="M80.29 193.73L77.71 184.27M51.85 186.8L51.21 182.2L52.96 173.97" fill="none" stroke="#52172b" stroke-width="1.5"/>
-        <path d="M80.29 193.73L73.55 194.71L67.18 194.27L61.36 192.66L56.21 190.1L51.85 186.8L48.18 182.71L45.64 178.13L44.46 173.2L45.09 168.2L47.83 163.78L52.41 160.6M77.71 184.27L72.73 185.15L68.04 184.91L63.7 183.73L59.86 181.8L56.68 179.33L54.34 176.61L52.96 173.97L52.53 171.92L52.72 170.28L53.58 168.81L55.59 167.4" fill="none" stroke="#2a122a" stroke-width="2.28"/>
-      </g>
-      <path d="M113.77 199.96L104.1 199.58L95.48 196.89L94.05 191.85L96.57 182.36L101.29 184.79L106.5 186.09L112.23 186.04L113.77 199.96Z" fill="url(#ws-beast)" fill-opacity="0.75"/>
-      <path d="M95.48 196.89L88.48 192.71L82.78 187.45L78.42 181.57L75.49 175.34L80.14 177.03L89.74 175.91L92.8 179.36L96.57 182.36L94.05 191.85L95.48 196.89Z" fill="url(#ws-loop)" fill-opacity="0.75"/>
-      <path d="M75.49 175.34L74.19 169.94L74.3 164.52L76.35 159.34L80.64 155.41L86.36 153.54L87.64 164.46L86.26 164.86L86.05 165.44L85.93 166.7L86.29 169.12L87.54 172.36L89.74 175.91L80.14 177.03L75.49 175.34Z" fill="url(#ws-rose)" fill-opacity="0.75"/>
-      <path d="M81 180L85 185L91 191L85 183Z" fill="#ffbe84" fill-opacity=".49" stroke="none"/>
-      <path d="M113.77 199.96L112.23 186.04M95.48 196.89L94.05 191.85L96.57 182.36M75.49 175.34L80.14 177.03L89.74 175.91" fill="none" stroke="#52172b" stroke-width="1.5"/>
-      <path d="M113.77 199.96L104.1 199.58L95.48 196.89L88.48 192.71L82.78 187.45L78.42 181.57L75.49 175.34L74.19 169.94L74.3 164.52L76.35 159.34L80.64 155.41L86.36 153.54M112.23 186.04L106.5 186.09L101.29 184.79L96.57 182.36L92.8 179.36L89.74 175.91L87.54 172.36L86.29 169.12L85.93 166.7L86.05 165.44L86.26 164.86L87.64 164.46" fill="none" stroke="#2a122a" stroke-width="2.28"/>
-    </g>
-    <!-- Shoulders, bowed head and horns -->
-    <g mask="url(#sun-mask-horns)">
-      <g mask="url(#sun-mask-brow)">
-        <g mask="url(#sun-mask-arm)">
-          <use href="#sun-cut-arm" fill="url(#ws-armsun)" stroke="#26162b" stroke-width="2.55" fill-opacity="0.75"/>
-        </g>
-        <g mask="url(#sun-mask-forearm)">
-          <use href="#sun-cut-forearm" fill="url(#ws-sleeve)" stroke="#7b2633" stroke-width="1.1" fill-opacity="0.76"/>
-        </g>
-        <path d="M30 136C36 124 42 123 50 118L44 126Q37 129 30 136Z" fill="#ffc47e" stroke="none" fill-opacity="0.69"/>
-        <use href="#sun-cut-claw" fill="url(#ws-armsun)" stroke="#5b182c" stroke-width="1.2" fill-opacity="0.79"/>
-        <g mask="url(#sun-mask-shoulder)">
-          <use href="#sun-cut-shoulder" fill="url(#ws-barrel)" stroke="#691f2e" stroke-width="1.25" fill-opacity="0.76"/>
-        </g>
-        <path d="M47 129C47 119 56 112 67 113Q57 115 54 122Q51 128 47 129Z" fill="#ffb879" stroke="none" fill-opacity="0.75"/>
-        <path d="M44 136C54 132 58 131 61 124C60 134 52 137 44 136Z" fill="#9b2b31" stroke="none" fill-opacity="0.69"/>
-        <g mask="url(#sun-mask-back)">
-          <use href="#sun-cut-back" fill="url(#ws-backplane)" stroke="none" fill-opacity="0.81"/>
-        </g>
-        <use href="#sun-cut-neck" fill="url(#ws-beast)" stroke="#53303a" stroke-width="1.6" fill-opacity="0.78"/>
-        <path d="M70 110C76 106 83 101 94 106C84 104 78 108 70 110Z" fill="#ffba79" stroke="none" fill-opacity="0.7"/>
-        <path d="M93 99L100 107V119L97 111Z" fill="#341c2d" stroke="none" fill-opacity="0.92"/>
-        <g transform="translate(200 0) scale(-1 1)">
-          <g mask="url(#sun-mask-arm)">
-            <use href="#sun-cut-arm" fill="url(#ws-armsun)" stroke="#26162b" stroke-width="2.55" fill-opacity="0.75"/>
-          </g>
-          <g mask="url(#sun-mask-forearm)">
-            <use href="#sun-cut-forearm" fill="url(#ws-sleeve)" stroke="#7b2633" stroke-width="1.1" fill-opacity="0.76"/>
-          </g>
-          <path d="M30 136C36 124 42 123 50 118L44 126Q37 129 30 136Z" fill="#ffc47e" stroke="none" fill-opacity="0.69"/>
-          <use href="#sun-cut-claw" fill="url(#ws-armsun)" stroke="#5b182c" stroke-width="1.2" fill-opacity="0.79"/>
-          <g mask="url(#sun-mask-shoulder)">
-            <use href="#sun-cut-shoulder" fill="url(#ws-barrel)" stroke="#691f2e" stroke-width="1.25" fill-opacity="0.76"/>
-          </g>
-          <path d="M47 129C47 119 56 112 67 113Q57 115 54 122Q51 128 47 129Z" fill="#ffb879" stroke="none" fill-opacity="0.75"/>
-          <path d="M44 136C54 132 58 131 61 124C60 134 52 137 44 136Z" fill="#9b2b31" stroke="none" fill-opacity="0.69"/>
-          <g mask="url(#sun-mask-back)">
-            <use href="#sun-cut-back" fill="url(#ws-backplane)" stroke="none" fill-opacity="0.81"/>
-          </g>
-          <use href="#sun-cut-neck" fill="url(#ws-beast)" stroke="#53303a" stroke-width="1.6" fill-opacity="0.78"/>
-          <path d="M70 110C76 106 83 101 94 106C84 104 78 108 70 110Z" fill="#ffba79" stroke="none" fill-opacity="0.7"/>
-          <path d="M93 99L100 107V119L97 111Z" fill="#341c2d" stroke="none" fill-opacity="0.92"/>
-        </g>
-      </g>
-      <g mask="url(#sun-mask-head)">
-        <use href="#sun-cut-head" fill="url(#ws-rose)" stroke="none" fill-opacity="0.99"/>
-      </g>
-      <g mask="url(#sun-mask-forehead)">
-        <use href="#sun-cut-forehead" fill="url(#ws-dusk)" stroke="none" fill-opacity="0.96"/>
-      </g>
-      <g mask="url(#sun-mask-jaw)">
-        <use href="#sun-cut-jaw" fill="url(#ws-sable)" stroke="none" fill-opacity="0.96"/>
-      </g>
-      <use href="#sun-cut-chin" fill="url(#ws-rose)" stroke="#3a1326" stroke-width="1" fill-opacity="0.98"/>
-      <path d="M82 124Q87 110 100 114Q113 110 118 124Q112 113 100 116Q88 113 82 124Z" fill="#40202a" stroke="none"/>
-      <path d="M93 120Q101 122 108 119L100 125Z" fill="#edd5a7" stroke="none" fill-opacity="0.26"/>
-      <use href="#sun-cut-temple" fill="url(#ws-sable)" stroke="none" fill-opacity="0.98"/>
-      <g transform="translate(200 0) scale(-1 1)">
-        <use href="#sun-cut-temple" fill="url(#ws-sable)" stroke="none" fill-opacity="0.98"/>
-      </g>
-    </g>
-    <g mask="url(#sun-mask-horn)">
-      <use href="#sun-cut-horn" fill="url(#ws-sideHorn)" stroke="none" fill-opacity="0.9"/>
-    </g>
-    <use href="#sun-cut-horn-ridge" fill="url(#ws-lightHorn)" stroke="none" fill-opacity="0.8"/>
-    <path d="M75 154Q76 144 82 138M65 146Q70 140 77 135.5M85 155Q84 145 88 137" fill="none" stroke="#61262e" stroke-width="1.8"/>
-    <use href="#sun-cut-horn" fill="none" stroke="#39152a" stroke-width="2.45"/>
-    <g mask="url(#sun-mask-horn-curve)">
-      <use href="#sun-cut-horn-curve" fill="url(#ws-bronz)" stroke="#311325" stroke-width="2.25" fill-opacity="0.81"/>
-    </g>
-    <use href="#sun-cut-horn-tip" fill="url(#ws-sideHorn)" stroke="#4b1a2b" stroke-width="1.85" fill-opacity="0.83"/>
-    <path d="M64 119L76 126" fill="none" stroke="#56252d" stroke-width="1.85"/>
-    <path d="M78 112Q86 111 90 124Q84 113 78 112Z" fill="#ffe399" stroke="none" fill-opacity="0.72"/>
-    <g transform="translate(200 0) scale(-1 1)">
-      <g mask="url(#sun-mask-horn)">
-        <use href="#sun-cut-horn" fill="url(#ws-sideHorn)" stroke="none" fill-opacity="0.9"/>
-      </g>
-      <use href="#sun-cut-horn-ridge" fill="url(#ws-lightHorn)" stroke="none" fill-opacity="0.8"/>
-      <path d="M75 154Q76 144 82 138M65 146Q70 140 77 135.5M85 155Q84 145 88 137" fill="none" stroke="#61262e" stroke-width="1.8"/>
-      <use href="#sun-cut-horn" fill="none" stroke="#39152a" stroke-width="2.45"/>
-      <g mask="url(#sun-mask-horn-curve)">
-        <use href="#sun-cut-horn-curve" fill="url(#ws-bronz)" stroke="#311325" stroke-width="2.25" fill-opacity="0.81"/>
-      </g>
-      <use href="#sun-cut-horn-tip" fill="url(#ws-sideHorn)" stroke="#4b1a2b" stroke-width="1.85" fill-opacity="0.83"/>
-      <path d="M64 119L76 126" fill="none" stroke="#56252d" stroke-width="1.85"/>
-      <path d="M78 112Q86 111 90 124Q84 113 78 112Z" fill="#ffe399" stroke="none" fill-opacity="0.72"/>
-    </g>
+    <!-- One layer of glass from the window arch to the crown. The lead stays opaque. -->
+  <g id="ws-cuts" style="--ruby: 0.57">
+    <!-- sky -->
+    <path d="M18.19 215.32C18.66 198.43 20.02 182.86 22.13 168.51Q24.29 169.87 26 172Q38.5 159.5 49.5 155.5Q60.5 151.5 70 156L76.86 154.57C78.27 154.94 79.67 155.18 81.03 155.28L80.64 155.41L76.35 159.34L74.3 164.52L74.19 169.94L75.49 175.34L78.42 181.57L79.79 183.41L77.65 184.29L72.73 185.15L68.04 184.91L65.42 184.2C65.58 184.03 65.74 183.87 65.89 183.7C68.33 181 69.91 177.87 70.63 174.73C71.36 171.58 71.26 168.4 70.12 165.56C68.98 162.72 66.6 160.23 63.37 159.26C60.14 158.28 56.39 158.78 52.4 160.61L47.83 163.78L45.24 167.96C44.63 167.5 43.91 167.14 43.1 166.91C41.67 166.5 39.98 166.54 38.21 167.16C35.62 168.02 33.58 169.89 32.48 172.17C31.38 174.46 31.17 177.11 31.73 179.68C32.3 182.24 33.64 184.76 35.73 186.81C35.97 187.05 36.23 187.28 36.49 187.51L36 188L34.02 200.9Q24.06 205.75 18.19 215.32Z" fill="url(#ws-evening)" class="ws-sky"/>
+    <path d="M150.5 155.5Q161.5 159.5 174 172Q175.71 169.87 177.87 168.51C179.85 181.95 181.16 196.45 181.71 212.11C174.99 204.29 165.55 199.04 155.96 197.97C146.37 194.9 141.52 198.62 133.36 204.88C131.49 206.31 129.44 207.88 127.12 209.54L115 213L116 211L121 208L124.29 197.47L131.38 193.68L137.21 187.42L140.56 180.03L141.55 172.1L140.43 164.13L137.42 156.53L135.74 154.08Q142.75 152.68 150.5 155.5Z" fill="url(#ws-evening)" class="ws-sky"/>
+    <path d="M113.31 155.07C110.28 158.35 106.41 161.16 102 163.16L102.79 166.18L102.46 171.54L101.03 176.14L98.67 180.58L97.07 182.62L101.29 184.79L106.5 186.09L112.35 186.03L118.99 184.34L123.06 181.62L125.3 178.33L126.17 174.52L125.82 170.1L124.12 165.4L121.03 160.85L116.94 157.11L113.31 155.07Z" fill="url(#ws-evening)" class="ws-sky"/>
+    <path d="M86.26 164.86L87.64 164.46L89.98 164.41L91.12 164.81L91.74 165.39L92.21 166.54L92.34 168.51L91.86 171.13L90.65 174.08L89.59 175.66L87.54 172.36L86.29 169.12L85.93 166.7L86.05 165.44L86.26 164.86Z" fill="url(#ws-evening)" class="ws-sky"/>
+    <path d="M53.58 168.81L55.6 167.39C58.41 166.02 60.26 165.96 61.35 166.23C62.44 166.5 63.1 167.07 63.64 168.26C64.18 169.46 64.4 171.28 64.01 173.29C63.61 175.3 62.63 177.46 60.99 179.37C60.44 180.02 59.81 180.64 59.1 181.21L56.68 179.33L54.34 176.61L52.96 173.97L52.53 171.92L52.72 170.28L53.58 168.81Z" fill="url(#ws-evening)" class="ws-sky"/>
+    <path d="M45.48 177.44L44.46 173.2L44.75 170.92C44.73 170.91 44.71 170.89 44.69 170.88C44.03 170.38 43.28 170.11 42.48 170.09C41.69 170.06 40.82 170.26 39.79 170.84C37.98 171.58 37.06 172.67 36.56 173.99C36.06 175.3 36.03 176.89 36.51 178.48C36.98 180.08 37.96 181.64 39.39 182.87C40.82 184.1 42.69 185 45.07 185.32C46.58 185.52 48.32 185.48 50.31 185.08L48.18 182.71L45.64 178.13L45.56 177.81L45.48 177.44Z" fill="url(#ws-evening)" class="ws-sky"/>
+    <path d="M39 198L39 189.25C39.87 189.74 40.81 190.15 41.82 190.49L39 198Z" fill="url(#ws-evening)" class="ws-sky"/>
+    <path d="M44.13 191.08C47.58 191.73 51.6 191.45 56 189.99L56.05 189.98L56.21 190.1L61.36 192.66L67.18 194.27L73.55 194.71L75.75 194.39L80.73 203.64L80 203L84.1 216.94L80.61 214.89C77.01 203.33 72.08 195.02 55 196Q54.7 196.01 54.4 196.03C53.27 196.07 52.15 196.16 51.03 196.3Q48.43 196.57 46 197.03L46 197L45.98 197.03Q44.62 197.29 43.31 197.6L43.91 191.04C43.98 191.05 44.05 191.07 44.13 191.08Z" fill="url(#ws-evening)" class="ws-sky"/>
+    <path d="M86.78 191.14L86.2 191.49L80.35 193.71L76.3 194.3L87 205L87.67 209.71L94.67 215.83L95 216L97.47 197.51L95.48 196.89L88.48 192.71L86.78 191.14Z" fill="url(#ws-evening)" class="ws-sky"/>
+    <path d="M113.65 199.97L104.1 199.58L102.08 198.95L103.3 204.06L106 210L116.77 203.54L120.81 198.49L113.65 199.97Z" fill="url(#ws-evening)" class="ws-sky"/>
+    <path d="M84.52 218.37L84.89 219.63L81.58 218.17C81.48 217.79 81.37 217.42 81.26 217.05L84.52 218.37Z" fill="url(#ws-evening)" class="ws-sky"/>
+    <path d="M100 83L100 80.08L96.6 65.12L92.31 68.09L100 83Z" fill="url(#v-field1)" class="ws-sky"/>
+    <path d="M100 37.92L100 25C92.43 30.63 84.99 37.03 77.86 44.39L84 52L87 57.81L93.88 56.28L87.76 46.76L96.6 53.56L100 37.92Z" fill="url(#v-field1)" class="ws-sky"/>
+    <path d="M91.18 65.92L88.39 60.5L93.88 61.72L91.18 65.92Z" fill="url(#v-field1)" class="ws-sky"/>
+    <path d="M100 83L107.69 68.09L103.4 65.12L100 80.08L100 83Z" fill="url(#v-field1)" class="ws-sky"/>
+    <path d="M100 37.92L103.4 53.56L112.92 46.08L106.12 56.28L113 57.81L116 52L122.14 44.39C115.01 37.03 107.57 30.63 100 25L100 37.92Z" fill="url(#v-field1)" class="ws-sky"/>
+    <path d="M106.12 62.4L111.39 60.94L108.7 66.13L106.12 62.4Z" fill="url(#v-field1)" class="ws-sky"/>
+    <!-- upper -->
+    <path d="M70.12 52.93C66.9 56.71 63.78 60.71 60.76 64.96L61 65L84 77L70.12 52.93Z" fill="url(#ws-flight)"/>
+    <path d="M77.86 44.39C75.24 47.11 72.65 49.95 70.12 52.93L84 77L95.32 96.11C96.08 96.69 96.86 97.35 97.68 98.06C98.41 98.69 99.18 99.34 100 100L100 83L92.31 68.09L87.76 71.24L91.18 65.92L88.39 60.5L81.64 59L87 57.81L84 52L77.86 44.39Z" fill="url(#ws-garnet)" class="ws-ember"/>
+    <path d="M60.76 64.96C58.68 67.87 56.65 70.9 54.67 74.06L75 85L87.67 94.63C90.59 93.19 92.85 94.2 95.32 96.11L84 77L61 65L60.76 64.96Z" fill="url(#ws-flare)" class="ws-ember"/>
+    <path d="M54.67 74.06C53.38 76.12 52.11 78.24 50.86 80.41L73 88L86.03 95.72C86.34 95.48 86.66 95.24 87 95C87.23 94.86 87.45 94.74 87.67 94.63L75 85L54.67 74.06Z" fill="url(#ws-ray)"/>
+    <path d="M45.05 91.33L73 100L80.7 101.14C82.2 99.37 83.71 97.55 86.03 95.72L73 88L50.86 80.41C48.86 83.91 46.92 87.54 45.05 91.33Z" fill="url(#ws-pleat)" class="ws-ember"/>
+    <path d="M73 100L80.7 101.14C80.29 101.62 79.88 102.09 79.46 102.56Q72.75 104.58 66.41 108.73Q65.89 108.81 65.36 108.92C62.92 108.68 60.49 109.03 58.15 109.8C57.97 109.86 57.8 109.92 57.62 109.98C57.04 110.19 56.46 110.43 55.89 110.69L55 109L38.61 105.72C38.61 105.71 38.62 105.69 38.63 105.67C40.65 100.67 42.8 95.89 45.05 91.33L73 100Z" fill="url(#ws-saff)" class="ws-ember"/>
+    <path d="M129.88 52.93L116 77L139 65L139.25 64.96C136.22 60.71 133.09 56.71 129.88 52.93Z" fill="url(#ws-flightR)"/>
+    <path d="M104.68 96.11C103.92 96.69 103.14 97.35 102.32 98.06C101.59 98.69 100.82 99.34 100 100L100 83L107.69 68.09L112.24 71.24L108.7 66.13L111.39 60.94L118.36 59L113 57.81L116 52L122.14 44.39C124.76 47.11 127.35 49.95 129.88 52.93L116 77L104.68 96.11Z" fill="url(#ws-garnetR)" class="ws-ember"/>
+    <path d="M112.33 94.63C109.41 93.19 107.15 94.2 104.68 96.11L116 77L139 65L139.25 64.96C141.32 67.87 143.35 70.9 145.33 74.06L125 85L112.33 94.63Z" fill="url(#ws-flareR)" class="ws-ember"/>
+    <path d="M113.97 95.72C113.66 95.48 113.34 95.24 113 95C112.77 94.86 112.55 94.74 112.33 94.63L125 85L145.33 74.06C146.62 76.12 147.89 78.24 149.14 80.41L127 88L113.97 95.72Z" fill="url(#ws-rayR)"/>
+    <path d="M119.3 101.14L127 100L154.95 91.33C153.08 87.54 151.14 83.91 149.14 80.41L127 88L113.97 95.72C116.3 97.55 117.8 99.37 119.3 101.14Z" fill="url(#ws-pleatR)" class="ws-ember"/>
+    <path d="M127 100L154.95 91.33C157.2 95.89 159.35 100.67 161.37 105.67C161.38 105.69 161.39 105.71 161.39 105.72L145 109L144.11 110.69C143.54 110.43 142.96 110.19 142.38 109.98C142.2 109.92 142.03 109.86 141.85 109.8C139.51 109.03 137.08 108.68 134.64 108.92Q134.12 108.81 133.59 108.73Q127.25 104.58 120.54 102.56C120.12 102.09 119.71 101.62 119.3 101.14L127 100Z" fill="url(#ws-saffR)" class="ws-ember"/>
+    <!-- chest -->
+    <path d="M107.09 152.84L107.6 152.47C107.62 152.48 107.63 152.49 107.65 152.5C108.13 152.85 108.65 153.16 109.19 153.45C110.32 154.04 111.56 154.51 112.87 154.82L113.31 155.07C110.28 158.35 106.41 161.16 102 163.16L101.41 160.92L98.03 156.57L100 158L107.09 152.84Z" fill="url(#ws-darklimb)" class="ws-deep"/>
+    <!-- lower -->
+    <path d="M55.89 110.69L55 109L38.61 105.72C35.17 114.22 32.08 123.36 29.4 133.2C32.45 127.31 37.44 119.87 47 117C49.54 114.46 52.59 112.19 55.89 110.69Z" fill="url(#ws-membrane)" class="ws-sweep"/>
+    <path d="M54.28 137.66C52.68 137.33 50.93 136.79 49 136Q41 141 34 142L31 149L28 149L26 153L24.61 153.93C23.69 158.65 22.86 163.5 22.13 168.51Q24.29 169.87 26 172L49 144L54.28 137.66Z" fill="url(#ws-darklimb)" class="ws-sweep"/>
+    <path d="M26 172L49 144L54.28 137.66C57.05 138.23 59.38 138.19 61.43 137.79C61.63 138.91 61.9 139.99 62.23 141.02L49.5 155.5Q38.5 159.5 26 172Z" fill="url(#ws-fold3)" class="ws-sweep"/>
+    <path d="M76.86 154.57L70 156Q60.5 151.5 49.5 155.5L62.23 141.02C62.54 141.98 62.9 142.9 63.32 143.78C63.44 144.04 63.57 144.29 63.7 144.55C64.25 145.58 64.88 146.55 65.58 147.46C67.58 150.03 70.2 152.04 73.36 153.38C73.89 153.6 74.44 153.81 75 154C75.62 154.22 76.24 154.41 76.86 154.57Z" fill="url(#ws-veil)" class="ws-sweep"/>
+    <path d="M145 109L144.11 110.69C147.41 112.19 150.46 114.46 153 117C162.56 119.87 167.55 127.31 170.6 133.2C167.92 123.36 164.83 114.22 161.39 105.72L145 109Z" fill="url(#ws-membrane)" class="ws-sweep"/>
+    <path d="M145.72 137.66L151 144L174 172Q175.71 169.87 177.87 168.51C177.13 163.5 176.31 158.65 175.39 153.93L174 153L172 149L169 149L166 142Q159 141 151 136C149.07 136.79 147.32 137.33 145.72 137.66Z" fill="url(#ws-darklimb)" class="ws-sweep"/>
+    <path d="M150.5 155.5Q161.5 159.5 174 172L151 144L145.72 137.66C142.95 138.23 140.62 138.19 138.57 137.79C138.37 138.91 138.1 139.99 137.77 141.02L150.5 155.5Z" fill="url(#ws-fold3R)" class="ws-sweep"/>
+    <path d="M137.77 141.02L150.5 155.5Q142.75 152.68 135.74 154.08L132.63 149.54L132.58 149.5C133.17 148.93 133.73 148.32 134.24 147.68C135.02 146.72 135.7 145.67 136.3 144.55C136.43 144.29 136.56 144.04 136.68 143.78C137.1 142.9 137.46 141.98 137.77 141.02Z" fill="url(#ws-veil)" class="ws-sweep"/>
+    <!-- tail -->
+    <path d="M132.58 149.5C130.9 151.11 128.91 152.42 126.64 153.38C126.11 153.6 125.56 153.81 125 154C121.07 155.37 117.15 155.66 113.69 155C113.42 154.95 113.14 154.89 112.87 154.82L113.31 155.07L116.94 157.11L121.03 160.85L134.26 161.21L140.43 164.13L137.42 156.53L135.74 154.08L132.63 149.54L132.58 149.5Z" fill="url(#ws-shadow)" class="ws-coil"/>
+    <path d="M125.3 178.33L134.79 182.96L137.21 187.42L140.56 180.03L141.55 172.1L140.43 164.13L134.26 161.21L121.03 160.85L124.12 165.4L125.82 170.1L126.17 174.52L125.3 178.33Z" fill="url(#ws-tailhot)" class="ws-spark"/>
+    <path d="M124.29 197.47L131.38 193.68L137.21 187.42L134.79 182.96L125.3 178.33L123.06 181.62L118.99 184.34L112.35 186.03L113.65 199.97L120.81 198.49L126 192L124.29 197.47Z" fill="url(#ws-tailhot)" class="ws-coil"/>
+    <path d="M92.4 152.47L97.83 156.42L98.03 156.57L101.41 160.92L102 163.16L102.79 166.18L102.46 171.54L98.78 173.53L90.65 174.08L91.86 171.13L92.34 168.51L92.21 166.54L91.74 165.39L91.12 164.81L89.98 164.41L87.64 164.46L86.53 154.96C87.82 154.69 89.04 154.29 90.17 153.76C90.95 153.4 91.68 152.98 92.35 152.5C92.37 152.49 92.38 152.48 92.4 152.47Z" fill="url(#ws-taildepth)" class="ws-deep"/>
+    <path d="M77.65 184.29L80.35 193.71L86.2 191.49L86.78 191.14L82.78 187.45L79.79 183.41L77.65 184.29Z" fill="url(#ws-undercut)" class="ws-deep"/>
+    <path d="M89.59 175.66L89.74 175.91L92.8 179.36L96.57 182.36L97.07 182.62L98.67 180.58L101.03 176.14L102.46 171.54L98.78 173.53L90.65 174.08L89.59 175.66Z" fill="url(#ws-undercut)" class="ws-deep"/>
+    <path d="M65.42 184.2C65.58 184.03 65.74 183.87 65.89 183.7C68.33 181 69.91 177.87 70.63 174.73C71.36 171.58 71.26 168.4 70.12 165.56C68.98 162.72 66.6 160.23 63.37 159.26C60.14 158.28 56.39 158.78 52.4 160.61L55.6 167.39C58.41 166.02 60.26 165.96 61.35 166.23C62.44 166.5 63.1 167.07 63.64 168.26C64.18 169.46 64.4 171.28 64.01 173.29C63.61 175.3 62.63 177.46 60.99 179.37C60.44 180.02 59.81 180.64 59.1 181.21L59.86 181.8L63.7 183.73L65.42 184.2Z" fill="url(#ws-shadow)" class="ws-deep"/>
+    <path d="M38.21 167.16L39.79 170.84C40.82 170.26 41.69 170.06 42.48 170.09C43.28 170.11 44.03 170.38 44.69 170.88C44.71 170.89 44.73 170.91 44.75 170.92L45.09 168.2L45.24 167.96C44.63 167.5 43.91 167.14 43.1 166.91C41.67 166.5 39.98 166.54 38.21 167.16Z" fill="url(#ws-tip)" class="ws-coil"/>
+    <path d="M50.31 185.08C48.32 185.48 46.58 185.52 45.07 185.32C42.69 185 40.82 184.1 39.39 182.87C37.96 181.64 36.98 180.08 36.51 178.48C36.03 176.89 36.06 175.3 36.56 173.99C37.06 172.67 37.98 171.58 39.79 170.84L38.21 167.16C35.62 168.02 33.58 169.89 32.48 172.17C31.38 174.46 31.17 177.11 31.73 179.68C32.3 182.24 33.64 184.76 35.73 186.81C35.97 187.05 36.23 187.28 36.49 187.51L39 185L39 189.25C39.87 189.74 40.81 190.15 41.82 190.49L42 190L44 190L43.91 191.04C43.98 191.05 44.05 191.07 44.13 191.08C47.58 191.73 51.6 191.45 56 189.99L55.98 189.92L51.85 186.8L50.31 185.08Z" fill="url(#ws-loop)" class="ws-coil"/>
+    <path d="M75 193L76.3 194.3L80.35 193.71L77.65 184.29L72.73 185.15L68.04 184.91L65.42 184.2L63.7 183.73L59.86 181.8L59.1 181.21L56.68 179.33L54.34 176.61L52.96 173.97L51.21 182.2L51.85 186.8L55.98 189.92L56 189.99L56.05 189.98L56.21 190.1L61.36 192.66L67.18 194.27L73.55 194.71L75.75 194.39L75 193Z" fill="url(#ws-coral)" class="ws-spark"/>
+    <path d="M51.85 186.8L50.31 185.08L48.18 182.71L45.64 178.13L45.56 177.81L45.48 177.44L44.46 173.2L44.75 170.92L45.09 168.2L45.24 167.96L47.83 163.78L52.4 160.61L55.6 167.39L53.58 168.81L52.72 170.28L52.53 171.92L52.96 173.97L51.21 182.2L51.85 186.8Z" fill="url(#ws-redFold)" class="ws-coil"/>
+    <path d="M102.08 198.95L99 186L97.47 197.51L95.48 196.89L94.05 191.85L96.57 182.36L97.07 182.62L101.29 184.79L106.5 186.09L112.35 186.03L113.65 199.97L104.1 199.58L102.08 198.95Z" fill="url(#ws-scarletTurn)" class="ws-spark"/>
+    <path d="M80.14 177.03L89.74 175.91L92.8 179.36L96.57 182.36L94.05 191.85L95.48 196.89L88.48 192.71L86.78 191.14L82.78 187.45L79.79 183.41L78.42 181.57L75.49 175.34L80.14 177.03Z" fill="url(#ws-cruxRed)" class="ws-spark"/>
+    <path d="M81.03 155.28C82.87 155.42 84.64 155.32 86.31 155C86.38 154.99 86.45 154.97 86.53 154.96L87.64 164.46L86.26 164.86L86.05 165.44L85.93 166.7L86.29 169.12L87.54 172.36L89.59 175.66L89.74 175.91L80.14 177.03L75.49 175.34L74.19 169.94L74.3 164.52L76.35 159.34L80.64 155.41L81.03 155.28Z" fill="url(#ws-tailTop)" class="ws-coil"/>
+    <!-- arm -->
+    <path d="M29.4 133.2C28.68 135.88 27.98 138.62 27.31 141.4Q30.07 138.68 33 137C35.79 135.61 37.97 133.97 39.97 132.47C41.67 131.19 43.24 130.01 44.93 129.17C44.49 120.28 52.39 109 65 109Q65.18 108.96 65.36 108.92C62.92 108.68 60.49 109.03 58.15 109.8C57.97 109.86 57.8 109.92 57.62 109.98C57.04 110.19 56.46 110.43 55.89 110.69C52.59 112.19 49.54 114.46 47 117C37.44 119.87 32.45 127.31 29.4 133.2Z" fill="url(#ws-cuff)" class="ws-limb"/>
+    <path d="M79.46 102.56Q72.75 104.58 66.41 108.73Q68.12 108.45 69.83 108.43C72.34 107.49 74.53 106.45 76.49 105.37C77.64 104.46 78.59 103.52 79.46 102.56Z" fill="url(#ws-cuff)" class="ws-limb"/>
+    <path d="M34 142Q41 141 49 136C55 133 59 128 59 126C57.11 128.52 53.23 130.65 49.87 131.12C44.73 137.28 37.35 138.26 33 140L30.2 144.91C29.92 146.04 29.59 147.11 29 148L29 143L25.32 150.36C25.08 151.54 24.84 152.73 24.61 153.93L26 153L28 149L31 149L34 142Z" fill="url(#ws-cuff)" class="ws-limb"/>
+    <path d="M44.93 129.17C44.95 129.45 44.97 129.73 45 130C46.11 131.11 47.9 131.4 49.87 131.12C44.73 137.28 37.35 138.26 33 140L30.2 144.91C30.85 142.21 31.19 139.11 34 137Q31.72 137 27.12 142.21C27.18 141.94 27.25 141.67 27.31 141.4Q30.07 138.68 33 137C35.79 135.61 37.97 133.97 39.97 132.47C41.67 131.19 43.24 130.01 44.93 129.17Z" fill="url(#ws-sleeve)" class="ws-limb"/>
+    <path d="M25.32 150.36L29 143L29 148C29.59 147.11 29.92 146.04 30.2 144.91C30.85 142.21 31.19 139.11 34 137Q31.72 137 27.12 142.21C26.49 144.88 25.89 147.59 25.32 150.36Z" fill="url(#ws-armsun)" class="ws-limb"/>
+    <path d="M61.43 137.79C59.38 138.19 57.05 138.23 54.28 137.66C52.68 137.33 50.93 136.79 49 136C55 133 59 128 59 126C57.11 128.52 53.23 130.65 49.87 131.12C47.9 131.4 46.11 131.11 45 130C44.97 129.73 44.95 129.45 44.93 129.17C44.49 120.28 52.39 109 65 109Q65.18 108.96 65.36 108.92Q65.89 108.81 66.41 108.73Q68.12 108.45 69.83 108.43C67.24 109.41 64.32 110.29 61 111C64.16 111.7 66.58 112.78 68.44 114.09Q65.85 116.11 64.17 118.88Q61 124.1 61 132C60.96 134.04 61.11 135.97 61.43 137.79Z" fill="url(#ws-rift)" class="ws-limb"/>
+    <path d="M61 111C64.32 110.29 67.24 109.41 69.83 108.43C72.34 107.49 74.53 106.45 76.49 105.37C75.1 106.47 73.4 107.53 71.14 108.52Q75.54 106.83 78.93 108.02Q81.27 108.85 83.13 111.06Q82.67 110.83 82.19 110.65Q80.53 110.04 78.62 110.08L78.61 110.08Q78.45 110.08 78.29 110.09Q77.82 110.11 77.34 110.17Q77.22 110.19 77.09 110.21Q76.94 110.23 76.8 110.25Q76.46 110.31 76.12 110.39Q76.08 110.39 76.04 110.4Q76.03 110.4 76.02 110.41Q75.93 110.43 75.83 110.45Q75.62 110.5 75.41 110.56Q75.28 110.59 75.14 110.63Q75 110.67 74.85 110.72Q74.83 110.72 74.82 110.73Q74.74 110.75 74.66 110.78Q74.62 110.79 74.58 110.8Q74.29 110.9 74 111Q70.83 112.22 68.44 114.09C66.58 112.78 64.16 111.7 61 111Z" fill="url(#ws-neckline)" class="ws-limb"/>
+    <path d="M100 105L100 100C99.18 99.34 98.41 98.69 97.68 98.06C96.86 97.35 96.08 96.69 95.32 96.11C92.85 94.2 90.59 93.19 87.67 94.63C87.45 94.74 87.23 94.86 87 95C86.66 95.24 86.34 95.48 86.03 95.72C83.71 97.55 82.2 99.37 80.7 101.14C80.29 101.62 79.88 102.09 79.46 102.56C78.59 103.52 77.64 104.46 76.49 105.37C75.1 106.47 73.4 107.53 71.14 108.52Q75.54 106.83 78.93 108.02Q81.27 108.85 83.13 111.06Q84.14 111.57 85.05 112.35Q85.24 112.35 85.42 112.36Q86.75 112.23 88.08 112.23Q95.04 111.38 100 105Z" fill="url(#ws-burnish)" class="ws-limb"/>
+    <path d="M170.6 133.2C167.55 127.31 162.56 119.87 153 117C150.46 114.46 147.41 112.19 144.11 110.69C143.54 110.43 142.96 110.19 142.38 109.98C142.2 109.92 142.03 109.86 141.85 109.8C139.51 109.03 137.08 108.68 134.64 108.92Q134.82 108.96 135 109C147.61 109 155.51 120.28 155.07 129.17C156.76 130.01 158.33 131.19 160.03 132.47C162.03 133.97 164.21 135.61 167 137Q169.93 138.68 172.69 141.4C172.02 138.62 171.32 135.88 170.6 133.2Z" fill="url(#ws-cuffR)" class="ws-limb"/>
+    <path d="M133.59 108.73Q127.25 104.58 120.54 102.56C121.41 103.52 122.36 104.46 123.51 105.37C125.47 106.45 127.66 107.49 130.17 108.43Q131.88 108.45 133.59 108.73Z" fill="url(#ws-cuffR)" class="ws-limb"/>
+    <path d="M151 136Q159 141 166 142L169 149L172 149L174 153L175.39 153.93C175.16 152.73 174.92 151.54 174.68 150.36L171 143L171 148C170.41 147.11 170.08 146.04 169.8 144.91L167 140C162.65 138.26 155.27 137.28 150.13 131.12C146.77 130.65 142.89 128.52 141 126C141 128 145 133 151 136Z" fill="url(#ws-cuffR)" class="ws-limb"/>
+    <path d="M172.69 141.4Q169.93 138.68 167 137C164.21 135.61 162.03 133.97 160.03 132.47C158.33 131.19 156.76 130.01 155.07 129.17C155.05 129.45 155.03 129.73 155 130C153.89 131.11 152.1 131.4 150.13 131.12C155.27 137.28 162.65 138.26 167 140L169.8 144.91C169.15 142.21 168.81 139.11 166 137Q168.28 137 172.88 142.21C172.82 141.94 172.75 141.67 172.69 141.4Z" fill="url(#ws-sleeve)" class="ws-limb"/>
+    <path d="M172.88 142.21Q168.28 137 166 137C168.81 139.11 169.15 142.21 169.8 144.91C170.08 146.04 170.41 147.11 171 148L171 143L174.68 150.36C174.11 147.59 173.51 144.88 172.88 142.21Z" fill="url(#ws-armsun)" class="ws-limb"/>
+    <path d="M138.57 137.79C138.89 135.97 139.04 134.04 139 132Q139 124.1 135.83 118.88Q135.27 117.96 134.62 117.13Q133.29 115.44 131.56 114.09C133.42 112.78 135.84 111.7 139 111C135.69 110.29 132.76 109.41 130.17 108.43Q131.88 108.45 133.59 108.73Q134.12 108.81 134.64 108.92Q134.82 108.96 135 109C147.61 109 155.51 120.28 155.07 129.17C155.05 129.45 155.03 129.73 155 130C153.89 131.11 152.1 131.4 150.13 131.12C146.77 130.65 142.89 128.52 141 126C141 128 145 133 151 136C149.07 136.79 147.32 137.33 145.72 137.66C142.95 138.23 140.62 138.19 138.57 137.79Z" fill="url(#ws-riftR)" class="ws-limb"/>
+    <path d="M139 111C135.84 111.7 133.42 112.78 131.56 114.09Q129.48 112.46 126.81 111.33Q126.41 111.16 126 111Q125.71 110.9 125.42 110.8Q124.71 110.58 124.02 110.42Q123.61 110.32 123.2 110.25Q123.06 110.23 122.92 110.21Q122.73 110.18 122.54 110.16Q122.47 110.15 122.4 110.14Q122.04 110.1 121.69 110.09Q121.54 110.08 121.39 110.08Q119.48 110.04 117.81 110.65Q117.33 110.83 116.88 111.06Q118.73 108.85 121.07 108.02Q124.46 106.83 128.86 108.52C126.6 107.53 124.9 106.47 123.51 105.37C125.47 106.45 127.66 107.49 130.17 108.43C132.76 109.41 135.69 110.29 139 111Z" fill="url(#ws-necklineR)" class="ws-limb"/>
+    <path d="M102.32 98.06C101.59 98.69 100.82 99.34 100 100L100 105Q104.96 111.38 111.92 112.23Q113.25 112.23 114.58 112.36Q114.74 112.37 114.9 112.39L114.95 112.35Q115.86 111.57 116.88 111.06Q118.73 108.85 121.07 108.02Q124.46 106.83 128.86 108.52C126.6 107.53 124.9 106.47 123.51 105.37C122.36 104.46 121.41 103.52 120.54 102.56C120.12 102.09 119.71 101.62 119.3 101.14C117.8 99.37 116.3 97.55 113.97 95.72C113.66 95.48 113.34 95.24 113 95C112.77 94.86 112.55 94.74 112.33 94.63C109.41 93.19 107.15 94.2 104.68 96.11C103.92 96.69 103.14 97.35 102.32 98.06Z" fill="url(#ws-burnishR)" class="ws-limb"/>
+    <!-- head -->
+    <path d="M88.08 112.23Q95.04 111.38 100 105Q104.96 111.38 111.92 112.23Q105.96 112.25 100 115Q94.04 112.25 88.08 112.23Z" fill="url(#ws-reds)" class="ws-deep"/>
+    <path d="M100 115Q105.96 112.25 111.92 112.23Q113.25 112.23 114.58 112.36Q114.74 112.37 114.9 112.39Q110.09 116.52 108 128Q114.86 121.14 119.4 121.25Q119.93 121.27 120.43 121.38Q120.56 121.4 120.69 121.44Q120.88 121.49 121.07 121.56Q121.18 121.6 121.3 121.64Q121.66 121.79 122 122Q122.17 122.11 122.32 122.24Q117.66 129.34 113 132L110.96 133.28Q109.5 133.81 108 134Q102 135 100 138Q98 135 92 134Q90.5 133.81 89.04 133.28L87 132Q82.34 129.34 77.68 122.24Q77.83 122.11 78 122Q78.31 121.81 78.64 121.67Q78.67 121.66 78.7 121.64Q78.84 121.59 78.97 121.54Q79.16 121.48 79.34 121.43Q79.95 121.27 80.6 121.25Q85.14 121.14 92 128Q89.91 116.52 85.1 112.39Q85.08 112.37 85.05 112.35Q85.24 112.35 85.42 112.36Q86.75 112.23 88.08 112.23Q94.04 112.25 100 115Z" fill="url(#ws-faceSun)" class="ws-core"/>
+    <path d="M110.96 133.28L106.12 136.3C104.89 136.67 103.96 137.59 103.36 138.85Q100.97 140.6 100 144Q99.03 140.6 96.64 138.85C96.04 137.59 95.11 136.67 93.88 136.3L89.04 133.28Q90.5 133.81 92 134Q98 135 100 138Q102 135 108 134Q109.5 133.81 110.96 133.28Z" fill="url(#ws-lacquer)" class="ws-deep"/>
+    <path d="M92.76 152.21C93.6 151.56 94.35 150.83 95 150C97.62 146.5 98.04 141.78 96.64 138.85Q99.03 140.6 100 144Q100.97 140.6 103.36 138.85C101.96 141.78 102.38 146.5 105 150C105.65 150.83 106.4 151.56 107.24 152.21C107.36 152.3 107.48 152.38 107.6 152.47L107.09 152.84L100 158L98.03 156.57L97.83 156.42L92.4 152.47C92.52 152.38 92.64 152.3 92.76 152.21Z" fill="url(#ws-undercut)" class="ws-deep"/>
+    <path d="M93.88 136.3C93.05 136.05 92.09 136.06 91 136.4C90.13 136.64 89.36 136.85 88.65 137.03C88.27 137.13 87.91 137.22 87.57 137.3C85.56 137.78 84 138 82 138C79.6 138 77.92 137.28 76.96 135.63C76.32 134.52 76 133 76 131Q75.5 127.53 75.99 125.29Q76.41 123.37 77.55 122.35Q77.61 122.29 77.68 122.24Q82.34 129.34 87 132L89.04 133.28L93.88 136.3Z" fill="url(#ws-socket)" class="ws-deep"/>
+    <path d="M122.32 122.24Q117.66 129.34 113 132L110.96 133.28L106.12 136.3C106.95 136.05 107.91 136.06 109 136.4C109.87 136.64 110.64 136.85 111.35 137.03C111.73 137.13 112.09 137.22 112.43 137.3C114.44 137.78 116 138 118 138C120.4 138 122.08 137.28 123.04 135.63C123.68 134.52 124 133 124 131Q124.5 127.53 124.01 125.29Q123.6 123.39 122.48 122.38Q122.4 122.31 122.32 122.24Z" fill="url(#ws-socketR)" class="ws-deep"/>
+    <!-- horn -->
+    <path d="M82 138Q76 144 75 154C75.62 154.22 76.24 154.41 76.86 154.57C78.27 154.94 79.67 155.18 81.03 155.28C82.87 155.42 84.64 155.32 86.31 155Q84.5 145.61 87.57 137.3C85.56 137.78 84 138 82 138Z" fill="url(#ws-sideHorn)" class="ws-honey"/>
+    <path d="M87.57 137.3Q84.5 145.61 86.31 155C86.38 154.99 86.45 154.97 86.53 154.96C87.82 154.69 89.04 154.29 90.17 153.76C90.95 153.4 91.68 152.98 92.35 152.5C92.37 152.49 92.38 152.48 92.4 152.47C92.52 152.38 92.64 152.3 92.76 152.21C93.6 151.56 94.35 150.83 95 150C97.62 146.5 98.04 141.78 96.64 138.85C96.04 137.59 95.11 136.67 93.88 136.3C93.05 136.05 92.09 136.06 91 136.4C90.13 136.64 89.36 136.85 88.65 137.03C88.27 137.13 87.91 137.22 87.57 137.3Z" fill="url(#ws-amber)" class="ws-honey"/>
+    <path d="M76 131L61 132C60.96 134.04 61.11 135.97 61.43 137.79C61.63 138.91 61.9 139.99 62.23 141.02C62.54 141.98 62.9 142.9 63.32 143.78Q70.25 138.64 76.96 135.63C76.32 134.52 76 133 76 131Z" fill="url(#ws-lightHorn)" class="ws-honey"/>
+    <path d="M76.96 135.63Q70.25 138.64 63.32 143.78C63.44 144.04 63.57 144.29 63.7 144.55C64.25 145.58 64.88 146.55 65.58 147.46C67.58 150.03 70.2 152.04 73.36 153.38C73.89 153.6 74.44 153.81 75 154Q76 144 82 138C79.6 138 77.92 137.28 76.96 135.63Z" fill="url(#ws-topaz)" class="ws-honey"/>
+    <path d="M76 131L61 132Q61 124.1 64.17 118.88L75.99 125.29Q75.5 127.53 76 131Z" fill="url(#ws-bronz)" class="ws-honey"/>
+    <path d="M78 122L74 111Q70.83 112.22 68.44 114.09Q65.85 116.11 64.17 118.88L75.99 125.29Q76.41 123.37 77.55 122.35Q77.61 122.29 77.68 122.24Q77.83 122.11 78 122Z" fill="url(#ws-russet)" class="ws-honey"/>
+    <path d="M77.34 110.17Q77.22 110.19 77.09 110.21Q76.94 110.23 76.8 110.25Q76.46 110.31 76.12 110.39Q76.08 110.39 76.04 110.4Q76.03 110.4 76.02 110.41Q75.93 110.43 75.83 110.45Q75.62 110.5 75.41 110.56Q75.28 110.59 75.14 110.63Q75 110.67 74.85 110.72Q74.83 110.72 74.82 110.73Q74.74 110.75 74.66 110.78Q74.62 110.79 74.58 110.8Q74.29 110.9 74 111L78 122Q78.31 121.81 78.64 121.67Q78.67 121.66 78.7 121.64Q78.84 121.59 78.97 121.54Q79.16 121.48 79.34 121.43Q79.95 121.27 80.6 121.25Q85.14 121.14 92 128Q89.91 116.52 85.1 112.39Q85.08 112.37 85.05 112.35Q84.14 111.57 83.13 111.06Q82.67 110.83 82.19 110.65Q80.53 110.04 78.62 110.08L78.61 110.08Q78.45 110.08 78.29 110.09Q77.82 110.11 77.34 110.17Z" fill="url(#ws-sideHorn)" class="ws-honey"/>
+    <path d="M118 138Q124 144 125 154C121.07 155.37 117.15 155.66 113.69 155Q115.5 145.61 112.43 137.3C114.44 137.78 116 138 118 138Z" fill="url(#ws-sideHorn)" class="ws-honey"/>
+    <path d="M112.43 137.3Q115.5 145.61 113.69 155C113.42 154.95 113.14 154.89 112.87 154.82C111.56 154.51 110.32 154.04 109.19 153.45C108.65 153.16 108.13 152.85 107.65 152.5C107.63 152.49 107.62 152.48 107.6 152.47C107.48 152.38 107.36 152.3 107.24 152.21C106.4 151.56 105.65 150.83 105 150C102.38 146.5 101.96 141.78 103.36 138.85C103.96 137.59 104.89 136.67 106.12 136.3C106.95 136.05 107.91 136.06 109 136.4C109.87 136.64 110.64 136.85 111.35 137.03C111.73 137.13 112.09 137.22 112.43 137.3Z" fill="url(#ws-amber)" class="ws-honey"/>
+    <path d="M124 131L139 132C139.04 134.04 138.89 135.97 138.57 137.79C138.37 138.91 138.1 139.99 137.77 141.02C137.46 141.98 137.1 142.9 136.68 143.78Q129.75 138.64 123.04 135.63C123.68 134.52 124 133 124 131Z" fill="url(#ws-lightHorn)" class="ws-honey"/>
+    <path d="M123.04 135.63Q129.75 138.64 136.68 143.78C136.56 144.04 136.43 144.29 136.3 144.55C135.7 145.67 135.02 146.72 134.24 147.68C133.73 148.32 133.17 148.93 132.58 149.5C130.9 151.11 128.91 152.42 126.64 153.38C126.11 153.6 125.56 153.81 125 154Q124 144 118 138C120.4 138 122.08 137.28 123.04 135.63Z" fill="url(#ws-topaz)" class="ws-honey"/>
+    <path d="M124 131L139 132Q139 124.1 135.83 118.88L124.01 125.29Q124.5 127.53 124 131Z" fill="url(#ws-bronz)" class="ws-honey"/>
+    <path d="M126 111L122 122Q122.17 122.11 122.32 122.24Q122.4 122.31 122.48 122.38Q123.6 123.39 124.01 125.29L135.83 118.88Q135.27 117.96 134.62 117.13Q133.29 115.44 131.56 114.09Q129.48 112.46 126.81 111.33Q126.41 111.16 126 111Z" fill="url(#ws-russet)" class="ws-honey"/>
+    <path d="M121.69 110.09Q121.54 110.08 121.39 110.08Q119.48 110.04 117.81 110.65Q117.33 110.83 116.88 111.06Q115.86 111.57 114.95 112.35L114.9 112.39Q110.09 116.52 108 128Q114.86 121.14 119.4 121.25Q119.93 121.27 120.43 121.38Q120.56 121.4 120.69 121.44Q120.88 121.49 121.07 121.56Q121.18 121.6 121.3 121.64Q121.66 121.79 122 122L126 111Q125.71 110.9 125.42 110.8Q124.71 110.58 124.02 110.42Q123.61 110.32 123.2 110.25Q123.06 110.23 122.92 110.21Q122.73 110.18 122.54 110.16Q122.47 110.15 122.4 110.14Q122.04 110.1 121.69 110.09Z" fill="url(#ws-sideHorn)" class="ws-honey"/>
+    <!-- star -->
+    <path d="M100 37.92L103.4 53.56L112.92 46.08L106.12 56.28L113 57.81L118.36 59L111.39 60.94L106.12 62.4L108.7 66.13L112.24 71.24L107.69 68.09L103.4 65.12L100 80.08L96.6 65.12L92.31 68.09L87.76 71.24L91.18 65.92L93.88 61.72L88.39 60.5L81.64 59L87 57.81L93.88 56.28L87.76 46.76L96.6 53.56L100 37.92Z" fill="url(#ws-starlight)" class="ws-bright"/>
+  </g>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M22.13 168.51Q24.29 169.87 26 172Q38.5 159.5 49.5 155.5Q60.5 151.5 70 156L76.86 154.57M150.5 155.5Q161.5 159.5 174 172Q175.71 169.87 177.87 168.51M135.74 154.08Q142.75 152.68 150.5 155.5M113.31 155.07C110.28 158.35 106.41 161.16 102 163.16M55.89 110.69L55 109L38.61 105.72M161.39 105.72L145 109L144.11 110.69" stroke="#28142d" stroke-width="2.23"/>
+    <path d="M76.86 154.57C78.27 154.94 79.67 155.18 81.03 155.28C82.87 155.42 84.64 155.32 86.31 155C86.38 154.99 86.45 154.97 86.53 154.96C87.82 154.69 89.04 154.29 90.17 153.76C90.95 153.4 91.68 152.98 92.35 152.5C92.37 152.49 92.38 152.48 92.4 152.47C92.52 152.38 92.64 152.3 92.76 152.21C93.6 151.56 94.35 150.83 95 150C97.62 146.5 98.04 141.78 96.64 138.85C96.04 137.59 95.11 136.67 93.88 136.3C93.05 136.05 92.09 136.06 91 136.4C90.13 136.64 89.36 136.85 88.65 137.03C88.27 137.13 87.91 137.22 87.57 137.3C85.56 137.78 84 138 82 138C79.6 138 77.92 137.28 76.96 135.63C76.32 134.52 76 133 76 131Q75.5 127.53 75.99 125.29Q76.41 123.37 77.55 122.35Q77.61 122.29 77.68 122.24Q77.83 122.11 78 122Q78.31 121.81 78.64 121.67Q78.67 121.66 78.7 121.64Q78.84 121.59 78.97 121.54Q79.16 121.48 79.34 121.43Q79.95 121.27 80.6 121.25Q85.14 121.14 92 128Q89.91 116.52 85.1 112.39Q85.08 112.37 85.05 112.35Q84.14 111.57 83.13 111.06Q82.67 110.83 82.19 110.65Q80.53 110.04 78.62 110.08L78.61 110.08Q78.45 110.08 78.29 110.09Q77.82 110.11 77.34 110.17Q77.22 110.19 77.09 110.21Q76.94 110.23 76.8 110.25Q76.46 110.31 76.12 110.39Q76.08 110.39 76.04 110.4Q76.03 110.4 76.02 110.41Q75.93 110.43 75.83 110.45Q75.62 110.5 75.41 110.56Q75.28 110.59 75.14 110.63Q75 110.67 74.85 110.72Q74.83 110.72 74.82 110.73Q74.74 110.75 74.66 110.78Q74.62 110.79 74.58 110.8Q74.29 110.9 74 111Q70.83 112.22 68.44 114.09Q65.85 116.11 64.17 118.88Q61 124.1 61 132C60.96 134.04 61.11 135.97 61.43 137.79C61.63 138.91 61.9 139.99 62.23 141.02C62.54 141.98 62.9 142.9 63.32 143.78C63.44 144.04 63.57 144.29 63.7 144.55C64.25 145.58 64.88 146.55 65.58 147.46C67.58 150.03 70.2 152.04 73.36 153.38C73.89 153.6 74.44 153.81 75 154C75.62 154.22 76.24 154.41 76.86 154.57M107.6 152.47C107.62 152.48 107.63 152.49 107.65 152.5C108.13 152.85 108.65 153.16 109.19 153.45C110.32 154.04 111.56 154.51 112.87 154.82C113.14 154.89 113.42 154.95 113.69 155C117.15 155.66 121.07 155.37 125 154C125.56 153.81 126.11 153.6 126.64 153.38C128.91 152.42 130.9 151.11 132.58 149.5C133.17 148.93 133.73 148.32 134.24 147.68C135.02 146.72 135.7 145.67 136.3 144.55C136.43 144.29 136.56 144.04 136.68 143.78C137.1 142.9 137.46 141.98 137.77 141.02C138.1 139.99 138.37 138.91 138.57 137.79C138.89 135.97 139.04 134.04 139 132Q139 124.1 135.83 118.88Q135.27 117.96 134.62 117.13Q133.29 115.44 131.56 114.09Q129.48 112.46 126.81 111.33Q126.41 111.16 126 111Q125.71 110.9 125.42 110.8Q124.71 110.58 124.02 110.42Q123.61 110.32 123.2 110.25Q123.06 110.23 122.92 110.21Q122.73 110.18 122.54 110.16Q122.47 110.15 122.4 110.14Q122.04 110.1 121.69 110.09Q121.54 110.08 121.39 110.08Q119.48 110.04 117.81 110.65Q117.33 110.83 116.88 111.06Q115.86 111.57 114.95 112.35L114.9 112.39Q110.09 116.52 108 128Q114.86 121.14 119.4 121.25Q119.93 121.27 120.43 121.38Q120.56 121.4 120.69 121.44Q120.88 121.49 121.07 121.56Q121.18 121.6 121.3 121.64Q121.66 121.79 122 122Q122.17 122.11 122.32 122.24Q122.4 122.31 122.48 122.38Q123.6 123.39 124.01 125.29Q124.5 127.53 124 131C124 133 123.68 134.52 123.04 135.63C122.08 137.28 120.4 138 118 138C116 138 114.44 137.78 112.43 137.3C112.09 137.22 111.73 137.13 111.35 137.03C110.64 136.85 109.87 136.64 109 136.4C107.91 136.06 106.95 136.05 106.12 136.3C104.89 136.67 103.96 137.59 103.36 138.85C101.96 141.78 102.38 146.5 105 150C105.65 150.83 106.4 151.56 107.24 152.21C107.36 152.3 107.48 152.38 107.6 152.47" stroke="#32172b" stroke-width="2.18"/>
+    <path d="M81.03 155.28L80.64 155.41L76.35 159.34L74.3 164.52L74.19 169.94L75.49 175.34L78.42 181.57L79.79 183.41L77.65 184.29L72.73 185.15L68.04 184.91L65.42 184.2C65.58 184.03 65.74 183.87 65.89 183.7C68.33 181 69.91 177.87 70.63 174.73C71.36 171.58 71.26 168.4 70.12 165.56C68.98 162.72 66.6 160.23 63.37 159.26C60.14 158.28 56.39 158.78 52.4 160.61L47.83 163.78L45.24 167.96C44.63 167.5 43.91 167.14 43.1 166.91C41.67 166.5 39.98 166.54 38.21 167.16C35.62 168.02 33.58 169.89 32.48 172.17C31.38 174.46 31.17 177.11 31.73 179.68C32.3 182.24 33.64 184.76 35.73 186.81C35.97 187.05 36.23 187.28 36.49 187.51M124.29 197.47L131.38 193.68L137.21 187.42L140.56 180.03L141.55 172.1L140.43 164.13L137.42 156.53L135.74 154.08L132.63 149.54L132.58 149.5M102 163.16L102.79 166.18L102.46 171.54L101.03 176.14L98.67 180.58L97.07 182.62L101.29 184.79L106.5 186.09L112.35 186.03L118.99 184.34L123.06 181.62L125.3 178.33L126.17 174.52L125.82 170.1L124.12 165.4L121.03 160.85L116.94 157.11L113.31 155.07L112.87 154.82M86.26 164.86L87.64 164.46L89.98 164.41L91.12 164.81L91.74 165.39L92.21 166.54L92.34 168.51L91.86 171.13L90.65 174.08L89.59 175.66L87.54 172.36L86.29 169.12L85.93 166.7L86.05 165.44L86.26 164.86M53.58 168.81L55.6 167.39C58.41 166.02 60.26 165.96 61.35 166.23C62.44 166.5 63.1 167.07 63.64 168.26C64.18 169.46 64.4 171.28 64.01 173.29C63.61 175.3 62.63 177.46 60.99 179.37C60.44 180.02 59.81 180.64 59.1 181.21L56.68 179.33L54.34 176.61L52.96 173.97L52.53 171.92L52.72 170.28L53.58 168.81M45.48 177.44L44.46 173.2L44.75 170.92C44.73 170.91 44.71 170.89 44.69 170.88C44.03 170.38 43.28 170.11 42.48 170.09C41.69 170.06 40.82 170.26 39.79 170.84C37.98 171.58 37.06 172.67 36.56 173.99C36.06 175.3 36.03 176.89 36.51 178.48C36.98 180.08 37.96 181.64 39.39 182.87C40.82 184.1 42.69 185 45.07 185.32C46.58 185.52 48.32 185.48 50.31 185.08L48.18 182.71L45.64 178.13L45.56 177.81L45.48 177.44M39 189.25C39.87 189.74 40.81 190.15 41.82 190.49M44.13 191.08C47.58 191.73 51.6 191.45 56 189.99L56.05 189.98L56.21 190.1L61.36 192.66L67.18 194.27L73.55 194.71L75.75 194.39M43.91 191.04C43.98 191.05 44.05 191.07 44.13 191.08M86.78 191.14L86.2 191.49L80.35 193.71L76.3 194.3M97.47 197.51L95.48 196.89L88.48 192.71L86.78 191.14M113.65 199.97L104.1 199.58L102.08 198.95M120.81 198.49L113.65 199.97M102 163.16L101.41 160.92L98.03 156.57" stroke="#2a152b" stroke-width="2.04"/>
+    <path d="M100 83L100 80.08M100 37.92L100 25" stroke="#141832" stroke-width="2.05"/>
+    <path d="M100 80.08L96.6 65.12L92.31 68.09L87.76 71.24L91.18 65.92L93.88 61.72L88.39 60.5L81.64 59L87 57.81L93.88 56.28L87.76 46.76L96.6 53.56L100 37.92L103.4 53.56L112.92 46.08L106.12 56.28L113 57.81L118.36 59L111.39 60.94L106.12 62.4L108.7 66.13L112.24 71.24L107.69 68.09L103.4 65.12L100 80.08" stroke="#121124" stroke-width="2.04"/>
+    <path d="M92.31 68.09L100 83L107.69 68.09M77.86 44.39L84 52L87 57.81M91.18 65.92L88.39 60.5M113 57.81L116 52L122.14 44.39M111.39 60.94L108.7 66.13" stroke="#2a172b" stroke-width="2.23"/>
+    <path d="M60.76 64.96L61 65L84 77L70.12 52.93M84 77L95.32 96.11M100 100L100 83M54.67 74.06L75 85L87.67 94.63M50.86 80.41L73 88L86.03 95.72M45.05 91.33L73 100L80.7 101.14M129.88 52.93L116 77L139 65L139.25 64.96M116 77L104.68 96.11M145.33 74.06L125 85L112.33 94.63M149.14 80.41L127 88L113.97 95.72M119.3 101.14L127 100L154.95 91.33" stroke="#30162a" stroke-width="1.98"/>
+    <path d="M95.32 96.11C96.08 96.69 96.86 97.35 97.68 98.06C98.41 98.69 99.18 99.34 100 100C100.82 99.34 101.59 98.69 102.32 98.06C103.14 97.35 103.92 96.69 104.68 96.11C107.15 94.2 109.41 93.19 112.33 94.63C112.55 94.74 112.77 94.86 113 95C113.34 95.24 113.66 95.48 113.97 95.72C116.3 97.55 117.8 99.37 119.3 101.14C119.71 101.62 120.12 102.09 120.54 102.56Q127.25 104.58 133.59 108.73Q134.12 108.81 134.64 108.92C137.08 108.68 139.51 109.03 141.85 109.8C142.03 109.86 142.2 109.92 142.38 109.98C142.96 110.19 143.54 110.43 144.11 110.69C147.41 112.19 150.46 114.46 153 117C162.56 119.87 167.55 127.31 170.6 133.2M87.67 94.63C90.59 93.19 92.85 94.2 95.32 96.11M86.03 95.72C86.34 95.48 86.66 95.24 87 95C87.23 94.86 87.45 94.74 87.67 94.63M80.7 101.14C82.2 99.37 83.71 97.55 86.03 95.72M80.7 101.14C80.29 101.62 79.88 102.09 79.46 102.56Q72.75 104.58 66.41 108.73Q65.89 108.81 65.36 108.92C62.92 108.68 60.49 109.03 58.15 109.8C57.97 109.86 57.8 109.92 57.62 109.98C57.04 110.19 56.46 110.43 55.89 110.69C52.59 112.19 49.54 114.46 47 117C37.44 119.87 32.45 127.31 29.4 133.2M54.28 137.66C52.68 137.33 50.93 136.79 49 136Q41 141 34 142L31 149L28 149L26 153L24.61 153.93M54.28 137.66C57.05 138.23 59.38 138.19 61.43 137.79M175.39 153.93L174 153L172 149L169 149L166 142Q159 141 151 136C149.07 136.79 147.32 137.33 145.72 137.66C142.95 138.23 140.62 138.19 138.57 137.79" stroke="#351729" stroke-width="2.08"/>
+    <path d="M107.09 152.84L107.6 152.47M98.03 156.57L100 158L107.09 152.84M92.4 152.47L97.83 156.42L98.03 156.57M85.05 112.35Q85.24 112.35 85.42 112.36Q86.75 112.23 88.08 112.23Q95.04 111.38 100 105Q104.96 111.38 111.92 112.23Q113.25 112.23 114.58 112.36Q114.74 112.37 114.9 112.39" stroke="#3b152a" stroke-width="1.63"/>
+    <path d="M26 172L49 144L54.28 137.66M62.23 141.02L49.5 155.5M145.72 137.66L151 144L174 172M137.77 141.02L150.5 155.5" stroke="#28142d" stroke-width="1.77"/>
+    <path d="M121.03 160.85L134.26 161.21L140.43 164.13M125.3 178.33L134.79 182.96L137.21 187.42M112.35 186.03L113.65 199.97M102.46 171.54L98.78 173.53L90.65 174.08M87.64 164.46L86.53 154.96M77.65 184.29L80.35 193.71M52.4 160.61L55.6 167.39M38.21 167.16L39.79 170.84M52.96 173.97L51.21 182.2L51.85 186.8M95.48 196.89L94.05 191.85L96.57 182.36M80.14 177.03L89.74 175.91M75.49 175.34L80.14 177.03" stroke="#601d31" stroke-width="1.32"/>
+    <path d="M86.78 191.14L82.78 187.45L79.79 183.41M89.59 175.66L89.74 175.91L92.8 179.36L96.57 182.36L97.07 182.62M44.75 170.92L45.09 168.2L45.24 167.96M51.85 186.8L50.31 185.08" stroke="#2c1228" stroke-width="2.11"/>
+    <path d="M59.1 181.21L59.86 181.8L63.7 183.73L65.42 184.2M56 189.99L55.98 189.92L51.85 186.8" stroke="#3b1428" stroke-width="1.84"/>
+    <path d="M27.31 141.4Q30.07 138.68 33 137C35.79 135.61 37.97 133.97 39.97 132.47C41.67 131.19 43.24 130.01 44.93 129.17C44.49 120.28 52.39 109 65 109Q65.18 108.96 65.36 108.92M66.41 108.73Q68.12 108.45 69.83 108.43C72.34 107.49 74.53 106.45 76.49 105.37M49 136C55 133 59 128 59 126C57.11 128.52 53.23 130.65 49.87 131.12C44.73 137.28 37.35 138.26 33 140L30.2 144.91C29.92 146.04 29.59 147.11 29 148L29 143L25.32 150.36M44.93 129.17C44.95 129.45 44.97 129.73 45 130C46.11 131.11 47.9 131.4 49.87 131.12M30.2 144.91C30.85 142.21 31.19 139.11 34 137Q31.72 137 27.12 142.21M69.83 108.43C67.24 109.41 64.32 110.29 61 111C64.16 111.7 66.58 112.78 68.44 114.09M134.64 108.92Q134.82 108.96 135 109C147.61 109 155.51 120.28 155.07 129.17C156.76 130.01 158.33 131.19 160.03 132.47C162.03 133.97 164.21 135.61 167 137Q169.93 138.68 172.69 141.4M123.51 105.37C125.47 106.45 127.66 107.49 130.17 108.43Q131.88 108.45 133.59 108.73M174.68 150.36L171 143L171 148C170.41 147.11 170.08 146.04 169.8 144.91L167 140C162.65 138.26 155.27 137.28 150.13 131.12C146.77 130.65 142.89 128.52 141 126C141 128 145 133 151 136M155.07 129.17C155.05 129.45 155.03 129.73 155 130C153.89 131.11 152.1 131.4 150.13 131.12M169.8 144.91C169.15 142.21 168.81 139.11 166 137Q168.28 137 172.88 142.21M131.56 114.09C133.42 112.78 135.84 111.7 139 111C135.69 110.29 132.76 109.41 130.17 108.43" stroke="#732134" stroke-width="1.26"/>
+    <path d="M76.49 105.37C77.64 104.46 78.59 103.52 79.46 102.56M76.49 105.37C75.1 106.47 73.4 107.53 71.14 108.52Q75.54 106.83 78.93 108.02Q81.27 108.85 83.13 111.06M120.54 102.56C121.41 103.52 122.36 104.46 123.51 105.37C124.9 106.47 126.6 107.53 128.86 108.52Q124.46 106.83 121.07 108.02Q118.73 108.85 116.88 111.06" stroke="#6b1626" stroke-width="1.26"/>
+    <path d="M100 105L100 100" stroke="#58152b" stroke-width="1.52"/>
+    <path d="M111.92 112.23Q105.96 112.25 100 115Q94.04 112.25 88.08 112.23M103.36 138.85Q100.97 140.6 100 144Q99.03 140.6 96.64 138.85" stroke="#631529" stroke-width="1.17"/>
+    <path d="M122.32 122.24Q117.66 129.34 113 132L110.96 133.28L106.12 136.3M89.04 133.28L87 132Q82.34 129.34 77.68 122.24M93.88 136.3L89.04 133.28" stroke="#50102a" stroke-width="1.16"/>
+    <path d="M110.96 133.28Q109.5 133.81 108 134Q102 135 100 138Q98 135 92 134Q90.5 133.81 89.04 133.28" stroke="#57162f" stroke-width="1.14"/>
+    <path d="M82 138Q76 144 75 154M86.31 155Q84.5 145.61 87.57 137.3M76 131L61 132M63.32 143.78Q70.25 138.64 76.96 135.63M64.17 118.88L75.99 125.29M78 122L74 111M118 138Q124 144 125 154M113.69 155Q115.5 145.61 112.43 137.3M124 131L139 132M136.68 143.78Q129.75 138.64 123.04 135.63M135.83 118.88L124.01 125.29M126 111L122 122" stroke="#572031" stroke-width="1.8"/>
+
+  </g>
     <!-- Woman clothed with the sun -->
     <g mask="url(#sun-mask-moon)">
       <g mask="url(#sun-mask-gown)">
@@ -2938,7 +2728,6 @@
       </g>
     </g>
     <use href="#sun-cut-crescent" fill="none" stroke="#592331" stroke-width="2.3"/>
-    <use href="#v-star" transform="translate(100 59) scale(0.68)"/>
   </g>
 <g opacity=".93">
     <use href="#v-borders"/>
