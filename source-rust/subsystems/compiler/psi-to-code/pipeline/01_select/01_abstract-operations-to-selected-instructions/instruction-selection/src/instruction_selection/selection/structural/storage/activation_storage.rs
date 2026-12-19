@@ -150,6 +150,10 @@ fn emit_division(
     row: &LegalizedScalarInstruction,
 ) -> Result<(), SelectedInstructionError> {
     let invalid = SelectedInstructionError::custody;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (result, source, layout) = match &row.kind {
         LegalizedScalarInstructionKind::SplitActivationClaim {
             result,

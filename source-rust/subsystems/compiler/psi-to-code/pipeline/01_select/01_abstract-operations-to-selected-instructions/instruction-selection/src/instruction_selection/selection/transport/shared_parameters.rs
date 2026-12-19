@@ -628,7 +628,9 @@ fn analyze_slots(
         .iter()
         .filter_map(|b| match b.origin {
             SelectedBlockOrigin::Source(src) => Some(src.get() as usize + 1),
-            _ => None,
+            SelectedBlockOrigin::Operation { .. }
+            | SelectedBlockOrigin::CaseDispatch { .. }
+            | SelectedBlockOrigin::EdgeTransfer { .. } => None,
         })
         .max()
         .unwrap_or(0);
@@ -665,7 +667,28 @@ fn analyze_slots(
                     SelectedMemoryAccessRole::AddressLocal { slot } if access.byte_offset == 0 => {
                         addr_local[access.instruction.0 as usize] = Some((owner, slot));
                     }
-                    _ => {}
+                    SelectedMemoryAccessRole::ReadReturnedView { .. }
+                    | SelectedMemoryAccessRole::ReadByteSpan { .. }
+                    | SelectedMemoryAccessRole::WriteByteSpan { .. }
+                    | SelectedMemoryAccessRole::WriteByteSequence { .. }
+                    | SelectedMemoryAccessRole::ReadByteSequence { .. }
+                    | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+                    | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+                    | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+                    | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+                    | SelectedMemoryAccessRole::ReadElementView { .. }
+                    | SelectedMemoryAccessRole::WriteElementView { .. }
+                    | SelectedMemoryAccessRole::ReadPlace
+                    | SelectedMemoryAccessRole::WritePlace
+                    | SelectedMemoryAccessRole::ReadBacking
+                    | SelectedMemoryAccessRole::WriteBacking
+                    | SelectedMemoryAccessRole::ReadBackingSpan
+                    | SelectedMemoryAccessRole::WriteBackingSpan
+                    | SelectedMemoryAccessRole::ReadLocal { .. }
+                    | SelectedMemoryAccessRole::WriteLocal { .. }
+                    | SelectedMemoryAccessRole::AddressLocal { .. }
+                    | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                    | SelectedMemoryAccessRole::AddressOutgoing { .. } => {}
                 }
             }
         }
@@ -715,8 +738,34 @@ fn analyze_slots(
                     }
                 }
                 LocalStorageSlotId::StructuralBlockParameter { .. } => {}
-                other if !entry_has_preds => non_param_local_slots.push(other),
-                _ => {}
+                other @ LocalStorageSlotId::InvocationResult { .. }
+                | other @ LocalStorageSlotId::InvocationArgument { .. }
+                | other @ LocalStorageSlotId::StructuralParameter { .. }
+                | other @ LocalStorageSlotId::Spill { .. }
+                | other @ LocalStorageSlotId::Structural { .. }
+                | other @ LocalStorageSlotId::StructuralCallArgument { .. }
+                | other @ LocalStorageSlotId::EdgeSnapshot { .. }
+                | other @ LocalStorageSlotId::Boundary { .. }
+                | other @ LocalStorageSlotId::BoundaryResult { .. }
+                | other @ LocalStorageSlotId::Inlined { .. }
+                | other @ LocalStorageSlotId::WideScalar { .. }
+                | other @ LocalStorageSlotId::WideScratch { .. }
+                    if !entry_has_preds =>
+                {
+                    non_param_local_slots.push(other)
+                }
+                LocalStorageSlotId::InvocationResult { .. }
+                | LocalStorageSlotId::InvocationArgument { .. }
+                | LocalStorageSlotId::StructuralParameter { .. }
+                | LocalStorageSlotId::Spill { .. }
+                | LocalStorageSlotId::Structural { .. }
+                | LocalStorageSlotId::StructuralCallArgument { .. }
+                | LocalStorageSlotId::EdgeSnapshot { .. }
+                | LocalStorageSlotId::Boundary { .. }
+                | LocalStorageSlotId::BoundaryResult { .. }
+                | LocalStorageSlotId::Inlined { .. }
+                | LocalStorageSlotId::WideScalar { .. }
+                | LocalStorageSlotId::WideScratch { .. } => {}
             }
         }
         if non_param_local_slots.len() > 1 && !non_param_local_slots.is_sorted() {
@@ -730,6 +779,10 @@ fn analyze_slots(
                 if inst.provenance != SelectedInstructionProvenance::default() {
                     continue;
                 }
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+                )]
                 match inst.kind {
                     SelectedInstructionKind::FrameAddress {
                         slot: FrameStorageSlotId::Local(slot),
@@ -1238,7 +1291,7 @@ fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
                 let contrib = match edge {
                     EdgeSource::BlockSlot(j) if j as usize == slot_index => Lattice::Top,
                     EdgeSource::BlockSlot(j) => pass2[j as usize],
-                    _ => Lattice::Bottom,
+                    EdgeSource::Invariant(_) | EdgeSource::Opaque => Lattice::Bottom,
                 };
                 next = next.meet(contrib);
                 if next == Lattice::Bottom {
@@ -1536,7 +1589,9 @@ fn apply_address_promotions(
                         base: SelectedAddressBase::Register(register),
                         ..
                     } => subst(register),
-                    _ => {}
+                    SelectedStructuralTransport::Unused
+                    | SelectedStructuralTransport::ScalarReference { .. }
+                    | SelectedStructuralTransport::Address { .. } => {}
                 }
             }
             if let Some(case) = &mut successor.structural_case {
@@ -1578,7 +1633,10 @@ fn clear_noop_edge_bindings(
                         byte_offset: 0,
                         ..
                     } => has_address_candidate = true,
-                    _ => {}
+                    SelectedStructuralTransport::Unused
+                    | SelectedStructuralTransport::ScalarReference { .. }
+                    | SelectedStructuralTransport::WholeValue { .. }
+                    | SelectedStructuralTransport::Address { .. } => {}
                 }
             }
             if has_whole_value_candidate && has_address_candidate {
@@ -1657,7 +1715,8 @@ fn clear_noop_edge_bindings(
                 let dst = match binding.transport {
                     SelectedStructuralTransport::WholeValue { destination, .. }
                     | SelectedStructuralTransport::Address { destination, .. } => destination,
-                    _ => continue,
+                    SelectedStructuralTransport::Unused
+                    | SelectedStructuralTransport::ScalarReference { .. } => continue,
                 };
                 if !overwritten_slots.contains(&dst) {
                     binding.transport = SelectedStructuralTransport::Unused;
@@ -1764,7 +1823,10 @@ impl RegisterUsageStats {
                             stats.uses[reg.0 as usize] =
                                 stats.uses[reg.0 as usize].saturating_add(1);
                         }
-                        _ => {}
+                        SelectedStructuralTransport::Unused
+                        | SelectedStructuralTransport::ScalarReference { .. }
+                        | SelectedStructuralTransport::WholeValue { .. }
+                        | SelectedStructuralTransport::Address { .. } => {}
                     }
                 }
                 if let Some(case) = &succ.structural_case {
@@ -2377,7 +2439,8 @@ fn copy_unwritten(
                         let base = match binding.transport {
                             SelectedStructuralTransport::Address { base, .. }
                             | SelectedStructuralTransport::ScalarReference { base, .. } => base,
-                            _ => return false,
+                            SelectedStructuralTransport::Unused
+                            | SelectedStructuralTransport::WholeValue { .. } => return false,
                         };
                         match base {
                             SelectedAddressBase::Local(local) => local == slot,
@@ -2412,7 +2475,19 @@ fn copy_unwritten(
                 | SelectedMemoryAccessRole::WriteBackingSpan => {
                     access.place != copy.place || copy.instructions.contains(&access.instruction.0)
                 }
-                _ => true,
+                SelectedMemoryAccessRole::ReadReturnedView { .. }
+                | SelectedMemoryAccessRole::ReadByteSpan { .. }
+                | SelectedMemoryAccessRole::ReadByteSequence { .. }
+                | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+                | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::ReadElementView { .. }
+                | SelectedMemoryAccessRole::ReadPlace
+                | SelectedMemoryAccessRole::ReadBacking
+                | SelectedMemoryAccessRole::ReadBackingSpan
+                | SelectedMemoryAccessRole::ReadLocal { .. }
+                | SelectedMemoryAccessRole::AddressLocal { .. }
+                | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                | SelectedMemoryAccessRole::AddressOutgoing { .. } => true,
             })
 }
 
@@ -2726,7 +2801,17 @@ impl SlotWriteSummary {
                 | SelectedMemoryAccessRole::WriteBackingSpan => {
                     written_places.push(access.place);
                 }
-                _ => {}
+                SelectedMemoryAccessRole::ReadReturnedView { .. }
+                | SelectedMemoryAccessRole::ReadByteSpan { .. }
+                | SelectedMemoryAccessRole::ReadByteSequence { .. }
+                | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+                | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::ReadElementView { .. }
+                | SelectedMemoryAccessRole::ReadPlace
+                | SelectedMemoryAccessRole::ReadBacking
+                | SelectedMemoryAccessRole::ReadBackingSpan
+                | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                | SelectedMemoryAccessRole::AddressOutgoing { .. } => {}
             }
         }
         if !disallowed_slots.is_sorted() {
@@ -2812,7 +2897,19 @@ fn unwritten(
                 | SelectedMemoryAccessRole::WriteElementView { .. }
                 | SelectedMemoryAccessRole::WriteBacking
                 | SelectedMemoryAccessRole::WriteBackingSpan => descriptor || access.place != place,
-                _ => true,
+                SelectedMemoryAccessRole::ReadReturnedView { .. }
+                | SelectedMemoryAccessRole::ReadByteSpan { .. }
+                | SelectedMemoryAccessRole::ReadByteSequence { .. }
+                | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+                | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::ReadElementView { .. }
+                | SelectedMemoryAccessRole::ReadPlace
+                | SelectedMemoryAccessRole::ReadBacking
+                | SelectedMemoryAccessRole::ReadBackingSpan
+                | SelectedMemoryAccessRole::ReadLocal { .. }
+                | SelectedMemoryAccessRole::AddressLocal { .. }
+                | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                | SelectedMemoryAccessRole::AddressOutgoing { .. } => true,
             })
 }
 

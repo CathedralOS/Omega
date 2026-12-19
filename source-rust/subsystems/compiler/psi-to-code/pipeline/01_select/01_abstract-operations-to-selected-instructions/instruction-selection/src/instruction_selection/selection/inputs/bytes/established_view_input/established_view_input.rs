@@ -43,8 +43,12 @@ pub(crate) fn requires_descriptor(
                 legalized_operations::LegalizedScalarReturnValue::SharedDescriptor { place: returned } if *returned == place)
                 || matches!(&returned.value,
                 legalized_operations::LegalizedScalarReturnValue::Structural { source: legalized_operations::LegalizedStructuralCaseSource::OperationResult { result, .. } } if result.place == place)))
-        || source.instructions()
-            .any(|row| match &row.kind {
+        || source.instructions().any(|row| {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset query over full 110+ variant LegalizedScalarInstructionKind catalog for view descriptor uses"
+            )]
+            match &row.kind {
                 LegalizedScalarInstructionKind::Call(call) => call.arguments.iter().any(|argument|
                     matches!(argument, LegalizedScalarArgument::Structural { semantic, .. }
                         if semantic.place == place)),
@@ -66,7 +70,7 @@ pub(crate) fn requires_descriptor(
                     source.place == place && !source.path.is_empty(),
                 LegalizedScalarInstructionKind::ActivateTaskRegister { gdt, task_state, scratch, .. } =>
                     [gdt, task_state, scratch].into_iter().any(|argument| argument.place == place && !argument.path.is_empty()),
-LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
+                LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                     [gdt, scratch].into_iter().any(|argument| argument.place == place && !argument.path.is_empty()),
                 LegalizedScalarInstructionKind::ObserveStorageLocation { source, path, .. }
                 | LegalizedScalarInstructionKind::GlobalDescriptorTable { source, path, .. }
@@ -83,19 +87,20 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                 | LegalizedScalarInstructionKind::StructuralLeafCopy { source, .. } => *source == place,
                 LegalizedScalarInstructionKind::PackedIntegerUnary { source, .. }
                 | LegalizedScalarInstructionKind::PackedFloatUnary { source, .. } => {
-                source.place == place
-            }
-            LegalizedScalarInstructionKind::PackedIntegerBinary { left, right, .. }
-            | LegalizedScalarInstructionKind::PackedFloatBinary { left, right, .. } => {
+                    source.place == place
+                }
+                LegalizedScalarInstructionKind::PackedIntegerBinary { left, right, .. }
+                | LegalizedScalarInstructionKind::PackedFloatBinary { left, right, .. } => {
                     left.place == place || right.place == place
                 }
-            LegalizedScalarInstructionKind::PackedIntegerTernary { a, b, c, .. }
-            | LegalizedScalarInstructionKind::PackedFloatTernary { a, b, c, .. } => {
+                LegalizedScalarInstructionKind::PackedIntegerTernary { a, b, c, .. }
+                | LegalizedScalarInstructionKind::PackedFloatTernary { a, b, c, .. } => {
                     a.place == place || b.place == place || c.place == place
                 }
                 LegalizedScalarInstructionKind::StoreStructuralField { value, .. } => *value == place,
                 _ => false,
-            })
+            }
+        })
 }
 
 pub(crate) fn transferred(
@@ -188,6 +193,10 @@ fn declared_view_type(
         {
             return Some(result.structural_type);
         }
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         match &row.kind {
             LegalizedScalarInstructionKind::EstablishByteSequenceLiteral {
                 destination,
@@ -250,7 +259,10 @@ pub(crate) fn accepts_at(
         TargetStructuralArgumentSource::EstablishedElementView { psi_operation } => {
             (*psi_operation, true)
         }
-        _ => return None,
+        TargetStructuralArgumentSource::StructuralHome { .. }
+        | TargetStructuralArgumentSource::EstablishedPrimitiveLocal { .. }
+        | TargetStructuralArgumentSource::Placement(_)
+        | TargetStructuralArgumentSource::BlockParameter { .. } => return None,
     };
     // A mutable borrow may narrow to a shared borrow at the call site, but a
     // shared borrow can never widen to mutable.
@@ -277,6 +289,10 @@ pub(crate) fn accepts_at(
     {
         return None;
     }
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &producer.2.kind {
         LegalizedScalarInstructionKind::EstablishByteSequenceLiteral {
             destination,
@@ -398,6 +414,10 @@ pub(crate) fn accepts_view_loan(
     if producer.2.result.is_some() {
         return None;
     }
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (result, destination) = match &producer.2.kind {
         LegalizedScalarInstructionKind::EstablishElementView {
             result,

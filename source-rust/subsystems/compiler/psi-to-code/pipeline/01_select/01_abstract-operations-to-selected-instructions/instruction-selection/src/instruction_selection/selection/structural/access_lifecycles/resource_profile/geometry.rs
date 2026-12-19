@@ -224,7 +224,17 @@ impl Node {
                 };
                 scalar
             }
-            field => field.scalar_type().ok_or_else(invalid)?,
+            field @ StructuralFieldType::Scalar(_)
+            | field @ StructuralFieldType::Atomic(_)
+            | field @ StructuralFieldType::AtomicBoundedInteger(_)
+            | field @ StructuralFieldType::BoundedInteger(_)
+            | field @ StructuralFieldType::RefinedScalar(_)
+            | field @ StructuralFieldType::IeeeFloat(_)
+            | field @ StructuralFieldType::ByteSequence(_)
+            | field @ StructuralFieldType::PredicateByteSequence { .. }
+            | field @ StructuralFieldType::Erased { .. } => {
+                field.scalar_type().ok_or_else(invalid)?
+            }
         };
         let valid = if boolean {
             scalar == ScalarType::Boolean && self.width == 1

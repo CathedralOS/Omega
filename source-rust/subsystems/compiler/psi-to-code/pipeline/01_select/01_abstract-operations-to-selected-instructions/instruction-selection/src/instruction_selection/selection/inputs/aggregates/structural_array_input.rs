@@ -42,7 +42,19 @@ pub(crate) fn elements(
             }
             (element, count, layout.elements_offset, Some(count))
         }
-        _ => return None,
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => return None,
     };
     let geometry =
         crate::instruction_selection::structural_inputs::structural_reference_input::shape;

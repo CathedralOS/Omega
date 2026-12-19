@@ -66,6 +66,10 @@ fn checked_descriptor<'a>(
     else {
         return None;
     };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (view, mode, operands) = match &access.kind {
         Kind::ByteSequenceRead {
             source, indices, ..
@@ -139,6 +143,10 @@ impl<'a> CheckedAccess<'a> {
         instruction: &'a LegalizedScalarInstruction,
     ) -> Option<(ValueId, bool, AcceptedObligationFactIdentity)> {
         use LegalizedScalarInstructionKind as Kind;
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         let (index, length, obligation, accepted_fact) = match instruction.kind {
             Kind::ByteSequenceRead {
                 index,

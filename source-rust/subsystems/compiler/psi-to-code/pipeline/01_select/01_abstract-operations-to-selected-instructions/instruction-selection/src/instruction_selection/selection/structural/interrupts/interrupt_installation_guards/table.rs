@@ -221,7 +221,25 @@ mod tests {
                 } => {
                     assert_ne!(when_nonzero.block, when_zero.block);
                 }
-                other => panic!("expected ConditionalBranch terminator, got {other:?}"),
+                other @ SelectedTerminator::EliminateEmpty { .. }
+                | other @ SelectedTerminator::InvokeNoNormal { .. }
+                | other @ SelectedTerminator::OperationInvokeNoNormal { .. }
+                | other @ SelectedTerminator::OperationTrap { .. }
+                | other @ SelectedTerminator::Crash { .. }
+                | other @ SelectedTerminator::PrivilegeExit { .. }
+                | other @ SelectedTerminator::HostedExitProcess { .. }
+                | other @ SelectedTerminator::Jump { .. }
+                | other @ SelectedTerminator::ConditionalBranchZero { .. }
+                | other @ SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                | other @ SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                | other @ SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                | other @ SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                | other @ SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                | other @ SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                | other @ SelectedTerminator::Return { .. }
+                | other @ SelectedTerminator::TailCall { .. } => {
+                    panic!("expected ConditionalBranch terminator, got {other:?}")
+                }
             }
             let (last, body) = sealed
                 .instructions
@@ -250,6 +268,10 @@ mod tests {
             let mut last_compare = None;
             regs[attr_reg.0 as usize] = u64::from(byte);
             for ins in &emitted {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "test dispatches over full 595+ variant SelectedInstructionKind ISA catalog"
+                )]
                 match ins.kind {
                     SelectedInstructionKind::MaterializeI64 {
                         value: IntegerValue::Unsigned(value),

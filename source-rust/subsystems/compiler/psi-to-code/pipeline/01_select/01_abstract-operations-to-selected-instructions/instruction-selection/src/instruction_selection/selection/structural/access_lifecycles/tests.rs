@@ -159,6 +159,10 @@ pub(crate) fn execute_with_frame(
         let register =
             |operand: u16| instruction.operand(operand).unwrap().virtual_register.0 as usize;
         let value = |operand| registers[register(operand)];
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "test dispatches over full 595+ variant SelectedInstructionKind ISA catalog"
+        )]
         let (destination, result) = match instruction.kind {
             SelectedInstructionKind::FrameAddress { slot, byte_offset } => {
                 let (_, base) = frame
@@ -177,6 +181,10 @@ pub(crate) fn execute_with_frame(
             SelectedInstructionKind::Load16 { byte_offset }
             | SelectedInstructionKind::Load32 { byte_offset }
             | SelectedInstructionKind::Load64 { byte_offset } => {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "test dispatches over full 595+ variant SelectedInstructionKind ISA catalog"
+                )]
                 let width = match instruction.kind {
                     SelectedInstructionKind::Load16 { .. } => 2,
                     SelectedInstructionKind::Load32 { .. } => 4,
@@ -396,7 +404,23 @@ pub(crate) fn execute_operation(
                 }
             }
             SelectedTerminator::OperationTrap { .. } => return None,
-            unexpected => panic!("unexpected operation control {unexpected:?}"),
+            unexpected @ SelectedTerminator::EliminateEmpty { .. }
+            | unexpected @ SelectedTerminator::InvokeNoNormal { .. }
+            | unexpected @ SelectedTerminator::OperationInvokeNoNormal { .. }
+            | unexpected @ SelectedTerminator::Crash { .. }
+            | unexpected @ SelectedTerminator::PrivilegeExit { .. }
+            | unexpected @ SelectedTerminator::HostedExitProcess { .. }
+            | unexpected @ SelectedTerminator::ConditionalBranchZero { .. }
+            | unexpected @ SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | unexpected @ SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | unexpected @ SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | unexpected @ SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | unexpected @ SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | unexpected @ SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | unexpected @ SelectedTerminator::Return { .. }
+            | unexpected @ SelectedTerminator::TailCall { .. } => {
+                panic!("unexpected operation control {unexpected:?}")
+            }
         };
     }
     execute_with_frame(
@@ -497,7 +521,32 @@ fn failed_operation_assertion_traps_without_a_source_edge_or_continuation() {
                             trapped = true;
                             break;
                         }
-                        unexpected => panic!("unexpected assertion control {unexpected:?}"),
+                        unexpected @ SelectedTerminator::EliminateEmpty { .. }
+                        | unexpected @ SelectedTerminator::InvokeNoNormal { .. }
+                        | unexpected @ SelectedTerminator::OperationInvokeNoNormal { .. }
+                        | unexpected @ SelectedTerminator::Crash { .. }
+                        | unexpected @ SelectedTerminator::PrivilegeExit { .. }
+                        | unexpected @ SelectedTerminator::HostedExitProcess { .. }
+                        | unexpected @ SelectedTerminator::Jump { .. }
+                        | unexpected @ SelectedTerminator::ConditionalBranchZero { .. }
+                        | unexpected @ SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                        | unexpected @ SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                        | unexpected @ SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                            ..
+                        }
+                        | unexpected @ SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                            ..
+                        }
+                        | unexpected @ SelectedTerminator::ConditionalBranchU64LessOrEqual {
+                            ..
+                        }
+                        | unexpected @ SelectedTerminator::ConditionalBranchU64GreaterThan {
+                            ..
+                        }
+                        | unexpected @ SelectedTerminator::Return { .. }
+                        | unexpected @ SelectedTerminator::TailCall { .. } => {
+                            panic!("unexpected assertion control {unexpected:?}")
+                        }
                     }
                 }
                 assert_eq!(trapped, input == 0);
@@ -664,7 +713,32 @@ fn operation_owned_nested_loops_execute_without_semantic_edges() {
                                 when_zero.block
                             }
                         }
-                        unexpected => panic!("unexpected operation control {unexpected:?}"),
+                        unexpected @ SelectedTerminator::EliminateEmpty { .. }
+                        | unexpected @ SelectedTerminator::InvokeNoNormal { .. }
+                        | unexpected @ SelectedTerminator::OperationInvokeNoNormal { .. }
+                        | unexpected @ SelectedTerminator::OperationTrap { .. }
+                        | unexpected @ SelectedTerminator::Crash { .. }
+                        | unexpected @ SelectedTerminator::PrivilegeExit { .. }
+                        | unexpected @ SelectedTerminator::HostedExitProcess { .. }
+                        | unexpected @ SelectedTerminator::ConditionalBranchZero { .. }
+                        | unexpected @ SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                        | unexpected @ SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                        | unexpected @ SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                            ..
+                        }
+                        | unexpected @ SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                            ..
+                        }
+                        | unexpected @ SelectedTerminator::ConditionalBranchU64LessOrEqual {
+                            ..
+                        }
+                        | unexpected @ SelectedTerminator::ConditionalBranchU64GreaterThan {
+                            ..
+                        }
+                        | unexpected @ SelectedTerminator::Return { .. }
+                        | unexpected @ SelectedTerminator::TailCall { .. } => {
+                            panic!("unexpected operation control {unexpected:?}")
+                        }
                     };
                 }
                 execute(

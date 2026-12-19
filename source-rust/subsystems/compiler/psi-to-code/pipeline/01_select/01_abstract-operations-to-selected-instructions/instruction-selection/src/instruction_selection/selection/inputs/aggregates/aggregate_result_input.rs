@@ -127,7 +127,13 @@ pub(crate) fn parameter_homes(
                     }
                 }
             }
-            _ => {}
+            LegalizedScalarTerminator::EliminateEmpty { .. }
+            | LegalizedScalarTerminator::ExternalCompletion { .. }
+            | LegalizedScalarTerminator::Crash { .. }
+            | LegalizedScalarTerminator::PrivilegeExit { .. }
+            | LegalizedScalarTerminator::StructuralCase { .. }
+            | LegalizedScalarTerminator::Jump { .. }
+            | LegalizedScalarTerminator::Conditional { .. } => {}
         }
         for place in super::super::established_view_input::transferred_places(&block.terminator) {
             tracker.record(place, None);
@@ -316,8 +322,17 @@ pub(crate) fn parameter_homes(
                 }
                 LegalizedScalarInstructionKind::ElementViewFixedArray { source, .. }
                 | LegalizedScalarInstructionKind::SplitRun { source, .. }
-                | LegalizedScalarInstructionKind::InitializeByteRun { source, .. } => {
+                | LegalizedScalarInstructionKind::InitializeByteRun { source, .. }
+                | LegalizedScalarInstructionKind::SplitActivationClaim { source, .. } => {
                     mark(source.place);
+                }
+                LegalizedScalarInstructionKind::MergeRun { left, right, .. } => {
+                    mark(left.place);
+                    mark(right.place);
+                }
+                LegalizedScalarInstructionKind::MergeActivationClaim { lower, upper, .. } => {
+                    mark(lower.place);
+                    mark(upper.place);
                 }
                 LegalizedScalarInstructionKind::AccessLifecycle { operands, .. } => {
                     use operation_operands::access_lifecycles::AccessLifecycleOperands;
@@ -384,7 +399,60 @@ pub(crate) fn parameter_homes(
                         tracker.record(argument.place, Some(argument));
                     }
                 }
-                _ => {}
+                LegalizedScalarInstructionKind::StructuralCaseMembership { .. }
+                | LegalizedScalarInstructionKind::EstablishActivationClaim { .. }
+                | LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }
+                | LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. }
+                | LegalizedScalarInstructionKind::ProgramImageAddress { .. }
+                | LegalizedScalarInstructionKind::MachineAddress { .. }
+                | LegalizedScalarInstructionKind::ReadSegmentSelector { .. }
+                | LegalizedScalarInstructionKind::ReadTaskRegister { .. }
+                | LegalizedScalarInstructionKind::RegisterAccess { .. }
+                | LegalizedScalarInstructionKind::PortWrite { .. }
+                | LegalizedScalarInstructionKind::AtomicFence { .. }
+                | LegalizedScalarInstructionKind::SelectMachine { .. }
+                | LegalizedScalarInstructionKind::FloatResultPolicy { .. }
+                | LegalizedScalarInstructionKind::IeeeFloatCompare { .. }
+                | LegalizedScalarInstructionKind::IeeeFloatClassify { .. }
+                | LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
+                | LegalizedScalarInstructionKind::EstablishScalarArray { .. }
+                | LegalizedScalarInstructionKind::EstablishZeroedStructural { .. }
+                | LegalizedScalarInstructionKind::EstablishStructuralLocal { .. }
+                | LegalizedScalarInstructionKind::BorrowAt { .. }
+                | LegalizedScalarInstructionKind::ReleaseReference { .. }
+                | LegalizedScalarInstructionKind::DecomposeStructuralValue { .. }
+                | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
+                | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
+                | LegalizedScalarInstructionKind::EstablishTrivialAffineLocal { .. }
+                | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
+                | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
+                | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
+                | LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
+                | LegalizedScalarInstructionKind::Constant(_)
+                | LegalizedScalarInstructionKind::BoundarySettlement(_)
+                | LegalizedScalarInstructionKind::BooleanNot { .. }
+                | LegalizedScalarInstructionKind::IntegerWiden { .. }
+                | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+                | LegalizedScalarInstructionKind::IntegerExactCast { .. }
+                | LegalizedScalarInstructionKind::SaturatingBinary { .. }
+                | LegalizedScalarInstructionKind::TrappingBinary { .. }
+                | LegalizedScalarInstructionKind::TrappingConvert { .. }
+                | LegalizedScalarInstructionKind::WrappingRemainder { .. }
+                | LegalizedScalarInstructionKind::WrappingDivide { .. }
+                | LegalizedScalarInstructionKind::WrappingAdd { .. }
+                | LegalizedScalarInstructionKind::WrappingSubtract { .. }
+                | LegalizedScalarInstructionKind::WrappingMultiply { .. }
+                | LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
+                | LegalizedScalarInstructionKind::WrappingShiftRight { .. }
+                | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
+                | LegalizedScalarInstructionKind::ExactShiftRight { .. }
+                | LegalizedScalarInstructionKind::ExactBinary { .. }
+                | LegalizedScalarInstructionKind::BitwiseAnd { .. }
+                | LegalizedScalarInstructionKind::BitwiseOr { .. }
+                | LegalizedScalarInstructionKind::BitwiseXor { .. }
+                | LegalizedScalarInstructionKind::BitwiseNot { .. }
+                | LegalizedScalarInstructionKind::BitOp { .. }
+                | LegalizedScalarInstructionKind::Compare { .. } => {}
             }
         }
     }
@@ -546,6 +614,10 @@ pub(crate) fn call_completion<'a>(
     &'a terminal_psi::StructuralOperationResult,
     &'a calling_conventions::ValuePlacement,
 )> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset query over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &instruction.kind {
         LegalizedScalarInstructionKind::Call(call) => call_result(source, call),
         LegalizedScalarInstructionKind::NormalizedForeignCall(call) => {
@@ -612,7 +684,12 @@ pub(crate) fn call_result<'a>(
                 source.geometry(),
             )?
         }
-        _ => return None,
+        terminal_psi::StructuralTypeShape::Opaque
+        | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+        | terminal_psi::StructuralTypeShape::ByteSequence(_)
+        | terminal_psi::StructuralTypeShape::ElementView { .. }
+        | terminal_psi::StructuralTypeShape::AtomicCell(_)
+        | terminal_psi::StructuralTypeShape::TypeParameter => return None,
     };
     let shape = source.geometry().internal_owned_value_shape(
         result.structural_type,
@@ -946,7 +1023,9 @@ pub(crate) fn owned_argument_placement(placement: &calling_conventions::ValuePla
             {
                 (*value_byte_offset, *byte_size)
             }
-            _ => return false,
+            calling_conventions::ValueLocation::Register { .. }
+            | calling_conventions::ValueLocation::Stack { .. }
+            | calling_conventions::ValueLocation::Indirect { .. } => return false,
         };
         if byte_size == 0 {
             return false;

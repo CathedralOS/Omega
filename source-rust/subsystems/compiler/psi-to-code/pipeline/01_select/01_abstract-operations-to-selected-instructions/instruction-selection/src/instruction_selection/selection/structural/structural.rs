@@ -508,6 +508,10 @@ pub(crate) fn operation(
 ) -> Result<bool, SelectedInstructionError> {
     use crate::instruction_selection::selection::scalar_graph::{normalized_foreign, unit_call};
     use LegalizedScalarInstructionKind as Kind;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &row.kind {
         Kind::InstallStaticInterrupt { .. } => {
             interrupt_installation::emit(function, source, row, builder)?

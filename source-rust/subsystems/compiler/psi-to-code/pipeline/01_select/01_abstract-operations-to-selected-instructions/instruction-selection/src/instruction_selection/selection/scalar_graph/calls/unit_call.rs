@@ -196,6 +196,10 @@ pub(crate) fn retain_result(
         )
     {
         use selected_instructions::SelectedMemoryAccessRole;
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         let reference = match &operation.kind {
             LegalizedScalarInstructionKind::NormalizedForeignCall(call) => match &call.result {
                 target_vocabulary::TargetBoundaryResult::ScalarReference { home, codec } => Some((
@@ -203,7 +207,9 @@ pub(crate) fn retain_result(
                     runtime_abi::ScalarStorageCodec::decode(*codec)
                         .ok_or(SelectedInstructionError::custody())?,
                 )),
-                _ => None,
+                target_vocabulary::TargetBoundaryResult::Unit
+                | target_vocabulary::TargetBoundaryResult::Structural(_)
+                | target_vocabulary::TargetBoundaryResult::Scalar(_) => None,
             },
             _ => None,
         };

@@ -156,6 +156,10 @@ fn view_access_with_budget(
         if producers.next().is_some() || row.result.is_some() {
             return None;
         }
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         let result = match &row.kind {
             I::ByteSequenceSubslice { result, .. }
             | I::ElementViewSubslice { result, .. }
@@ -184,6 +188,10 @@ fn view_access_with_budget(
             return None;
         }
         initial.get_or_insert(access);
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         match &row.kind {
             I::StructuralLeafCopy {
                 source,
@@ -348,7 +356,16 @@ fn projected_source_access(
                 StructuralTypeShape::ByteSequence(
                     terminal_psi::ByteSequenceCarrier::BoundedOwned { .. },
                 ) => A::Owned,
-                _ => return None,
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => return None,
             }
         }
         StructuralStorageProjection::CollectionWindow { .. }

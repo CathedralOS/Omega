@@ -181,7 +181,19 @@ pub(crate) fn upgrade(
         StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BoundedView {
             ..
         }) => (backing(function, builder, row, source, indices)?, None),
-        _ => {
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => {
             let [pointer, length] = view_words(function, builder, row, source, indices)?;
             (pointer, Some(length))
         }
@@ -235,7 +247,21 @@ pub(crate) fn backing(
     )?;
     let output = transport_register(builder, source.place, geometry.byte_offset)?;
     match shape {
-        shape if descriptor || shape.is_borrowed_byte_carrier() => {
+        shape @ StructuralTypeShape::Opaque
+        | shape @ StructuralTypeShape::BorrowingOpaque { .. }
+        | shape @ StructuralTypeShape::Reference { .. }
+        | shape @ StructuralTypeShape::PrimitiveScalar(_)
+        | shape @ StructuralTypeShape::ByteSequence(_)
+        | shape @ StructuralTypeShape::ElementView { .. }
+        | shape @ StructuralTypeShape::Record { .. }
+        | shape @ StructuralTypeShape::FixedArray { .. }
+        | shape @ StructuralTypeShape::Sum { .. }
+        | shape @ StructuralTypeShape::Mixed { .. }
+        | shape @ StructuralTypeShape::TargetSum { .. }
+        | shape @ StructuralTypeShape::AtomicCell(_)
+        | shape @ StructuralTypeShape::TypeParameter
+            if descriptor || shape.is_borrowed_byte_carrier() =>
+        {
             footprint(
                 builder,
                 row,
@@ -286,7 +312,19 @@ pub(crate) fn backing(
         {
             builder.emit_address_offset(displacement, pointer, output, provenance(row))?;
         }
-        _ => return Err(invalid()),
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => return Err(invalid()),
     }
     Ok(output)
 }

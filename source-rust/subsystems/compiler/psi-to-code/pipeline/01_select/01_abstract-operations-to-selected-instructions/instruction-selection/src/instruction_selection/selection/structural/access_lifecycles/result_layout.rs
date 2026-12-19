@@ -46,7 +46,20 @@ fn cases<'input>(
 ) -> Result<&'input [StructuralCaseDeclaration], SelectedInstructionError> {
     match &declaration(types, identity)?.shape {
         StructuralTypeShape::Sum { cases } => Ok(cases),
-        _ => Err(failure("placement outcome must retain its core sum")),
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => {
+            Err(failure("placement outcome must retain its core sum"))
+        }
     }
 }
 

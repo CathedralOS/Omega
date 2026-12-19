@@ -75,7 +75,11 @@ fn count_vreg_uses(function: &SelectedFunction) -> Vec<u32> {
                         argument: r,
                         ..
                     } => bump(r),
-                    _ => {}
+                    selected_instructions::SelectedStructuralTransport::Unused
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::Address { .. } => {}
                 }
             }
             if let Some(case) = &succ.structural_case {
@@ -144,7 +148,9 @@ fn partition_tail_provenance<'a>(
                 PsiProvenance::Operation(operation) if operation != owner_op => {
                     relocated_work.push(*settlement);
                 }
-                _ => tail_data.work.push(*settlement),
+                PsiProvenance::Operation(_) | PsiProvenance::Edge(_) => {
+                    tail_data.work.push(*settlement)
+                }
             }
         }
     }
@@ -180,6 +186,10 @@ fn has_candidate_tail_call(function: &SelectedFunction) -> bool {
         if insts.is_empty() {
             continue;
         }
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+        )]
         match instruction.kind {
             SelectedInstructionKind::ReturnUnit => {
                 if matches!(
@@ -310,7 +320,23 @@ pub(crate) fn promote_with_register_flags(
                 instruction,
                 psi_return_edge,
             } => (instruction, *psi_return_edge),
-            _ => continue,
+            SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::Jump { .. }
+            | SelectedTerminator::ConditionalBranch { .. }
+            | SelectedTerminator::ConditionalBranchZero { .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | SelectedTerminator::TailCall { .. } => continue,
         };
         if has_mem_access
             .get(ret_inst.id.0 as usize)
@@ -328,6 +354,10 @@ pub(crate) fn promote_with_register_flags(
 
         // Locate the candidate `CallUnit` or `CallScalar` at the tail of the block,
         // skipping only pure single-use identity copies of the scalar call result.
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+        )]
         let (call_idx, is_scalar) = match ret_inst.kind {
             SelectedInstructionKind::ReturnUnit => {
                 let idx = insts.len() - 1;

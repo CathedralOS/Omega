@@ -122,7 +122,14 @@ impl SelectedInstructionError {
                 site,
                 reason,
             },
-            other => other,
+            other @ Self::SourceCustodyMismatch { .. }
+            | other @ Self::UnsupportedSourceShape { .. }
+            | other @ Self::AtomicFormUnavailable { .. }
+            | other @ Self::MissingConstraint(_)
+            | other @ Self::FunctionProjectionMismatch { .. }
+            | other @ Self::ConstraintOperandMismatch { .. }
+            | other @ Self::ConstraintEffectMismatch { .. }
+            | other @ Self::UseBeforeDefinition { .. } => other,
         }
     }
 }

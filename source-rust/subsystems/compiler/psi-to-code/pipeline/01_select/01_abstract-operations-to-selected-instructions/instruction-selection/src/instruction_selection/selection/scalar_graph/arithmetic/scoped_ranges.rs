@@ -135,6 +135,10 @@ impl ScopedValueRanges {
                 if result.scalar_type != ClosedScalarType::Boolean {
                     continue;
                 }
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                )]
                 match inst.kind {
                     LegalizedScalarInstructionKind::Compare {
                         predicate,
@@ -405,7 +409,13 @@ impl ScopedValueRanges {
                             }
                         }
                     }
-                    _ => {}
+                    LegalizedScalarTerminator::EliminateEmpty { .. }
+                    | LegalizedScalarTerminator::InvokeNoNormal { .. }
+                    | LegalizedScalarTerminator::ExternalCompletion { .. }
+                    | LegalizedScalarTerminator::Crash { .. }
+                    | LegalizedScalarTerminator::PrivilegeExit { .. }
+                    | LegalizedScalarTerminator::Return(_)
+                    | LegalizedScalarTerminator::ReturnCleanup { .. } => {}
                 }
             }
             let Ok(edge_offset) = u32::try_from(outgoing_edges.len()) else {
@@ -1195,7 +1205,9 @@ impl InlineRefinements {
                     entries.clear();
                     entries.extend_from_slice(next);
                 }
-                _ => *self = Self::Spill(Box::new(next.to_vec())),
+                Self::Empty | Self::One(_) | Self::Two(_) => {
+                    *self = Self::Spill(Box::new(next.to_vec()))
+                }
             },
         }
         true
@@ -1304,6 +1316,10 @@ fn visit_block_value_reads(
         if inst.result.is_none() {
             continue;
         }
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         match &inst.kind {
             LegalizedScalarInstructionKind::IntegerWiden { operand, .. }
             | LegalizedScalarInstructionKind::IntegerExactCast { operand, .. }
@@ -1524,7 +1540,13 @@ fn next_successor_block(
             }
             None
         }
-        _ => None,
+        LegalizedScalarTerminator::EliminateEmpty { .. }
+        | LegalizedScalarTerminator::InvokeNoNormal { .. }
+        | LegalizedScalarTerminator::ExternalCompletion { .. }
+        | LegalizedScalarTerminator::Crash { .. }
+        | LegalizedScalarTerminator::PrivilegeExit { .. }
+        | LegalizedScalarTerminator::Return(_)
+        | LegalizedScalarTerminator::ReturnCleanup { .. } => None,
     }
 }
 
@@ -1756,6 +1778,10 @@ fn transfer_instruction(
     let carrier = value_slots.carrier(slot);
     let get = |v: ValueId| lookup_effective(v, refinements, value_slots, def_slots);
 
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let computed = match &inst.kind {
         LegalizedScalarInstructionKind::Constant(constant) => ValueRange::from_constant(*constant)
             .and_then(|r| r.intersect(carrier))

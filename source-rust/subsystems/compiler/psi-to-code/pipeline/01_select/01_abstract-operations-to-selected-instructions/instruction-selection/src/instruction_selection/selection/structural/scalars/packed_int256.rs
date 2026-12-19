@@ -115,6 +115,10 @@ pub(super) fn emit_int256(
     );
     let vector_bytes = if wide { 64u32 } else { 32 };
     let geometry = source.geometry();
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (result, raw_inputs, input_count): (
         &terminal_psi::StructuralOperationResult,
         [Option<(&terminal_psi::StructuralArgument, u32, PackedArrayRole)>; 3],
@@ -135,6 +139,10 @@ pub(super) fn emit_int256(
             .ok_or_else(invalid)?;
             // Each input of the pair-joining operations is one half (or one
             // quarter) of the result; every other binary form reads 32 bytes.
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+            )]
             let (in_bytes, right_role) = match operation {
                 Bin::BroadcastPairI16x4ToI16x16 => (8, PackedArrayRole::RightInput),
                 Bin::ConcatPairU8x16ToU8x32 | Bin::ConcatPairI16x8ToI16x16 => {
@@ -164,6 +172,10 @@ pub(super) fn emit_int256(
                 PackedArrayRole::Result,
             )
             .ok_or_else(invalid)?;
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+            )]
             let in_bytes = match operation {
                 Un::ShiftRightArithmeticI16x16 { .. }
                 | Un::ShiftLeftI16x16 { .. }
@@ -276,6 +288,10 @@ pub(super) fn emit_int256(
         let (_, selected) =
             terminal_semantics::canonical_static_projection(geometry.iter(), root, &argument.path)
                 .ok_or_else(invalid)?;
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         let valid_type = match &row.kind {
             LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
                 terminal_semantics::packed_integer_array_type(
@@ -407,6 +423,10 @@ pub(super) fn emit_int256(
             )?;
             Ok(v)
         };
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         let vout = match &row.kind {
             LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
                 let (kind, semantic) = if *operation == Tern::SdotAddI8x32ToI32x8 {
@@ -676,6 +696,10 @@ pub(super) fn emit_int256(
                 return Ok(());
             }
             LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                )]
                 let (reg_kind, sem) = match operation {
                     Bin::WrappingAddI16x16 => (
                         SelectedInstructionKind::PackedAddI16x16Reg,
@@ -969,6 +993,10 @@ pub(super) fn emit_int256(
                         .keys
                         .packed_load_128
                         .ok_or_else(invalid)?;
+                    #[allow(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                    )]
                     let (reg_kind, sem) = match operation {
                         Un::WidenU8x16ToI16x16 => (
                             SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg,
@@ -1125,6 +1153,10 @@ fn emit_integer_chunks_128(
         )
     };
 
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &row.kind {
         LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
             let (kind, sem) = if *operation == Tern::SdotAddI8x32ToI32x8 {
@@ -1295,6 +1327,10 @@ fn emit_integer_chunks_128(
             | Bin::BitAndI16x16
             | Bin::BitAndNotI16x16
             | Bin::AbsDiffI16x16 => {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                )]
                 let (reg_kind, sem) = match operation {
                     Bin::WrappingAddI16x16 => (
                         SelectedInstructionKind::PackedAddI16x8Reg,
@@ -1667,6 +1703,10 @@ fn emit_integer_chunks_128(
             Bin::PackI32x8PairToI16x16Saturating | Bin::NarrowPairI16x16ToU8x32Saturating => {
                 // Linear order: result[0..16] packs left[0..16] with left[16..32];
                 // result[16..32] packs right[0..16] with right[16..32].
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                )]
                 let (reg_kind, sem) = match operation {
                     Bin::PackI32x8PairToI16x16Saturating => (
                         SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg,
@@ -1698,6 +1738,10 @@ fn emit_integer_chunks_128(
             | Un::ShiftLeftI16x16 { count }
             | Un::ShiftRightArithmeticI32x8 { count }
             | Un::ShiftRightLogicalI32x8 { count } => {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                )]
                 let (reg_kind, sem) = match operation {
                     Un::ShiftRightArithmeticI16x16 { .. } => (
                         SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg {

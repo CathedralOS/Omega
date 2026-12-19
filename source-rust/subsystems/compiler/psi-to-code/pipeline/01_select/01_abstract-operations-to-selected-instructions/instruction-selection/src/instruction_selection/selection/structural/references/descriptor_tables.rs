@@ -15,6 +15,10 @@ pub(crate) fn emit(
 ) -> Result<bool, SelectedInstructionError> {
     let placeholder = VirtualRegisterId(0);
     let mut operands = [placeholder; 6];
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (operation, key, operand_count) = match &row.kind {
         LegalizedScalarInstructionKind::ActivateTaskRegister {
             entries,

@@ -22,6 +22,10 @@ pub(crate) fn write(
     row: &LegalizedScalarInstruction,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (place, value, establishing) = match &row.kind {
         LegalizedScalarInstructionKind::EstablishPrimitiveLocal { result, value, .. } => {
             (result.place, *value, true)
@@ -128,6 +132,10 @@ pub(crate) fn read(
     } else {
         pointer
     };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let indices: &[legalized_operations::LegalizedRuntimeIndexOperand] = match &row.kind {
         LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. }
         | LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength { indices, .. }
@@ -310,6 +318,10 @@ fn read_from_fragments(
     byte_offset: u32,
     pointer_slots: &[crate::instruction_selection::structural_inputs::structural_reference_input::PointerSlot],
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let eligible_read = match &row.kind {
         LegalizedScalarInstructionKind::StructuralScalarFieldRead {
             source: argument,
@@ -610,6 +622,10 @@ fn projected_address(
             "storage address lost its checked referent geometry",
         )
     })?;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let indices = match &row.kind {
         LegalizedScalarInstructionKind::ObserveStorageLocation { indices, .. }
         | LegalizedScalarInstructionKind::GlobalDescriptorTable { indices, .. }
@@ -689,6 +705,10 @@ pub(crate) fn global_descriptor_table(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
 ) -> Result<bool, SelectedInstructionError> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (operation, place, key, byte_count, role) = match row.kind {
         LegalizedScalarInstructionKind::GlobalDescriptorTable {
             operation,

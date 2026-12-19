@@ -53,7 +53,10 @@ impl StorageAccess<'_> {
                     super::super::runtime_address::Written::None => {
                         SelectedMemoryAccessRole::ReadLocal { slot }
                     }
-                    _ => SelectedMemoryAccessRole::WriteLocal { slot },
+                    super::super::runtime_address::Written::Scalar(_)
+                    | super::super::runtime_address::Written::Structural => {
+                        SelectedMemoryAccessRole::WriteLocal { slot }
+                    }
                 },
             ),
             Self::Backing => super::super::memory(
@@ -66,7 +69,10 @@ impl StorageAccess<'_> {
                     super::super::runtime_address::Written::None => {
                         SelectedMemoryAccessRole::ReadBacking
                     }
-                    _ => SelectedMemoryAccessRole::WriteBacking,
+                    super::super::runtime_address::Written::Scalar(_)
+                    | super::super::runtime_address::Written::Structural => {
+                        SelectedMemoryAccessRole::WriteBacking
+                    }
                 },
             ),
         }

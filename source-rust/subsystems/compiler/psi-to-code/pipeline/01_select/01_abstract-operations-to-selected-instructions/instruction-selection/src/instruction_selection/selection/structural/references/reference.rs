@@ -16,6 +16,10 @@ pub(crate) fn establish(
     let address =
         crate::instruction_selection::selection::reference_input::establishment(source, row)
             .ok_or(invalid())?;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let result = match &row.kind {
         LegalizedScalarInstructionKind::EstablishReference { result, .. }
         | LegalizedScalarInstructionKind::UpgradeMutability { result, .. }

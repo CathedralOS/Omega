@@ -184,6 +184,10 @@ impl ConversionAliasPlan {
                 ) {
                     continue;
                 }
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                )]
                 match &instruction.kind {
                     // Exact arithmetic and backed-fact wrapping div/rem require
                     // operand ValueId identity in fact_transport verification.
@@ -315,6 +319,10 @@ pub(crate) fn emit(
     let result = operation.result.as_ref().ok_or_else(invalid)?;
     let scalar_type = result.scalar_type;
     let constraints = builder.constraints;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (operand, source_type) = match &operation.kind {
         LegalizedScalarInstructionKind::IntegerWiden {
             operand,

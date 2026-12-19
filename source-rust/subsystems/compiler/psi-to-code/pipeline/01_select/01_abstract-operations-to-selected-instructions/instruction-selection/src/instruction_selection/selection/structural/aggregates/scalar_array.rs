@@ -208,6 +208,10 @@ impl ByteSliceArrayAliasPlan {
         let mut written_byte_seqs: Vec<PlaceId> = Vec::new();
         for block in &function.blocks {
             for row in &block.instructions {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                )]
                 match &row.kind {
                     Kind::EstablishScalarArray {
                         elements, storage, ..
@@ -292,6 +296,10 @@ impl ByteSliceArrayAliasPlan {
             block_reads.clear();
             let mut block_reads_sorted = true;
             for row in &block.instructions {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                )]
                 match &row.kind {
                     Kind::ByteSequenceRead {
                         source,

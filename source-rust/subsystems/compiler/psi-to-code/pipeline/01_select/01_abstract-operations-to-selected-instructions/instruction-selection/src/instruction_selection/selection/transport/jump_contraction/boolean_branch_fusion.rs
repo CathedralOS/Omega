@@ -71,7 +71,22 @@ pub(super) fn thread_boolean_joins(
                 when_zero,
                 when_nonzero,
             } => (instruction, when_nonzero, when_zero),
-            _ => return false,
+            SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::Jump { .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | SelectedTerminator::Return { .. }
+            | SelectedTerminator::TailCall { .. } => return false,
         };
         j_term.operands.is_empty()
             && when_true.block != block.id
@@ -129,7 +144,11 @@ pub(super) fn thread_boolean_joins(
             | VirtualRegisterOrigin::StructuralParameter { .. } => {
                 bump(&mut uses, vreg.id, 2);
             }
-            _ => {}
+            VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::StructuralObservation { .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. }
+            | VirtualRegisterOrigin::InstructionResult { .. } => {}
         }
         if vreg.entry_fixed_view.is_some() {
             bump(&mut uses, vreg.id, 2);
@@ -256,7 +275,22 @@ pub(super) fn thread_boolean_joins(
                 when_zero,
                 when_nonzero,
             } => (instruction, when_nonzero, when_zero),
-            _ => continue,
+            SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::Jump { .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | SelectedTerminator::Return { .. }
+            | SelectedTerminator::TailCall { .. } => continue,
         };
         if !j_term.operands.is_empty()
             || !j_term.clobbers.is_empty()
@@ -620,7 +654,22 @@ pub(super) fn fuse_materialized_boolean_branches(
                 when_nonzero.role == SelectedSuccessorRole::Semantic
                     && when_zero.role == SelectedSuccessorRole::Semantic
             }
-            _ => false,
+            SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::Jump { .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | SelectedTerminator::Return { .. }
+            | SelectedTerminator::TailCall { .. } => false,
         };
         if !both_semantic {
             return false;
@@ -671,7 +720,10 @@ pub(super) fn fuse_materialized_boolean_branches(
             | VirtualRegisterOrigin::BlockParameter { .. } => {
                 bump(&mut uses, vreg.id, 2);
             }
-            _ => {}
+            VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::StructuralObservation { .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. } => {}
         }
         if vreg.entry_fixed_view.is_some() {
             bump(&mut uses, vreg.id, 2);
@@ -797,7 +849,22 @@ pub(super) fn fuse_materialized_boolean_branches(
                 when_nonzero.role == SelectedSuccessorRole::Semantic
                     && when_zero.role == SelectedSuccessorRole::Semantic
             }
-            _ => false,
+            SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::Jump { .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | SelectedTerminator::Return { .. }
+            | SelectedTerminator::TailCall { .. } => false,
         };
         if !both_semantic {
             continue;
@@ -901,6 +968,10 @@ pub(super) fn fuse_materialized_boolean_branches(
             BumpImmediateAndBranch(u128, SelectedInstructionKind),
         }
 
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+        )]
         let plan = match mat_kind {
             SelectedInstructionKind::MaterializeBooleanEqual => {
                 RewritePlan::Branch(SelectedInstructionKind::ConditionalBranchZero)
@@ -921,6 +992,10 @@ pub(super) fn fuse_materialized_boolean_branches(
                 }
                 let signed = mat_kind == SelectedInstructionKind::MaterializeBooleanI64LessOrEqual;
                 let cmp = &block.instructions[mat_idx - 1];
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+                )]
                 match cmp.kind {
                     SelectedInstructionKind::CompareI64
                         if cmp.operands.len() == 2
@@ -1029,11 +1104,30 @@ pub(super) fn fuse_materialized_boolean_branches(
                 when_zero,
                 when_nonzero,
             } => (instruction, when_nonzero, when_zero, true),
-            _ => unreachable!(),
+            SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::Jump { .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | SelectedTerminator::Return { .. }
+            | SelectedTerminator::TailCall { .. } => unreachable!(),
         };
         // Preserve the original fallthrough target block so we never disturb
         // `encoding-and-layout`'s unique-fallthrough invariant.
         let fused_kind = if fallthrough_is_true {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+            )]
             match new_branch_kind {
                 SelectedInstructionKind::ConditionalBranchZero => {
                     SelectedInstructionKind::ConditionalBranchNonZero

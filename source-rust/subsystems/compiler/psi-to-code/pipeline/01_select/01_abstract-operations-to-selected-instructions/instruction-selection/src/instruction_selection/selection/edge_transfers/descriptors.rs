@@ -165,7 +165,13 @@ pub(crate) fn plan_direct_stores(
                 needs_memory_scan = true;
                 (Some(instruction), ResolvedSourceSlot::Unseen)
             }
-            _ => return None,
+            selected_instructions::VirtualRegisterOrigin::ActivationOwner
+            | selected_instructions::VirtualRegisterOrigin::InstructionScratch { .. }
+            | selected_instructions::VirtualRegisterOrigin::StructuralObservation { .. }
+            | selected_instructions::VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | selected_instructions::VirtualRegisterOrigin::SpillAddress { .. }
+            | selected_instructions::VirtualRegisterOrigin::EntryParameter { .. }
+            | selected_instructions::VirtualRegisterOrigin::BlockParameter { .. } => return None,
         };
         let entry = PendingBindingSlot {
             binding_index,

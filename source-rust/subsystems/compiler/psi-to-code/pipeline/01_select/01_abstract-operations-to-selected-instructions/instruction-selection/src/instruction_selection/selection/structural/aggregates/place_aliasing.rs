@@ -135,7 +135,9 @@ impl PlaceAliasingFacts {
                             parameter.semantic.multiplicity,
                             StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
                         ) && !is_view_descriptor(source, parameter.semantic.structural_type) => {}
-                    _ => {
+                    StructuralAccess::Owned
+                    | StructuralAccess::MutableBorrow
+                    | StructuralAccess::WriteOnlyBorrow => {
                         mark(&mut mutated, parameter.semantic.place);
                         mark(&mut other_mutated, parameter.semantic.place);
                     }
@@ -759,7 +761,9 @@ impl PlaceAliasingFacts {
                     } => {
                         needs_memory_home.push(*place);
                     }
-                    _ => {}
+                    legalized_operations::LegalizedScalarReturnValue::Unit
+                    | legalized_operations::LegalizedScalarReturnValue::Structural { .. }
+                    | legalized_operations::LegalizedScalarReturnValue::Value { .. } => {}
                 }
             };
 
@@ -967,6 +971,10 @@ impl PlaceAliasingFacts {
             let mut walk_stamp: u32 = 0;
             for (start_block, block) in source.blocks.iter().enumerate() {
                 for (i, row) in block.instructions.iter().enumerate() {
+                    #[allow(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                    )]
                     let (result, dest_shape) = match &row.kind {
                         Kind::EstablishStructuralLocal { result, shape }
                         | Kind::EstablishZeroedStructural { result, shape } => (result, *shape),
@@ -1373,7 +1381,8 @@ impl PlaceAliasingFacts {
                             {
                                 semantic.access == StructuralAccess::Owned
                             }
-                            _ => true,
+                            LegalizedScalarArgument::Scalar { .. }
+                            | LegalizedScalarArgument::Structural { .. } => true,
                         });
                         let no_binding = !call.access_bindings.iter().any(|binding| {
                             matches!(
@@ -1565,7 +1574,9 @@ impl PlaceAliasingFacts {
                         | LegalizedScalarTerminator::ReturnCleanup { .. }
                         | LegalizedScalarTerminator::InvokeNoNormal { .. }
                         | LegalizedScalarTerminator::PrivilegeExit { .. } => return false,
-                        _ => {}
+                        LegalizedScalarTerminator::EliminateEmpty { .. }
+                        | LegalizedScalarTerminator::ExternalCompletion { .. }
+                        | LegalizedScalarTerminator::Crash { .. } => {}
                     }
                     continue;
                 }
@@ -1578,6 +1589,10 @@ impl PlaceAliasingFacts {
                 if next_hop.is_some() {
                     return false;
                 }
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                )]
                 match &row.kind {
                     Kind::StoreStructuralField {
                         destination, value, ..
@@ -1741,7 +1756,16 @@ impl PlaceAliasingFacts {
                         && source.blocks[next_idx].structural_parameters.is_empty()
                 })
             }
-            _ => None,
+            LegalizedScalarTerminator::EliminateEmpty { .. }
+            | LegalizedScalarTerminator::InvokeNoNormal { .. }
+            | LegalizedScalarTerminator::ExternalCompletion { .. }
+            | LegalizedScalarTerminator::Crash { .. }
+            | LegalizedScalarTerminator::PrivilegeExit { .. }
+            | LegalizedScalarTerminator::StructuralCase { .. }
+            | LegalizedScalarTerminator::Return(_)
+            | LegalizedScalarTerminator::ReturnCleanup { .. }
+            | LegalizedScalarTerminator::Jump { .. }
+            | LegalizedScalarTerminator::Conditional { .. } => None,
         };
         let mut inline_chain = [def_block_idx; 8];
         let mut inline_chain_len = 1usize;
@@ -1837,6 +1861,10 @@ impl PlaceAliasingFacts {
                 if !block_in_chain(b_idx) || (b_idx, i_idx) < current_pos {
                     return false;
                 }
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                )]
                 match &inst.kind {
                     Kind::StoreStructuralField {
                         destination, value, ..
@@ -1887,7 +1915,8 @@ fn for_each_return_value_place(
                 ..
             } => visit(declaration.place),
         },
-        _ => {}
+        legalized_operations::LegalizedScalarReturnValue::Unit
+        | legalized_operations::LegalizedScalarReturnValue::Value { .. } => {}
     }
 }
 
@@ -1921,6 +1950,10 @@ fn for_each_instruction_place(
     row: &LegalizedScalarInstruction,
     mut visit: impl FnMut(PlaceId),
 ) -> bool {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &row.kind {
         Kind::PackedIntegerUnary { source, result, .. }
         | Kind::PackedFloatUnary { source, result, .. } => {
@@ -2235,6 +2268,10 @@ pub(crate) fn direct_fragment_scalar_read_geometry(
     source: &NativeFunction<'_>,
     row: &LegalizedScalarInstruction,
 ) -> Option<(PlaceId, u32, u32)> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let expected_place = match &row.kind {
         Kind::StructuralScalarFieldRead {
             source: argument,
@@ -2341,12 +2378,17 @@ fn return_placement_fragment_compatible(
             (*value_byte_offset == 0 && *byte_size == total.min(8))
                 || (*value_byte_offset == 8 && total > 8 && *byte_size == total - 8)
         }
-        _ => false,
+        calling_conventions::ValueLocation::Stack { .. }
+        | calling_conventions::ValueLocation::Indirect { .. } => false,
     })
 }
 
 // :PlaceMentionParity
 fn instruction_mentions_place(row: &LegalizedScalarInstruction, target: PlaceId) -> bool {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &row.kind {
         Kind::PackedIntegerUnary { source, result, .. }
         | Kind::PackedFloatUnary { source, result, .. } => {
@@ -2375,7 +2417,9 @@ fn instruction_mentions_place(row: &LegalizedScalarInstruction, target: PlaceId)
             result.place == target
                 || fields.iter().any(|field| match &field.value {
                     RecordFieldValue::Structural(arg) => arg.place == target,
-                    _ => false,
+                    RecordFieldValue::Uninitialized
+                    | RecordFieldValue::PendingScalar { .. }
+                    | RecordFieldValue::Scalar { .. } => false,
                 })
         }
         Kind::EstablishStructuralArray {

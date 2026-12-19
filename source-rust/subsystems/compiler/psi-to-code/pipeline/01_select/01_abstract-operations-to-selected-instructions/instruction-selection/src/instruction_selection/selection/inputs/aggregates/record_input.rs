@@ -259,7 +259,7 @@ pub(crate) fn structural_operand_shape(
                         declarations,
                     )
                 }
-                _ => calling_conventions::terminal_layout::byte_sequence_shape(
+                StructuralFieldType::Scalar(_) | StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_) | StructuralFieldType::BoundedInteger(_) | StructuralFieldType::RefinedScalar(_) | StructuralFieldType::IeeeFloat(_) | StructuralFieldType::ByteSequence(_) | StructuralFieldType::PredicateByteSequence { .. } | StructuralFieldType::Erased { .. } => calling_conventions::terminal_layout::byte_sequence_shape(
                     field_type.byte_sequence_carrier()?,
                     parent.structural_type,
                 )
@@ -446,7 +446,15 @@ fn descriptor_shape<'a>(
         } => Some(std::borrow::Cow::Owned(StructuralTypeShape::ByteSequence(
             *carrier,
         ))),
-        _ => None,
+        StructuralFieldType::Scalar(_)
+        | StructuralFieldType::Atomic(_)
+        | StructuralFieldType::AtomicBoundedInteger(_)
+        | StructuralFieldType::BoundedInteger(_)
+        | StructuralFieldType::RefinedScalar(_)
+        | StructuralFieldType::IeeeFloat(_)
+        | StructuralFieldType::ByteSequence(_)
+        | StructuralFieldType::PredicateByteSequence { .. }
+        | StructuralFieldType::Erased { .. } => None,
     }
 }
 

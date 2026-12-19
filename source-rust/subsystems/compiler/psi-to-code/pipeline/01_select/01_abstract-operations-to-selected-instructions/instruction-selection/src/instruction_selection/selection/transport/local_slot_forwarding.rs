@@ -49,6 +49,10 @@ fn inst_belongs_to_foreign_call(
 }
 
 fn load_byte_size_and_offset(kind: SelectedInstructionKind) -> Option<(u32, u32)> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     match kind {
         SelectedInstructionKind::Load8 { byte_offset } => Some((1, byte_offset)),
         SelectedInstructionKind::Load16 { byte_offset } => Some((2, byte_offset)),
@@ -92,12 +96,16 @@ fn compute_known_zero_extended_bytes(
                 _ => 8,
             },
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => 4,
-            _ => 8,
+            ScalarType::Integer(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => 8,
         })
         .collect();
     let mut copy_edges: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+            )]
             match inst.kind {
                 SelectedInstructionKind::MaterializeI64 { value }
                     if inst.operands.len() == 1
@@ -121,6 +129,10 @@ fn compute_known_zero_extended_bytes(
                 {
                     let dst = inst.operands[1].virtual_register;
                     if usage.is_ssa_value(dst) && (dst.0 as usize) < vreg_count {
+                        #[allow(
+                            clippy::wildcard_enum_match_arm,
+                            reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+                        )]
                         let w = match inst.kind {
                             SelectedInstructionKind::Load8 { .. } => 1,
                             SelectedInstructionKind::Load16 { .. } => 2,
@@ -304,6 +316,10 @@ pub(super) fn forward_local_slot_loads(
     let mut has_narrow_load = false;
     for block in &function.blocks {
         for inst in &block.instructions {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+            )]
             match inst.kind {
                 SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(_),
@@ -393,6 +409,10 @@ pub(super) fn forward_local_slot_loads(
     let mut has_local_addr_root = false;
     for block in &function.blocks {
         for inst in &block.instructions {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+            )]
             match inst.kind {
                 SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(slot),
@@ -593,6 +613,10 @@ pub(super) fn forward_local_slot_loads(
         let block = &ctx.function.blocks[block_idx];
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
         for inst in &block.instructions {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+            )]
             match inst.kind {
                 SelectedInstructionKind::Store64 {
                     slot: FrameStorageSlotId::Local(slot),
@@ -864,7 +888,15 @@ pub(super) fn forward_local_slot_loads(
                     SelectedMemoryAccessRole::WriteLocal { slot } => {
                         stored.retain(|entry| entry.slot != slot);
                     }
-                    _ => {
+                    SelectedMemoryAccessRole::ReadReturnedView { .. }
+                    | SelectedMemoryAccessRole::WriteByteSpan { .. }
+                    | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+                    | SelectedMemoryAccessRole::WritePlace
+                    | SelectedMemoryAccessRole::ReadBacking
+                    | SelectedMemoryAccessRole::WriteBacking
+                    | SelectedMemoryAccessRole::ReadBackingSpan
+                    | SelectedMemoryAccessRole::WriteBackingSpan
+                    | SelectedMemoryAccessRole::ReadLocal { .. } => {
                         stored.clear();
                         break;
                     }
@@ -1050,6 +1082,10 @@ fn is_range_covered(
 }
 
 fn pointer_load_byte_size_and_offset(kind: SelectedInstructionKind) -> Option<(u32, u32)> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     match kind {
         SelectedInstructionKind::Load8 { byte_offset } => Some((1, byte_offset)),
         SelectedInstructionKind::Load16 { byte_offset } => Some((2, byte_offset)),
@@ -1065,6 +1101,10 @@ fn pointer_load_byte_size_and_offset(kind: SelectedInstructionKind) -> Option<(u
 }
 
 fn pointer_store_byte_size_and_offset(kind: SelectedInstructionKind) -> Option<(u32, u32)> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     match kind {
         SelectedInstructionKind::Store {
             byte_offset,
@@ -1082,6 +1122,10 @@ fn pointer_store_byte_size_and_offset(kind: SelectedInstructionKind) -> Option<(
 fn frame_load_byte_size_and_offset(
     kind: SelectedInstructionKind,
 ) -> Option<(LocalStorageSlotId, u32, u32)> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     match kind {
         SelectedInstructionKind::Load8Frame {
             slot: FrameStorageSlotId::Local(slot),
@@ -1110,6 +1154,10 @@ fn frame_load_byte_size_and_offset(
 fn frame_store_byte_size_and_offset(
     kind: SelectedInstructionKind,
 ) -> Option<(LocalStorageSlotId, u32, u32)> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     match kind {
         SelectedInstructionKind::Store8Frame {
             slot: FrameStorageSlotId::Local(slot),
@@ -1146,6 +1194,10 @@ fn compute_ssa_const_u64(function: &SelectedFunction, usage: &RegisterUsage) -> 
     let mut any_const = false;
     for block in &function.blocks {
         for inst in &block.instructions {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+            )]
             match inst.kind {
                 SelectedInstructionKind::MaterializeI64 { value }
                     if inst.operands.len() == 1
@@ -1362,6 +1414,10 @@ pub(super) fn eliminate_dead_local_slot_stores(
     let mut addr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+            )]
             match inst.kind {
                 SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(slot),
@@ -1779,7 +1835,26 @@ pub(super) fn eliminate_dead_local_slot_stores(
         let slot = match access.role {
             SelectedMemoryAccessRole::ReadLocal { slot }
             | SelectedMemoryAccessRole::WriteLocal { slot } => Some(slot),
-            _ => None,
+            SelectedMemoryAccessRole::ReadReturnedView { .. }
+            | SelectedMemoryAccessRole::ReadByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+            | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::ReadElementView { .. }
+            | SelectedMemoryAccessRole::WriteElementView { .. }
+            | SelectedMemoryAccessRole::ReadPlace
+            | SelectedMemoryAccessRole::WritePlace
+            | SelectedMemoryAccessRole::ReadBacking
+            | SelectedMemoryAccessRole::WriteBacking
+            | SelectedMemoryAccessRole::ReadBackingSpan
+            | SelectedMemoryAccessRole::WriteBackingSpan
+            | SelectedMemoryAccessRole::AddressLocal { .. }
+            | SelectedMemoryAccessRole::WriteOutgoing { .. }
+            | SelectedMemoryAccessRole::AddressOutgoing { .. } => None,
         };
         if let Some(slot) = slot
             && let Some(s_idx) = slot_index(&candidate_slots, slot)
@@ -2140,6 +2215,10 @@ pub(super) fn eliminate_dead_local_slot_stores(
             {
                 continue;
             }
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+            )]
             let def_reg = match inst.kind {
                 SelectedInstructionKind::MaterializeI64 { .. }
                 | SelectedInstructionKind::PackedMaterializeZero
@@ -2897,12 +2976,16 @@ mod tests {
         let surviving_stores: Vec<(u32, u8)> = func.blocks[0]
             .instructions
             .iter()
-            .filter_map(|i| match i.kind {
-                SelectedInstructionKind::Store {
+            .filter_map(|i| {
+                if let SelectedInstructionKind::Store {
                     byte_offset,
                     byte_size,
-                } => Some((byte_offset, byte_size)),
-                _ => None,
+                } = i.kind
+                {
+                    Some((byte_offset, byte_size))
+                } else {
+                    None
+                }
             })
             .collect();
         // Expect: (0,4), (4,4) [for Load64(0)], (16,8), (16,1) [partial overwrite for Load64(16)],

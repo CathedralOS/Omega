@@ -180,6 +180,10 @@ fn collect_external_entry_machines(
     for function in &target.scalar_functions {
         for block in &function.blocks {
             for instruction in &block.instructions {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                )]
                 match instruction.kind {
                     LegalizedScalarInstructionKind::MachineAddress { machine }
                     | LegalizedScalarInstructionKind::EstablishNativeCodeLayout {

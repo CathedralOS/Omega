@@ -63,6 +63,10 @@ fn merge_provenance(
 }
 
 fn alu_kind(kind: SelectedInstructionKind) -> Option<(ShiftedAluOp, bool)> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     match kind {
         SelectedInstructionKind::WrappingAddI64
         | SelectedInstructionKind::ExactAddI64 { .. }
@@ -77,6 +81,10 @@ fn alu_kind(kind: SelectedInstructionKind) -> Option<(ShiftedAluOp, bool)> {
 }
 
 fn shift_kind(kind: SelectedInstructionKind) -> Option<(ShiftDirection, u8)> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     match kind {
         SelectedInstructionKind::ShiftLeftI64Immediate { shift } if shift < 64 => {
             Some((ShiftDirection::Left, shift))
@@ -274,7 +282,12 @@ fn fuse_shifted_alu_inner(
                     } if (reg.0 as usize) < vreg_count => {
                         uses[reg.0 as usize] = uses[reg.0 as usize].saturating_add(1);
                     }
-                    _ => {}
+                    selected_instructions::SelectedStructuralTransport::Unused
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::WholeValue { .. }
+                    | selected_instructions::SelectedStructuralTransport::Address { .. } => {}
                 }
             }
             if let Some(case) = &succ.structural_case {
@@ -306,7 +319,10 @@ fn fuse_shifted_alu_inner(
                             defs[parameter.0 as usize] =
                                 defs[parameter.0 as usize].saturating_add(1);
                         }
-                        _ => {}
+                        selected_instructions::SelectedCasePayloadTransport::Unmaterialized {
+                            ..
+                        }
+                        | selected_instructions::SelectedCasePayloadTransport::Unused => {}
                     }
                 }
             }
@@ -628,6 +644,10 @@ mod tests {
             &catalog,
         )
         .unwrap();
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "test dispatches over full 595+ variant SelectedInstructionKind ISA catalog"
+        )]
         let alu_key = match alu_kind {
             SelectedInstructionKind::WrappingAddI64 => keys.add_i64,
             _ => keys.subtract_i64,

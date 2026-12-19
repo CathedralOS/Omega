@@ -67,7 +67,9 @@ pub(super) fn record(bundle: &SelectedFunctionBundle, forwarding: &mut Forwardin
                         SelectedSuccessorRole::EdgeTransferContinuation
                             if predecessor.origin
                                 == (SelectedBlockOrigin::EdgeTransfer { edge: site, target }) => {}
-                        _ => return None,
+                        SelectedSuccessorRole::OperationContinuation { .. }
+                        | SelectedSuccessorRole::EdgeTransferContinuation
+                        | SelectedSuccessorRole::CaseDispatchContinuation => return None,
                     }
                     if edge.source_target != target || edge.structural_case.is_some() {
                         return None;

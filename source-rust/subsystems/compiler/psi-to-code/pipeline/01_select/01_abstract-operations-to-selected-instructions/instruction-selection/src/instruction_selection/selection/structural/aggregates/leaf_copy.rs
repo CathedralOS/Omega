@@ -511,8 +511,34 @@ fn same_block_leaf_copy_alias(
                 };
                 elem_shape.alignment
             }
-            other if other.is_borrowed_byte_carrier() => 1,
-            _ => {
+            other @ terminal_psi::StructuralTypeShape::Opaque
+            | other @ terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+            | other @ terminal_psi::StructuralTypeShape::Reference { .. }
+            | other @ terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+            | other @ terminal_psi::StructuralTypeShape::ByteSequence(_)
+            | other @ terminal_psi::StructuralTypeShape::Record { .. }
+            | other @ terminal_psi::StructuralTypeShape::FixedArray { .. }
+            | other @ terminal_psi::StructuralTypeShape::Sum { .. }
+            | other @ terminal_psi::StructuralTypeShape::Mixed { .. }
+            | other @ terminal_psi::StructuralTypeShape::TargetSum { .. }
+            | other @ terminal_psi::StructuralTypeShape::AtomicCell(_)
+            | other @ terminal_psi::StructuralTypeShape::TypeParameter
+                if other.is_borrowed_byte_carrier() =>
+            {
+                1
+            }
+            terminal_psi::StructuralTypeShape::Opaque
+            | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+            | terminal_psi::StructuralTypeShape::Reference { .. }
+            | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+            | terminal_psi::StructuralTypeShape::ByteSequence(_)
+            | terminal_psi::StructuralTypeShape::Record { .. }
+            | terminal_psi::StructuralTypeShape::FixedArray { .. }
+            | terminal_psi::StructuralTypeShape::Sum { .. }
+            | terminal_psi::StructuralTypeShape::Mixed { .. }
+            | terminal_psi::StructuralTypeShape::TargetSum { .. }
+            | terminal_psi::StructuralTypeShape::AtomicCell(_)
+            | terminal_psi::StructuralTypeShape::TypeParameter => {
                 let Ok(region_shape) = function.geometry().shape(geom.region_root) else {
                     return Ok(None);
                 };

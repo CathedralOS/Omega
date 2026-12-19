@@ -44,7 +44,10 @@ pub(crate) fn is_wide_integer(scalar: ClosedScalarType) -> Option<ClosedIntegerT
         {
             Some(integer)
         }
-        _ => None,
+        ClosedScalarType::Boolean
+        | ClosedScalarType::Integer(_)
+        | ClosedScalarType::IeeeFloat(_)
+        | ClosedScalarType::Callable(_) => None,
     }
 }
 
@@ -675,6 +678,10 @@ pub(crate) fn try_emit(
     };
     let result_wide = is_wide_integer(result.scalar_type);
 
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &operation.kind {
         LegalizedScalarInstructionKind::Call(_) => {
             if let Some(integer) = result_wide {
@@ -747,6 +754,10 @@ pub(crate) fn try_emit(
         return Ok(false);
     };
 
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &operation.kind {
         LegalizedScalarInstructionKind::Constant(value) => {
             arithmetic::emit_constant(operation, *value, result, integer, builder)?;

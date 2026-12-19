@@ -127,7 +127,13 @@ pub(crate) fn validate_owned_arguments(
                     return None;
                 }
             }
-            _ => return None,
+            target_vocabulary::TargetStructuralArgumentSource::EstablishedPrimitiveLocal {
+                ..
+            }
+            | target_vocabulary::TargetStructuralArgumentSource::EstablishedByteView { .. }
+            | target_vocabulary::TargetStructuralArgumentSource::EstablishedElementView {
+                ..
+            } => return None,
         }
     }
     call.stored_plan_placements(source.call_plan.policy)

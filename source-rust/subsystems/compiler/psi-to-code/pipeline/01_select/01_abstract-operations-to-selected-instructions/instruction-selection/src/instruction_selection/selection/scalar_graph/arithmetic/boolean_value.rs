@@ -41,6 +41,10 @@ pub(crate) fn emit(
     if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
         return Err(SelectedInstructionError::custody());
     }
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (comparison, comparison_key, operands, operand_len, provenance, materialize) =
         match operation.kind {
             LegalizedScalarInstructionKind::Compare {
@@ -379,7 +383,10 @@ pub(super) fn comparison_signedness(
         {
             Some(integer.sign() == IntegerSign::Signed)
         }
-        _ => None,
+        semantic_vocabulary::ClosedScalarType::Boolean
+        | semantic_vocabulary::ClosedScalarType::Integer(_)
+        | semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+        | semantic_vocabulary::ClosedScalarType::Callable(_) => None,
     }
 }
 

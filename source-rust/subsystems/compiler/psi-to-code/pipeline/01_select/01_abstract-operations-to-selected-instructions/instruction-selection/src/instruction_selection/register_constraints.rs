@@ -81,7 +81,8 @@ pub(crate) fn selection_constraints(
                             *register,
                         );
                     }
-                    _ => {}
+                    calling_conventions::ValueLocation::Stack { .. }
+                    | calling_conventions::ValueLocation::Indirect { .. } => {}
                 }
             }
         }

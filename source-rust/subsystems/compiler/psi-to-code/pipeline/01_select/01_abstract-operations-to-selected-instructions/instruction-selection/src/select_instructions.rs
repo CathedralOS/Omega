@@ -13,6 +13,7 @@
 // code emission live in downstream stages.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 mod input;
 mod installation_resources;

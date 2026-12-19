@@ -901,6 +901,10 @@ pub(crate) fn select_function(
                 match &operation.kind {
                     LegalizedScalarInstructionKind::ProgramImageAddress { .. }
                     | LegalizedScalarInstructionKind::SelectMachine { .. } => {
+                        #[allow(
+                            clippy::wildcard_enum_match_arm,
+                            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                        )]
                         let (reference, expected_type) = match &operation.kind {
                             LegalizedScalarInstructionKind::ProgramImageAddress { .. } => (
                                 selected_instructions::SelectedImageAddressReference::RetainedEntryStorageStart,
@@ -1223,7 +1227,13 @@ pub(crate) fn select_function(
             | legalized_operations::LegalizedScalarTerminator::StructuralCase { effect, .. } => {
                 Some(*effect)
             }
-            _ => None,
+            legalized_operations::LegalizedScalarTerminator::EliminateEmpty { .. }
+            | legalized_operations::LegalizedScalarTerminator::InvokeNoNormal { .. }
+            | legalized_operations::LegalizedScalarTerminator::ExternalCompletion { .. }
+            | legalized_operations::LegalizedScalarTerminator::Crash { .. }
+            | legalized_operations::LegalizedScalarTerminator::PrivilegeExit { .. }
+            | legalized_operations::LegalizedScalarTerminator::Return(_)
+            | legalized_operations::LegalizedScalarTerminator::ReturnCleanup { .. } => None,
         };
         if let Some(effect) = effect {
             for (owner, call) in block.terminator.cleanup_calls() {
@@ -2255,7 +2265,13 @@ impl Builder<'_> {
                         *definition = id;
                     }
                 }
-                _ => {}
+                VirtualRegisterOrigin::ActivationOwner
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::EntryParameter { .. }
+                | VirtualRegisterOrigin::BlockParameter { .. }
+                | VirtualRegisterOrigin::InstructionResult { .. } => {}
             }
             if self.pending_result_origins.is_empty() {
                 continue;
@@ -2298,6 +2314,10 @@ impl Builder<'_> {
     ) -> Result<RegisterConstraintKey, SelectedInstructionError> {
         use SelectedInstructionKind as Kind;
         let keys = &self.constraints.keys;
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+        )]
         let key = match kind {
             Kind::WrappingAddI64 => keys.add_i64,
             Kind::WrappingMultiplyI64 => keys.multiply_i64,

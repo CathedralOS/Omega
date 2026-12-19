@@ -20,6 +20,10 @@ pub(crate) fn replace(
     row: &LegalizedScalarInstruction,
 ) -> Result<(), SelectedInstructionError> {
     let signature = function.structural.as_ref().ok_or_else(|| invalid())?;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (destination, field, source, length, obligation, accepted_fact) = match &row.kind {
         LegalizedScalarInstructionKind::ByteSequenceStore {
             destination,

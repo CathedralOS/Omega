@@ -51,7 +51,11 @@ pub(crate) fn allows_vector128_zero_fill(
         target::Architecture::X86_64 => x86_deployment_features
             .with_implied()
             .contains(target::X86TargetFeature::Avx),
-        _ => true,
+        target::Architecture::Aarch64
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64
+        | target::Architecture::Alpha
+        | target::Architecture::Riscv64 => true,
     }
 }
 

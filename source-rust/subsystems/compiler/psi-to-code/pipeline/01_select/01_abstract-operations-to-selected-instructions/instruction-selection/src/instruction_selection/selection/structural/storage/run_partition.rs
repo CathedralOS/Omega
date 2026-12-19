@@ -46,6 +46,10 @@ pub(crate) fn emit(
     row: &LegalizedScalarInstruction,
 ) -> Result<(), SelectedInstructionError> {
     let invalid = SelectedInstructionError::custody;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &row.kind {
         LegalizedScalarInstructionKind::SplitRun {
             result,

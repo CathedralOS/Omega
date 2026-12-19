@@ -93,7 +93,11 @@ fn callee_saved_fp_registers(target: target::NativeTarget) -> usize {
         // AArch64 preserves `d8..d15` across calls.
         target::Architecture::Aarch64 => 8,
         // System V x86-64 has no callee-saved XMM registers; Wasm has no callee-saved FP regs.
-        _ => 0,
+        target::Architecture::X86_64
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64
+        | target::Architecture::Alpha
+        | target::Architecture::Riscv64 => 0,
     }
 }
 
@@ -266,6 +270,10 @@ fn cleanup_inner(
                 if is_entry_fixed(function, def_reg) || usage.uses_of(def_reg) != 0 {
                     continue;
                 }
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+                )]
                 let can_delete = match inst.kind {
                     SelectedInstructionKind::Load64 {
                         byte_offset: offset @ (0 | 8),
@@ -927,7 +935,14 @@ impl DescriptorMutability {
                     // descriptor (`slot_opt == None`).
                     self.written_slots.push(slot);
                 }
-                _ => {
+                SelectedMemoryAccessRole::ReadReturnedView { .. }
+                | SelectedMemoryAccessRole::WriteByteSpan { .. }
+                | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+                | SelectedMemoryAccessRole::ReadBacking
+                | SelectedMemoryAccessRole::WriteBacking
+                | SelectedMemoryAccessRole::ReadBackingSpan
+                | SelectedMemoryAccessRole::WriteBackingSpan
+                | SelectedMemoryAccessRole::ReadLocal { .. } => {
                     self.has_opaque_write = true;
                 }
             }
@@ -1727,7 +1742,13 @@ fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<PlaceId> {
                 {
                     places.push(decl.id);
                 }
-                _ => {}
+                StructuralPlaceKind::Parameter { .. }
+                | StructuralPlaceKind::BlockParameter { .. }
+                | StructuralPlaceKind::Result
+                | StructuralPlaceKind::OperationResult { .. }
+                | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                | StructuralPlaceKind::ProviderAttachment { .. }
+                | StructuralPlaceKind::TrivialAffineLocal { .. } => {}
             }
         }
     }
@@ -1823,6 +1844,10 @@ fn compute_base_views(
     let mut edge_bindings: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+            )]
             match inst.kind {
                 SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(slot),
@@ -2164,7 +2189,10 @@ impl RegisterUsage {
                             usage.uses[reg.0 as usize] =
                                 usage.uses[reg.0 as usize].saturating_add(1);
                         }
-                        _ => {}
+                        SelectedStructuralTransport::Unused
+                        | SelectedStructuralTransport::ScalarReference { .. }
+                        | SelectedStructuralTransport::WholeValue { .. }
+                        | SelectedStructuralTransport::Address { .. } => {}
                     }
                 }
                 if let Some(case) = &succ.structural_case {
@@ -2199,7 +2227,8 @@ impl RegisterUsage {
                                 usage.edge_defs[parameter.0 as usize] =
                                     usage.edge_defs[parameter.0 as usize].saturating_add(1);
                             }
-                            _ => {}
+                            SelectedCasePayloadTransport::Unmaterialized { .. }
+                            | SelectedCasePayloadTransport::Unused => {}
                         }
                     }
                 }
@@ -2439,7 +2468,14 @@ fn invalidate_available_for_instruction(
             SelectedMemoryAccessRole::WriteLocal { slot } => {
                 available_words.retain(|&((_, slot_opt, _), _)| slot_opt != Some(slot));
             }
-            _ => {
+            SelectedMemoryAccessRole::ReadReturnedView { .. }
+            | SelectedMemoryAccessRole::WriteByteSpan { .. }
+            | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+            | SelectedMemoryAccessRole::ReadBacking
+            | SelectedMemoryAccessRole::WriteBacking
+            | SelectedMemoryAccessRole::ReadBackingSpan
+            | SelectedMemoryAccessRole::WriteBackingSpan
+            | SelectedMemoryAccessRole::ReadLocal { .. } => {
                 available_words.clear();
                 return;
             }
@@ -2486,7 +2522,9 @@ fn apply_substitutions(
                         base: SelectedAddressBase::Register(register),
                         ..
                     } => subst(register),
-                    _ => {}
+                    SelectedStructuralTransport::Unused
+                    | SelectedStructuralTransport::ScalarReference { .. }
+                    | SelectedStructuralTransport::Address { .. } => {}
                 }
             }
             if let Some(case) = &mut successor.structural_case {
@@ -2912,6 +2950,10 @@ fn pure_expr_of(
         }
     };
 
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     match inst.kind {
         SelectedInstructionKind::MaterializeI64 { value } => {
             if inst.operands.len() != 1 {
@@ -3451,7 +3493,33 @@ fn reuse_pure_expressions(
                             (ctx.imm64_stamp.get(src_idx).copied() == Some(ctx.imm64_epoch))
                                 .then(|| (0u8, ctx.imm64_val[src_idx]))
                         }
-                        _ => None,
+                        PureExpr::AddI64(..)
+                        | PureExpr::AddShiftedLeftI64(..)
+                        | PureExpr::ShiftedAluI64(..)
+                        | PureExpr::MultiplyAddI64(..)
+                        | PureExpr::AddI64Imm(..)
+                        | PureExpr::SubI64(..)
+                        | PureExpr::SubI64Imm(..)
+                        | PureExpr::MulI64(..)
+                        | PureExpr::ShlImm(..)
+                        | PureExpr::ShrUImm(..)
+                        | PureExpr::ShrIImm(..)
+                        | PureExpr::RorImm(..)
+                        | PureExpr::BitAnd(..)
+                        | PureExpr::BitOr(..)
+                        | PureExpr::BitXor(..)
+                        | PureExpr::BitAndMask(..)
+                        | PureExpr::BitAndImm(..)
+                        | PureExpr::BitOrImm(..)
+                        | PureExpr::BitXorImm(..)
+                        | PureExpr::ZeroExtendU8(_)
+                        | PureExpr::ZeroExtendU16(_)
+                        | PureExpr::ZeroExtendU32(_)
+                        | PureExpr::SignExtendI8(_)
+                        | PureExpr::SignExtendI16(_)
+                        | PureExpr::SignExtendI32(_)
+                        | PureExpr::MaterializeI64(_)
+                        | PureExpr::PackedFromGpr64ZeroExtend(_) => None,
                     }
                 } else {
                     None
@@ -3765,7 +3833,9 @@ fn collect_edge_transported_registers(function: &SelectedFunction) -> Vec<bool> 
                         base: SelectedAddressBase::Register(reg),
                         ..
                     } => mark(reg),
-                    _ => {}
+                    SelectedStructuralTransport::Unused
+                    | SelectedStructuralTransport::ScalarReference { .. }
+                    | SelectedStructuralTransport::Address { .. } => {}
                 }
             }
             if let Some(case) = &succ.structural_case {

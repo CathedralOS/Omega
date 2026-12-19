@@ -22,6 +22,10 @@ pub(crate) fn element_observation(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &row.kind {
         LegalizedScalarInstructionKind::ElementViewRead { .. } => {
             element_view_read(function, builder, row)
