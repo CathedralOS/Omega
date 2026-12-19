@@ -43,6 +43,7 @@
 // identity fail closed with `io::ErrorKind::Unsupported`.
 
 #![deny(unsafe_op_in_unsafe_fn)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 pub mod bound_directory;
 #[path = "capability/mod.rs"]

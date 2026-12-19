@@ -377,7 +377,14 @@ fn record_error_message(error: RecordFileError) -> String {
     match error {
         RecordFileError::Io { message, .. }
         | RecordFileError::PublishedButUnconfirmed { message, .. } => message,
-        other => format!("{other:?}"),
+        other @ (RecordFileError::InvalidDestination { .. }
+        | RecordFileError::NotRegularFile { .. }
+        | RecordFileError::DestinationExists { .. }
+        | RecordFileError::ContentsChanged { .. }
+        | RecordFileError::ByteLimitExceeded { .. }
+        | RecordFileError::LengthOverflow
+        | RecordFileError::AllocationFailed
+        | RecordFileError::StageNameSpaceExhausted { .. }) => format!("{other:?}"),
     }
 }
 

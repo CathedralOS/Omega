@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We define `Diagnostic`, the uniform error, warning, and note carrier returned
 // across every Omega subsystem (frontend stages, lowered-form checker, native
