@@ -458,13 +458,51 @@ pub(super) fn lower_program_with_parallel(
                         })
                 });
             if !admits_zero {
+                let carrier = match cell {
+                    semantic_vocabulary::AtomicCellType::Boolean => "bool".to_owned(),
+                    semantic_vocabulary::AtomicCellType::Integer(integer) => {
+                        let prefix = match integer.sign() {
+                            semantic_vocabulary::IntegerSign::Signed => 'i',
+                            semantic_vocabulary::IntegerSign::Unsigned => 'u',
+                        };
+                        match integer.width() {
+                            Some(semantic_vocabulary::IntegerWidth::Bits(bits)) => {
+                                format!("{prefix}{bits}")
+                            }
+                            Some(semantic_vocabulary::IntegerWidth::Parameter(parameter)) => {
+                                format!("{prefix}<#{}>", parameter.value.get())
+                            }
+                            None => prefix.to_string(),
+                        }
+                    }
+                    semantic_vocabulary::AtomicCellType::BoundedInteger(bounds) => {
+                        let integer = bounds.integer_type();
+                        let prefix = match integer.sign() {
+                            semantic_vocabulary::IntegerSign::Signed => 'i',
+                            semantic_vocabulary::IntegerSign::Unsigned => 'u',
+                        };
+                        match integer.width() {
+                            Some(semantic_vocabulary::IntegerWidth::Bits(bits)) => {
+                                format!("{prefix}{bits}")
+                            }
+                            Some(semantic_vocabulary::IntegerWidth::Parameter(parameter)) => {
+                                format!("{prefix}<#{}>", parameter.value.get())
+                            }
+                            None => prefix.to_string(),
+                        }
+                    }
+                };
+                let resident_label = record
+                    .identity
+                    .split_once(" in ")
+                    .map(|(_, rest)| format!("Atomic<{carrier} in {rest}"))
+                    .unwrap_or_else(|| format!("Atomic<{carrier}>"));
                 return Err(crate::reject(
                     diagnostic,
                     crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
                     format!(
                         "an atomic cell starts at zero, but zero is not in every domain of the \
-                         resident of `{}`; an atomic resident's domains must admit zero",
-                        record.identity
+                         resident of `{resident_label}`; an atomic resident's domains must admit zero"
                     ),
                 ));
             }

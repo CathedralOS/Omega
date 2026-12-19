@@ -1006,7 +1006,11 @@ impl<'a> SideTableContext<'a> {
                 crashes: CrashCeiling::Authored(Vec::new()),
                 reaches,
                 invokes: Ceiling::Authored(Vec::new()),
-                termination: Termination::Promised,
+                termination: if state_sig.terminates_guarantee {
+                    Termination::Promised
+                } else {
+                    Termination::Silent
+                },
                 ranking: None,
             };
             let requires_origins = super::super::contracts::lower_state_signature_contracts(

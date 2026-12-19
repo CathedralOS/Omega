@@ -54,6 +54,7 @@ pub(super) fn is_builtin_atomic_type_name(name: &str) -> bool {
             | "AtomicU16"
             | "AtomicU32"
             | "AtomicU64"
+            | "AtomicU128"
             | "AtomicI8"
             | "AtomicI16"
             | "AtomicI32"

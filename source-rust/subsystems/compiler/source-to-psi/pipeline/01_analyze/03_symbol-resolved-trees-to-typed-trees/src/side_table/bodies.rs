@@ -584,12 +584,37 @@ impl<'input> SideTableTyper<'input> {
                 .lower_type_reference(entry_state.return_type, machine.name.source_span())
                 .unwrap_or(TypeId::UNIT);
             self.type_contracts(machine.contracts, entry_return_ty);
+            let ranking_uses_direct_integer = machine.ranking_view.is_empty()
+                || self
+                    .ast
+                    .items
+                    .identifier_path_members(machine.ranking_view)
+                    .last()
+                    .is_some_and(|ident| {
+                        matches!(
+                            ident.as_str(self.ast),
+                            "Descending" | "IncreasingTo" | "BoundedDistance"
+                        )
+                    });
             for &subject in self
                 .ast
                 .expressions
                 .expression_handles(machine.ranking_subjects)
             {
-                let _ = self.type_expression(subject, None);
+                if let Some(subject_ty) = self.type_expression(subject, None)
+                    && ranking_uses_direct_integer
+                    && self.typed.type_pool.row(subject_ty).is_some_and(|row| {
+                        row.kind == TypeKind::Int && row.data_second == 0 && row.data_third != 0
+                    })
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        self.ast.expressions.source_span(subject),
+                        None,
+                        Some(subject_ty),
+                        "termination ranking requires a finite-width integer carrier, not unbounded `i` or `u`".to_owned(),
+                    );
+                }
             }
             if machine.ranking_range.is_valid() {
                 let _ = self.type_expression(machine.ranking_range, None);

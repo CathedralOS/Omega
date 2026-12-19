@@ -729,6 +729,32 @@ impl Lowering<'_> {
                 if signature.borrowed(position).map(|formal| formal.access) != Some(*access) {
                     return Err(self.internal("a loan for a formal that is not borrowed alike"));
                 }
+                if let (
+                    Some(ValueType::Record(formal_id, ..)),
+                    Some(ValueType::Record(actual_id, ..)),
+                ) = (signature.parameters.get(position), place.result)
+                    && *formal_id != actual_id
+                    && let (
+                        Some(crate::StorageShape::AtomicCell(_, formal_qual)),
+                        Some(crate::StorageShape::AtomicCell(_, actual_qual)),
+                    ) = (
+                        self.records
+                            .types
+                            .get(*formal_id)
+                            .map(|record| &record.shape),
+                        self.records
+                            .types
+                            .get(actual_id)
+                            .map(|record| &record.shape),
+                    )
+                    && formal_qual != actual_qual
+                {
+                    return Err(crate::reject(
+                        self.id,
+                        argument.source,
+                        "atomic borrow resident domain does not match the formal parameter's atomic resident domain",
+                    ));
+                }
                 let has_later_argument = Some(position) != last_runtime_argument;
                 let lent = continuing!(self.lend(place, *access, has_later_argument));
                 let lent_root = lent.argument.0;

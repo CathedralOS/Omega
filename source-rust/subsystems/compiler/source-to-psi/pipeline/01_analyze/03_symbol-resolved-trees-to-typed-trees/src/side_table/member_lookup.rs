@@ -284,7 +284,7 @@ impl<'input> SideTableTyper<'input> {
         matching.next().is_none().then_some(symbol)
     }
 
-    pub(super) fn atomic_element_type(&self, carrier: TypeId) -> Option<TypeId> {
+    pub(super) fn atomic_element_type(&mut self, carrier: TypeId) -> Option<TypeId> {
         let row = self.typed.type_pool.row(carrier)?;
         if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) {
             return None;
@@ -303,12 +303,55 @@ impl<'input> SideTableTyper<'input> {
             "AtomicU16" => Some(TypeId::U16),
             "AtomicU32" => Some(TypeId::U32),
             "AtomicU64" => Some(TypeId::U64),
+            "AtomicU128" => Some(self.typed.type_pool.intern(TypeKind::Int, 0, 128, 0)),
             "AtomicI8" => Some(TypeId::I8),
             "AtomicI16" => Some(TypeId::I16),
             "AtomicI32" => Some(TypeId::I32),
             "AtomicI64" => Some(TypeId::I64),
             _ => None,
         }
+    }
+
+    pub(super) fn same_atomic_carrier(&self, expected: TypeId, actual: TypeId) -> bool {
+        let atomic_key = |ty: TypeId| -> Option<(u8, u32, u32)> {
+            let row = self.typed.type_pool.row(ty)?;
+            if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) {
+                return None;
+            }
+            let name = self.data_names.get(row.data_first).copied()?;
+            if name == "Atomic" && row.kind == TypeKind::GenericInstance && row.data_third >= 1 {
+                let args = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_second, row.data_third);
+                let elem = TypeId::new(args[0])?;
+                if elem == TypeId::BOOL {
+                    return Some((0, 0, 1));
+                }
+                let elem_row = self.typed.type_pool.row(elem)?;
+                if elem_row.kind == TypeKind::Int
+                    && elem_row.data_third == 0
+                    && elem_row.data_second > 0
+                {
+                    return Some((1, elem_row.data_first, elem_row.data_second));
+                }
+                return None;
+            }
+            match name {
+                "AtomicBool" => Some((0, 0, 1)),
+                "AtomicU8" => Some((1, 0, 8)),
+                "AtomicU16" => Some((1, 0, 16)),
+                "AtomicU32" => Some((1, 0, 32)),
+                "AtomicU64" => Some((1, 0, 64)),
+                "AtomicU128" => Some((1, 0, 128)),
+                "AtomicI8" => Some((1, 1, 8)),
+                "AtomicI16" => Some((1, 1, 16)),
+                "AtomicI32" => Some((1, 1, 32)),
+                "AtomicI64" => Some((1, 1, 64)),
+                _ => None,
+            }
+        };
+        matches!((atomic_key(expected), atomic_key(actual)), (Some(left), Some(right)) if left == right)
     }
 
     pub(super) fn method_owner(&self, selected: SymbolId) -> SymbolId {

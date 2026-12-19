@@ -777,6 +777,7 @@ impl<'input> SideTableTyper<'input> {
                             | "AtomicU16"
                             | "AtomicU32"
                             | "AtomicU64"
+                            | "AtomicU128"
                             | "AtomicI8"
                             | "AtomicI16"
                             | "AtomicI32"

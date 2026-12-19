@@ -7149,6 +7149,7 @@ fn machine_has_only_direct_calls(machine: &terminal_psi::TerminalMachine) -> boo
             matches!(
                 operation.kind,
                 terminal_psi::OperationKind::BoundaryCall { .. }
+                    | terminal_psi::OperationKind::CallMachine { .. }
             )
         })
     })

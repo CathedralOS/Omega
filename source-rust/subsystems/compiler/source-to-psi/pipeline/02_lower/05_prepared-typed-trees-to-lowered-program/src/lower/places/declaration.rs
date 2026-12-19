@@ -59,7 +59,7 @@ impl SlotHomeTable {
 /// Record types and interned field identities needed during lowering.
 pub(crate) struct Records<'a> {
     pub(crate) field_openings: crate::read::field_openings::FieldOpenings,
-    pub(super) types: &'a IdTable<StructuralTypeId, RecordType>,
+    pub(in crate::lower) types: &'a IdTable<StructuralTypeId, RecordType>,
     pub(super) zero_eligibility: IdTable<StructuralTypeId, Result<(), ZeroEligibilityError>>,
     pub(crate) inhabitation: terminal_semantics::inhabitation::Inhabitation,
     /// Scalar storage types keep their exact type identity and qualification;
