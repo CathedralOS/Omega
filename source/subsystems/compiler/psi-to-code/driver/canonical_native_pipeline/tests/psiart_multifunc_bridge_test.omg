@@ -471,8 +471,15 @@ public machine test_mutable_record_call_binds_one_address_on_both_sides(
     bufs.publish_input.machines[0].block_count = 2;
     bufs.publish_input.machines[1].first_block = 2;
     require_ok(compile_helper(bufs));
-    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 4);
-    require_ok(bufs.bridge_workspace.input_program.operations[2].operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS);
+    // A later writable borrow needs one address that dominates the call.
+    // Allocate and populate the frame at construction, before the jump.
+    require_ok(bufs.bridge_workspace.input_program.blocks[0].operations_len == 5);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 1);
+    let frame: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
+    require_ok(frame.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && frame.local_storage_bytes == 9);
+    let after_jump: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
+    require_ok(after_jump.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && after_jump.arguments.count == 1 && after_jump.arguments.start == 0);
+    require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == frame.result_value_id);
     bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_SHARED_BORROW;
     require_ok(!compile_helper(bufs));
 }
