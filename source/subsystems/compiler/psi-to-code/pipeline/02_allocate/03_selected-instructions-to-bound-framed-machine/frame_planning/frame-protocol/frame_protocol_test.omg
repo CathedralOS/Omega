@@ -2,7 +2,6 @@
 
 use frame_protocol.omg as fp;
 use physical_stack_demand.omg as sd;
-use frame_protocol_entrypoints.omg as entrypoints;
 
 public trait FrameProtocolTests {
     machine run()
@@ -1218,9 +1217,9 @@ public machine test_wired_all_frame_protocol_entrypoints()
     satisfies FrameProtocolTests::run
     crashes? Trap
 {
-    expect(|entrypoints|::frame_protocol_argument_register_count(|fp|::ABI_SYSV_AMD64) > 0u64);
-    expect(|entrypoints|::frame_protocol_codec_for_abi(|fp|::ABI_DARWIN_AAPCS64) == |fp|::CODEC_AARCH64);
-    expect(|entrypoints|::frame_protocol_continuation_admits_custody(|fp|::CODEC_AARCH64, |fp|::CUSTODY_SAVED_LINK_SLOT));
-    expect(|entrypoints|::frame_protocol_architecture_linkage_bytes(|sd|::ARCH_X86_64) == 8u32);
-    expect(|entrypoints|::frame_protocol_architecture_linkage_bytes(|sd|::ARCH_AARCH64) == 0u32);
+    expect(|fp|::argument_register_count(|fp|::ABI_SYSV_AMD64) > 0u64);
+    expect(|fp|::frame_protocol_codec(|fp|::ABI_DARWIN_AAPCS64) == |fp|::CODEC_AARCH64);
+    expect(|fp|::continuation_admits_custody(|fp|::CODEC_AARCH64, |fp|::CUSTODY_SAVED_LINK_SLOT));
+    expect(|sd|::architecture_linkage_bytes(|sd|::ARCH_X86_64) == 8u32);
+    expect(|sd|::architecture_linkage_bytes(|sd|::ARCH_AARCH64) == 0u32);
 }

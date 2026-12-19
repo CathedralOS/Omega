@@ -4,7 +4,7 @@ use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use frontier.omg as fr;
 use next_use.omg as nu;
-use runtime_spill_recovery_entrypoints.omg as rsre;
+use runtime_spill_recovery.omg as rsre;
 use traffic.omg as tr;
 use uses.omg as u;
 

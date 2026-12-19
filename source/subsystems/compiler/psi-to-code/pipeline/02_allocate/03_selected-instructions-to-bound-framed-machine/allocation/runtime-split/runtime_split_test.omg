@@ -3,7 +3,7 @@
 
 use admission.omg as ad;
 use rewrite_and_before_use.omg as rw;
-use runtime_split_entrypoints.omg as ep;
+use runtime_split.omg as ep;
 
 public trait Stage03RuntimeSplitTests {
     machine run()

@@ -2,7 +2,7 @@
 
 use candidate_and_structure.omg as cs;
 use application.omg as ap;
-use pressure_rematerialization_entrypoints.omg as ep;
+use pressure_rematerialization.omg as ep;
 
 public trait Stage03PressureRematerializationTests {
     machine run()

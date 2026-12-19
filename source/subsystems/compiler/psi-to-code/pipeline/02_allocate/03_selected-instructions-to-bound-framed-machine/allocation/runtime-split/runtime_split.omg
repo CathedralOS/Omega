@@ -1,5 +1,9 @@
-// Unified package entrypoints for Stage 03 runtime split admission and
-// def-split / before-fixed-use rewriting.
+// Runtime split entry point (`runtime_split`).
+//
+// Directory map:
+// - `runtime_split.omg`: entry facade
+// - `admission.omg`: split admission checks
+// - `rewrite_and_before_use.omg`: def-split and before-fixed-use rewriting
 
 use admission.omg as ad;
 use rewrite_and_before_use.omg as rw;

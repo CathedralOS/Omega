@@ -1,3 +1,9 @@
+// Frame protocol entry point (`frame_protocol`).
+//
+// Directory map:
+// - `frame_protocol.omg`: ABI argument counts, frame protocol codecs, and continuation custody
+// - `physical_stack_demand.omg`: architecture linkage bytes and physical stack demand projection
+//
 // Native Stage 03: Frame protocol planning (x86_64 and AArch64 recipes + state effects).
 //
 // 1:1 Omega port of:

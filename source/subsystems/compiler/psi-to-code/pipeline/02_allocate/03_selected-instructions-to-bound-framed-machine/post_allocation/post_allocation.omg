@@ -1,5 +1,8 @@
-// Canonical facade entrypoints for the post_allocation_opt package.
-// Wires all 3 sibling modules (optimization, plan, unit_liveness).
+// Post-allocation optimization entry point (`post_allocation_opt`).
+//
+// Directory map:
+// - `post_allocation.omg`: entry facade
+// - `optimization.omg`, `plan.omg`, `unit_liveness.omg`: post-allocation planning, unit liveness, and optimizations
 
 use optimization.omg as opt;
 use plan.omg as pl;

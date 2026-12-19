@@ -3,7 +3,7 @@
 
 use origins.omg as orig;
 use assembly_returns.omg as aret;
-use origins_and_returns_entrypoints.omg as entrypoints;
+use origins_and_returns.omg as entrypoints;
 
 public trait OriginsAndReturnsTests {
     machine run()

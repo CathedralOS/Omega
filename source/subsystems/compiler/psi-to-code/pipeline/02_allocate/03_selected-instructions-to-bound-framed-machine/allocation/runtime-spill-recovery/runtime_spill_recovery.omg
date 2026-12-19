@@ -1,5 +1,8 @@
-// Unified entrypoints for all 5 `runtime_spill_recovery` modules:
-// `candidates`, `frontier`, `next_use`, `traffic`, and `uses`.
+// Runtime spill recovery entry point (`runtime_spill_recovery`).
+//
+// Directory map:
+// - `runtime_spill_recovery.omg`: entry facade
+// - `candidates.omg`, `frontier.omg`, `next_use.omg`, `traffic.omg`, `uses.omg`: spill recovery candidate, frontier, next-use, and traffic analysis
 
 use {wire}/codec_bytes.omg as cb;
 use candidates.omg as cand;
