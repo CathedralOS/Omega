@@ -173,6 +173,7 @@ impl WordFolder<'_> {
             || tested.class != self.class
             || tested.fixed_view.is_some()
             || tested.tied_to.is_some()
+            || tested.early_clobber
             || !cmp.implicit_uses.is_empty()
             || !self.single(tested.virtual_register)
             || (!self.memory.is_empty() && self.memory.binary_search(&cmp.id).is_ok())
@@ -219,6 +220,7 @@ impl WordFolder<'_> {
                     || op.access != RegisterOperandAccess::Use
                     || op.fixed_view.is_some()
                     || op.tied_to.is_some()
+                    || op.early_clobber
             })
         {
             return None;
@@ -483,6 +485,19 @@ mod tests {
         assert!(
             !check(&neg_fixed),
             "CompareI64Zero with fixed_view operand must not fold in WordFolder::test"
+        );
+
+        // Negative twin 5: CompareI64Zero with early_clobber operand must not fold in test().
+        let mut neg_early_clobber = build_insts(
+            SelectedInstructionProvenance::default(),
+            SelectedInstructionKind::CopyI64,
+            SelectedInstructionProvenance::default(),
+            false,
+        );
+        neg_early_clobber[2].operands[0].early_clobber = true;
+        assert!(
+            !check(&neg_early_clobber),
+            "CompareI64Zero with early_clobber operand must not fold in WordFolder::test"
         );
     }
 }

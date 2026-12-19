@@ -159,7 +159,7 @@ pub(super) fn fold(
     let operands_unpinned = |inst: &SelectedInstruction| {
         inst.operands
             .iter()
-            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && !o.early_clobber)
     };
     let constant = |v: VirtualRegisterId| constants.get(v.0 as usize).copied().flatten();
     let (has_settlements, settled_blocks) = super::super::cleanup::collect_settled_blocks(function);
@@ -182,10 +182,13 @@ pub(super) fn fold(
                 || !rem.implicit_uses.is_empty()
                 || !rem.implicit_defs.is_empty()
                 || memory.contains(rem.id.0)
-                || rem
-                    .operands
-                    .iter()
-                    .any(|o| o.class != class || o.fixed_view.is_some() || o.tied_to.is_some())
+                || rem.operands.iter().any(|o| {
+                    o.class != class
+                        || o.fixed_view.is_some()
+                        || o.tied_to.is_some()
+                        || (o.access != register_model::RegisterOperandAccess::Def
+                            && o.early_clobber)
+                })
             {
                 out.push(rem);
                 continue;
