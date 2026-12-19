@@ -4,7 +4,7 @@ use package_openings.omg as po;
 use plan_laid_schema.omg as pls;
 use selection/selection_exclusions.omg as se;
 use storage/symbol_rebinding.omg as sr;
-use typed_trees_entrypoints.omg as tte;
+use typed_trees.omg as tte;
 
 public data TypedTreesTestBufs {
     proj: |po|::PackageProjectionTable;

@@ -5,7 +5,7 @@ use {typed_trees_region_scopes_and_projection}/region_scopes_and_retention.omg a
 use {typed_trees_selection_and_scoped_occurrences}/declaration_selection.omg as tt_73;
 use {typed_trees_static_operand_binding}/static_operand_binding.omg as tt_84;
 use {typed_trees_type_system_indices}/slice_view_and_policy_indices.omg as tt_93;
-use typed_trees_entrypoints.omg as tte;
+use typed_trees.omg as tte;
 
 public const TT_OK: u8 = 0u8;
 public const TT_ERR_WRITEBACK: u8 = 1u8;

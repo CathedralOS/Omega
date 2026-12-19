@@ -1,5 +1,12 @@
-// Unified entrypoints for all 5 `psi_tokens` modules:
-// `compact`, `delimiters`, `keywords`, `punctuation`, and `token_stream`.
+// Tokens representation entry point (`psi_tokens`).
+//
+// Directory map:
+// - `tokens.omg`: package entry facade
+// - `compact.omg`: compact token encoding and trivia classification
+// - `delimiters.omg`: top-level delimiter scanning
+// - `keywords.omg`: reserved keyword lookup
+// - `punctuation.omg`: operator and punctuation classification
+// - `token_stream.omg`: token stream cursor and inspection
 
 use compact.omg;
 use delimiters.omg as delim;
