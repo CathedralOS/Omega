@@ -586,7 +586,11 @@ public machine write_all_to_file(
                                     os_error: |sys_fs|::ErrorKind::WriteZero
                                 }
                         },
-                    |sys_fs|::IoResult::Error { kind } -> HostUnitOutcome { status: HOST_ERR_OS_IO, os_error: kind }
+                    |sys_fs|::IoResult::Error { kind } ->
+                        match kind {
+                            |sys_fs|::ErrorKind::Interrupted -> blocks? write_loop(target_file, source_bytes, written_offset),
+                            _ -> HostUnitOutcome { status: HOST_ERR_OS_IO, os_error: kind }
+                        }
                 }
             }
         }

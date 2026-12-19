@@ -1,0 +1,120 @@
+// Prepare a complete sibling file for commit.omg. Only the caller can
+// publish it, after checking the current source against the planning snapshot.
+// Mirrors write_and_sync_atomic in source-rust/subsystems/source/rewrite/transaction.rs.
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {platform_custody}/capabilities/host_capability.omg as custody;
+use {platform_custody}/files/record_file.omg as names;
+use {system}/filesystem.omg;
+use {system}/filesystem_host.omg as paths;
+use {wire}/codec_bytes.omg as codec;
+
+// Return the length of the owned path, or zero if staging failed.
+// Exclusive creation reserves a name even when other writers share the directory.
+public machine prepare(
+    directory_prefix: @[u8],
+    permissions: |filesystem|::Permissions,
+    replacement: @[u8],
+    path: @mutable [u8]
+) -> u64
+    reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let directory: |codec|::WriteResult = |codec|::write_bytes(path, 0, directory_prefix);
+    let prefix: |codec|::WriteResult = |codec|::write_bytes(path, directory.next_pos, ".omega-rewrite-tmp-");
+    match directory.ok && prefix.ok {
+        false -> 0,
+        true -> blocks? try_name(path, prefix.next_pos, 0, permissions, replacement)
+    }
+}
+
+machine try_name(
+    path: @mutable [u8],
+    prefix_end: u64,
+    attempt: u64,
+    permissions: |filesystem|::Permissions,
+    replacement: @[u8]
+) -> u64
+    reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let name: |names|::FormatNameResult = |names|::append_u64_decimal(path, prefix_end, attempt);
+    transition name.status == |names|::REC_FILE_OK && name.len > 0 && name.len <= path.length {
+        false -> 0,
+        true ->
+            match blocks? create(@path[..name.len]) {
+                |filesystem|::OpenResult::Error { kind } ->
+                    match kind {
+                        |filesystem|::ErrorKind::AlreadyExists ->
+                            match attempt < 63 {
+                                true -> blocks? try_name(path, prefix_end, attempt + 1, permissions, replacement),
+                                false -> 0
+                            },
+                        _ -> 0
+                    },
+                |filesystem|::OpenResult::Ok { file } -> {
+                    let complete: bool = blocks? write_and_sync(file, permissions, replacement);
+                    let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(file);
+                    match complete && closed.status == |custody|::HOST_OK {
+                        true -> name.len,
+                        false -> {
+                            blocks? discard(@path[..name.len]);
+                            0
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine create(
+    path: @[u8]
+) -> |filesystem|::OpenResult
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    blocks?
+{
+    transition |bytes|::no_nul(path) {
+        false -> |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true -> blocks? |filesystem|::Filesystem::create_new(path as + |paths|::Path)
+    }
+}
+
+machine write_and_sync(
+    file: |filesystem|::File,
+    permissions: |filesystem|::Permissions,
+    replacement: @[u8]
+) -> bool
+    reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
+    blocks?
+    terminates?
+{
+    match blocks? |filesystem|::Filesystem::set_file_permissions(file, permissions) {
+        |filesystem|::UnitResult::Error { kind as _ } -> false,
+        |filesystem|::UnitResult::Ok -> {
+            let written: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(file, replacement);
+            match written.status == |custody|::HOST_OK {
+                false -> false,
+                true -> {
+                    let synced: |custody|::HostUnitOutcome = blocks? |custody|::sync_file(file);
+                    synced.status == |custody|::HOST_OK
+                }
+            }
+        }
+    }
+}
+
+public machine discard(
+    path: @[u8]
+)
+    reaches |authority|::FilesystemNamespaceMutation
+    blocks?
+{
+    transition |bytes|::no_nul(path) {
+        true -> {
+            _ = blocks? |filesystem|::Filesystem::remove(path as + |paths|::Path);
+        },
+        false -> {}
+    }
+}

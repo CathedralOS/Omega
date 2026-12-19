@@ -1,6 +1,7 @@
 // File operations for a single rechecked root. The command owns the planned
-// bytes. Only this module opens the current file and decides whether to write.
+// bytes. This module verifies the source and owns the final rename.
 // Compare source-rust/subsystems/source/rewrite/transaction.rs.
+use commands/rewrite/stage.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {source_rewrite}/transaction.omg;
@@ -19,7 +20,7 @@ machine symlink_metadata(
 }
 
 // directory_prefix includes the last separator from the selected source path.
-// Reuse the comparison buffer while checking for an interrupted rewrite.
+// Reuse the staging path while checking for an interrupted rewrite.
 machine check_journal(
     directory_prefix: @[u8],
     scratch: @mutable [u8]
@@ -87,6 +88,28 @@ machine compare_contents(
     }
 }
 
+data Target [copy] {
+    case Invalid;
+    case Regular(permissions: |filesystem|::Permissions);
+}
+
+machine inspect_target(
+    path: @[u8]
+) -> Target
+    reaches |authority|::FilesystemMetadataQuery
+    blocks?
+    requires |bytes|::no_nul(path)
+{
+    match blocks? symlink_metadata(path) {
+        |filesystem|::MetadataResult::Error { kind as _ } -> Target::Invalid,
+        |filesystem|::MetadataResult::Ok { meta } ->
+            match |filesystem|::metadata_is_file(@meta) {
+                false -> Target::Invalid,
+                true -> Target::Regular { permissions: meta.permissions }
+            }
+    }
+}
+
 machine verify_file(
     path: @[u8],
     original: @[u8],
@@ -97,13 +120,9 @@ machine verify_file(
     terminates?
     requires |bytes|::no_nul(path)
 {
-    let regular: bool = match blocks? symlink_metadata(path) {
-        |filesystem|::MetadataResult::Ok { meta } -> |filesystem|::metadata_is_file(@meta),
-        |filesystem|::MetadataResult::Error { kind as _ } -> false
-    };
-    match regular {
-        false -> |transaction|::TXN_ERR_INVALID_TARGET_PATH,
-        true ->
+    match blocks? inspect_target(path) {
+        Target::Invalid -> |transaction|::TXN_ERR_INVALID_TARGET_PATH,
+        Target::Regular { permissions as _ } ->
             match blocks? |filesystem|::Filesystem::open(path as + |paths|::Path) {
                 |filesystem|::OpenResult::Error { kind as _ } -> |transaction|::TXN_ERR_READ_FAILED,
                 |filesystem|::OpenResult::Ok { file } -> {
@@ -130,24 +149,54 @@ public machine commit_file_edit(
     transition name_start < path.length && |bytes|::no_nul(path) {
         false -> |transaction|::TXN_ERR_INVALID_TARGET_PATH,
         true -> {
-            // The resolved path holds up to 8192 bytes. Allow another 23 for
-            // the journal name, then reuse the first 8192 for reads.
-            mutable scratch: [u8; 8215];
-            let journal: u8 = blocks? check_journal(@path[..name_start], @mutable scratch[..]);
+            // The journal and staging names each fit in 23 bytes beyond the resolved path.
+            mutable sibling: [u8; 8215];
+            let journal: u8 = blocks? check_journal(@path[..name_start], @mutable sibling[..]);
             match journal == |transaction|::TXN_OK {
                 false -> journal,
-                true -> {
-                    let status: u8 = blocks? verify_file(path, original, @mutable scratch[..8192]);
-                    match status == |transaction|::TXN_OK {
-                        false -> status,
-                        true ->
-                            match blocks? |filesystem|::Filesystem::write_all(path as + |paths|::Path, replacement) {
-                                |filesystem|::UnitResult::Ok -> |transaction|::TXN_OK,
-                                |filesystem|::UnitResult::Error { kind as _ } -> |transaction|::TXN_ERR_WRITE_FAILED
+                true ->
+                    match blocks? inspect_target(path) {
+                        Target::Invalid -> |transaction|::TXN_ERR_INVALID_TARGET_PATH,
+                        Target::Regular { permissions } -> {
+                            let length: u64 = blocks? |stage|::prepare(@path[..name_start], permissions, replacement, @mutable sibling[..]);
+                            transition length > 0 && length <= sibling.length {
+                                false -> |transaction|::TXN_ERR_WRITE_FAILED,
+                                true -> blocks? publish(path, original, @sibling[..length])
                             }
+                        }
                     }
-                }
             }
+        }
+    }
+}
+
+// Verify after slow writes and syncs. On any failure the original stays in place.
+machine publish(
+    path: @[u8],
+    original: @[u8],
+    staged: @[u8]
+) -> u8
+    reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path)
+{
+    mutable scratch: [u8; 8192];
+    let verified: u8 = blocks? verify_file(path, original, @mutable scratch[..]);
+    let result: u8 = match {
+        verified != |transaction|::TXN_OK -> verified,
+        |bytes|::no_nul(staged) ->
+            match blocks? |filesystem|::Filesystem::rename(staged as + |paths|::Path, path as + |paths|::Path) {
+                |filesystem|::UnitResult::Ok -> |transaction|::TXN_OK,
+                |filesystem|::UnitResult::Error { kind as _ } -> |transaction|::TXN_ERR_WRITE_FAILED
+            },
+        _ -> |transaction|::TXN_ERR_INVALID_TARGET_PATH
+    };
+    match result == |transaction|::TXN_OK {
+        true -> result,
+        false -> {
+            blocks? |stage|::discard(staged);
+            result
         }
     }
 }
