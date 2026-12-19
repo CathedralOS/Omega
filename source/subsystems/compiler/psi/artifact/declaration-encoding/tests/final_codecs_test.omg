@@ -192,17 +192,17 @@ public machine test_requirement_connectives_and_membership()
         @mutable bufs,
         "\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x40\0\x03\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x40\0\x03\x02\x40\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1b\x02\x40\0\0\0\0\0\x01\0\0\0"
     );
+}
 
-    machine check_list(
-        scratch: @mutable FinalCodecsTestBufs,
-        bytes: @[u8]
-    )
-        crashes? Trap
-    {
-        mutable reader: |w|::WireReader = |w|::reader_new();
-        let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable scratch.field_out.segments[..]);
-        assert_check(span.status == |err|::CODEC_OK && span.clause_count == 1 && span.start == 0 && span.end == bytes.length);
-    }
+machine check_list(
+    scratch: @mutable FinalCodecsTestBufs,
+    bytes: @[u8]
+)
+    crashes? Trap
+{
+    mutable reader: |w|::WireReader = |w|::reader_new();
+    let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable scratch.field_out.segments[..]);
+    assert_check(span.status == |err|::CODEC_OK && span.clause_count == 1 && span.start == 0 && span.end == bytes.length);
 }
 
 public machine test_domain_guards()
@@ -288,6 +288,46 @@ public machine test_domain_guard_refusals()
         @mutable bufs,
         "\x01\0\0\0\x01\0\0\0\x10\x02\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0\x02\x02\x08\0\x01\0\0\0\0\0\0\0",
         |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE
+    );
+}
+
+public machine test_ieee_comparisons_in_structural_requirements()
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    mutable bufs: FinalCodecsTestBufs;
+    // Two direct field operands, then two scalar term tables per bound.
+    check_list(
+        @mutable bufs,
+        "\x01\0\0\0\x01\0\0\0\x0b\x03\x01\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0"
+    );
+    check_list(
+        @mutable bufs,
+        "\x01\0\0\0\x01\0\0\0\x11\x04\x01\x01\0\0\0\x25\x01\0\0\xc0\x3f\x01\0\0\0\x26\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01"
+    );
+    check_list(
+        @mutable bufs,
+        "\x01\0\0\0\x01\0\0\0\x11\x04\x02\x01\0\0\0\x25\x02\0\0\0\0\0\0\xf8\x3f\x01\0\0\0\x26\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02"
+    );
+
+    // Invalid comparison, invalid format, root-only direct field, and a truncated right operand.
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x0b\x07", |err|::CODEC_ERR_INVALID_TAG);
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x11\x01\x03", |err|::CODEC_ERR_INVALID_TAG);
+    reject(@mutable bufs, "\x01\0\0\0\x01\0\0\0\x0b\x01\x02\x02\0\0\0\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
+    reject(
+        @mutable bufs,
+        "\x01\0\0\0\x01\0\0\0\x0b\x03\x01\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0",
+        |err|::CODEC_ERR_UNEXPECTED_END
+    );
+    reject(
+        @mutable bufs,
+        "\x01\0\0\0\x01\0\0\0\x11\x04\x01\x01\0\0\0\x25\x01\0\0\xc0\x3f\x01\0\0\0\x26\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0",
+        |err|::CODEC_ERR_UNEXPECTED_END
+    );
+    reject(
+        @mutable bufs,
+        "\x01\0\0\0\x01\0\0\0\x11\x04\x02\x01\0\0\0\x25\x02\0\0\0\0\0\0\xf8\x3f\x01\0\0\0\x26\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0",
+        |err|::CODEC_ERR_UNEXPECTED_END
     );
 }
 

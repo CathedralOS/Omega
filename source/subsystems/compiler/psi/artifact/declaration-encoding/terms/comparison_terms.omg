@@ -1,4 +1,4 @@
-// Framing for the two operand families in terms/proposition.rs.
+// Framing for the comparison operand families in terms/proposition.rs.
 // Each operand owns its handles. Embedded scalars are separately counted
 // postorder tables (terms/scalar.rs), so they can never consume an integer
 // math or proposition row.
@@ -10,16 +10,22 @@ use terms/terms_table_and_fields.omg as table;
 use declarations/structural_fields.omg as fields;
 use terms/integer_term_leaves.omg as leaf;
 
+public data OperandKind [copy] {
+    case Scalar;
+    case IntegerMath;
+    case FloatField;
+}
+
 public machine decode_operands(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
     scratch: @mutable [|fields|::CanonicalStructuralSegment],
-    integer_math: bool
+    kind: OperandKind
 ) -> u8 {
-    let left: u8 = operand(reader, bytes, scratch, integer_math);
+    let left: u8 = operand(reader, bytes, scratch, kind);
     match left == |err|::CODEC_OK {
         false -> left,
-        true -> operand(reader, bytes, scratch, integer_math)
+        true -> operand(reader, bytes, scratch, kind)
     }
 }
 
@@ -27,11 +33,12 @@ machine operand(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
     scratch: @mutable [|fields|::CanonicalStructuralSegment],
-    integer_math: bool
+    kind: OperandKind
 ) -> u8 {
-    match integer_math {
-        false -> decode_scalar_term(reader, bytes, scratch),
-        true -> {
+    match kind {
+        OperandKind::Scalar -> decode_scalar_term(reader, bytes, scratch),
+        OperandKind::FloatField -> scalar_field_path(reader, bytes, scratch, true),
+        OperandKind::IntegerMath -> {
             let begin: |table|::TermTableBeginResult = |table|::term_table_begin(reader, bytes, 1);
             match begin.status == |err|::CODEC_OK {
                 false -> begin.status,
@@ -135,15 +142,25 @@ machine scalar_typed_pair_unary(
     }
 }
 
+// A direct IEEE comparison names a field. A scalar term can name
+// the root place itself, so its path may have no segments.
 machine scalar_field_path(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
-    scratch: @mutable [|fields|::CanonicalStructuralSegment]
+    scratch: @mutable [|fields|::CanonicalStructuralSegment],
+    require_field: bool
 ) -> u8 {
     let root: |w|::ReadU64Result = |w|::read_id(reader, bytes);
-    match root.status == |err|::CODEC_OK {
-        false -> root.status,
-        true -> |fields|::decode_canonical_structural_path(reader, bytes, scratch).status
+    transition {
+        root.status != |err|::CODEC_OK -> root.status,
+        _ -> {
+            let path: |w|::ReadU64Result = |fields|::decode_canonical_structural_path(reader, bytes, scratch);
+            transition {
+                path.status != |err|::CODEC_OK -> path.status,
+                require_field && path.value == 0 -> |err|::CODEC_ERR_MALFORMED_PROPOSITION,
+                _ -> |err|::CODEC_OK
+            }
+        }
     }
 }
 
@@ -255,7 +272,7 @@ machine scalar_row(
             }
         },
         tag.value == 21u8 || tag.value == 22u8 -> scalar_typed_pair_unary(reader, bytes, stack),
-        tag.value == 34u8 || tag.value == 42u8 -> scalar_field_path(reader, bytes, scratch),
+        tag.value == 34u8 || tag.value == 42u8 -> scalar_field_path(reader, bytes, scratch, false),
         tag.value == 37u8 -> {
             let fmt: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
             transition {
@@ -266,7 +283,7 @@ machine scalar_row(
             }
         },
         tag.value == 38u8 || tag.value == 44u8 -> {
-            let fp: u8 = scalar_field_path(reader, bytes, scratch);
+            let fp: u8 = scalar_field_path(reader, bytes, scratch, false);
             match fp == |err|::CODEC_OK {
                 false -> fp,
                 true -> |table|::decode_ieee_float_format(reader, bytes).status
@@ -277,7 +294,7 @@ machine scalar_row(
             transition {
                 predicate.status != |err|::CODEC_OK -> predicate.status,
                 predicate.value != 1u8 && predicate.value != 2u8 && predicate.value != 4u8 && predicate.value != 8u8 -> |err|::CODEC_ERR_INVALID_TAG,
-                _ -> scalar_field_path(reader, bytes, scratch)
+                _ -> scalar_field_path(reader, bytes, scratch, false)
             }
         },
         tag.value == 40u8 -> {

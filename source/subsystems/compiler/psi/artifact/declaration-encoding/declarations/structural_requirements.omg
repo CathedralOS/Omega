@@ -122,7 +122,7 @@ machine read_row(
     transition {
         tag == 1 || tag == 2 -> |err|::CODEC_OK,
         tag == 3 -> |w|::read_id(reader, bytes).status,
-        tag >= 4 && tag <= 6 -> |terms|::decode_operands(reader, bytes, scratch, false),
+        tag >= 4 && tag <= 6 -> |terms|::decode_operands(reader, bytes, scratch, |terms|::OperandKind::Scalar),
         tag == 7 || tag == 10 -> {
             let members: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 4);
             match members.status == |err|::CODEC_OK {
@@ -131,6 +131,23 @@ machine read_row(
             }
         },
         tag == 8 -> |table|::term_table_take_n(stack, reader, bytes, 2),
+        tag == 11 || tag == 17 -> {
+            let kind: |w|::ReadU8Result = |table|::decode_ieee_float_comparison_kind(reader, bytes);
+            transition {
+                kind.status != |err|::CODEC_OK -> kind.status,
+                _ -> {
+                    let format: |w|::ReadU8Result = |table|::decode_ieee_float_format(reader, bytes);
+                    let operands: |terms|::OperandKind = match tag == 11 {
+                        true -> |terms|::OperandKind::FloatField,
+                        false -> |terms|::OperandKind::Scalar
+                    };
+                    transition {
+                        format.status != |err|::CODEC_OK -> format.status,
+                        _ -> |terms|::decode_operands(reader, bytes, scratch, operands)
+                    }
+                }
+            }
+        },
         tag == 13 -> {
             let root: |w|::ReadU64Result = |w|::read_id(reader, bytes);
             match root.status == |err|::CODEC_OK {
@@ -144,7 +161,7 @@ machine read_row(
                 }
             }
         },
-        tag >= 14 && tag <= 16 -> |terms|::decode_operands(reader, bytes, scratch, true),
+        tag >= 14 && tag <= 16 -> |terms|::decode_operands(reader, bytes, scratch, |terms|::OperandKind::IntegerMath),
         tag == 24 || tag == 26 || tag == 27 -> |table|::term_table_take_n(stack, reader, bytes, 1),
         tag == 25 -> {
             let carrier: |w|::ReadU64Result = |w|::read_id(reader, bytes);
