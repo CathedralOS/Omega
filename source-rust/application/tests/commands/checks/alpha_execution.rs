@@ -1854,7 +1854,7 @@ machine entry_start()
     let repo = support::repository_root();
     let seed = root.join(format!("seed{}", std::env::consts::EXE_SUFFIX));
     let stamp = Command::new("sh")
-        .current_dir(&repo)
+        .current_dir(repo)
         .args([
             "-ec",
             r#"
@@ -1908,6 +1908,152 @@ machine main()
             !neg_build.status.success(),
             "AlphaConsoleReadBytePrimitive must be refused on non-Alpha target {}",
             host.target_name()
+        );
+    }
+}
+
+#[test]
+fn alpha_abort_crash_and_call_continuation_execute_on_alpha() {
+    use std::io::Write;
+    let build_source = r#"
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "alpha_abort_crash" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 3] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @reach[..]);
+    Build::bind(builder, alpha_bootstrap::ProgramEntry, |app|::entry_start);
+}
+"#;
+    let main_source = r#"
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+use {system}/filesystem.omg as fs;
+
+machine check_byte(byte: u8)
+    crashes? Abort
+{
+    transition byte == 65u8 {
+        true -> {},
+        false -> {
+            crash Abort;
+        }
+    }
+}
+
+machine entry_start()
+    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
+    blocks?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable buffer: [u8; 4];
+    let read_res: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable buffer[..]);
+    match read_res {
+        |fs|::IoResult::Ok { count } -> {
+            match count > 0u64 {
+                true -> {
+                    check_byte(buffer[0u64]);
+                    |process_exit|::ProcessExit::exit_process(42i32);
+                },
+                false -> {
+                    crash Abort;
+                }
+            }
+        },
+        |fs|::IoResult::Error { kind as _ } -> {
+            crash Abort;
+        }
+    }
+}
+"#;
+    let directory = project::stage(
+        "alpha-abort-crash",
+        &[("build.omg", build_source), ("main.omg", main_source)],
+    );
+    let root = directory.path();
+    let build = project::omega(
+        root,
+        &[
+            "build",
+            "--target",
+            "alpha_bootstrap",
+            "--build-dir",
+            "out",
+            "build.omg",
+        ],
+    );
+    assert!(
+        build.status.success(),
+        "alpha abort build failed: {build:?}"
+    );
+    let tape = root.join("out/omega-program.tape");
+    assert!(
+        tape.exists(),
+        "expected emitted Alpha tape at {}",
+        tape.display()
+    );
+
+    let run_with_stdin = |command: &mut Command, stdin_bytes: &[u8]| -> Exit {
+        let mut child = command
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn Alpha runner");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stdin_bytes)
+            .expect("write stdin");
+        let output = child.wait_with_output().expect("wait Alpha runner");
+        assert!(output.stderr.is_empty(), "unexpected stderr: {output:?}");
+        Exit::observe(&output.status)
+    };
+
+    let repo = support::repository_root();
+    let seed = root.join(format!("seed{}", std::env::consts::EXE_SUFFIX));
+    let stamp = Command::new("sh")
+        .current_dir(repo)
+        .args([
+            "-ec",
+            r#"
+. ./tools/bootstrap/alpha/seed_env.sh
+[ "$ALPHA_SEED_EXECUTABLE" = 1 ] || exit 77
+stamp_seed "$1" "bootstrap/alpha/$ALPHA_SEED" "$2"
+"#,
+            "stamp-alpha",
+        ])
+        .arg(&tape)
+        .arg(&seed)
+        .stdin(Stdio::null())
+        .output();
+    if let Ok(stamp) = stamp
+        && stamp.status.success()
+    {
+        assert_eq!(
+            run_with_stdin(&mut Command::new(&seed), b"A"),
+            Exit::Exited(42)
+        );
+        let expected_trap = if cfg!(windows) {
+            Exit::Exited(0xc000001du32 as i32)
+        } else {
+            Exit::Signaled(4)
+        };
+        assert_eq!(
+            run_with_stdin(&mut Command::new(&seed), b"B"),
+            expected_trap
         );
     }
 }

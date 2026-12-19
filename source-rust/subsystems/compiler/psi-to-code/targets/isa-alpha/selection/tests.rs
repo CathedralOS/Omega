@@ -9143,3 +9143,53 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
         .is_err()
     );
 }
+
+#[test]
+fn abort_call_continuation_selects_and_non_alpha_plan_fails_closed() {
+    use calling_conventions::{CallSignature, evaluate_call_plan};
+    use legalized_operations::LegalizedScalarCall;
+    use semantic_vocabulary::CrashCause;
+    use target_vocabulary::NativeCallOrigin;
+    use terminal_psi::{CrashRouteBucket, CrashRouteGuard};
+
+    let callee = MachineId::new(9).unwrap();
+    let empty_sig = CallSignature {
+        parameters: vec![],
+        result: None,
+    };
+    let alpha_plan = evaluate_call_plan(CallingPolicy::Alpha, &empty_sig).unwrap();
+    let abort_call = LegalizedScalarCall {
+        suspension_crossing: None,
+        descriptor_origins: vec![],
+        access_bindings: vec![],
+        source: NativeCallOrigin::Authored,
+        target: NativeCallTarget::Machine(callee),
+        call_plan: alpha_plan,
+        arguments: vec![],
+        result_placement: None,
+        structural_result: None,
+        claim_transfers: vec![],
+        requirement_obligations: vec![],
+        crash_continuations: vec![CrashRouteBucket {
+            cause: CrashCause::Abort,
+            alternatives: vec![CrashRouteGuard::Truth],
+        }],
+    };
+
+    // Calls carrying `crashes? Abort` continuations lower cleanly on Alpha.
+    let mut sel_call = selector();
+    sel_call.call(&abort_call, None, None).unwrap();
+    assert_eq!(sel_call.code, [Instruction::Call(Label::Function(callee))]);
+
+    // Negative twin: non-Alpha calling convention still fails closed with diagnostic context.
+    let mut bad_call = abort_call;
+    bad_call.call_plan = evaluate_call_plan(CallingPolicy::SystemVAMD64, &empty_sig).unwrap();
+    let mut sel_bad = selector();
+    let err = sel_bad
+        .call(&bad_call, None, None)
+        .expect_err("non-Alpha call plan must fail closed");
+    assert!(
+        err.contains("unsupported Alpha call contract") && err.contains("has_alpha_plan=false"),
+        "unexpected error: {err}"
+    );
+}
