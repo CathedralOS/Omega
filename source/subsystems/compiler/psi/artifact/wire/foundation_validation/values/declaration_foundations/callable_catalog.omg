@@ -1,5 +1,8 @@
 // Resolve callable catalog references against the live identity and
 // machine prefixes, after the machine declarations have been decoded.
+use foundation_validation/values/declaration_foundations/declaration_foundations.omg as declarations;
+use codecs/sections/contracts/service_reach_catalog.omg as services;
+use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/sections/calling/callable_and_contract_catalog.omg as callable;
 use foundation_validation/foundation_validation.omg as identities;
 use {psi_declaration_encoding}/wire.omg;
@@ -15,14 +18,24 @@ public machine validate_references(
     tables: @|catalog|::ModuleCatalogTables
 ) -> bool {
     counts.callable_contract_count <= tables.callable_contracts.length && counts.machine_envelope_count <= tables.machine_envelopes.length && counts.machine_count <= tables.machines.length
-        && contracts(bytes, names, tables, counts.callable_contract_count) && envelopes(tables, counts.machine_count, counts.machine_envelope_count)
-        && descriptors(bytes, counts, tables)
+        && counts.service_count <= tables.services.length && contracts(
+        bytes,
+        names,
+        tables,
+        @tables.services[..counts.service_count],
+        counts.callable_contract_count
+    ) && envelopes(bytes, tables, @tables.services[..counts.service_count], counts.machine_count, counts.machine_envelope_count) && descriptors(
+        bytes,
+        counts,
+        tables
+    )
 }
 
 machine contracts(
     bytes: @[u8],
     names: @[|prefix|::IdentitySlot],
     tables: @|catalog|::ModuleCatalogTables,
+    known: @[|services|::ServiceDeclarationRow],
     count: u64
 ) -> bool
     terminates by count
@@ -38,8 +51,15 @@ machine contracts(
                 has_requirement: tables.callable_contracts[index].has_requirement,
                 requirement_nonempty: |prefix|::has_text(bytes, names, tables.callable_contracts[index].requirement)
             };
-            transition |foundation|::valid_contract(row, index) {
-                true -> contracts(bytes, names, tables, index),
+            let contract: @|callable|::CallableContractRow = @tables.callable_contracts[index];
+            let signature: Signature = Signature {
+                scalars: contract.scalar_parameters_start,
+                order: contract.parameter_order_start,
+                count: contract.parameter_order_count,
+                ..
+            };
+            transition |foundation|::valid_contract(row, index) && authority(bytes, known, signature, @contract.envelope) {
+                true -> contracts(bytes, names, tables, known, index),
                 false -> false
             }
         }
@@ -47,7 +67,9 @@ machine contracts(
 }
 
 machine envelopes(
+    bytes: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
+    known: @[|services|::ServiceDeclarationRow],
     machines: u64,
     count: u64
 ) -> bool
@@ -65,12 +87,174 @@ machine envelopes(
                 machine_has_declaration: index < machines && index < tables.machines.length && tables.machines[index].body.machine_id == owner
                     && tables.machines[index].contract.has_declaration
             };
-            transition |foundation|::valid_machine_envelope(row, index) {
-                true -> envelopes(tables, machines, index),
-                false -> false
+            transition {
+                !|foundation|::valid_machine_envelope(row, index) -> false,
+                row.present && (index >= tables.machines.length || !machine_authority(bytes, known, @tables.machines[index].contract, @tables.machine_envelopes[index].envelope)) ->
+                    false,
+                _ -> envelopes(bytes, tables, known, machines, index)
             }
         }
     }
+}
+
+// Both signatures use the same interleaved formal namespace. A named
+// machine additionally publishes reach and synchronous service lists.
+data Signature [copy] {
+    scalars: u64;
+    order: u64;
+    count: u64;
+    named: bool;
+    reach: u64;
+    synchronous: u64;
+}
+
+machine machine_authority(
+    bytes: @[u8],
+    known: @[|services|::ServiceDeclarationRow],
+    contract: @|callable|::MachineContractSummary,
+    envelope: @|callable|::EnvelopeSummary
+) -> bool {
+    let signature: Signature = Signature {
+        scalars: contract.parameters_start +| 4,
+        order: contract.parameter_order_start +| 4,
+        count: contract.parameter_order_count,
+        named: true,
+        reach: contract.published_service_ceiling_start +| 4,
+        synchronous: contract.published_synchronous_entry_count
+    };
+    envelope.service_reach_count == contract.published_service_ceiling_count && authority(bytes, known, signature, envelope)
+}
+
+data InvocationCursor {
+    order: |wire|::WireReader;
+    scalars: |wire|::WireReader;
+    published: |wire|::WireReader;
+    position: u64;
+    services: u64;
+}
+
+machine authority(
+    bytes: @[u8],
+    known: @[|services|::ServiceDeclarationRow],
+    signature: Signature,
+    envelope: @|callable|::EnvelopeSummary
+) -> bool {
+    mutable reach: |wire|::WireReader = |wire|::WireReader { offset: envelope.service_reach_start +| 4 };
+    mutable invocations: |wire|::WireReader = |wire|::WireReader { offset: envelope.invocations_start };
+    mutable cursor: InvocationCursor;
+    cursor.order.offset = signature.order;
+    cursor.scalars.offset = signature.scalars;
+    cursor.published.offset = signature.reach;
+    transition {
+        !reach_ids(bytes, known, @mutable reach, @mutable cursor.published, signature.named, envelope.service_reach_count) -> false,
+        _ -> {
+            // The synchronous list immediately follows the published reach.
+            cursor.published.offset = cursor.published.offset +| 4;
+            entries(bytes, known, signature, @mutable invocations, @mutable cursor, envelope.invocation_count)
+        }
+    }
+}
+
+machine reach_ids(
+    bytes: @[u8],
+    known: @[|services|::ServiceDeclarationRow],
+    reach: @mutable |wire|::WireReader,
+    published: @mutable |wire|::WireReader,
+    named: bool,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let id: |wire|::ReadU64Result = |wire|::read_id(reach, bytes);
+            transition {
+                id.status != |codec|::CODEC_OK || !|declarations|::has_service(known, id.value, 0) -> false,
+                named && !same_service(bytes, published, id.value) -> false,
+                _ -> reach_ids(bytes, known, reach, published, named, remaining - 1)
+            }
+        }
+    }
+}
+
+machine same_service(
+    bytes: @[u8],
+    published: @mutable |wire|::WireReader,
+    expected: u64
+) -> bool {
+    let id: |wire|::ReadU64Result = |wire|::read_id(published, bytes);
+    id.status == |codec|::CODEC_OK && id.value == expected
+}
+
+machine entries(
+    bytes: @[u8],
+    known: @[|services|::ServiceDeclarationRow],
+    signature: Signature,
+    reader: @mutable |wire|::WireReader,
+    cursor: @mutable InvocationCursor,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> !signature.named || cursor.services == signature.synchronous,
+        false -> {
+            let row: |callable|::Invocation = |callable|::read_invocation(reader, bytes);
+            transition {
+                row.status != |codec|::CODEC_OK -> false,
+                row.tag == |callable|::CALLABLE_INVOCATION_SERVICE -> {
+                    transition {
+                        !|declarations|::has_service(known, row.operand, 0) -> false,
+                        signature.named && (cursor.services >= signature.synchronous || !same_service(bytes, @mutable cursor.published, row.operand)) -> false,
+                        _ -> {
+                            cursor.services = cursor.services +| 1;
+                            entries(bytes, known, signature, reader, cursor, remaining - 1)
+                        }
+                    }
+                },
+                row.operand >= signature.count -> false,
+                row.tag == |callable|::CALLABLE_INVOCATION_PARAMETER && (row.operand < cursor.position || !parameter(bytes, cursor, row.operand - cursor.position)) ->
+                    false,
+                row.tag == |callable|::CALLABLE_INVOCATION_PROJECTED_PARAMETER && !structural(bytes, signature.order +| row.operand) -> false,
+                _ -> entries(bytes, known, signature, reader, cursor, remaining - 1)
+            }
+        }
+    }
+}
+
+// Each ordinary invocation advances both cursors once. A structural
+// formal occupies an ordered position but consumes no scalar declaration.
+machine parameter(
+    bytes: @[u8],
+    cursor: @mutable InvocationCursor,
+    skip: u64
+) -> bool
+    terminates by skip
+{
+    let kind: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor.order, bytes);
+    cursor.position = cursor.position +| 1;
+    transition {
+        kind.status != |codec|::CODEC_OK -> false,
+        kind.value == |callable|::PARAMETER_KIND_SCALAR -> {
+            let value: |callable|::ScalarDeclaration = |callable|::decode_value_declaration(@mutable cursor.scalars, bytes);
+            transition {
+                value.status != |codec|::CODEC_OK -> false,
+                skip == 0 -> value.scalar_type.tag == |places|::SCALAR_CALLABLE,
+                _ -> parameter(bytes, cursor, skip - 1)
+            }
+        },
+        kind.value != |callable|::PARAMETER_KIND_STRUCTURAL -> false,
+        skip == 0 -> true,
+        _ -> parameter(bytes, cursor, skip - 1)
+    }
+}
+
+machine structural(
+    bytes: @[u8],
+    offset: u64
+) -> bool {
+    offset < bytes.length && bytes[offset] == |callable|::PARAMETER_KIND_STRUCTURAL
 }
 
 // Resolve descriptor ordinals against the live contract prefix. Machine

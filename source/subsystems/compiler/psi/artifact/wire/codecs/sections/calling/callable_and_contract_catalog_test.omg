@@ -542,6 +542,28 @@ machine write_full_machine_contract(
 // Test 1: Empty callable catalog & non-empty machine_envelopes / boundary_envelopes / declaration_envelopes
 // =========================================================================
 
+public machine test_invocation_authorities_are_ordered()
+    satisfies CallableAndContractCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 21];
+    bytes[4] = 2;
+    bytes[8] = |catalog|::CALLABLE_INVOCATION_PARAMETER;
+    bytes[9] = 1;
+    bytes[13] = |catalog|::CALLABLE_INVOCATION_PARAMETER;
+    bytes[14] = 2;
+    mutable row: |catalog|::EnvelopeSummary;
+    mutable reader: |wire|::WireReader;
+    require_true(|catalog|::decode_callable_envelope(@mutable reader, @bytes[..], @mutable row) == |codec|::CODEC_OK);
+    require_true(reader.offset == bytes.length && row.invocations_start == 8 && row.invocation_count == 2);
+    reader.offset = 0;
+    bytes[14] = 1;
+    require_true(|catalog|::decode_callable_envelope(@mutable reader, @bytes[..], @mutable row) == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    require_true(reader.offset == 0 && row.invocation_count == 0);
+    bytes[14] = 0;
+    require_true(|catalog|::decode_callable_envelope(@mutable reader, @bytes[..], @mutable row) == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+}
+
 public machine test_empty_and_envelope_callable_catalogs()
     satisfies CallableAndContractCatalogTests::run
     crashes? Trap
