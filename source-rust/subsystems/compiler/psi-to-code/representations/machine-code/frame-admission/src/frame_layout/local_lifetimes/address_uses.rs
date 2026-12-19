@@ -3,11 +3,13 @@ use post_allocation_machine::{
     PhysicalAddressOperation as Op, PhysicalOperandFootprint, PostAllocationMachineFunction,
     PostAllocationMachineInstruction,
 };
-use register_model::{RegisterUnitId, RegisterWriteSemantics};
+use register_model::{RegisterOperandAccess, RegisterUnitId, RegisterWriteSemantics};
 use selected_instructions::{
-    LocalStorageSlotId, SelectedCallTarget, SelectedFunction, SelectedInstruction,
-    SelectedInstructionId, SelectedInstructionKind, SelectedMemoryAccessRole, SelectedTerminator,
-    SelectedValueTransport, terminator_instruction, terminator_successors,
+    LocalStorageSlotId, SelectedAddressBase, SelectedCallTarget, SelectedCaseDispatchSource,
+    SelectedCasePayloadTransport, SelectedFunction, SelectedInstruction, SelectedInstructionId,
+    SelectedInstructionKind, SelectedMemoryAccessRole, SelectedStructuralTransport,
+    SelectedTerminator, SelectedValueTransport, VirtualRegisterId, terminator_instruction,
+    terminator_successors,
 };
 
 // Bitset fast path for register unit IDs < 128, falling back to slice scan only if high units exist.
@@ -125,19 +127,75 @@ fn reads_only_as_base(
 fn has_full_slot_write_access(
     selected: &SelectedFunction,
     instruction_id: SelectedInstructionId,
+    slot: LocalStorageSlotId,
     slot_byte_size: u32,
 ) -> bool {
     selected.memory_accesses.iter().any(|access| {
         access.instruction == instruction_id
             && access.byte_offset == 0
             && access.byte_count == slot_byte_size
-            && matches!(
-                access.role,
+            && match access.role {
+                SelectedMemoryAccessRole::WriteLocal { slot: target_slot } => target_slot == slot,
                 SelectedMemoryAccessRole::WritePlace
-                    | SelectedMemoryAccessRole::WriteBacking
-                    | SelectedMemoryAccessRole::WriteBackingSpan
-                    | SelectedMemoryAccessRole::WriteLocal { .. }
-            )
+                | SelectedMemoryAccessRole::WriteBacking
+                | SelectedMemoryAccessRole::WriteBackingSpan => {
+                    slot.structural_place() == Some(access.place)
+                }
+                SelectedMemoryAccessRole::ReadReturnedView { .. }
+                | SelectedMemoryAccessRole::ReadByteSpan { .. }
+                | SelectedMemoryAccessRole::WriteByteSpan { .. }
+                | SelectedMemoryAccessRole::WriteByteSequence { .. }
+                | SelectedMemoryAccessRole::ReadByteSequence { .. }
+                | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+                | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+                | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::ReadElementView { .. }
+                | SelectedMemoryAccessRole::WriteElementView { .. }
+                | SelectedMemoryAccessRole::ReadPlace
+                | SelectedMemoryAccessRole::ReadBacking
+                | SelectedMemoryAccessRole::ReadBackingSpan
+                | SelectedMemoryAccessRole::ReadLocal { .. }
+                | SelectedMemoryAccessRole::AddressLocal { .. }
+                | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                | SelectedMemoryAccessRole::AddressOutgoing { .. } => false,
+            }
+    })
+}
+
+fn has_slot_read_access(
+    selected: &SelectedFunction,
+    instruction_id: SelectedInstructionId,
+    slot: LocalStorageSlotId,
+) -> bool {
+    selected.memory_accesses.iter().any(|access| {
+        access.instruction == instruction_id
+            && match access.role {
+                SelectedMemoryAccessRole::ReadLocal { slot: target_slot } => target_slot == slot,
+                SelectedMemoryAccessRole::ReadPlace
+                | SelectedMemoryAccessRole::ReadBacking
+                | SelectedMemoryAccessRole::ReadBackingSpan
+                | SelectedMemoryAccessRole::ReadReturnedView { .. }
+                | SelectedMemoryAccessRole::ReadByteSpan { .. }
+                | SelectedMemoryAccessRole::ReadByteSequence { .. }
+                | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+                | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::ReadElementView { .. } => {
+                    slot.structural_place() == Some(access.place)
+                }
+                SelectedMemoryAccessRole::WritePlace
+                | SelectedMemoryAccessRole::WriteBacking
+                | SelectedMemoryAccessRole::WriteBackingSpan
+                | SelectedMemoryAccessRole::WriteLocal { .. }
+                | SelectedMemoryAccessRole::WriteByteSpan { .. }
+                | SelectedMemoryAccessRole::WriteByteSequence { .. }
+                | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+                | SelectedMemoryAccessRole::WriteElementView { .. }
+                | SelectedMemoryAccessRole::AddressLocal { .. }
+                | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                | SelectedMemoryAccessRole::AddressOutgoing { .. } => false,
+            }
     })
 }
 
@@ -287,7 +345,7 @@ fn classify_pointer_use(
         }
         let full_write = in_origin_block
             && base_offset == 0
-            && (has_full_slot_write_access(selected, selected_inst.id, slot_byte_size)
+            && (has_full_slot_write_access(selected, selected_inst.id, slot, slot_byte_size)
                 || constant_count_equals(selected, block, position, 1, slot_byte_size));
         return Some((0, slot_byte_size, full_write));
     }
@@ -324,7 +382,7 @@ fn classify_pointer_use(
             }
             let full_write = in_origin_block
                 && base_offset == 0
-                && (has_full_slot_write_access(selected, selected_inst.id, slot_byte_size)
+                && (has_full_slot_write_access(selected, selected_inst.id, slot, slot_byte_size)
                     || constant_count_equals(selected, block, position, 2, slot_byte_size));
             return Some((0, slot_byte_size, full_write));
         }
@@ -361,6 +419,20 @@ fn classify_pointer_use(
         if read_count == 0 {
             return None;
         }
+        let is_indirect_sret_operand = !selected_inst.operands.is_empty()
+            && selected_inst
+                .operands
+                .iter()
+                .all(|operand| operand.access == RegisterOperandAccess::Use)
+            && inst
+                .operands
+                .last()
+                .is_some_and(|last| operand_matches_pointer(last, pointer))
+            && call_contract
+                .call
+                .result_placement
+                .as_ref()
+                .is_some_and(|placement| placement.shape.byte_size == slot_byte_size);
         let is_sret_write = in_origin_block
             && base_offset == 0
             && read_count == 1
@@ -368,6 +440,8 @@ fn classify_pointer_use(
                 selected_inst.kind,
                 SelectedInstructionKind::CallAggregate { .. }
             )
+            && is_indirect_sret_operand
+            && !has_slot_read_access(selected, selected_inst.id, slot)
             && (call_contract
                 .call
                 .structural_result
@@ -376,7 +450,7 @@ fn classify_pointer_use(
                     Some(result.place) == slot.structural_place()
                         && call_contract.owner.operation() == slot.operation()
                 })
-                || has_full_slot_write_access(selected, selected_inst.id, slot_byte_size));
+                || has_full_slot_write_access(selected, selected_inst.id, slot, slot_byte_size));
         return Some((0, slot_byte_size, is_sret_write));
     }
     None
@@ -385,91 +459,124 @@ fn classify_pointer_use(
 const INLINE_VISITED_LIMIT: usize = 128;
 const INLINE_PENDING_LIMIT: usize = 16;
 
-// Avoids heap allocation during CFG traversal for functions with <= 128 blocks.
+// Tracks visited blocks and the virtual register holding the confined pointer
+// on entry to each visited block. Re-entering a block with a different virtual
+// register fails closed so edge-transport escape checks stay sound across merges.
 enum VisitedBlocks {
-    Inline(u128),
-    Large(Vec<bool>),
+    Inline {
+        mask: u128,
+        common_vreg: Option<VirtualRegisterId>,
+        overrides: Vec<(usize, VirtualRegisterId)>,
+    },
+    Large(Vec<Option<VirtualRegisterId>>),
+}
+
+enum VisitState {
+    FirstVisit,
+    AlreadyVisitedSameRegister,
+    ConflictingRegister,
 }
 
 impl VisitedBlocks {
     #[inline]
     fn new(block_count: usize) -> Self {
         if block_count <= INLINE_VISITED_LIMIT {
-            Self::Inline(0)
+            Self::Inline {
+                mask: 0,
+                common_vreg: None,
+                overrides: Vec::new(),
+            }
         } else {
-            Self::Large(vec![false; block_count])
+            Self::Large(vec![None; block_count])
         }
     }
 
     #[inline]
-    fn mark(&mut self, block: usize) -> bool {
+    fn mark(&mut self, block: usize, vreg: VirtualRegisterId) -> VisitState {
         match self {
-            Self::Inline(mask) => {
+            Self::Inline {
+                mask,
+                common_vreg,
+                overrides,
+            } => {
                 let bit = 1u128 << block;
                 if (*mask & bit) != 0 {
-                    false
+                    let recorded = overrides
+                        .iter()
+                        .find_map(|&(b, r)| (b == block).then_some(r))
+                        .or(*common_vreg);
+                    if recorded == Some(vreg) {
+                        VisitState::AlreadyVisitedSameRegister
+                    } else {
+                        VisitState::ConflictingRegister
+                    }
                 } else {
                     *mask |= bit;
-                    true
+                    match *common_vreg {
+                        None => *common_vreg = Some(vreg),
+                        Some(common) if common == vreg => {}
+                        Some(_) => overrides.push((block, vreg)),
+                    }
+                    VisitState::FirstVisit
                 }
             }
-            Self::Large(bits) => {
-                if bits[block] {
-                    false
-                } else {
-                    bits[block] = true;
-                    true
+            Self::Large(entries) => match entries[block] {
+                None => {
+                    entries[block] = Some(vreg);
+                    VisitState::FirstVisit
                 }
-            }
+                Some(existing) if existing == vreg => VisitState::AlreadyVisitedSameRegister,
+                Some(_) => VisitState::ConflictingRegister,
+            },
         }
     }
 }
 
 // Avoids heap allocation when the DFS worklist stays within 16 active blocks.
-enum PendingBlocks {
+enum PendingBlocks<'a> {
     Inline {
-        buf: [usize; INLINE_PENDING_LIMIT],
+        buf: [Option<(usize, &'a PhysicalOperandFootprint)>; INLINE_PENDING_LIMIT],
         len: usize,
     },
-    Heap(Vec<usize>),
+    Heap(Vec<(usize, &'a PhysicalOperandFootprint)>),
 }
 
-impl PendingBlocks {
+impl<'a> PendingBlocks<'a> {
     #[inline]
     const fn new() -> Self {
         Self::Inline {
-            buf: [0; INLINE_PENDING_LIMIT],
+            buf: [None; INLINE_PENDING_LIMIT],
             len: 0,
         }
     }
 
     #[inline]
-    fn push(&mut self, block: usize) {
+    fn push(&mut self, block: usize, pointer: &'a PhysicalOperandFootprint) {
         match self {
             Self::Inline { buf, len } => {
                 if *len < INLINE_PENDING_LIMIT {
-                    buf[*len] = block;
+                    buf[*len] = Some((block, pointer));
                     *len += 1;
                 } else {
                     let mut heap = Vec::with_capacity(INLINE_PENDING_LIMIT * 2);
-                    heap.extend_from_slice(&buf[..*len]);
-                    heap.push(block);
+                    heap.extend(buf[..*len].iter().flatten().copied());
+                    heap.push((block, pointer));
                     *self = Self::Heap(heap);
                 }
             }
-            Self::Heap(heap) => heap.push(block),
+            Self::Heap(heap) => heap.push((block, pointer)),
         }
     }
 
     #[inline]
-    fn pop(&mut self) -> Option<usize> {
+    fn pop(&mut self) -> Option<(usize, &'a PhysicalOperandFootprint)> {
         match self {
             Self::Inline { buf, len } => {
                 if *len == 0 {
                     None
                 } else {
                     *len -= 1;
-                    Some(buf[*len])
+                    buf[*len].take()
                 }
             }
             Self::Heap(heap) => heap.pop(),
@@ -477,12 +584,63 @@ impl PendingBlocks {
     }
 }
 
-fn enqueue_successors(
+fn edge_escapes_pointer(
+    edge: &selected_instructions::SelectedSuccessor,
+    vreg: VirtualRegisterId,
+) -> bool {
+    if edge.bindings.iter().any(|binding| {
+        matches!(
+            binding.transport,
+            SelectedValueTransport::Registers { argument, .. } if argument == vreg
+        )
+    }) {
+        return true;
+    }
+    if edge
+        .structural_bindings
+        .iter()
+        .any(|binding| match binding.transport {
+            SelectedStructuralTransport::WholeValue { argument, .. } => argument == vreg,
+            SelectedStructuralTransport::Address {
+                base: SelectedAddressBase::Register(argument),
+                ..
+            }
+            | SelectedStructuralTransport::ScalarReference {
+                base: SelectedAddressBase::Register(argument),
+                ..
+            } => argument == vreg,
+            SelectedStructuralTransport::Unused
+            | SelectedStructuralTransport::Address { .. }
+            | SelectedStructuralTransport::ScalarReference { .. } => false,
+        })
+    {
+        return true;
+    }
+    if let Some(case) = &edge.structural_case {
+        if matches!(
+            case.source,
+            SelectedCaseDispatchSource::Borrowed { pointer, .. } if pointer == vreg
+        ) {
+            return true;
+        }
+        if case.payloads.iter().any(|payload| {
+            matches!(
+                payload.transport,
+                SelectedCasePayloadTransport::Registers { argument, .. } if argument == vreg
+            )
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+fn enqueue_successors<'a>(
     selected: &SelectedFunction,
     block: usize,
-    pointer: &PhysicalOperandFootprint,
+    pointer: &'a PhysicalOperandFootprint,
     visited: &mut Option<VisitedBlocks>,
-    pending: &mut PendingBlocks,
+    pending: &mut PendingBlocks<'a>,
     block_count: usize,
 ) -> Option<()> {
     let term = &selected.blocks[block].terminator;
@@ -502,18 +660,14 @@ fn enqueue_successors(
     }
     let visited = visited.get_or_insert_with(|| VisitedBlocks::new(block_count));
     for edge in successors {
-        if edge.bindings.iter().any(|binding| {
-            matches!(
-                binding.transport,
-                SelectedValueTransport::Registers { argument, .. }
-                    if argument == pointer.virtual_register
-            )
-        }) {
+        if edge_escapes_pointer(edge, pointer.virtual_register) {
             return None;
         }
         let next = selected.block_index(edge.block)?;
-        if visited.mark(next) {
-            pending.push(next);
+        match visited.mark(next, pointer.virtual_register) {
+            VisitState::FirstVisit => pending.push(next, pointer),
+            VisitState::AlreadyVisitedSameRegister => {}
+            VisitState::ConflictingRegister => return None,
         }
     }
     Some(())
@@ -650,7 +804,7 @@ pub(super) fn confined_accesses(
         &mut pending,
         function.blocks.len(),
     )?;
-    while let Some(block) = pending.pop() {
+    while let Some((block, mut block_pointer)) = pending.pop() {
         let mut block_killed = false;
         for (position, inst) in function.blocks[block].instructions.iter().enumerate() {
             budget = budget.checked_sub(1)?;
@@ -660,9 +814,9 @@ pub(super) fn confined_accesses(
             if pointer_units.intersects(&inst.unit_uses) {
                 let selected_inst = selected_instruction_at(selected, block, position)?;
                 if let Some(destination) =
-                    in_place_pointer_copy(inst, selected_inst, pointer, &pointer_units)
+                    in_place_pointer_copy(inst, selected_inst, block_pointer, &pointer_units)
                 {
-                    pointer = destination;
+                    block_pointer = destination;
                     continue;
                 }
                 let (start, end, write) = classify_pointer_use(
@@ -671,7 +825,7 @@ pub(super) fn confined_accesses(
                     selected,
                     block,
                     position,
-                    pointer,
+                    block_pointer,
                     &pointer_units,
                     slot,
                     byte_offset,
@@ -687,7 +841,7 @@ pub(super) fn confined_accesses(
                     write,
                 });
             }
-            if overwritten(inst, pointer) || fully_clobbered(inst, pointer) {
+            if overwritten(inst, block_pointer) || fully_clobbered(inst, block_pointer) {
                 block_killed = true;
                 break;
             }
@@ -705,7 +859,7 @@ pub(super) fn confined_accesses(
         enqueue_successors(
             selected,
             block,
-            pointer,
+            block_pointer,
             &mut visited,
             &mut pending,
             function.blocks.len(),
@@ -717,34 +871,389 @@ pub(super) fn confined_accesses(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use post_allocation_machine::PostAllocationMachineBlock;
+    use register_model::{
+        RegisterClassId, RegisterConstraintKey, RegisterUnitList, RegisterViewId,
+    };
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks,
+        SelectedFunctionContracts, SelectedInstructionProvenance, SelectedMemoryAccess,
+        SelectedMemoryAccessOrigin, SelectedOperand, SelectedSuccessor, SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId, PlaceId};
+    use std::sync::Arc;
+
+    fn dummy_footprint(vreg: u32, view: u16, unit: u16) -> PhysicalOperandFootprint {
+        let units = RegisterUnitList::from_slice(&[RegisterUnitId(unit)]);
+        PhysicalOperandFootprint {
+            operand: 0,
+            virtual_register: VirtualRegisterId(vreg),
+            class: RegisterClassId(0),
+            view: RegisterViewId(view),
+            access: RegisterOperandAccess::Def,
+            storage_units: units.clone(),
+            read_units: RegisterUnitList::default(),
+            write_units: units,
+            write_semantics: Some(RegisterWriteSemantics::ExactView),
+        }
+    }
 
     #[test]
     fn visited_and_pending_blocks_handle_inline_and_overflow() {
+        let r0 = VirtualRegisterId(0);
+        let r1 = VirtualRegisterId(1);
         let mut inline_visited = VisitedBlocks::new(128);
-        assert!(matches!(inline_visited, VisitedBlocks::Inline(0)));
-        assert!(inline_visited.mark(0));
-        assert!(!inline_visited.mark(0));
-        assert!(inline_visited.mark(127));
-        assert!(!inline_visited.mark(127));
+        assert!(matches!(
+            inline_visited,
+            VisitedBlocks::Inline { mask: 0, .. }
+        ));
+        assert!(matches!(inline_visited.mark(0, r0), VisitState::FirstVisit));
+        assert!(matches!(
+            inline_visited.mark(0, r0),
+            VisitState::AlreadyVisitedSameRegister
+        ));
+        assert!(matches!(
+            inline_visited.mark(0, r1),
+            VisitState::ConflictingRegister
+        ));
+        assert!(matches!(
+            inline_visited.mark(127, r1),
+            VisitState::FirstVisit
+        ));
+        assert!(matches!(
+            inline_visited.mark(127, r1),
+            VisitState::AlreadyVisitedSameRegister
+        ));
+        assert!(matches!(
+            inline_visited.mark(127, r0),
+            VisitState::ConflictingRegister
+        ));
 
         let mut large_visited = VisitedBlocks::new(160);
         assert!(matches!(large_visited, VisitedBlocks::Large(_)));
-        assert!(large_visited.mark(0));
-        assert!(!large_visited.mark(0));
-        assert!(large_visited.mark(159));
-        assert!(!large_visited.mark(159));
+        assert!(matches!(large_visited.mark(0, r0), VisitState::FirstVisit));
+        assert!(matches!(
+            large_visited.mark(0, r0),
+            VisitState::AlreadyVisitedSameRegister
+        ));
+        assert!(matches!(
+            large_visited.mark(0, r1),
+            VisitState::ConflictingRegister
+        ));
+        assert!(matches!(
+            large_visited.mark(159, r1),
+            VisitState::FirstVisit
+        ));
+        assert!(matches!(
+            large_visited.mark(159, r1),
+            VisitState::AlreadyVisitedSameRegister
+        ));
 
+        let fp = dummy_footprint(0, 0, 0);
         let mut pending = PendingBlocks::new();
         for index in 0..16 {
-            pending.push(index);
+            pending.push(index, &fp);
         }
         assert!(matches!(pending, PendingBlocks::Inline { len: 16, .. }));
-        pending.push(16);
+        pending.push(16, &fp);
         assert!(matches!(pending, PendingBlocks::Heap(_)));
-        pending.push(17);
+        pending.push(17, &fp);
         for expected in (0..=17).rev() {
-            assert_eq!(pending.pop(), Some(expected));
+            assert_eq!(pending.pop().map(|(b, _)| b), Some(expected));
         }
-        assert_eq!(pending.pop(), None);
+        assert!(pending.pop().is_none());
+    }
+
+    #[test]
+    fn sibling_branch_in_place_copy_does_not_mask_edge_escape_and_write_access_checks_slot() {
+        use selected_instructions::{
+            MachineEffectDeclaration, MachineSizeKnowledge, SelectedStructuralCaseEdge,
+        };
+        use semantic_vocabulary::StructuralCaseId;
+
+        let machine = MachineId::new(1).unwrap();
+        let op1 = OperationId::new(1).unwrap();
+        let place_x = PlaceId::new(1).unwrap();
+        let place_y = PlaceId::new(2).unwrap();
+        let slot_x = LocalStorageSlotId::Structural {
+            operation: op1,
+            place: place_x,
+        };
+        let slot_y = LocalStorageSlotId::Structural {
+            operation: op1,
+            place: place_y,
+        };
+        let ptr_r0 = VirtualRegisterId(0);
+        let ptr_r1 = VirtualRegisterId(1);
+        let cond_r3 = VirtualRegisterId(3);
+
+        let mk_sel_inst =
+            |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
+                SelectedInstruction {
+                    id: SelectedInstructionId(id),
+                    kind,
+                    constraint: RegisterConstraintKey::instruction(0),
+                    operands,
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                }
+            };
+        let sel_op = |operand: u16, vreg: VirtualRegisterId, access: RegisterOperandAccess| {
+            SelectedOperand {
+                operand,
+                virtual_register: vreg,
+                class: RegisterClassId(0),
+                access,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }
+        };
+        let mk_succ =
+            |block: u32, structural_case: Option<SelectedStructuralCaseEdge>| SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                psi_edge: Some(EdgeId::new(u64::from(block) + 1).unwrap()),
+                source_target: BlockId::new(u64::from(block) + 1).unwrap(),
+                block: SelectedBlockId(block),
+                work: Vec::new(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_case,
+            };
+
+        // B0: ptr_r0 = FrameAddress(slot_x); branch to B1 / B2.
+        // B1 (popped second): jumps to B3 passing `ptr_r0` via borrowed `structural_case` -> ESCAPE!
+        // B2 (popped first): in-place copy `ptr_r1 = CopyI64(ptr_r0)` in same phys reg -> returns.
+        // B3: returns.
+        let escaping_case = SelectedStructuralCaseEdge {
+            source: SelectedCaseDispatchSource::Borrowed {
+                place: place_x,
+                pointer: ptr_r0,
+                byte_size: 32,
+            },
+            case: StructuralCaseId::new(1).unwrap(),
+            case_tag: 0,
+            payloads: Vec::new(),
+            cleanup_actions: Vec::new(),
+        };
+        let selected = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine,
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: vec![SelectedMemoryAccess {
+                    instruction: SelectedInstructionId(99),
+                    origin: SelectedMemoryAccessOrigin::Operation(op1),
+                    place: place_x,
+                    byte_offset: 0,
+                    byte_count: 32,
+                    role: SelectedMemoryAccessRole::WritePlace,
+                }],
+                boundary_settlements: Vec::new(),
+                virtual_registers: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![mk_sel_inst(
+                        0,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: selected_instructions::FrameStorageSlotId::Local(slot_x),
+                            byte_offset: 0,
+                        },
+                        vec![sel_op(0, ptr_r0, RegisterOperandAccess::Def)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranch {
+                        instruction: mk_sel_inst(
+                            1,
+                            SelectedInstructionKind::BranchIfNonZeroI64,
+                            vec![sel_op(0, cond_r3, RegisterOperandAccess::Use)],
+                        ),
+                        when_nonzero: mk_succ(1, None),
+                        when_zero: mk_succ(2, None),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_sel_inst(2, SelectedInstructionKind::Jump, Vec::new()),
+                        successor: mk_succ(3, Some(escaping_case)),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: vec![mk_sel_inst(
+                        3,
+                        SelectedInstructionKind::CopyI64,
+                        vec![
+                            sel_op(0, ptr_r0, RegisterOperandAccess::Use),
+                            sel_op(1, ptr_r1, RegisterOperandAccess::Def),
+                        ],
+                    )],
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_sel_inst(
+                            4,
+                            SelectedInstructionKind::ReturnUnit,
+                            Vec::new(),
+                        ),
+                        psi_return_edge: EdgeId::new(10).unwrap(),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_sel_inst(
+                            5,
+                            SelectedInstructionKind::ReturnUnit,
+                            Vec::new(),
+                        ),
+                        psi_return_edge: EdgeId::new(11).unwrap(),
+                    },
+                },
+            ]),
+        };
+
+        // 1. `has_full_slot_write_access` matches `slot_x` but must NOT match `slot_y`!
+        assert!(has_full_slot_write_access(
+            &selected,
+            SelectedInstructionId(99),
+            slot_x,
+            32
+        ));
+        assert!(!has_full_slot_write_access(
+            &selected,
+            SelectedInstructionId(99),
+            slot_y,
+            32
+        ));
+
+        // 2. Sibling branch B2's in-place copy (`ptr_r1 = CopyI64(ptr_r0)`) must NOT hide
+        //    B1's escaping `structural_case` transport for `ptr_r0`.
+        let unit0 = RegisterUnitList::from_slice(&[RegisterUnitId(0)]);
+        let unit1 = RegisterUnitList::from_slice(&[RegisterUnitId(1)]);
+        let dummy_alt = MachineEffectDeclaration::prefetch_read(
+            RegisterConstraintKey::instruction(0),
+            MachineSizeKnowledge::ExactBytes(4),
+        )
+        .alternatives[0]
+            .clone();
+        let mk_phys = |id: u32,
+                       operands: Vec<PhysicalOperandFootprint>,
+                       unit_uses: RegisterUnitList,
+                       unit_defs: RegisterUnitList| {
+            PostAllocationMachineInstruction {
+                instruction: SelectedInstructionId(id),
+                alternative: dummy_alt.clone(),
+                operands: operands.into_boxed_slice(),
+                address: None,
+                implicit_unit_uses: RegisterUnitList::default(),
+                implicit_unit_defs: RegisterUnitList::default(),
+                implicit_unit_clobbers: RegisterUnitList::default(),
+                unit_uses,
+                unit_defs,
+                unit_clobbers: RegisterUnitList::default(),
+            }
+        };
+        let copy_src = PhysicalOperandFootprint {
+            operand: 0,
+            virtual_register: ptr_r0,
+            class: RegisterClassId(0),
+            view: RegisterViewId(0),
+            access: RegisterOperandAccess::Use,
+            storage_units: unit0.clone(),
+            read_units: unit0.clone(),
+            write_units: RegisterUnitList::default(),
+            write_semantics: None,
+        };
+        let copy_dst = PhysicalOperandFootprint {
+            operand: 1,
+            virtual_register: ptr_r1,
+            class: RegisterClassId(0),
+            view: RegisterViewId(0),
+            access: RegisterOperandAccess::Def,
+            storage_units: unit0.clone(),
+            read_units: RegisterUnitList::default(),
+            write_units: unit0.clone(),
+            write_semantics: Some(RegisterWriteSemantics::ExactView),
+        };
+        let cond_use = PhysicalOperandFootprint {
+            operand: 0,
+            virtual_register: cond_r3,
+            class: RegisterClassId(0),
+            view: RegisterViewId(1),
+            access: RegisterOperandAccess::Use,
+            storage_units: unit1.clone(),
+            read_units: unit1.clone(),
+            write_units: RegisterUnitList::default(),
+            write_semantics: None,
+        };
+        let post = PostAllocationMachineFunction {
+            machine,
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            blocks: vec![
+                PostAllocationMachineBlock {
+                    block: SelectedBlockId(0),
+                    instructions: vec![
+                        mk_phys(
+                            0,
+                            vec![dummy_footprint(0, 0, 0)],
+                            RegisterUnitList::default(),
+                            unit0.clone(),
+                        ),
+                        mk_phys(1, vec![cond_use], unit1, RegisterUnitList::default()),
+                    ],
+                },
+                PostAllocationMachineBlock {
+                    block: SelectedBlockId(1),
+                    instructions: vec![mk_phys(
+                        2,
+                        Vec::new(),
+                        RegisterUnitList::default(),
+                        RegisterUnitList::default(),
+                    )],
+                },
+                PostAllocationMachineBlock {
+                    block: SelectedBlockId(2),
+                    instructions: vec![
+                        mk_phys(3, vec![copy_src, copy_dst], unit0.clone(), unit0),
+                        mk_phys(
+                            4,
+                            Vec::new(),
+                            RegisterUnitList::default(),
+                            RegisterUnitList::default(),
+                        ),
+                    ],
+                },
+                PostAllocationMachineBlock {
+                    block: SelectedBlockId(3),
+                    instructions: vec![mk_phys(
+                        5,
+                        Vec::new(),
+                        RegisterUnitList::default(),
+                        RegisterUnitList::default(),
+                    )],
+                },
+            ],
+        };
+        assert!(
+            confined_accesses(&post, &selected, 0, 0, slot_x, 0, 32).is_none(),
+            "escaping edge transport in sibling branch B1 must not be masked by B2's in-place copy"
+        );
     }
 }
