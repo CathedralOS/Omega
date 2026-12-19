@@ -902,6 +902,29 @@ machine trapping_integer(
 }
 
 // Zero-extending little-endian memory load from `R5 + op.memory_offset` into R7.
+machine load_mem_le_tail(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    byte_index: u8,
+    width: u8,
+    scale: u64
+)
+    requires byte_index <= width && width <= 7u8
+    terminates by width - byte_index
+{
+    transition byte_index < width {
+        false -> {},
+        true -> {
+            |tape|::pair(t, out, |tape|::ADD, 5, 3);
+            |tape|::pair(t, out, |tape|::LOADB, 8, 5);
+            |tape|::immediate(t, out, 4, scale);
+            |tape|::pair(t, out, |tape|::MUL, 8, 4);
+            |tape|::pair(t, out, |tape|::ADD, 7, 8);
+            load_mem_le_tail(t, out, byte_index + 1u8, width, scale *% 256u64)
+        }
+    }
+}
+
 machine load_mem(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -913,7 +936,7 @@ machine load_mem(
     };
     transition {
         op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE -> false,
-        width != 1u8 && width != 2u8 && width != 4u8 && width != 8u8 -> false,
+        width > 8u8 -> false,
         _ -> {
             match op.memory_offset != 0u32 {
                 true -> {
@@ -922,36 +945,17 @@ machine load_mem(
                 },
                 false -> {}
             };
-            match width {
-                8u8 -> |tape|::pair(t, out, |tape|::LOAD, 7, 5),
-                1u8 -> |tape|::pair(t, out, |tape|::LOADB, 7, 5),
-                2u8 -> {
+            match width == 8u8 {
+                true -> |tape|::pair(t, out, |tape|::LOAD, 7, 5),
+                false -> {
                     |tape|::pair(t, out, |tape|::LOADB, 7, 5);
-                    |tape|::immediate(t, out, 3, 1u64);
-                    |tape|::pair(t, out, |tape|::ADD, 5, 3);
-                    |tape|::pair(t, out, |tape|::LOADB, 8, 5);
-                    |tape|::immediate(t, out, 4, 256u64);
-                    |tape|::pair(t, out, |tape|::MUL, 8, 4);
-                    |tape|::pair(t, out, |tape|::ADD, 7, 8);
-                },
-                _ -> {
-                    |tape|::pair(t, out, |tape|::LOADB, 7, 5);
-                    |tape|::immediate(t, out, 3, 1u64);
-                    |tape|::pair(t, out, |tape|::ADD, 5, 3);
-                    |tape|::pair(t, out, |tape|::LOADB, 8, 5);
-                    |tape|::immediate(t, out, 4, 256u64);
-                    |tape|::pair(t, out, |tape|::MUL, 8, 4);
-                    |tape|::pair(t, out, |tape|::ADD, 7, 8);
-                    |tape|::pair(t, out, |tape|::ADD, 5, 3);
-                    |tape|::pair(t, out, |tape|::LOADB, 8, 5);
-                    |tape|::immediate(t, out, 4, 65536u64);
-                    |tape|::pair(t, out, |tape|::MUL, 8, 4);
-                    |tape|::pair(t, out, |tape|::ADD, 7, 8);
-                    |tape|::pair(t, out, |tape|::ADD, 5, 3);
-                    |tape|::pair(t, out, |tape|::LOADB, 8, 5);
-                    |tape|::immediate(t, out, 4, 16777216u64);
-                    |tape|::pair(t, out, |tape|::MUL, 8, 4);
-                    |tape|::pair(t, out, |tape|::ADD, 7, 8);
+                    match width > 1u8 {
+                        true -> {
+                            |tape|::immediate(t, out, 3, 1u64);
+                            load_mem_le_tail(t, out, 1u8, width, 256u64);
+                        },
+                        false -> {}
+                    };
                 }
             };
             true
@@ -959,7 +963,27 @@ machine load_mem(
     }
 }
 
+machine store_mem_le_bytes(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    remaining: u8
+)
+    requires remaining >= 1u8 && remaining <= 7u8
+    terminates by remaining
+{
+    |tape|::pair(t, out, |tape|::STOREB, 5, 6);
+    transition remaining > 1u8 {
+        false -> {},
+        true -> {
+            |tape|::pair(t, out, |tape|::ADD, 5, 3);
+            |tape|::pair(t, out, |tape|::DIV, 6, 4);
+            store_mem_le_bytes(t, out, remaining - 1u8)
+        }
+    }
+}
+
 // Little-endian memory store of right operand to `left + op.memory_offset`.
+// Supports 1..=8 byte widths (including packed 3/5/6/7-byte aggregate transfers).
 machine store_mem(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -972,7 +996,7 @@ machine store_mem(
     };
     transition {
         op.destination_preg != |bound|::PHYS_REG_NONE || op.destination_spill_slot != |bound|::SPILL_SLOT_NONE -> false,
-        width != 1u8 && width != 2u8 && width != 4u8 && width != 8u8 -> false,
+        width > 8u8 -> false,
         !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5) -> false,
         !|frame|::read_home(t, out, func, op.source_right_preg, op.source_right_spill_slot, 6) -> false,
         _ -> {
@@ -983,44 +1007,22 @@ machine store_mem(
                 },
                 false -> {}
             };
-            match width {
-                8u8 -> {
+            transition {
+                width == 8u8 -> {
                     |tape|::pair(t, out, |tape|::STORE, 5, 6);
                     true
                 },
-                1u8 -> {
+                width == 1u8 -> {
                     |tape|::pair(t, out, |tape|::STOREB, 5, 6);
                     true
                 },
-                2u8 ->
-                    match reduce(t, out, 6, 16u16, false) {
-                        false -> false,
-                        true -> {
-                            |tape|::pair(t, out, |tape|::STOREB, 5, 6);
-                            |tape|::immediate(t, out, 3, 1u64);
-                            |tape|::pair(t, out, |tape|::ADD, 5, 3);
-                            |tape|::immediate(t, out, 4, 256u64);
-                            |tape|::pair(t, out, |tape|::DIV, 6, 4);
-                            |tape|::pair(t, out, |tape|::STOREB, 5, 6);
-                            true
-                        }
-                    },
                 _ ->
-                    match reduce(t, out, 6, 32u16, false) {
+                    match reduce(t, out, 6, (width as u16) * 8u16, false) {
                         false -> false,
                         true -> {
                             |tape|::immediate(t, out, 3, 1u64);
                             |tape|::immediate(t, out, 4, 256u64);
-                            |tape|::pair(t, out, |tape|::STOREB, 5, 6);
-                            |tape|::pair(t, out, |tape|::ADD, 5, 3);
-                            |tape|::pair(t, out, |tape|::DIV, 6, 4);
-                            |tape|::pair(t, out, |tape|::STOREB, 5, 6);
-                            |tape|::pair(t, out, |tape|::ADD, 5, 3);
-                            |tape|::pair(t, out, |tape|::DIV, 6, 4);
-                            |tape|::pair(t, out, |tape|::STOREB, 5, 6);
-                            |tape|::pair(t, out, |tape|::ADD, 5, 3);
-                            |tape|::pair(t, out, |tape|::DIV, 6, 4);
-                            |tape|::pair(t, out, |tape|::STOREB, 5, 6);
+                            store_mem_le_bytes(t, out, width);
                             true
                         }
                     }
@@ -1376,7 +1378,7 @@ machine calculate(
                 false -> |frame|::frame_address(t, out, func, op.memory_offset as u64, 7u8)
             }
         },
-        code == |selected|::SEL_OP_RESULT_POINTER -> {
+        code == |selected|::SEL_OP_RESULT_POINTER || (code == |selected|::SEL_OP_COPY_I64 && func.indirect_result && op.source_left_preg == 0u8 && op.source_left_spill_slot == |bound|::SPILL_SLOT_NONE) -> {
             transition !func.indirect_result || op.source_left_spill_slot != |bound|::SPILL_SLOT_NONE || (op.source_left_preg != |bound|::PHYS_REG_NONE
                     && op.source_left_preg != 0u8) || op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE {
                 true -> false,
