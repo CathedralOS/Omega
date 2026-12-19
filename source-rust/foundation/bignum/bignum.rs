@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We implement exact unbounded signed integers (`BigInt`), gcd-reduced rationals
 // (`BigRational`), and format-independent exact floats (`ExactFloat`) over

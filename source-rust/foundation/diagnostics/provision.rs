@@ -81,7 +81,14 @@ impl CoverageForm {
         match self {
             Self::ProofGoalSteps => 100_000,
             Self::ProofIndexExpansionTerms => 64,
-            _ => 0,
+            Self::MachineHeader
+            | Self::EntrySignature
+            | Self::StateSignature
+            | Self::StatementForm
+            | Self::CallForm
+            | Self::ExpressionForm
+            | Self::TransitionForm
+            | Self::ProofGoalForm => 0,
         }
     }
 

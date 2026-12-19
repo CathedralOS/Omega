@@ -58,6 +58,7 @@
 //! ```
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 extern crate self as record_storage;
 

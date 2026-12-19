@@ -398,7 +398,7 @@ pub(super) fn cmp_magnitudes(left_limbs: &[u64], right_limbs: &[u64]) -> Orderin
     for (left_limb, right_limb) in left_limbs.iter().rev().zip(right_limbs.iter().rev()) {
         match left_limb.cmp(right_limb) {
             Ordering::Equal => continue,
-            unequal => return unequal,
+            unequal @ (Ordering::Less | Ordering::Greater) => return unequal,
         }
     }
     Ordering::Equal
@@ -450,7 +450,7 @@ pub(super) fn cmp_shifted_magnitudes(
         };
         match left_limbs[index].cmp(&right_limb) {
             Ordering::Equal => continue,
-            unequal => return unequal,
+            unequal @ (Ordering::Less | Ordering::Greater) => return unequal,
         }
     }
     Ordering::Equal

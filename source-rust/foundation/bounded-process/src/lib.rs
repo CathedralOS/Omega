@@ -32,6 +32,7 @@
 // so the guest cannot reach host paths at all.
 
 #![deny(unsafe_op_in_unsafe_fn)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[path = "bounded_process/bounded_process.rs"]
 mod bounded_process;
