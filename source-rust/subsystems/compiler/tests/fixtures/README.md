@@ -16,4 +16,3 @@ determines what gets checked.
 A typical case lives under `feature/pass`, `feature/fail` or `feature/run`.
 See [running a fixture](../README.md#running-a-fixture) to find the owning
 test. For command behavior, see [application inputs](../../../../application/tests/fixtures/README.md).
-For a single check after lowering, see [checker inputs](../../source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/tests/fixtures/README.md).

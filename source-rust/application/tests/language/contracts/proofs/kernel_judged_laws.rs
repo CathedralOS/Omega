@@ -8,7 +8,7 @@ mod support;
 use std::path::PathBuf;
 use std::process::Output;
 
-const CHECKER_FIXTURES: &str = "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/tests/fixtures";
+const CHECKER_FIXTURES: &str = "source-rust/application/tests/fixtures/kernel_judged_laws";
 const UNPROVED: &str = "no available equality proves the stated Identity";
 
 fn check(fixture: &str) -> (Output, String) {
