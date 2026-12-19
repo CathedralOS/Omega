@@ -13,7 +13,7 @@ use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {selected_aegraph_dp_extract}/bytes/byte_placement.omg as dpe_bp;
-use {selected_aegraph_dp_extract}/dp_extract.omg as dpe_dp;
+use {selected_aegraph_dp_extract}/solver/dp_solver.omg as dpe_dp;
 use {selected_aegraph_dp_extract}/oracles/cost_model.omg as dpe_cm;
 use {selected_aegraph_dp_extract}/oracles/dag_oracle_and_calibrator.omg as dpe_doc;
 use {selected_aegraph_bridge}/analysis/known_bits_and_entry_ranges.omg as ab_kb;
