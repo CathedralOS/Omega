@@ -249,7 +249,13 @@ fn general_register(register: MachineRegister) -> Result<u8, Diagnostic> {
         R::X86R13 => 13,
         R::X86R14 => 14,
         R::X86R15 => 15,
-        _ => {
+        R::X86Rsp
+        | R::X86Xmm(_)
+        | R::Aarch64X(_)
+        | R::Aarch64V(_)
+        | R::Alpha(_)
+        | R::RiscvX(_)
+        | R::RiscvF(_) => {
             return Err(unrepresentable(
                 "a saved register outside the x64 integer file",
             ));

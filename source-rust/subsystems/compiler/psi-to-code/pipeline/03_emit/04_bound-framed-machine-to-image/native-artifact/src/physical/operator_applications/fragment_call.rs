@@ -1,8 +1,8 @@
 // Support module for `operator_applications`: derives physical call spans for fragment-published resolved internal calls and verifies their decoded branch destinations, including pure tail-jump thunks.
 
 use super::{
-    Architecture, CallSiteOwner, NativeTarget, OperationKind, OperatorPhysicalSpan,
-    OptimizedOperatorOccurrence, PhysicalRelocationDisposition, derive_span,
+    Architecture, CallSiteOwner, NativeTarget, OperatorPhysicalSpan, OptimizedOperatorOccurrence,
+    PhysicalRelocationDisposition, derive_span,
 };
 
 pub(super) fn derive(
@@ -12,13 +12,8 @@ pub(super) fn derive(
     object: &image_emission::ObjectArtifact,
     image: &[u8],
 ) -> Result<Option<OperatorPhysicalSpan>, &'static str> {
-    let expected_callee = match operation.kind {
-        OperationKind::Call { callee, .. }
-        | OperationKind::CallUnit { callee, .. }
-        | OperationKind::CallStructural { callee, .. }
-        | OperationKind::CallStructuralScalar { callee, .. }
-        | OperationKind::CallStructuralWithScalarArguments { callee, .. } => callee,
-        _ => return Ok(None),
+    let Some(expected_callee) = super::direct_call_callee(&operation.kind) else {
+        return Ok(None);
     };
     let function = object
         .function_on_machine(occurrence.machine())

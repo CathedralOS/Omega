@@ -158,7 +158,7 @@ pub fn validate_macho_object_fixups(
                 SymbolSection::Section(SectionKind::Text) => layout.text_address,
                 SymbolSection::Section(SectionKind::Data) => layout.data_address,
                 SymbolSection::Section(SectionKind::Bss) => layout.bss_address,
-                _ => return Err(invalid()),
+                SymbolSection::None => return Err(invalid()),
             };
             (base, symbol.offset)
         };

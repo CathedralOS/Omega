@@ -42,6 +42,8 @@
 // `place_executable_regions`, and `place_data_regions`. Integration tests for
 // data envelopes and relocation rejections live under `tests/`.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 macro_rules! image_digest {
     ($name:ident) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

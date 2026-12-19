@@ -143,7 +143,23 @@ pub(super) fn derive_admitted_provider_settlement_child(
             }
             None
         }
-        _ => unreachable!("supported installed realizations were dispatched above"),
+        BoundaryRealization::EmptyRunRelease
+        | BoundaryRealization::RunPartition(_)
+        | BoundaryRealization::RunSlice(_)
+        | BoundaryRealization::ByteRun(_)
+        | BoundaryRealization::ZeroedRun { .. }
+        | BoundaryRealization::StaticInterrupt { .. }
+        | BoundaryRealization::AccessLifecycle { .. }
+        | BoundaryRealization::ProgramImageRetainedSuffixStart
+        | BoundaryRealization::WasmIntrinsic
+        | BoundaryRealization::AlphaConsoleReadByte
+        | BoundaryRealization::AlphaConsoleWriteByte
+        | BoundaryRealization::AccessorScalarAccess(_)
+        | BoundaryRealization::HostedExitProcessI32(_)
+        | BoundaryRealization::HostedWriteByteI32(_)
+        | BoundaryRealization::NearestIeeeFloatArithmetic(_) => {
+            unreachable!("supported installed realizations were dispatched above")
+        }
     };
     let execution = rejoin_admitted_provider_execution(
         requirement_identity,
