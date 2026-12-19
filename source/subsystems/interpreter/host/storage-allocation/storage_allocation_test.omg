@@ -1246,3 +1246,77 @@ public machine test_expand_coordinates_with_scratch_exceeds_16_dims()
     require_true(|sa_ep|::sa_compare_path_slices(@segs[..], 2u64, 2u64, 0u64, 2u64) == |bsv|::CMP_GREATER);
     require_true(|sa_ep|::sa_compare_path_slices(@segs[..], 3u64, 4u64, 0u64, 1u64) == |bsv|::CMP_LESS);
 }
+
+public machine test_flat_coord_spans_csr_sort_and_contains()
+    satisfies StorageAllocationTests::run
+    crashes? Trap
+{
+    mutable pool_segs: [|bsv|::PathSegment; 32];
+    mutable pool_spans: [|bsv|::PathSliceRef; 8];
+    mutable pool_state: |bsv|::FlatCoordSpansState = |sa_ep|::sa_flat_coord_spans_new();
+
+    // Push 6 paths in unsorted order (including empty path and shared prefixes).
+    let p_high: [|bsv|::PathSegment; 2] = [
+        |bsv|::PathSegment { kind: 2u8, value: 9u64 },
+        |bsv|::PathSegment { kind: 1u8, value: 4u64 }
+    ];
+    let p_mid2: [|bsv|::PathSegment; 2] = [
+        |bsv|::PathSegment { kind: 1u8, value: 10u64 },
+        |bsv|::PathSegment { kind: 2u8, value: 25u64 }
+    ];
+    let p_empty: [|bsv|::PathSegment; 0] = [];
+    let p_mid1: [|bsv|::PathSegment; 2] = [
+        |bsv|::PathSegment { kind: 1u8, value: 10u64 },
+        |bsv|::PathSegment { kind: 2u8, value: 20u64 }
+    ];
+    let p_prefix: [|bsv|::PathSegment; 1] = [|bsv|::PathSegment { kind: 1u8, value: 10u64 }];
+    let p_low: [|bsv|::PathSegment; 1] = [|bsv|::PathSegment { kind: 0u8, value: 3u64 }];
+
+    |sa_ep|::sa_flat_coord_spans_push(@mutable pool_state, @mutable pool_segs[..], @mutable pool_spans[..], @p_high[..]);
+    |sa_ep|::sa_flat_coord_spans_push(@mutable pool_state, @mutable pool_segs[..], @mutable pool_spans[..], @p_mid2[..]);
+    |sa_ep|::sa_flat_coord_spans_push(@mutable pool_state, @mutable pool_segs[..], @mutable pool_spans[..], @p_empty[..]);
+    |sa_ep|::sa_flat_coord_spans_push(@mutable pool_state, @mutable pool_segs[..], @mutable pool_spans[..], @p_mid1[..]);
+    |sa_ep|::sa_flat_coord_spans_push(@mutable pool_state, @mutable pool_segs[..], @mutable pool_spans[..], @p_prefix[..]);
+    |sa_ep|::sa_flat_coord_spans_push(@mutable pool_state, @mutable pool_segs[..], @mutable pool_spans[..], @p_low[..]);
+
+    require_true(pool_state.ok && pool_state.span_count == 6u64 && pool_state.segment_count == 8u64);
+    require_true(!|bsv|::flat_coord_spans_is_sorted(@pool_spans[..], 6u64, @pool_segs[..]));
+
+    // Sort in-place via O(N log N) heapsort, then confirm sorted order & idempotent re-sort fast path.
+    |sa_ep|::sa_flat_coord_spans_sort(@mutable pool_spans[..], 6u64, @pool_segs[..]);
+    require_true(|bsv|::flat_coord_spans_is_sorted(@pool_spans[..], 6u64, @pool_segs[..]));
+    |sa_ep|::sa_flat_coord_spans_sort(@mutable pool_spans[..], 6u64, @pool_segs[..]);
+    require_true(|bsv|::flat_coord_spans_is_sorted(@pool_spans[..], 6u64, @pool_segs[..]));
+
+    // Positive hits: first (empty), interior (p_low, p_prefix, p_mid1, p_mid2), and last (p_high).
+    require_true(|sa_ep|::sa_flat_coord_spans_contains_sorted(@pool_spans[..], 6u64, @pool_segs[..], @p_empty[..]));
+    require_true(|sa_ep|::sa_flat_coord_spans_contains_sorted(@pool_spans[..], 6u64, @pool_segs[..], @p_low[..]));
+    require_true(|sa_ep|::sa_flat_coord_spans_contains_sorted(@pool_spans[..], 6u64, @pool_segs[..], @p_prefix[..]));
+    require_true(|sa_ep|::sa_flat_coord_spans_contains_sorted(@pool_spans[..], 6u64, @pool_segs[..], @p_mid1[..]));
+    require_true(|sa_ep|::sa_flat_coord_spans_contains_sorted(@pool_spans[..], 6u64, @pool_segs[..], @p_mid2[..]));
+    require_true(|sa_ep|::sa_flat_coord_spans_contains_sorted(@pool_spans[..], 6u64, @pool_segs[..], @p_high[..]));
+
+    // Negative misses: between entries, beyond last, and empty/out-of-bounds span_count.
+    let p_miss_mid: [|bsv|::PathSegment; 2] = [
+        |bsv|::PathSegment { kind: 1u8, value: 10u64 },
+        |bsv|::PathSegment { kind: 2u8, value: 22u64 }
+    ];
+    let p_miss_hi: [|bsv|::PathSegment; 1] = [|bsv|::PathSegment { kind: 3u8, value: 0u64 }];
+    require_true(!|sa_ep|::sa_flat_coord_spans_contains_sorted(@pool_spans[..], 6u64, @pool_segs[..], @p_miss_mid[..]));
+    require_true(!|sa_ep|::sa_flat_coord_spans_contains_sorted(@pool_spans[..], 6u64, @pool_segs[..], @p_miss_hi[..]));
+    require_true(!|sa_ep|::sa_flat_coord_spans_contains_sorted(@pool_spans[..], 0u64, @pool_segs[..], @p_empty[..]));
+    require_true(!|sa_ep|::sa_flat_coord_spans_contains_sorted(@pool_spans[..], 9u64, @pool_segs[..], @p_empty[..]));
+
+    // Negative capacity twins: segment buffer overflow and span buffer overflow fail closed with sticky ok = false.
+    mutable tiny_segs: [|bsv|::PathSegment; 1];
+    mutable tiny_spans: [|bsv|::PathSliceRef; 4];
+    mutable st_seg_ovf: |bsv|::FlatCoordSpansState = |sa_ep|::sa_flat_coord_spans_new();
+    |sa_ep|::sa_flat_coord_spans_push(@mutable st_seg_ovf, @mutable tiny_segs[..], @mutable tiny_spans[..], @p_high[..]);
+    require_true(!st_seg_ovf.ok && st_seg_ovf.span_count == 0u64);
+
+    mutable ok_segs: [|bsv|::PathSegment; 4];
+    mutable zero_spans: [|bsv|::PathSliceRef; 0];
+    mutable st_span_ovf: |bsv|::FlatCoordSpansState = |sa_ep|::sa_flat_coord_spans_new();
+    |sa_ep|::sa_flat_coord_spans_push(@mutable st_span_ovf, @mutable ok_segs[..], @mutable zero_spans[..], @p_low[..]);
+    require_true(!st_span_ovf.ok && st_span_ovf.segment_count == 0u64);
+}

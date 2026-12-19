@@ -1793,3 +1793,363 @@ public machine handle_virtual_memory_effect(
             }
     }
 }
+
+// =========================================================================
+// #21099 `FlatCoordSpans` CSR path pool, O(N log N) heapsort, and lookup
+// =========================================================================
+
+public data FlatCoordSpansState [copy] {
+    segment_count: u64;
+    span_count: u64;
+    ok: bool;
+}
+
+public machine flat_coord_spans_new(
+) -> FlatCoordSpansState
+    reaches none
+{
+    FlatCoordSpansState { segment_count: 0u64, span_count: 0u64, ok: true }
+}
+
+machine copy_segments_into_pool(
+    dst: @mutable [PathSegment],
+    dst_start: u64,
+    src: @[PathSegment],
+    idx: u64
+)
+    requires idx <= src.length && dst_start <= dst.length && src.length <= dst.length - dst_start
+    reaches none
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        false -> {},
+        true -> {
+            dst[dst_start + idx] = src[idx];
+            copy_segments_into_pool(dst, dst_start, src, idx + 1u64)
+        }
+    }
+}
+
+/// 1:1 port of `#21099` `FlatCoordSpans::push`: appends `path` into the flat
+/// `out_segments` pool and records its `(start, len)` span in `out_spans`.
+public machine flat_coord_spans_push(
+    pool_state: @mutable FlatCoordSpansState,
+    out_segments: @mutable [PathSegment],
+    out_spans: @mutable [PathSliceRef],
+    path: @[PathSegment]
+)
+    reaches none
+{
+    transition !pool_state.ok {
+        true -> {},
+        false -> {
+            let seg_start: u64 = pool_state.segment_count;
+            let span_idx: u64 = pool_state.span_count;
+            let path_len: u64 = path.length;
+            transition span_idx < out_spans.length && seg_start <= out_segments.length && path_len <= out_segments.length - seg_start {
+                false -> {
+                    pool_state.ok = false;
+                },
+                true -> {
+                    let next_seg_count: u64 = seg_start + path_len;
+                    copy_segments_into_pool(out_segments, seg_start, path, 0u64);
+                    out_spans[span_idx] = PathSliceRef { start: seg_start, len: path_len };
+                    pool_state.segment_count = next_seg_count;
+                    pool_state.span_count = span_idx + 1u64;
+                }
+            }
+        }
+    }
+}
+
+machine compare_span_with_target_loop(
+    segments: @[PathSegment],
+    span_start: u64,
+    span_len: u64,
+    target: @[PathSegment],
+    offset: u64,
+    min_len: u64
+) -> i8
+    requires span_start <= segments.length && span_len <= segments.length - span_start
+    requires min_len <= span_len && min_len <= target.length && offset <= min_len
+    reaches none
+    terminates by min_len - offset
+{
+    transition offset < min_len {
+        false ->
+            match span_len < target.length {
+                true -> CMP_LESS,
+                false ->
+                    match span_len > target.length {
+                        true -> CMP_GREATER,
+                        false -> CMP_EQUAL
+                    }
+            },
+        true -> {
+            let sa: PathSegment = segments[span_start + offset];
+            let sb: PathSegment = target [offset];
+            match sa.kind < sb.kind {
+                true -> CMP_LESS,
+                false ->
+                    match sa.kind > sb.kind {
+                        true -> CMP_GREATER,
+                        false ->
+                            match sa.value < sb.value {
+                                true -> CMP_LESS,
+                                false ->
+                                    match sa.value > sb.value {
+                                        true -> CMP_GREATER,
+                                        false -> compare_span_with_target_loop(segments, span_start, span_len, target, offset + 1u64, min_len)
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+/// Compares a stored CSR span against an external `@[PathSegment]` target slice.
+public machine compare_span_with_target(
+    segments: @[PathSegment],
+    span: PathSliceRef,
+    target: @[PathSegment]
+) -> i8
+    reaches none
+{
+    transition span.start <= segments.length && span.len <= segments.length - span.start {
+        false -> CMP_LESS,
+        true -> {
+            let min_len: u64 = match span.len < target.length {
+                true -> span.len,
+                false -> target.length
+            };
+            compare_span_with_target_loop(segments, span.start, span.len, target, 0u64, min_len)
+        }
+    }
+}
+
+/// Linear check matching `#21099` `FlatCoordSpans::sort_spans`'s `is_sorted_by` fast path.
+public machine flat_coord_spans_is_sorted(
+    spans: @[PathSliceRef],
+    span_count: u64,
+    segments: @[PathSegment]
+) -> bool
+    reaches none
+{
+    transition span_count <= spans.length {
+        false -> false,
+        true -> {
+            transition span_count <= 1u64 {
+                true -> true,
+                false -> check_sorted(spans, span_count, segments, 0u64)
+            }
+        }
+    }
+
+    machine check_sorted(
+        spans: @[PathSliceRef],
+        span_count: u64,
+        segments: @[PathSegment],
+        idx: u64
+    ) -> bool
+        requires span_count <= spans.length && span_count >= 1u64 && idx <= span_count - 1u64
+        reaches none
+        terminates by span_count - 1u64 - idx
+    {
+        transition idx < span_count - 1u64 {
+            false -> true,
+            true -> {
+                let a: PathSliceRef = spans[idx];
+                let b: PathSliceRef = spans[idx + 1u64];
+                transition compare_path_slices(segments, a.start, a.len, b.start, b.len) == CMP_GREATER {
+                    true -> false,
+                    false -> check_sorted(spans, span_count, segments, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine flat_spans_sift_down(
+    spans: @mutable [PathSliceRef],
+    segments: @[PathSegment],
+    heap_len: u64,
+    root: u64
+)
+    requires heap_len <= spans.length && root < heap_len && heap_len <= 9223372036854775807u64
+    reaches none
+    terminates by heap_len - root
+{
+    let left: u64 = root * 2u64 + 1u64;
+    transition left < heap_len {
+        false -> {},
+        true -> {
+            let root_span: PathSliceRef = spans[root];
+            let left_span: PathSliceRef = spans[left];
+            let best1: u64 = match compare_path_slices(segments, left_span.start, left_span.len, root_span.start, root_span.len) == CMP_GREATER {
+                true -> left,
+                false -> root
+            };
+            let right: u64 = left + 1u64;
+            let best: u64 = match right < heap_len {
+                false -> best1,
+                true -> {
+                    let best1_span: PathSliceRef = spans[best1];
+                    let right_span: PathSliceRef = spans[right];
+                    match compare_path_slices(segments, right_span.start, right_span.len, best1_span.start, best1_span.len) == CMP_GREATER {
+                        true -> right,
+                        false -> best1
+                    }
+                }
+            };
+            transition best != root && best < heap_len && heap_len - best < heap_len - root {
+                false -> {},
+                true -> {
+                    let tmp: PathSliceRef = spans[root];
+                    spans[root] = spans[best];
+                    spans[best] = tmp;
+                    flat_spans_sift_down(spans, segments, heap_len, best)
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `#21099` `FlatCoordSpans::sort_spans`: skips sorting in O(N)
+/// when already ordered, else sorts `spans[0..span_count]` in-place in O(N log N)
+/// via heapsort comparing each span's segment slice lexicographically.
+public machine flat_coord_spans_sort(
+    spans: @mutable [PathSliceRef],
+    span_count: u64,
+    segments: @[PathSegment]
+)
+    reaches none
+{
+    transition span_count <= spans.length && span_count > 1u64 && span_count <= 9223372036854775807u64 {
+        false -> {},
+        true -> {
+            transition flat_coord_spans_is_sorted(@spans[..], span_count, segments) {
+                true -> {},
+                false -> {
+                    build_heap(spans, segments, span_count, span_count / 2u64);
+                    drain_heap(spans, segments, span_count);
+                }
+            }
+        }
+    }
+
+    machine build_heap(
+        spans: @mutable [PathSliceRef],
+        segments: @[PathSegment],
+        heap_len: u64,
+        remaining: u64
+    )
+        requires heap_len <= spans.length && heap_len <= 9223372036854775807u64 && remaining <= heap_len
+        reaches none
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let root: u64 = remaining - 1u64;
+                flat_spans_sift_down(spans, segments, heap_len, root);
+                build_heap(spans, segments, heap_len, root)
+            }
+        }
+    }
+
+    machine drain_heap(
+        spans: @mutable [PathSliceRef],
+        segments: @[PathSegment],
+        end_idx: u64
+    )
+        requires end_idx <= spans.length && end_idx <= 9223372036854775807u64
+        reaches none
+        terminates by end_idx
+    {
+        transition end_idx <= 1u64 {
+            true -> {},
+            false -> {
+                let last: u64 = end_idx - 1u64;
+                let tmp: PathSliceRef = spans[0u64];
+                spans[0u64] = spans[last];
+                spans[last] = tmp;
+                flat_spans_sift_down(spans, segments, last, 0u64);
+                drain_heap(spans, segments, last)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `#21099` `FlatCoordSpans::contains_sorted`: checks first/last
+/// endpoints in O(1) before binary-searching the interior against an external
+/// `@[PathSegment]` target slice.
+public machine flat_coord_spans_contains_sorted(
+    spans: @[PathSliceRef],
+    span_count: u64,
+    segments: @[PathSegment],
+    target: @[PathSegment]
+) -> bool
+    reaches none
+{
+    transition span_count == 0u64 || span_count > spans.length {
+        true -> false,
+        false -> {
+            let first_ord: i8 = compare_span_with_target(segments, spans[0u64], target);
+            match first_ord == CMP_EQUAL {
+                true -> true,
+                false ->
+                    match first_ord == CMP_GREATER || span_count == 1u64 {
+                        true -> false,
+                        false -> {
+                            let last_idx: u64 = span_count - 1u64;
+                            let last_ord: i8 = compare_span_with_target(segments, spans[last_idx], target);
+                            match last_ord == CMP_EQUAL {
+                                true -> true,
+                                false ->
+                                    match last_ord == CMP_LESS || last_idx <= 1u64 {
+                                        true -> false,
+                                        false -> bsearch_interior(spans, segments, target, 1u64, last_idx - 1u64)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine bsearch_interior(
+        spans: @[PathSliceRef],
+        segments: @[PathSegment],
+        target: @[PathSegment],
+        low: u64,
+        span: u64
+    ) -> bool
+        requires low <= spans.length && span <= spans.length - low
+        reaches none
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> false,
+            false -> {
+                let half: u64 = span / 2u64;
+                let mid: u64 = low + half;
+                let span_minus_one: u64 = span - 1u64;
+                transition half <= span_minus_one && half < spans.length - low && mid < spans.length {
+                    false -> false,
+                    true -> {
+                        let ord: i8 = compare_span_with_target(segments, spans[mid], target);
+                        match ord == CMP_EQUAL {
+                            true -> true,
+                            false ->
+                                match ord == CMP_LESS {
+                                    true -> bsearch_interior(spans, segments, target, mid + 1u64, span_minus_one - half),
+                                    false -> bsearch_interior(spans, segments, target, low, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

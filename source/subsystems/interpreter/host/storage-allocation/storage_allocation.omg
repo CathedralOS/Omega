@@ -86,3 +86,34 @@ public machine sa_select_clock_syscall(
 ) -> |ca|::ClockSelectionResult {
     |ca|::select_clock_syscall(target_profile, syscall_number)
 }
+
+public machine sa_flat_coord_spans_new(
+) -> |bsv|::FlatCoordSpansState {
+    |bsv|::flat_coord_spans_new()
+}
+
+public machine sa_flat_coord_spans_push(
+    pool_state: @mutable |bsv|::FlatCoordSpansState,
+    out_segments: @mutable [|bsv|::PathSegment],
+    out_spans: @mutable [|bsv|::PathSliceRef],
+    path: @[|bsv|::PathSegment]
+) {
+    |bsv|::flat_coord_spans_push(pool_state, out_segments, out_spans, path);
+}
+
+public machine sa_flat_coord_spans_sort(
+    spans: @mutable [|bsv|::PathSliceRef],
+    span_count: u64,
+    segments: @[|bsv|::PathSegment]
+) {
+    |bsv|::flat_coord_spans_sort(spans, span_count, segments);
+}
+
+public machine sa_flat_coord_spans_contains_sorted(
+    spans: @[|bsv|::PathSliceRef],
+    span_count: u64,
+    segments: @[|bsv|::PathSegment],
+    target: @[|bsv|::PathSegment]
+) -> bool {
+    |bsv|::flat_coord_spans_contains_sorted(spans, span_count, segments, target)
+}
