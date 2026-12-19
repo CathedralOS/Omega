@@ -840,6 +840,38 @@ impl<'a> SideTableContext<'a> {
                 self.qualified_scalar_carrier_record(machine_id, base_id, scalar, qualification)?;
             return Ok(Some(ValueType::Record(qualified_id, qual, mult)));
         }
+        // A non-generic type alias (such as `VacantStorage = Extent in Granted & Vacant`)
+        // may already have been expanded to its bare carrier `TypeId` in Stage 03.
+        // Expand its syntax target before falling through so its declared domains are kept.
+        if type_reference.is_valid()
+            && !matches!(
+                self.syntax.type_references.type_reference(type_reference),
+                syntax_trees::types::TypeReferenceNode::Generic { .. }
+            )
+            && let Some(alias_symbol) = self
+                .resolved
+                .type_symbol(self.dense_index, type_reference)
+                .map(SymbolId::raw)
+            && !self.expanding_aliases.contains(&alias_symbol)
+            && self.typed.type_pool.row(type_id).is_none_or(|row| {
+                !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                    || row.data_first != alias_symbol
+            })
+            && let Some(alias_item) = self.item_for_symbol(alias_symbol)
+            && let Item::TypeAlias(alias) = self.syntax.items.item(alias_item).clone()
+            && alias.type_parameters.is_empty()
+        {
+            let target_ref = if alias.expansion.is_valid() {
+                alias.expansion
+            } else {
+                alias.authored_expansion
+            };
+            let target_ty = self.type_reference_type(target_ref).unwrap_or(type_id);
+            self.expanding_aliases.push(alias_symbol);
+            let result = self.lower_type_for_reference(machine_id, target_ref, target_ty, &[]);
+            self.expanding_aliases.pop();
+            return result;
+        }
         if type_reference.is_valid()
             && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
                 *self.syntax.type_references.type_reference(type_reference)
