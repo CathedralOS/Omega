@@ -663,14 +663,19 @@ impl<'machine> TerminalScalarExpressions<'machine> {
 
     /// Expand a scalar through its checked defining operations, retaining opaque SSA leaves.
     pub fn expression(&self, value: semantic_vocabulary::ValueId) -> Option<ScalarTerm> {
-        scalar_payload_expression(value, &|value| {
-            let slot = self.type_slot(value)?;
-            let scalar_type = self.types.as_slice()[slot].1;
-            Some((
-                scalar_type,
-                self.step_denotation_at(slot, value, scalar_type),
-            ))
-        })
+        let slot = self.type_slot(value)?;
+        let scalar_type = self.types.as_slice()[slot].1;
+        Some(
+            scalar_payload_expression(value, &|value| {
+                let slot = self.type_slot(value)?;
+                let scalar_type = self.types.as_slice()[slot].1;
+                Some((
+                    scalar_type,
+                    self.step_denotation_at(slot, value, scalar_type),
+                ))
+            })
+            .unwrap_or_else(|| ScalarTerm::value(value, scalar_type)),
+        )
     }
 }
 

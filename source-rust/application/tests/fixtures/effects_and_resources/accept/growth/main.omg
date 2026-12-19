@@ -1,0 +1,20 @@
+data Buffer requires used <= 4 { bytes: [u8; 4]; used: u64; }
+
+machine append(buffer: @mutable Buffer, value: u8)
+requires buffer.used < 4
+ensures buffer.used <= 4
+{
+    buffer.bytes[buffer.used] = value;
+    buffer.used = buffer.used + 1;
+}
+
+machine main() crashes? Trap {
+    mutable buffer: Buffer;
+    buffer.used = 3;
+    append(@mutable buffer, 42);
+    transition buffer.used == 4 && buffer.bytes[3] == 42 {
+        true -> done(), false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

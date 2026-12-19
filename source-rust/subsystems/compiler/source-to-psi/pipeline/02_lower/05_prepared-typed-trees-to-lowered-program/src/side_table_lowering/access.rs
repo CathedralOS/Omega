@@ -657,6 +657,77 @@ pub(super) fn instance(
     })
 }
 
+pub(super) fn instance_with_arguments(
+    context: &mut SideTableContext<'_>,
+    definition: &DomainDefinition,
+    machine: MachineId,
+    arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
+    spec_type_args: &[u32],
+) -> Checked<DomainInstance> {
+    let params = context
+        .syntax
+        .items
+        .type_parameters(definition.type_parameters);
+    let generic_type_only = !params.is_empty()
+        && definition.facts.is_empty()
+        && params
+            .iter()
+            .all(|param| matches!(param.kind, syntax_trees::item::TypeParameterKind::Type));
+    if (!generic_type_only
+        && (!definition.type_parameters.is_empty() || !definition.index_arguments.is_empty()))
+        || definition.cleanup_selection.is_some()
+        || domain_policy_plan(context, definition).is_none()
+    {
+        return Err(unsupported(machine));
+    }
+    let symbol = domain_symbol(context, definition).ok_or_else(|| unsupported(machine))?;
+    let arg_handles = context
+        .syntax
+        .type_references
+        .type_reference_handles(arguments);
+    if generic_type_only && arg_handles.len() == params.len() {
+        let mut canonical_args = Vec::with_capacity(arg_handles.len());
+        let mut labels = Vec::with_capacity(arg_handles.len());
+        for &arg_ref in arg_handles {
+            let arg_ty = context
+                .type_reference_type(arg_ref)
+                .ok_or_else(|| unsupported(machine))?;
+            let (canonical, _) = context.canonicalize_generic_arg(arg_ty.raw(), spec_type_args, 0);
+            let label = context
+                .nominal_index_label(&canonical)
+                .unwrap_or_else(|| format!("{canonical:?}"));
+            canonical_args.push(canonical);
+            labels.push(label);
+        }
+        let declaration = symbols::SymbolHandle::from_parts(symbol, 2);
+        if let Some(position) = context
+            .generic_access_domains
+            .iter()
+            .position(|(sym, args, _)| *sym == symbol && args == &canonical_args)
+        {
+            return Ok(DomainInstance {
+                declaration,
+                identity: SemanticDomainId(position as u32 + 1),
+            });
+        }
+        let identity = u32::try_from(context.generic_access_domains.len() + 1)
+            .map_err(|_| unsupported(machine))?;
+        context.generic_access_domains.push((
+            symbol,
+            canonical_args,
+            format!("<{}>", labels.join(",")),
+        ));
+        return Ok(DomainInstance {
+            declaration,
+            identity: SemanticDomainId(identity),
+        });
+    }
+    Ok(DomainInstance {
+        declaration: symbols::SymbolHandle::from_arena_index(symbol),
+        identity: SemanticDomainId(symbol),
+    })
+}
+
 pub(super) fn domain_symbol(
     context: &SideTableContext<'_>,
     definition: &DomainDefinition,
@@ -767,7 +838,7 @@ pub(super) fn declarations(
     )> = Vec::new();
     for (instance, carrier) in used {
         let handle = context
-            .item_for_symbol(instance.identity.0)
+            .item_for_symbol(instance.declaration.arena_index())
             .ok_or_else(|| unsupported(machine))?;
         let Item::Domain(definition) = syntax.items.item(handle) else {
             return Err(unsupported(machine));
@@ -805,6 +876,8 @@ pub(super) fn declarations(
     }
     entries.sort_unstable_by_key(|(domain, record)| {
         (
+            domain.declaration.arena_index(),
+            domain.declaration.generation(),
             domain.identity.0,
             record.map(semantic_vocabulary::StructuralTypeId::get),
         )
@@ -812,7 +885,7 @@ pub(super) fn declarations(
     entries.dedup();
     for (instance, concrete_record) in entries {
         let handle = context
-            .item_for_symbol(instance.identity.0)
+            .item_for_symbol(instance.declaration.arena_index())
             .ok_or_else(|| unsupported(machine))?;
         let Item::Domain(definition) = syntax.items.item(handle) else {
             return Err(unsupported(machine));
@@ -823,6 +896,13 @@ pub(super) fn declarations(
             Issuance::Unrestricted => (false, Vec::new()),
         };
         let mut name = super::contracts::format_domain_qualified_name(syntax, definition);
+        if instance.declaration.generation() == 2
+            && let Some((_, _, suffix)) = context
+                .generic_access_domains
+                .get(instance.identity.0.saturating_sub(1) as usize)
+        {
+            name.push_str(suffix);
+        }
         let carrier = if let Some(record) = concrete_record {
             if let Some(record_row) = context.records.get(record) {
                 name = terminal_psi::StructuralDomainDeclaration::carrier_qualified_identity(
@@ -925,6 +1005,57 @@ pub(super) fn declared_domains(
     Ok(set)
 }
 
+pub(super) fn declared_domains_with_arguments(
+    context: &mut SideTableContext<'_>,
+    machine: MachineId,
+    definition: &DomainDefinition,
+    arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
+    spec_type_args: &[u32],
+) -> Checked<crate::body::DomainSet> {
+    let mut set = crate::body::DomainSet::EMPTY;
+    if let Some(alias) = &definition.alias {
+        for constituent in &alias.constituents {
+            let path = context.syntax.items.identifier_path_members(*constituent);
+            if path.is_empty() {
+                return Err(unsupported(machine));
+            }
+            let name = path
+                .iter()
+                .map(|segment| segment.as_str(context.syntax))
+                .collect::<Vec<_>>()
+                .join("::");
+            let target = context
+                .domain_for_type(&name, context.type_reference_type(definition.target_type))
+                .ok_or_else(|| unsupported(machine))?;
+            if target.alias.is_some() {
+                return Err(unsupported(machine));
+            }
+            if needs_membership(context, target) {
+                set = set
+                    .with(instance_with_arguments(
+                        context,
+                        target,
+                        machine,
+                        arena::HandleSpan::empty(),
+                        &[],
+                    )?)
+                    .ok_or_else(|| unsupported(machine))?;
+            }
+        }
+    } else if needs_membership(context, definition) {
+        set = set
+            .with(instance_with_arguments(
+                context,
+                definition,
+                machine,
+                arguments,
+                spec_type_args,
+            )?)
+            .ok_or_else(|| unsupported(machine))?;
+    }
+    Ok(set)
+}
+
 /// The parser puts a generated self-membership first in a refinement.
 /// Authored membership predicates must still go through ordinary proof lowering.
 pub(super) fn refinement_parent<'syntax>(
@@ -987,12 +1118,23 @@ pub(super) fn application_for_definition(
     definition: &DomainDefinition,
     carrier: Option<ValueType>,
     include_ancestors: bool,
+    arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
+    spec_type_args: &[u32],
 ) -> Checked<crate::body::DomainSet> {
-    let mut set = declared_domains(context, machine, definition)?;
+    let mut set =
+        declared_domains_with_arguments(context, machine, definition, arguments, spec_type_args)?;
     if include_ancestors {
         let mut current = definition;
         while let Some(parent) = refinement_parent(context, machine, current)? {
-            for domain in declared_domains(context, machine, parent)?.members() {
+            for domain in declared_domains_with_arguments(
+                context,
+                machine,
+                parent,
+                arena::HandleSpan::empty(),
+                &[],
+            )?
+            .members()
+            {
                 if !set.contains(domain) {
                     set = set.with(domain).ok_or_else(|| unsupported(machine))?;
                 }
@@ -1008,7 +1150,7 @@ pub(super) fn application_for_definition(
     // discarded layout. Publication binds the final selected bodies.
     for domain in set.members() {
         let handle = context
-            .item_for_symbol(domain.identity.0)
+            .item_for_symbol(domain.declaration.arena_index())
             .ok_or_else(|| unsupported(machine))?;
         let Item::Domain(definition) = context.syntax.items.item(handle) else {
             return Err(unsupported(machine));
@@ -1107,6 +1249,7 @@ pub(super) fn qualify(
     machine: MachineId,
     reference: syntax_trees::types::TypeReferenceHandle,
     ty: ValueType,
+    spec_type_args: &[u32],
 ) -> Checked<ValueType> {
     if !reference.is_valid() {
         return Ok(ty);
@@ -1141,7 +1284,15 @@ pub(super) fn qualify(
         {
             return Err(unsupported(machine));
         }
-        let set = application_for_definition(context, machine, definition, Some(ty), true)?;
+        let set = application_for_definition(
+            context,
+            machine,
+            definition,
+            Some(ty),
+            true,
+            constraint.arguments,
+            spec_type_args,
+        )?;
         for domain in set.members() {
             if !qualification.domains.contains(domain) {
                 qualification.domains = qualification

@@ -64,7 +64,10 @@ impl<'a> SideTableContext<'a> {
             .or_else(|| self.machine_for_item_handle(self.item_for_symbol(selected.raw())?))
     }
 
-    pub(super) fn nominal_index_label(&self, index: &CanonicalGenericArg) -> Option<String> {
+    pub(in super::super) fn nominal_index_label(
+        &self,
+        index: &CanonicalGenericArg,
+    ) -> Option<String> {
         let (symbol, nested) = match index {
             CanonicalGenericArg::Raw(raw) => {
                 let ty = TypeId::new(*raw)?;
@@ -171,7 +174,14 @@ impl<'a> SideTableContext<'a> {
         // Issuance and the other constituents of a mixed alias are
         // materialized together by access::application_for_definition.
         if (super::super::access::needs_membership(self, definition) || definition.alias.is_some())
-            && !super::super::access::declared_domains(self, machine, definition)?.is_empty()
+            && !super::super::access::declared_domains_with_arguments(
+                self,
+                machine,
+                definition,
+                arguments,
+                specialization,
+            )?
+            .is_empty()
         {
             return Ok(None);
         }

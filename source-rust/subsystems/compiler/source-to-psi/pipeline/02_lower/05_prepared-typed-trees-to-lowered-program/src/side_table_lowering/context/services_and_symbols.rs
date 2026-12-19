@@ -43,7 +43,7 @@ impl<'a> SideTableContext<'a> {
         self.resolve_const_type_arg_u64(arg_ty)
     }
 
-    pub(super) fn canonicalize_generic_arg(
+    pub(in super::super) fn canonicalize_generic_arg(
         &self,
         raw_arg: u32,
         spec_type_args: &[u32],
@@ -60,12 +60,13 @@ impl<'a> SideTableContext<'a> {
             && let Some(arg_row) = self.typed.type_pool.row(arg_type)
         {
             match arg_row.kind {
-                // Enum-variant type arguments arrive as `TypeKind::Data` pointing at the variant
-                // symbol; re-encode them as spec symbols so they match Stage 04 specialization keys.
+                // A static machine or variant in a type application carries its declaration
+                // symbol. Match the tagged operand of the same explicit specialization.
                 TypeKind::Data
-                    if SymbolId::new(arg_row.data_first)
-                        .and_then(|symbol| self.resolved.variant_owner(symbol))
-                        .is_some() =>
+                    if self.machine_source_for_symbol(arg_row.data_first).is_some()
+                        || SymbolId::new(arg_row.data_first)
+                            .and_then(|symbol| self.resolved.variant_owner(symbol))
+                            .is_some() =>
                 {
                     if let Some(encoded) =
                         prepared_source::side_table::encode_spec_symbol(arg_row.data_first)

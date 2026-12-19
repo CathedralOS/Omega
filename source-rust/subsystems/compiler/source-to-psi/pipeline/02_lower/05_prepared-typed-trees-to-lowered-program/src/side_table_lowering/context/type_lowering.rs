@@ -841,6 +841,133 @@ impl<'a> SideTableContext<'a> {
             return Ok(Some(ValueType::Record(qualified_id, qual, mult)));
         }
         if type_reference.is_valid()
+            && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
+                *self.syntax.type_references.type_reference(type_reference)
+            && let Some(alias_symbol) = self
+                .resolved
+                .type_symbol(self.dense_index, type_reference)
+                .map(SymbolId::raw)
+            && !self.expanding_aliases.contains(&alias_symbol)
+            && self.typed.type_pool.row(type_id).is_none_or(|row| {
+                !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                    || row.data_first != alias_symbol
+            })
+            && let Some(alias_item) = self.item_for_symbol(alias_symbol)
+            && let Item::TypeAlias(alias) = self.syntax.items.item(alias_item).clone()
+        {
+            let arg_refs: Vec<TypeReferenceHandle> = self
+                .syntax
+                .type_references
+                .type_reference_handles(arguments)
+                .to_vec();
+            let tparams_span = self
+                .active_type_parameters
+                .filter(|span| !span.is_empty())
+                .or_else(|| {
+                    let plan = self
+                        .machine_plans
+                        .iter()
+                        .find(|plan| plan.machine_id == machine_id)?;
+                    let machine_span = self
+                        .machine_decl(plan.source)
+                        .map(|decl| self.effective_machine_type_parameters(decl))
+                        .filter(|span| !span.is_empty());
+                    machine_span.or_else(|| match plan.source {
+                        MachineSource::ConformanceMember {
+                            conformance_item, ..
+                        } => match self.syntax.items.item(conformance_item) {
+                            Item::Conformance(conf) if !conf.type_parameters.is_empty() => {
+                                Some(conf.type_parameters)
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    })
+                });
+            let machine_tparams = tparams_span
+                .map(|span| self.syntax.items.type_parameters(span))
+                .unwrap_or(&[]);
+            let alias_tparams = self
+                .syntax
+                .items
+                .type_parameters(alias.type_parameters)
+                .to_vec();
+            let mut alias_instance_args = Vec::with_capacity(arg_refs.len());
+            let mut alias_const_params = Vec::new();
+            for (param_index, &arg_ref) in arg_refs.iter().enumerate() {
+                let argument_symbol = match self.syntax.type_references.type_reference(arg_ref) {
+                    syntax_trees::types::TypeReferenceNode::Named(_) => {
+                        self.resolved.type_symbol(self.dense_index, arg_ref)
+                    }
+                    syntax_trees::types::TypeReferenceNode::ConstExpression(expression)
+                        if matches!(
+                            self.syntax.expressions.expression(*expression),
+                            syntax_trees::expression::ExpressionNode::Name { .. }
+                        ) =>
+                    {
+                        self.resolved
+                            .expression_symbol(self.dense_index, *expression)
+                    }
+                    _ => None,
+                };
+                let resolved_raw = if let Some(symbol) = argument_symbol
+                    && let Some(tp_index) = machine_tparams.iter().position(|parameter| {
+                        self.resolved.parameter_symbol(parameter.name.source_span()) == Some(symbol)
+                    })
+                    && let Some(&concrete_raw) = spec_type_args.get(tp_index)
+                {
+                    concrete_raw
+                } else if let syntax_trees::types::TypeReferenceNode::ConstExpression(expression) =
+                    self.syntax.type_references.type_reference(arg_ref)
+                    && let Some(evaluated) = self.evaluate_extent_expression(
+                        *expression,
+                        true,
+                        0,
+                        Some((machine_id, spec_type_args)),
+                    )
+                {
+                    self.intern_evaluated_const_u64_arg(evaluated)
+                } else {
+                    self.type_reference_type(arg_ref).map_or(0, TypeId::raw)
+                };
+                if let Some(param) = alias_tparams.get(param_index)
+                    && matches!(
+                        param.kind,
+                        syntax_trees::item::TypeParameterKind::Const { .. }
+                            | syntax_trees::item::TypeParameterKind::Value { .. }
+                    )
+                    && let Some(value) = self.resolve_raw_const_arg_u64(resolved_raw)
+                    && let Some(parameter) =
+                        self.resolved.parameter_symbol(param.name.source_span())
+                {
+                    alias_const_params.push((parameter, value));
+                }
+                alias_instance_args.push(resolved_raw);
+            }
+            let prev_tparams = self.active_type_parameters;
+            if !alias.type_parameters.is_empty() {
+                self.active_type_parameters = Some(alias.type_parameters);
+            }
+            let saved_alias_const_params =
+                std::mem::replace(&mut self.active_alias_const_params, alias_const_params);
+            let target_ref = if alias.expansion.is_valid() {
+                alias.expansion
+            } else {
+                alias.authored_expansion
+            };
+            self.expanding_aliases.push(alias_symbol);
+            let expanded = self.lower_type_for_reference(
+                machine_id,
+                target_ref,
+                type_id,
+                &alias_instance_args,
+            );
+            self.expanding_aliases.pop();
+            self.active_alias_const_params = saved_alias_const_params;
+            self.active_type_parameters = prev_tparams;
+            return expanded;
+        }
+        if type_reference.is_valid()
             && !spec_type_args.is_empty()
             && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
                 *self.syntax.type_references.type_reference(type_reference)
@@ -886,98 +1013,6 @@ impl<'a> SideTableContext<'a> {
                         _ => None,
                     })
                 });
-            if let Some(alias_symbol) = ref_symbol
-                && alias_symbol != owner_symbol
-                && !self.expanding_aliases.contains(&alias_symbol)
-                && let Some(alias_item) = self.item_for_symbol(alias_symbol)
-                && let Item::TypeAlias(alias) = self.syntax.items.item(alias_item).clone()
-            {
-                let machine_tparams = tparams_span
-                    .map(|span| self.syntax.items.type_parameters(span))
-                    .unwrap_or(&[]);
-                let alias_tparams = self
-                    .syntax
-                    .items
-                    .type_parameters(alias.type_parameters)
-                    .to_vec();
-                let mut alias_instance_args = Vec::with_capacity(arg_refs.len());
-                let mut alias_const_params = Vec::new();
-                for (param_index, &arg_ref) in arg_refs.iter().enumerate() {
-                    let argument_symbol = match self.syntax.type_references.type_reference(arg_ref)
-                    {
-                        syntax_trees::types::TypeReferenceNode::Named(_) => {
-                            self.resolved.type_symbol(self.dense_index, arg_ref)
-                        }
-                        syntax_trees::types::TypeReferenceNode::ConstExpression(expression)
-                            if matches!(
-                                self.syntax.expressions.expression(*expression),
-                                syntax_trees::expression::ExpressionNode::Name { .. }
-                            ) =>
-                        {
-                            self.resolved
-                                .expression_symbol(self.dense_index, *expression)
-                        }
-                        _ => None,
-                    };
-                    let resolved_raw = if let Some(symbol) = argument_symbol
-                        && let Some(tp_index) = machine_tparams.iter().position(|parameter| {
-                            self.resolved.parameter_symbol(parameter.name.source_span())
-                                == Some(symbol)
-                        })
-                        && let Some(&concrete_raw) = spec_type_args.get(tp_index)
-                    {
-                        concrete_raw
-                    } else if let syntax_trees::types::TypeReferenceNode::ConstExpression(
-                        expression,
-                    ) = self.syntax.type_references.type_reference(arg_ref)
-                        && let Some(evaluated) = self.evaluate_extent_expression(
-                            *expression,
-                            true,
-                            0,
-                            Some((machine_id, spec_type_args)),
-                        )
-                    {
-                        self.intern_evaluated_const_u64_arg(evaluated)
-                    } else {
-                        self.type_reference_type(arg_ref).map_or(0, TypeId::raw)
-                    };
-                    if let Some(param) = alias_tparams.get(param_index)
-                        && matches!(
-                            param.kind,
-                            syntax_trees::item::TypeParameterKind::Const { .. }
-                                | syntax_trees::item::TypeParameterKind::Value { .. }
-                        )
-                        && let Some(value) = self.resolve_raw_const_arg_u64(resolved_raw)
-                        && let Some(parameter) =
-                            self.resolved.parameter_symbol(param.name.source_span())
-                    {
-                        alias_const_params.push((parameter, value));
-                    }
-                    alias_instance_args.push(resolved_raw);
-                }
-                let prev_tparams = self.active_type_parameters;
-                if !alias.type_parameters.is_empty() {
-                    self.active_type_parameters = Some(alias.type_parameters);
-                }
-                let saved_alias_const_params =
-                    std::mem::replace(&mut self.active_alias_const_params, alias_const_params);
-                let target_ref = if alias.expansion.is_valid() {
-                    alias.expansion
-                } else {
-                    alias.authored_expansion
-                };
-                self.expanding_aliases.push(alias_symbol);
-                let expanded = self.lower_type_for_reference(
-                    machine_id,
-                    target_ref,
-                    type_id,
-                    &alias_instance_args,
-                );
-                self.expanding_aliases.pop();
-                self.active_alias_const_params = saved_alias_const_params;
-                self.active_type_parameters = prev_tparams;
-                return expanded;
-            }
             if ref_symbol.is_none_or(|sym| sym == owner_symbol)
                 && arg_refs.len() == raw_instance_args.len()
             {
@@ -1101,23 +1136,61 @@ impl<'a> SideTableContext<'a> {
                 .arguments_slice(row.data_second, row.data_third)
                 .to_vec();
             if arg_refs.len() == raw_instance_args.len()
-                && arg_refs
-                    .iter()
-                    .any(|&arg| self.type_reference_has_constrained_descendant(arg))
                 && let Some(item_handle) = self.item_for_symbol(owner_symbol)
                 && let Item::Data(definition) = self.syntax.items.item(item_handle).clone()
-                && let Some(ValueType::Record(base_id, qual, mult)) =
-                    self.lower_type(machine_id, type_id, spec_type_args)?
             {
-                let qualified_id = self.qualify_generic_data_record(
-                    machine_id,
-                    base_id,
-                    &definition,
-                    &arg_refs,
-                    &raw_instance_args,
-                    spec_type_args,
-                )?;
-                return Ok(Some(ValueType::Record(qualified_id, qual, mult)));
+                let mut instance_args = Vec::with_capacity(raw_instance_args.len());
+                let mut encoded_static_machine = false;
+                for (&arg_ref, &raw_arg) in arg_refs.iter().zip(raw_instance_args.iter()) {
+                    if matches!(
+                        self.syntax.type_references.type_reference(arg_ref),
+                        syntax_trees::types::TypeReferenceNode::Named(_)
+                    ) && let Some(symbol) = self.resolved.type_symbol(self.dense_index, arg_ref)
+                        && self.machine_source_for_symbol(symbol.raw()).is_some()
+                        && let Some(encoded) =
+                            prepared_source::side_table::encode_spec_symbol(symbol.raw())
+                    {
+                        instance_args.push(encoded);
+                        encoded_static_machine = true;
+                    } else {
+                        instance_args.push(raw_arg);
+                    }
+                }
+                if encoded_static_machine {
+                    let record_id = self.materialize_data_record(
+                        machine_id,
+                        owner_symbol,
+                        &definition,
+                        &instance_args,
+                        spec_type_args,
+                        None,
+                    )?;
+                    let qualified_id = self.qualify_generic_data_record(
+                        machine_id,
+                        record_id,
+                        &definition,
+                        &arg_refs,
+                        &instance_args,
+                        spec_type_args,
+                    )?;
+                    return Ok(Some(ValueType::record(qualified_id)));
+                }
+                if arg_refs
+                    .iter()
+                    .any(|&arg| self.type_reference_has_constrained_descendant(arg))
+                    && let Some(ValueType::Record(base_id, qual, mult)) =
+                        self.lower_type(machine_id, type_id, spec_type_args)?
+                {
+                    let qualified_id = self.qualify_generic_data_record(
+                        machine_id,
+                        base_id,
+                        &definition,
+                        &arg_refs,
+                        &raw_instance_args,
+                        spec_type_args,
+                    )?;
+                    return Ok(Some(ValueType::Record(qualified_id, qual, mult)));
+                }
             }
         }
         if type_reference.is_valid()
@@ -1267,7 +1340,9 @@ impl<'a> SideTableContext<'a> {
         }
         let base = self.lower_type(machine_id, type_id, spec_type_args)?;
         let base = base
-            .map(|ty| super::super::access::qualify(self, machine_id, type_reference, ty))
+            .map(|ty| {
+                super::super::access::qualify(self, machine_id, type_reference, ty, spec_type_args)
+            })
             .transpose()?;
         if let Some(ValueType::Record(carrier, mut qualification, regions)) = base
             && type_reference.is_valid()

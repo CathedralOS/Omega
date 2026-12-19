@@ -32,7 +32,14 @@ impl TerminalModule {
         if demands.is_empty()
             || !self.interfaces.callback_applications.is_empty()
             || !self.interfaces.installed_interrupt_registrations.is_empty()
-            || !self.interfaces.provider_candidates.is_empty()
+            || self.interfaces.provider_candidates.iter().any(|candidate| {
+                !self.boundary_machine(candidate.boundary).is_some_and(|b| {
+                    b.completion
+                        == semantic_vocabulary::BoundaryCompletion::External(
+                            semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                        )
+                })
+            })
             || !execution.callables.descriptors.is_empty()
         {
             return false;
@@ -67,82 +74,111 @@ impl TerminalModule {
         {
             return false;
         }
-        // Every suspension crossing in the module must be accounted for 1:1 by
-        // a direct `Park*` boundary call inside a caller-owned worker; reject
-        // any callbacks, interrupts, providers, descriptors, atomics, or direct calls.
+        // Compute the closed set of machines reachable from any caller-owned
+        // worker entry. Only worker-reachable machines may suspend or call
+        // `Park*`, and every suspension crossing in the module must be
+        // accounted for 1:1 in `suspension_call_plans` and `suspension_call_sites`.
+        let mut worker_reachable = Vec::with_capacity(owners.len());
+        for &(owner, _) in &owners {
+            if !worker_reachable.contains(&owner) {
+                worker_reachable.push(owner);
+            }
+        }
+        let mut cursor = 0;
+        while cursor < worker_reachable.len() {
+            let current = worker_reachable[cursor];
+            cursor += 1;
+            let Some(body) = self.machine(current) else {
+                return false;
+            };
+            for call in body.module_invocations() {
+                let callee = call.inputs.callee;
+                if !worker_reachable.contains(&callee) {
+                    worker_reachable.push(callee);
+                }
+            }
+        }
+        if worker_reachable.contains(&root) {
+            return false;
+        }
         let mut covered = vec![false; plans.len()];
         for machine in &self.machines {
-            let worker = owners.iter().any(|&(owner, _)| owner == machine.id);
-            if worker != machine.published_may_suspend
-                || (worker && machine.published_may_block)
+            let in_worker = worker_reachable.contains(&machine.id);
+            if (!in_worker && machine.published_may_suspend)
+                || (in_worker && machine.published_may_suspend && machine.published_may_block)
                 || machine.declared_must_block
                 || machine.declared_must_suspend
-                || machine
-                    .module_invocations()
-                    .any(|call| owners.iter().any(|&(owner, _)| call.inputs.callee == owner))
+                || (!in_worker
+                    && machine
+                        .module_invocations()
+                        .any(|call| owners.iter().any(|&(owner, _)| call.inputs.callee == owner)))
             {
                 return false;
             }
             if machine.blocks.iter().any(|block| {
                 matches!(
                     block.terminator,
-                    crate::Terminator::ExternalCompletion { .. }
+                    crate::Terminator::ExternalCompletion { kind, .. }
+                        if kind != semantic_vocabulary::ExternalCompletionKind::ProcessExit
                 )
             }) {
                 return false;
             }
-            let mut parks = 0;
             for operation in machine.operations() {
-                let OperationKind::BoundaryCall { boundary, .. } = operation.kind else {
-                    if operation.suspension_crossing.is_some()
-                        || matches!(
-                            operation.kind,
-                            OperationKind::CallMachine { .. } | OperationKind::AtomicAccess { .. }
-                        )
-                    {
-                        return false;
-                    }
-                    continue;
-                };
-                use ActivationOperation::*;
-                let Some(action) = self.activation_operation(boundary) else {
-                    return false;
-                };
-                let park = match action {
-                    Park | ParkShared | ParkMutable => true,
-                    Prepare | StepFixed | StepFixedProgress | StepSplit | StepSplitProgress
-                    | Resume | OpenLease | LeaseGet | LeaseGetMutable | ResumeLease => false,
-                };
-                if worker != park || park != operation.suspension_crossing.is_some() {
-                    return false;
-                }
-                if let Some(crossing) = operation.suspension_crossing {
-                    let target = TerminalSuspensionCallTarget::Boundary(boundary);
-                    let Some(index) = plans.iter().position(|plan| plan.crossing == crossing)
-                    else {
+                let target = if let OperationKind::BoundaryCall { boundary, .. } = operation.kind {
+                    use ActivationOperation::*;
+                    let Some(action) = self.activation_operation(boundary) else {
                         return false;
                     };
-                    let plan = &plans[index];
-                    if covered[index]
-                        || plan.target != target
-                        || plan.operation != operation.id
-                        || !execution.suspension_call_sites.iter().any(|site| {
-                            site.crossing == crossing
-                                && site.operation == operation.id
-                                && site.target == target
-                        })
+                    let park = match action {
+                        Park | ParkShared | ParkMutable => true,
+                        Prepare | StepFixed | StepFixedProgress | StepSplit | StepSplitProgress
+                        | Resume | OpenLease | LeaseGet | LeaseGetMutable | ResumeLease => false,
+                    };
+                    if park && (!in_worker || !machine.published_may_suspend) {
+                        return false;
+                    }
+                    park.then_some(TerminalSuspensionCallTarget::Boundary(boundary))
+                } else if matches!(operation.kind, OperationKind::CallMachine { .. }) {
+                    return false;
+                } else if let Some(callee) = operation.kind.direct_callee() {
+                    let Some(callee_body) = self.machine(callee) else {
+                        return false;
+                    };
+                    if callee_body.published_may_suspend
+                        && (!in_worker || !machine.published_may_suspend)
                     {
                         return false;
                     }
-                    covered[index] = true;
-                    parks += 1;
+                    callee_body
+                        .published_may_suspend
+                        .then_some(TerminalSuspensionCallTarget::Machine(callee))
+                } else {
+                    None
+                };
+                match (target, operation.suspension_crossing) {
+                    (Some(target), Some(crossing)) => {
+                        let Some(index) = plans.iter().position(|plan| plan.crossing == crossing)
+                        else {
+                            return false;
+                        };
+                        let plan = &plans[index];
+                        if covered[index]
+                            || plan.target != target
+                            || plan.operation != operation.id
+                            || !execution.suspension_call_sites.iter().any(|site| {
+                                site.crossing == crossing
+                                    && site.operation == operation.id
+                                    && site.target == target
+                            })
+                        {
+                            return false;
+                        }
+                        covered[index] = true;
+                    }
+                    (None, None) => {}
+                    _ => return false,
                 }
-            }
-            if owners
-                .iter()
-                .any(|&(owner, count)| owner == machine.id && count != parks)
-            {
-                return false;
             }
         }
         covered.into_iter().all(|present| present)

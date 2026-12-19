@@ -351,7 +351,7 @@ pub(crate) struct LoweredMachinePlan {
 /// equivalent constant encodings and recursively substituting active specialization
 /// arguments inside nested `GenericInstance` arguments (e.g. `Choice<'storage, N>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum CanonicalGenericArg {
+pub(super) enum CanonicalGenericArg {
     ValueIndex,
     Raw(u32),
     ConstU64(u64),
@@ -722,6 +722,7 @@ pub(crate) struct SideTableContext<'a> {
     /// Issued domains appearing in lowered types and casts. Contract-only
     /// occurrences are collected from the completed signatures.
     pub(super) issued_domains: Vec<(crate::body::DomainInstance, Option<crate::body::ValueType>)>,
+    pub(super) generic_access_domains: Vec<(u32, Vec<CanonicalGenericArg>, String)>,
     pub(super) content_projectors: Vec<(SymbolId, SymbolId, &'a Machine)>,
     pub(super) sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
     pub(super) views: Vec<crate::read::access_views::ReadAccessView>,
@@ -867,6 +868,7 @@ impl<'a> SideTableContext<'a> {
             scalar_applications: Vec::new(),
             layout_observations: Vec::new(),
             issued_domains: Vec::new(),
+            generic_access_domains: Vec::new(),
             content_projectors: Vec::new(),
             sources: None,
             views: Vec::new(),

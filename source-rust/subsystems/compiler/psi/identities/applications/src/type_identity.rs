@@ -782,6 +782,69 @@ pub fn schema_carrier_region_count(
     expected.eq(declared.get(start..)?.bytes()).then_some(count)
 }
 
+/// Erases bound borrow regions from `declared` and returns `(carrier, region_count)`.
+pub fn erase_schema_regions(declared: &str) -> Option<(String, u32)> {
+    let mut syntax = DeclarationIdentitySyntax {
+        signature_regions: true,
+        ..Default::default()
+    };
+    let mut reader = framing::Reader::new(declared);
+    reader.erased_schema = Some(Box::default());
+    grammar::type_identity(&mut reader, &mut syntax).ok()?;
+    reader.finish().ok()?;
+    let mut schema = reader.erased_schema?;
+    let count = u32::try_from(schema.regions.len()).ok()?;
+    if schema.edits.len() > 1 && !schema.edits.is_sorted_by_key(|(start, _, _)| *start) {
+        schema.edits.sort_unstable_by_key(|(start, _, _)| *start);
+    }
+    let mut out = String::with_capacity(declared.len());
+    let mut start = 0;
+    for (from, to, replacement) in schema.edits {
+        out.push_str(declared.get(start..from)?);
+        out.push_str(replacement);
+        start = to;
+    }
+    out.push_str(declared.get(start..)?);
+    Some((out, count))
+}
+
+/// Re-numbers bound borrow regions in `declared` sequentially from `first_region`
+/// in source order, returning `(rebound, region_count)`.
+pub fn rebind_schema_regions(declared: &str, first_region: u32) -> Option<(String, u32)> {
+    let mut syntax = DeclarationIdentitySyntax {
+        signature_regions: true,
+        ..Default::default()
+    };
+    let mut reader = framing::Reader::new(declared);
+    reader.erased_schema = Some(Box::default());
+    grammar::type_identity(&mut reader, &mut syntax).ok()?;
+    reader.finish().ok()?;
+    let schema = reader.erased_schema?;
+    let mut region_spans: Vec<(usize, usize)> = schema
+        .edits
+        .into_iter()
+        .filter(|(_, _, replacement)| replacement.is_empty())
+        .map(|(from, to, _)| (from + 1, to))
+        .collect();
+    if region_spans.len() != schema.regions.len() {
+        return None;
+    }
+    if region_spans.len() > 1 && !region_spans.is_sorted_by_key(|(start, _)| *start) {
+        region_spans.sort_unstable_by_key(|(start, _)| *start);
+    }
+    let count = u32::try_from(region_spans.len()).ok()?;
+    let mut out = String::with_capacity(declared.len());
+    let mut cursor = 0;
+    for (index, (from, to)) in region_spans.into_iter().enumerate() {
+        out.push_str(declared.get(cursor..from)?);
+        let ordinal = first_region.checked_add(u32::try_from(index).ok()?)?;
+        out.push_str(&schema_region(ordinal as usize));
+        cursor = to;
+    }
+    out.push_str(declared.get(cursor..)?);
+    Some((out, count))
+}
+
 /// Read a complete borrowed schema type and return its original referent.
 pub fn schema_referent(
     description: &str,
