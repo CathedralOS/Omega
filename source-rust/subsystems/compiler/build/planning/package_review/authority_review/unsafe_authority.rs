@@ -49,6 +49,51 @@ pub enum ReviewedUnsafeOrigin {
     },
 }
 
+pub(in crate::planning::package_review) fn parse_nominal_identity_or_package(
+    default_package: PackageKeyIdentity,
+    raw: &str,
+) -> PackageReviewNominalIdentity {
+    use review_evidence::record::PackageReviewNominalOwner;
+    if let Some(rest) = raw.strip_prefix("nominal(package-owner(32:")
+        && let Some((hex, tail)) = rest.split_once("),path(")
+        && let Some(path) = tail.strip_suffix("))")
+        && hex.len() == 64
+    {
+        let mut digest = [0u8; 32];
+        let mut valid = true;
+        let (pairs, _) = hex.as_bytes().as_chunks::<2>();
+        for (slot, chunk) in digest.iter_mut().zip(pairs) {
+            let Ok(text) = std::str::from_utf8(chunk) else {
+                valid = false;
+                break;
+            };
+            let Ok(byte) = u8::from_str_radix(text, 16) else {
+                valid = false;
+                break;
+            };
+            *slot = byte;
+        }
+        if valid && let Some(owner_pkg) = PackageKeyIdentity::from_digest(digest) {
+            return PackageReviewNominalIdentity {
+                owner: PackageReviewNominalOwner::Package(owner_pkg),
+                path: path.to_owned(),
+            };
+        }
+    }
+    if let Some((_, tail)) = raw.split_once(",path(")
+        && let Some(path) = tail.strip_suffix("))")
+    {
+        return PackageReviewNominalIdentity {
+            owner: PackageReviewNominalOwner::Package(default_package),
+            path: path.to_owned(),
+        };
+    }
+    PackageReviewNominalIdentity {
+        owner: PackageReviewNominalOwner::Package(default_package),
+        path: raw.to_owned(),
+    }
+}
+
 pub(in crate::planning::package_review) fn attach_admitted_paths(
     module: &terminal_psi::TerminalModule,
     package: PackageKeyIdentity,
@@ -73,7 +118,6 @@ fn attach_admitted_paths_with<'a>(
     uses: &mut [ReviewedUnsafeUse],
     resolve_callable_path: impl Fn(semantic_vocabulary::TargetMachineCallable) -> Option<&'a str>,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
-    use review_evidence::record::PackageReviewNominalOwner;
     let incomplete = || {
         super::super::declarations::unavailable("the complete inventory of Unsafe dependency paths")
     };
@@ -83,11 +127,8 @@ fn attach_admitted_paths_with<'a>(
         }
         let mut calls = Vec::with_capacity(admitted.calls.len());
         for &callable in &admitted.calls {
-            let path = resolve_callable_path(callable).ok_or_else(incomplete)?;
-            calls.push(PackageReviewNominalIdentity {
-                owner: PackageReviewNominalOwner::Package(package),
-                path: path.to_owned(),
-            });
+            let raw = resolve_callable_path(callable).ok_or_else(incomplete)?;
+            calls.push(parse_nominal_identity_or_package(package, raw));
         }
         let target = calls.last().ok_or_else(incomplete)?;
         let Some(entry) = uses.iter_mut().find(|entry| &entry.callable == target) else {

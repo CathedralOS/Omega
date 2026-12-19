@@ -122,10 +122,11 @@ pub(in crate::planning::package_review) fn reviewed_services(
             .file_at(definition.name.source_span())
             .filter(|file| files.source_is_selected(file.source_id))
             .ok_or_else(incomplete)?;
-        let path = match file.logical_filename() {
-            Ok(logical) => format!("{logical}::{}", definition.name.as_str(ast)),
-            Err(_) if file.origin.is_toolchain() => definition.name.as_str(ast).to_owned(),
-            Err(reason) => return Err(unavailable(reason)),
+        let path = if file.origin.is_toolchain() {
+            definition.name.as_str(ast).to_owned()
+        } else {
+            let logical = file.logical_filename().map_err(unavailable)?;
+            format!("{logical}::{}", definition.name.as_str(ast))
         };
         let declaration = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
         let application = if !definition.type_parameters.is_empty() {
@@ -158,6 +159,25 @@ pub(in crate::planning::package_review) fn reviewed_services(
     Ok(reviewed)
 }
 
+fn build_service_trait_name(service_identity: &str) -> Option<&str> {
+    if !service_identity.starts_with("trait-application(") {
+        return Some(service_identity);
+    }
+    application_identity::type_identity::validate_trait_application(service_identity).ok()?;
+    let inner = service_identity
+        .strip_prefix("trait-application(declaration(nominal\\(toolchain-owner\\,path\\(")?
+        .strip_suffix("\\)\\)),arguments(),lifetimes())")?;
+    if inner.is_empty()
+        || inner.contains('\\')
+        || inner.contains('(')
+        || inner.contains(')')
+        || inner.contains(',')
+    {
+        return None;
+    }
+    Some(inner)
+}
+
 /// Join every published service in `build_module.interfaces.services` (such as
 /// `BuildRequestOperations` / `BuildBindingOperations` / `BuildFilesystemOperations`)
 /// to its unique checked boundary trait declaration in the admitted AST.
@@ -181,25 +201,44 @@ pub(in crate::planning::package_review) fn reviewed_build_services(
         }) {
             return Err(incomplete());
         }
-        let service_name = build_module
+        let raw_service_name = build_module
             .identities
             .text(service.identity)
             .ok_or_else(incomplete)?;
-        let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-            let Item::Trait(definition) = ast.root_item(handle) else {
-                return false;
-            };
-            definition.is_boundary
-                && definition.name.as_str(ast) == service_name
-                && files
+        let service_name = build_service_trait_name(raw_service_name).ok_or_else(incomplete)?;
+        let mut matched_handles: Vec<_> = ast
+            .root_item_handles()
+            .iter()
+            .copied()
+            .filter(|&handle| {
+                let Item::Trait(definition) = ast.root_item(handle) else {
+                    return false;
+                };
+                definition.is_boundary
+                    && definition.name.as_str(ast) == service_name
+                    && files
+                        .file_at(definition.name.source_span())
+                        .is_some_and(|file| {
+                            files.source_is_selected(file.source_id) && file.origin.is_toolchain()
+                        })
+            })
+            .collect();
+        if matched_handles.len() > 1 {
+            matched_handles.retain(|&handle| {
+                let Item::Trait(definition) = ast.root_item(handle) else {
+                    return false;
+                };
+                files
                     .file_at(definition.name.source_span())
                     .is_some_and(|file| {
-                        files.source_is_selected(file.source_id) && file.origin.is_toolchain()
+                        file.dependency_scope == source_provenance::DependencyScope::Build
                     })
-        });
-        let (Some(handle), None) = (matches.next(), matches.next()) else {
+            });
+        }
+        let [handle] = matched_handles.as_slice() else {
             return Err(incomplete());
         };
+        let handle = *handle;
         let Item::Trait(definition) = ast.root_item(handle) else {
             return Err(incomplete());
         };
@@ -210,10 +249,11 @@ pub(in crate::planning::package_review) fn reviewed_build_services(
             .file_at(definition.name.source_span())
             .filter(|file| files.source_is_selected(file.source_id))
             .ok_or_else(incomplete)?;
-        let path = match file.logical_filename() {
-            Ok(logical) => format!("{logical}::{}", definition.name.as_str(ast)),
-            Err(_) if file.origin.is_toolchain() => definition.name.as_str(ast).to_owned(),
-            Err(reason) => return Err(unavailable(reason)),
+        let path = if file.origin.is_toolchain() {
+            definition.name.as_str(ast).to_owned()
+        } else {
+            let logical = file.logical_filename().map_err(unavailable)?;
+            format!("{logical}::{}", definition.name.as_str(ast))
         };
         let declaration = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
         reviewed.push(ReviewedService {

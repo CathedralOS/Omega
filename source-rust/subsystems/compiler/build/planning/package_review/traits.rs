@@ -407,6 +407,16 @@ pub(super) fn resolved_public_service_reach(
     reference: TypeReferenceHandle,
     owner_path: &str,
 ) -> Result<PackageReviewServiceIdentity, Vec<Diagnostic>> {
+    resolved_service_reach(declarations, files, reference, owner_path, true)
+}
+
+pub(super) fn resolved_service_reach(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    reference: TypeReferenceHandle,
+    owner_path: &str,
+    require_public: bool,
+) -> Result<PackageReviewServiceIdentity, Vec<Diagnostic>> {
     let syntax = &declarations.syntax;
     let ast = &syntax.ast;
     let incomplete = || unavailable(format!("the service reach of {owner_path}"));
@@ -437,17 +447,21 @@ pub(super) fn resolved_public_service_reach(
         .file_at(target.name.source_span())
         .filter(|file| files.source_is_selected(file.source_id))
         .ok_or_else(incomplete)?;
-    if !target.is_public && !file.origin.is_toolchain() {
+    if require_public && !target.is_public && !file.origin.is_toolchain() {
         return Err(unavailable(format!(
             "private service `{}` in the public reach of `{owner_path}`",
             target.name.as_str(ast)
         )));
     }
-    let path = format!(
-        "{}::{}",
-        file.logical_filename().map_err(unavailable)?,
-        target.name.as_str(ast)
-    );
+    let path = if file.origin.is_toolchain() {
+        target.name.as_str(ast).to_owned()
+    } else {
+        format!(
+            "{}::{}",
+            file.logical_filename().map_err(unavailable)?,
+            target.name.as_str(ast)
+        )
+    };
     let declaration = nominal_identity_from_parts(
         file,
         &path,

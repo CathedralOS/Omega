@@ -621,11 +621,12 @@ impl Inventory<'_> {
             .type_references
             .type_reference_handles(machine.service_reaches)
         {
-            reaches.push(super::traits::resolved_public_service_reach(
+            reaches.push(super::traits::resolved_service_reach(
                 self.declarations,
                 self.files,
                 reach_ref,
                 &identity.path,
+                false,
             )?);
         }
         reaches.sort();
