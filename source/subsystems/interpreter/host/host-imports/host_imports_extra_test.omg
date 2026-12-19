@@ -1286,6 +1286,97 @@ public machine test_program_launch_grant_search_pin_writeback_and_outcomes()
         }
     ];
     require_true(|plp|::validate_borrowed_argument_array(arg_spec_ok, @bad_path_elems[..]) == |plp|::ARG_ARRAY_ERR_MALFORMED);
+
+    // 6. FlatBytePaths CSR pool (`#21489`): empty, pre-sorted, reordered, duplicate, invalid, and O(log N) lookup.
+    mutable flat_scratch: [|plp|::GrantPathSlice; 4] = [
+        |plp|::GrantPathSlice { start: 0u64, len: 0u64 },
+        |plp|::GrantPathSlice { start: 0u64, len: 0u64 },
+        |plp|::GrantPathSlice { start: 0u64, len: 0u64 },
+        |plp|::GrantPathSlice { start: 0u64, len: 0u64 }
+    ];
+    mutable flat_bytes: [u8; 64];
+    mutable flat_offsets: [u64; 5];
+    let empty_ranges: [|plp|::GrantPathSlice; 0] = [];
+    let empty_sum: |plp|::FlatBytePathsSummary = |plp|::build_flat_byte_paths(
+        "",
+        @empty_ranges[..],
+        false,
+        @mutable flat_scratch[..],
+        @mutable flat_bytes[..],
+        @mutable flat_offsets[..]
+    );
+    require_true(empty_sum.status == |plp|::FLAT_PATHS_OK && empty_sum.path_count == 0u64 && |plp|::flat_byte_paths_is_empty(empty_sum.offset_count));
+
+    // Unsorted inputs: "z/out.txt" (0..9), "a/in.txt" (9..17), "m/mid.txt" (17..26)
+    let raw_unsorted: @[u8] = "z/out.txta/in.txtm/mid.txt";
+    let unsorted_ranges: [|plp|::GrantPathSlice; 3] = [
+        |plp|::GrantPathSlice { start: 0u64, len: 9u64 },
+        |plp|::GrantPathSlice { start: 9u64, len: 8u64 },
+        |plp|::GrantPathSlice { start: 17u64, len: 9u64 }
+    ];
+    let sorted_sum: |plp|::FlatBytePathsSummary = |plp|::build_flat_byte_paths(
+        raw_unsorted,
+        @unsorted_ranges[..],
+        false,
+        @mutable flat_scratch[..],
+        @mutable flat_bytes[..],
+        @mutable flat_offsets[..]
+    );
+    require_true(sorted_sum.status == |plp|::FLAT_PATHS_OK && sorted_sum.path_count == 3u64 && sorted_sum.offset_count == 4u64 && sorted_sum.byte_len == 26u64);
+    require_true(!|plp|::flat_byte_paths_is_empty(sorted_sum.offset_count));
+    let s0: |plp|::GrantPathSlice = |plp|::flat_byte_paths_get_slice(@flat_offsets[..], sorted_sum.offset_count, sorted_sum.byte_len, 0u64);
+    let s1: |plp|::GrantPathSlice = |plp|::flat_byte_paths_get_slice(@flat_offsets[..], sorted_sum.offset_count, sorted_sum.byte_len, 1u64);
+    let s2: |plp|::GrantPathSlice = |plp|::flat_byte_paths_get_slice(@flat_offsets[..], sorted_sum.offset_count, sorted_sum.byte_len, 2u64);
+    require_true(s0.start == 0u64 && s0.len == 8u64 && s1.start == 8u64 && s1.len == 9u64 && s2.start == 17u64 && s2.len == 9u64);
+    require_true(|plp|::flat_byte_paths_contains(@flat_bytes[0u64..sorted_sum.byte_len], @flat_offsets[..], sorted_sum.offset_count, "a/in.txt"));
+    require_true(|plp|::flat_byte_paths_contains(@flat_bytes[0u64..sorted_sum.byte_len], @flat_offsets[..], sorted_sum.offset_count, "m/mid.txt"));
+    require_true(|plp|::flat_byte_paths_contains(@flat_bytes[0u64..sorted_sum.byte_len], @flat_offsets[..], sorted_sum.offset_count, "z/out.txt"));
+    require_true(!|plp|::flat_byte_paths_contains(@flat_bytes[0u64..sorted_sum.byte_len], @flat_offsets[..], sorted_sum.offset_count, "b/missing.txt"));
+
+    // Duplicate path rejected after sorting.
+    let raw_dup: @[u8] = "b/x.txta/y.txtb/x.txt";
+    let dup_ranges: [|plp|::GrantPathSlice; 3] = [
+        |plp|::GrantPathSlice { start: 0u64, len: 7u64 },
+        |plp|::GrantPathSlice { start: 7u64, len: 7u64 },
+        |plp|::GrantPathSlice { start: 14u64, len: 7u64 }
+    ];
+    let dup_sum: |plp|::FlatBytePathsSummary = |plp|::build_flat_byte_paths(
+        raw_dup,
+        @dup_ranges[..],
+        false,
+        @mutable flat_scratch[..],
+        @mutable flat_bytes[..],
+        @mutable flat_offsets[..]
+    );
+    require_true(dup_sum.status == |plp|::FLAT_PATHS_ERR_DUPLICATE_PATH);
+
+    // Invalid relative path ("../escape") rejected with exact offending index.
+    let raw_bad: @[u8] = "ok/file../escape";
+    let bad_ranges: [|plp|::GrantPathSlice; 2] = [
+        |plp|::GrantPathSlice { start: 0u64, len: 7u64 },
+        |plp|::GrantPathSlice { start: 7u64, len: 9u64 }
+    ];
+    let bad_sum: |plp|::FlatBytePathsSummary = |plp|::build_flat_byte_paths(
+        raw_bad,
+        @bad_ranges[..],
+        false,
+        @mutable flat_scratch[..],
+        @mutable flat_bytes[..],
+        @mutable flat_offsets[..]
+    );
+    require_true(bad_sum.status == |plp|::FLAT_PATHS_ERR_INVALID_PATH && bad_sum.offending_index == 1u64);
+
+    // Undersized output byte slab fails closed with FLAT_PATHS_ERR_OUT_CAPACITY.
+    mutable tiny_bytes: [u8; 4];
+    let tiny_sum: |plp|::FlatBytePathsSummary = |plp|::build_flat_byte_paths(
+        raw_unsorted,
+        @unsorted_ranges[..],
+        false,
+        @mutable flat_scratch[..],
+        @mutable tiny_bytes[..],
+        @mutable flat_offsets[..]
+    );
+    require_true(tiny_sum.status == |plp|::FLAT_PATHS_ERR_OUT_CAPACITY);
 }
 
 public machine test_macos_gui_symbol_selection_and_admission()
