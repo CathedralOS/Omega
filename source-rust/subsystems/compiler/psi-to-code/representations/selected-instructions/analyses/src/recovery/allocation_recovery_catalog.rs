@@ -26,6 +26,7 @@ pub enum AllocationRecoveryRule {
     FixedViewCopies(FixedViewCopyPolicy),
     /// Rematerialize a chosen immediate before its uses, then assign.
     PressureRematerialization {
+        search: RecoverySearch,
         choice: SpillChoicePolicy,
         classification: RecoveryClassificationPolicy,
         rematerialization: PressureRematerializationPolicy,
@@ -108,6 +109,7 @@ pub const ALLOCATION_RECOVERY_RULE_CATALOG: [AllocationRecoveryRuleCatalogEntry;
             availability:
                 AllocatorAvailabilityRequirement::ActiveResidentImmediateU64MultiUseRematerialization,
             rule: AllocationRecoveryRule::PressureRematerialization {
+                search: RecoverySearch { obstruction: false, rematerialize: false, simultaneous: false, ipra: false, cold_call_split: false, post_coloring_coalescing: false },
                 choice: SpillChoicePolicy::SingleBlockFarthestEndThenHighestVregV1,
                 classification:
                     RecoveryClassificationPolicy::SelectedVictimImmediateU64EligibilityV1,
@@ -130,15 +132,17 @@ pub enum AllocationRecoveryRuleCatalogError {
     UnsupportedComposition,
 }
 
-/// Merge independent runtime routes. The two specialized procedures each
-/// own their availability and rewriting contract and must run alone.
+/// Rematerialization owns the pressure decision. Independent assignment
+/// options still apply afterward, but competing frontier searches cannot run.
 pub fn selected_allocation_recovery(
     selections: &OptimizationPhaseSelections,
 ) -> Result<Option<AllocationRecoveryRuleCatalogPayload>, AllocationRecoveryRuleCatalogError> {
     let phase = selections
         .require_phase(OptimizationExecutionPhase::AllocationRecovery)
         .map_err(AllocationRecoveryRuleCatalogError::WrongPhase)?;
-    let mut plan: Option<AllocationRecoveryRuleCatalogPayload> = None;
+    let mut dedicated = None;
+    let mut runtime = None;
+    let mut search = RecoverySearch::default();
     for &selected in phase.as_slice() {
         let entry = ALLOCATION_RECOVERY_RULE_CATALOG
             .iter()
@@ -147,20 +151,9 @@ pub fn selected_allocation_recovery(
                 selected,
             ))?;
         let next = *entry.payload();
-        // Only `RuntimeSearch` flags compose (by bitwise OR); `FixedViewCopies`
-        // and `PressureRematerialization` own dedicated availability and
-        // rewriting contracts, so combining them with any other rule fails
-        // closed with `UnsupportedComposition`.
-        match &mut plan {
-            None => plan = Some(next),
-            Some(current) => {
-                let (
-                    AllocationRecoveryRule::RuntimeSearch(search),
-                    AllocationRecoveryRule::RuntimeSearch(additional),
-                ) = (&mut current.rule, next.rule)
-                else {
-                    return Err(AllocationRecoveryRuleCatalogError::UnsupportedComposition);
-                };
+        match next.rule {
+            AllocationRecoveryRule::RuntimeSearch(additional) => {
+                runtime = Some(next);
                 search.obstruction |= additional.obstruction;
                 search.rematerialize |= additional.rematerialize;
                 search.simultaneous |= additional.simultaneous;
@@ -168,9 +161,29 @@ pub fn selected_allocation_recovery(
                 search.cold_call_split |= additional.cold_call_split;
                 search.post_coloring_coalescing |= additional.post_coloring_coalescing;
             }
+            AllocationRecoveryRule::FixedViewCopies(_)
+            | AllocationRecoveryRule::PressureRematerialization { .. } => {
+                if dedicated.replace(next).is_some() {
+                    return Err(AllocationRecoveryRuleCatalogError::UnsupportedComposition);
+                }
+            }
         }
     }
-    Ok(plan)
+    let Some(mut plan) = dedicated.or(runtime) else {
+        return Ok(None);
+    };
+    match &mut plan.rule {
+        AllocationRecoveryRule::RuntimeSearch(options) => *options = search,
+        AllocationRecoveryRule::PressureRematerialization {
+            search: options, ..
+        } if !search.has_frontier_search() => *options = search,
+        AllocationRecoveryRule::FixedViewCopies(_) if runtime.is_none() => return Ok(Some(plan)),
+        AllocationRecoveryRule::FixedViewCopies(_)
+        | AllocationRecoveryRule::PressureRematerialization { .. } => {
+            return Err(AllocationRecoveryRuleCatalogError::UnsupportedComposition);
+        }
+    }
+    Ok(Some(plan))
 }
 
 #[cfg(test)]
@@ -179,7 +192,7 @@ mod tests {
     use optimization_core::OptimizationSelections;
 
     #[test]
-    fn runtime_routes_compose_only_with_each_other() {
+    fn frontier_searches_compose_only_with_each_other() {
         use Optimization::*;
         let select = |rules: &[Optimization]| {
             let requested = OptimizationSelections::new(rules.iter().copied()).unwrap();
@@ -208,6 +221,18 @@ mod tests {
                 post_coloring_coalescing: true,
             })
         );
+        let combined = select(&[
+            ColdCallLiveRangeSplitting,
+            ActiveResidentImmediateU64MultiUseRematerialization,
+            PostColoringCoalescing,
+        ])
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            combined.rule(),
+            AllocationRecoveryRule::PressureRematerialization { search, .. }
+                if search.cold_call_split && search.post_coloring_coalescing
+        ));
         assert!(matches!(
             select(&[
                 AdvancedSpillRecovery,

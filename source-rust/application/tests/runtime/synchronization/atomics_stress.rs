@@ -1026,31 +1026,26 @@ public machine main() crashes? Trap {
     .unwrap();
     fs::write(app_dir.join("main.omg"), main_source).unwrap();
 
-    // 1. Checked Psi execution admits `fence` in top-level checked machines.
-    let psi_run = omega_command(&app_dir)
-        .args(["run", "build.omg"])
-        .output()
-        .expect("run fenced Psi program");
-    assert_no_ice("portable-fences (psi)", &psi_run);
-    assert!(
-        psi_run.status.success(),
-        "fenced Psi run failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&psi_run.stdout),
-        String::from_utf8_lossy(&psi_run.stderr),
+    // Native output and in-memory Psi both execute the checked fences.
+    verify_psi_native_validators_and_cross_targets(
+        "portable-fences",
+        &hosted_build_plan("portable_fences_stress"),
+        main_source,
+        &[],
     );
 
-    // 2. Portable publication (`build --target ...`) strictly refuses tag 76 per `synchronization.rs`.
-    let out_dir = scratch.path().join("out");
+    // The portable artifact must still refuse the fence opcode.
+    let artifact = scratch.path().join("fences.psi");
     let build = omega_command(&app_dir)
-        .args(["build", "--target", host_target_name(), "--build-dir"])
-        .arg(&out_dir)
+        .arg("--emit-psi")
+        .arg(&artifact)
         .arg("build.omg")
         .output()
         .expect("build fenced program");
     assert_no_ice("portable-fences (publication admission)", &build);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        !build.status.success() && stderr.contains("tag 76"),
+        !build.status.success() && stderr.contains("tag 76") && !artifact.exists(),
         "expected fail-closed synchronization.rs tag 76 refusal on portable publication, got:\nstdout:\n{}\nstderr:\n{stderr}",
         String::from_utf8_lossy(&build.stdout),
     );

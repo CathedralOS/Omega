@@ -125,6 +125,7 @@ pub(crate) fn fixed_view_allocation(
 /// rule stays recorded as the one that ran.
 pub(crate) fn pressure_rematerialization_allocation(
     legality: StagedOptimizedAllocationLegality,
+    search: selected_instruction_analyses::RecoverySearch,
     choice: SpillChoicePolicy,
     classification: RecoveryClassificationPolicy,
     rematerialization: PressureRematerializationPolicy,
@@ -151,17 +152,24 @@ pub(crate) fn pressure_rematerialization_allocation(
                 .map_err(RegisterAllocationError::Legality)?
             {
                 selected_instruction_analyses::PreparedAllocationLegality::Ready(legality) => {
-                    assign_with_runtime_recovery(legality, Default::default())
+                    assign_with_runtime_recovery(legality, search)
                 }
                 selected_instruction_analyses::PreparedAllocationLegality::NoCandidateViews {
                     ranges,
                     availability,
-                } => recover_without_candidate_views(ranges, availability, Default::default()),
+                } => recover_without_candidate_views(ranges, availability, search),
             };
         }
     };
     let environment = pressure.source().register_environment();
-    match crate::allocation::assign_register_homes(pressure.legality(), pressure.ranges(), environment) {
+    let mut reuse =
+        crate::allocation::assignment::home_assignment::compute::FunctionHomeReuse::with_options(
+            search.ipra,
+            search.post_coloring_coalescing,
+        );
+    match crate::allocation::assignment::home_assignment::assign_register_homes_reusing(
+        pressure.legality(), pressure.ranges(), environment, Some(&mut reuse),
+    ) {
         Ok(homes) => Ok(StagedAllocation::Rematerialized(
             crate::allocation::rewrites::complete_optimized_active_resident_rematerialization(
                 pressure, homes,
@@ -170,7 +178,7 @@ pub(crate) fn pressure_rematerialization_allocation(
         )),
         Err(error) if error.admits_runtime_recovery() => Ok(StagedAllocation::RuntimeSpill(
             crate::allocation::assignment::runtime_spill::recover_after_active_resident_rematerialization(
-                pressure,
+                pressure, reuse, search,
             )
             .map_err(RegisterAllocationError::RuntimeSpill)?,
         )),

@@ -335,8 +335,11 @@ fn allocate(
             .map_err(RegisterAllocationError::Legality)?;
     let rule = recovery.map(|entry| entry.rule());
     let search = match rule {
-        Some(AllocationRecoveryRule::RuntimeSearch(search)) => search,
-        _ => Default::default(),
+        Some(
+            AllocationRecoveryRule::RuntimeSearch(search)
+            | AllocationRecoveryRule::PressureRematerialization { search, .. },
+        ) => search,
+        None | Some(AllocationRecoveryRule::FixedViewCopies(_)) => Default::default(),
     };
     let staged = match prepared {
         PreparedAllocationLegality::Ready(legality) => match rule {
@@ -347,11 +350,13 @@ fn allocate(
                 fixed_view_allocation(legality, policy)?
             }
             Some(AllocationRecoveryRule::PressureRematerialization {
+                search,
                 choice,
                 classification,
                 rematerialization,
             }) => pressure_rematerialization_allocation(
                 legality,
+                search,
                 choice,
                 classification,
                 rematerialization,
