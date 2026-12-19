@@ -1,7 +1,15 @@
-// Package facade wiring all 5 `target_bound_proposal` modules
-// (`boundary_application_settlement`, `callback_settlement`,
-// `comparison_settlement`, `component_inputs`, `native_proposal`) behind a
-// single package entrypoint.
+// Package entry point for `target_bound_proposal`: wires boundary application,
+// callback, comparison, component input, and native proposal settlement behind
+// one surface.
+//
+// Directory map (`source/subsystems/compiler/psi-to-code/representations/target-bound-program/proposal/`):
+// - `proposal.omg` (this file) — package entry point
+// - `boundary_application_settlement.omg` — boundary demand settlement
+// - `callback_settlement.omg` — native callback placement and registrar import settlement
+// - `comparison_settlement.omg` — comparison scope validation
+// - `component_inputs.omg` — component import matching
+// - `native_proposal.omg` — authority permission ordering and proposal records
+// - `proposal_test.omg` — package tests
 
 use boundary_application_settlement.omg as bas;
 use callback_settlement.omg as cb;

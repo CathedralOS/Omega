@@ -1,5 +1,11 @@
-// Canonical entrypoint facade for `normalized_foreign_call_plan`, wiring both
-// direct modules (`admit_foreign_call` and `return_transport`).
+// Package entry point for `normalized_foreign_call_plan`: wires foreign call
+// admission and return transport planning behind one surface.
+//
+// Directory map (`source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/`):
+// - `foreign_calls.omg` (this file) — package entry point
+// - `admit_foreign_call.omg` — foreign call template admission and digest checks
+// - `return_transport.omg` — return-value transport planning
+// - `foreign_calls_test.omg` — package tests
 
 use admit_foreign_call.omg as fc_admit;
 use return_transport.omg as fc_rt;
