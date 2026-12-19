@@ -469,7 +469,7 @@ fn lookup_const_01(vreg: VirtualRegisterId, inst_slices: &[&[SelectedInstruction
                 && inst.operands[0].virtual_register == vreg
                 && inst.operands[0].fixed_view.is_none()
                 && inst.operands[0].tied_to.is_none()
-                && inst.provenance.obligations.is_empty()
+                && !inst.provenance.has_any_obligations()
             {
                 return match value {
                     IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => Some(0),
@@ -760,7 +760,7 @@ fn arm_instructions_are_safe_with_limits(
     }
     for inst in insts {
         if mem_access_insts.contains(&inst.id)
-            || (!inst.provenance.obligations.is_empty()
+            || (inst.provenance.has_any_obligations()
                 && !is_unconditionally_total_imm_shift(&inst.kind))
         {
             return false;
@@ -1113,6 +1113,11 @@ fn lower_arm_shared_defs(
                     && inst.operands[0].virtual_register != def_vreg
                     && !shared_mdefs.contains(&inst.operands[0].virtual_register)
                     && !other_origin_depends
+                    && inst.implicit_uses.is_empty()
+                    && inst.implicit_defs.is_empty()
+                    && inst.clobbers.is_empty()
+                    && !inst.provenance.has_any_obligations()
+                    && inst.provenance.edges.is_empty()
                     && inst.provenance.work_settles_only_claimed_sites()
                 {
                     let src = inst.operands[0].virtual_register;
@@ -1592,7 +1597,7 @@ fn follow_arm_chain<'a>(
         else {
             break;
         };
-        if !instruction.provenance.obligations.is_empty() || !successor_is_plain(successor) {
+        if instruction.provenance.has_any_obligations() || !successor_is_plain(successor) {
             break;
         }
         let Some(&next_idx) = index_by_id.get(&successor.block) else {
@@ -1801,6 +1806,12 @@ pub(super) fn if_convert_diamonds_with_ranges(
         .iter()
         .map(|a| a.instruction)
         .collect();
+    let obligation_mem_insts: DenseIdSet<SelectedInstructionId> = function
+        .memory_accesses
+        .iter()
+        .filter(|a| super::external_coalescing::is_obligation_memory_role(&a.role))
+        .map(|a| a.instruction)
+        .collect();
     let multi_def_vregs: DenseIdSet<VirtualRegisterId> =
         collect_multi_def_vregs(function).into_iter().collect();
     let mut spill_referenced_vregs: DenseIdSet<VirtualRegisterId> =
@@ -1875,7 +1886,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
             }
         };
         if !cond_flags_ok
-            || !branch_inst.provenance.obligations.is_empty()
+            || branch_inst.provenance.has_any_obligations()
             || !successor_is_plain(taken)
             || !successor_is_plain(fallthrough)
         {
@@ -1956,8 +1967,8 @@ pub(super) fn if_convert_diamonds_with_ranges(
                 || ret_t_ref.clobbers != ret_e_ref.clobbers
                 || ret_t_ref.operands.len() != ret_e_ref.operands.len()
                 || ret_t_ref.operands.len() > 1
-                || !ret_t_ref.provenance.obligations.is_empty()
-                || !ret_e_ref.provenance.obligations.is_empty()
+                || ret_t_ref.provenance.has_any_obligations()
+                || ret_e_ref.provenance.has_any_obligations()
             {
                 continue;
             }
@@ -2334,7 +2345,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                     })
                     && compare.implicit_uses.is_empty()
                     && compare.provenance.edges.is_empty()
-                    && compare.provenance.obligations.is_empty()
+                    && !compare.provenance.has_any_obligations()
                     && compare.provenance.work_settles_only_claimed_sites()
                     && !origin_vregs_by_inst.contains_key(&compare.id)
                     && !mem_access_insts.contains(&compare.id)
@@ -2505,8 +2516,10 @@ pub(super) fn if_convert_diamonds_with_ranges(
                 || st_t.implicit_uses.iter().any(|u| nzcv_units.contains(u))
                 || !st_t.implicit_defs.is_empty()
                 || !st_e.implicit_defs.is_empty()
-                || !st_t.provenance.obligations.is_empty()
-                || !st_e.provenance.obligations.is_empty()
+                || st_t.provenance.has_any_obligations()
+                || st_e.provenance.has_any_obligations()
+                || obligation_mem_insts.contains(&st_t.id)
+                || obligation_mem_insts.contains(&st_e.id)
                 || !st_t.provenance.work.is_empty()
                 || !st_e.provenance.work.is_empty()
             {
@@ -3111,9 +3124,11 @@ pub(super) fn if_convert_diamonds_with_ranges(
                                     && inst.operands[0].virtual_register == remapped_vreg
                                     && inst.operands[0].fixed_view.is_none()
                                     && inst.operands[0].tied_to.is_none()
+                                    && inst.implicit_uses.is_empty()
                                     && inst.implicit_defs.is_empty()
                                     && inst.clobbers.is_empty()
-                                    && inst.provenance.obligations.is_empty()
+                                    && !inst.provenance.has_any_obligations()
+                                    && inst.provenance.edges.is_empty()
                                     && inst.provenance.work_settles_only_claimed_sites()
                                     && !origin_vregs_by_inst
                                         .get(&inst.id)
@@ -3303,7 +3318,8 @@ pub(super) fn if_convert_diamonds_with_ranges(
                             && inst.operands[0].fixed_view.is_none()
                             && inst.operands[0].tied_to.is_none()
                             && inst.implicit_defs.is_empty()
-                            && inst.provenance.obligations.is_empty()
+                            && !inst.provenance.has_any_obligations()
+                            && !obligation_mem_insts.contains(&inst.id)
                             && inst.provenance.work.is_empty()
                             && inst.provenance.edges.is_empty()
                         {
@@ -5157,6 +5173,29 @@ mod subst_target_set_tests {
         assert!(
             !if_convert_diamonds(&mut mismatched_work, &env, &keys, gpr),
             "mismatched then vs else jump instruction work must block diamond conversion"
+        );
+
+        // Negative twin 2: `inlined_obligations` on header branch must block diamond conversion.
+        let mut branch_inlined_obl = build_case(1);
+        cleanup::term_prov_mut(&mut branch_inlined_obl.blocks[0].terminator)
+            .push_inlined_obligation(
+                semantic_vocabulary::MachineId::new(9).unwrap(),
+                semantic_vocabulary::ObligationId::new(1).unwrap(),
+            );
+        assert!(
+            !if_convert_diamonds(&mut branch_inlined_obl, &env, &keys, gpr),
+            "branch carrying inlined_obligations must block diamond conversion"
+        );
+
+        // Negative twin 3: `inlined_obligations` on arm jump must block following the arm chain.
+        let mut arm_inlined_obl = build_case(1);
+        cleanup::term_prov_mut(&mut arm_inlined_obl.blocks[1].terminator).push_inlined_obligation(
+            semantic_vocabulary::MachineId::new(9).unwrap(),
+            semantic_vocabulary::ObligationId::new(2).unwrap(),
+        );
+        assert!(
+            !if_convert_diamonds(&mut arm_inlined_obl, &env, &keys, gpr),
+            "arm jump carrying inlined_obligations must block diamond conversion"
         );
     }
 }
