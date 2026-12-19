@@ -119,6 +119,8 @@ public machine test_place_projection_interning_order_and_snapshot_rules(
     require_true(|bnd|::entry_snapshot_segment(|bnd|::SEG_FIELD, |bnd|::OWNER_LOCAL, 0u64, false, false, false, 0u64));
 }
 
+const MACHINE_CAPACITY: u32 = |lpir|::MAX_LOWERED_MACHINES as u32;
+
 public machine test_machine_pages_and_capacity(
     bufs: @mutable TablesTestBufs
 )
@@ -127,11 +129,11 @@ public machine test_machine_pages_and_capacity(
 {
     |lpir|::init_lowered_program(@mutable bufs.program);
     fill(@mutable bufs.program, 0);
-    require_true(bufs.program.machine_count == 512 && bufs.program.machine_spec_indexed_count == 512);
-    let extra: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 513, spec_id: 513,.. });
+    require_true(bufs.program.machine_count == MACHINE_CAPACITY && bufs.program.machine_spec_indexed_count == MACHINE_CAPACITY);
+    let extra: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: MACHINE_CAPACITY + 1, spec_id: MACHINE_CAPACITY + 1,.. });
     require_true(extra == |lpir|::MACHINE_NONE && bufs.program.refusal.kind == |lpir|::LOWER_REFUSAL_CAPACITY);
-    require_true(bufs.program.refusal.related_symbol == 513 && bufs.program.machine_count == 512);
-    require_true(|lpir|::find_machine_by_spec(@bufs.program, 513) == |lpir|::MACHINE_NONE);
+    require_true(bufs.program.refusal.related_symbol == MACHINE_CAPACITY + 1 && bufs.program.machine_count == MACHINE_CAPACITY);
+    require_true(|lpir|::find_machine_by_spec(@bufs.program, MACHINE_CAPACITY + 1) == |lpir|::MACHINE_NONE);
     check(@bufs.program, 0);
     |lpir|::rebuild_machine_spec_index(@mutable bufs.program);
     check(@bufs.program, 0);
@@ -142,11 +144,11 @@ public machine test_machine_pages_and_capacity(
         program: @mutable |lpir|::LoweredProgram,
         count: u32
     )
-        requires count <= 512
-        terminates by 512 - count
+        requires count <= MACHINE_CAPACITY
+        terminates by MACHINE_CAPACITY - count
         crashes? Trap
     {
-        transition count == 512 {
+        transition count == MACHINE_CAPACITY {
             true -> {},
             false -> {
                 let next: u32 = count + 1;
@@ -161,11 +163,11 @@ public machine test_machine_pages_and_capacity(
         program: @|lpir|::LoweredProgram,
         count: u32
     )
-        requires count <= 512
-        terminates by 512 - count
+        requires count <= MACHINE_CAPACITY
+        terminates by MACHINE_CAPACITY - count
         crashes? Trap
     {
-        transition count == 512 {
+        transition count == MACHINE_CAPACITY {
             true -> {},
             false -> {
                 let next: u32 = count + 1;
