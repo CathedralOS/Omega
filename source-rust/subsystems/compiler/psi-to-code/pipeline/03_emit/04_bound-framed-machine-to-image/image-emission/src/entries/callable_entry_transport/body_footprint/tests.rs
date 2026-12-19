@@ -141,6 +141,20 @@ fn masked_handlers_cannot_enable_interrupts_or_restore_unknown_flags() {
         )
         .is_err()
     );
+    assert!(
+        check_mask_operation(
+            Preemption::Masked,
+            RegisterOperation::PrivilegeExit(terminal_psi::PrivilegeExitKind::InterruptReturn)
+        )
+        .is_err()
+    );
+    assert!(
+        check_mask_operation(
+            Preemption::Masked,
+            RegisterOperation::PrivilegeExit(terminal_psi::PrivilegeExitKind::SystemReturn)
+        )
+        .is_err()
+    );
 }
 
 #[test]
