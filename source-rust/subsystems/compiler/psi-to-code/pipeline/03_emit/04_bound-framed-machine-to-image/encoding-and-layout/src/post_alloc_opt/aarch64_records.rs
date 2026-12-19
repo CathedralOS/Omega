@@ -435,12 +435,16 @@ pub(super) fn lower(
     }
     let mut live = decode_aarch64(cmp).reads;
     for row in &f.blocks[exit as usize].instructions {
-        if row.bytes.is_empty()
-            || matches!(
-                row.control,
-                machine_code::FunctionFragmentControlProvenance::Return { .. }
-            )
-        {
+        if row.bytes.is_empty() {
+            continue;
+        }
+        if matches!(
+            row.control,
+            machine_code::FunctionFragmentControlProvenance::Return { .. }
+        ) {
+            if read_u32_le(&row.bytes) != Some(0xd65f_03c0) {
+                return None;
+            }
             continue;
         }
         let (reads, writes) = registers(read_u32_le(&row.bytes)?)?;

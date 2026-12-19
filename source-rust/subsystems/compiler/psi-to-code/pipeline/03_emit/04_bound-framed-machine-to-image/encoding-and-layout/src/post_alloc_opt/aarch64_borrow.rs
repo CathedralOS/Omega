@@ -351,6 +351,14 @@ pub(super) fn promote(
         pinned,
     );
     for i in pre + 1..f.blocks.len() {
+        let Some(br) = f.blocks[i].instructions.last() else {
+            continue;
+        };
+        if controls.get(br.instruction).is_none_or(|forms| {
+            forms.baseline.alternative != br.alternative || forms.baseline.bytes.len() != 4
+        }) {
+            continue;
+        }
         if let Some((fall, code)) =
             diamond(f, edges, i, &live, pinned, volatile & writable_gprs, pre)
         {

@@ -93,7 +93,10 @@ pub(super) fn fold(f: &mut FunctionFragment, c: &SelectedProgramContracts) -> bo
         let Some((ret, rows)) = b.instructions.split_last_mut() else {
             continue;
         };
-        if !matches!(ret.control, Control::Return { .. }) || rows.len() < 7 {
+        if !matches!(ret.control, Control::Return { .. })
+            || ret.bytes.as_slice() != 0xd65f_03c0u32.to_le_bytes()
+            || rows.len() < 7
+        {
             continue;
         }
         sites.populate_from_rows(rows);
@@ -104,6 +107,24 @@ pub(super) fn fold(f: &mut FunctionFragment, c: &SelectedProgramContracts) -> bo
             let Some(fix) = rows[i].image_address_fixup.as_ref() else {
                 continue;
             };
+            let machine_code::ImageAddressFields::Aarch64PageAddress {
+                page_patch_offset,
+                page_offset_patch_offset,
+            } = fix.fields
+            else {
+                continue;
+            };
+            if page_patch_offset != rows[i].offset
+                || page_offset_patch_offset != rows[i].offset.saturating_add(4)
+                || rows[i].bytes.len() != 8
+                || rows[i].branch.is_some()
+                || !matches!(rows[i].control, Control::None)
+                || rows[i].internal_machine_fixup.is_some()
+                || rows[i].normalized_foreign_call_fixup.is_some()
+                || rows[i].alternative.family.is_external_effect_barrier()
+            {
+                continue;
+            }
             let (owner, operation, place) = match fix.reference {
                 Ref::ByteLiteral { operation, place } => (f.machine, operation, place),
                 Ref::InlinedByteLiteral {
@@ -147,6 +168,7 @@ pub(super) fn fold(f: &mut FunctionFragment, c: &SelectedProgramContracts) -> bo
                     || r.internal_machine_fixup.is_some()
                     || r.image_address_fixup.is_some()
                     || r.normalized_foreign_call_fixup.is_some()
+                    || r.alternative.family.is_external_effect_barrier()
                     || r.bytes.len() % 4 != 0
                 {
                     valid = false;
@@ -238,5 +260,177 @@ mod tests {
         let mut ops = SUM;
         ops[1] = 0x4e00_0233;
         assert!(pair(ops, 0, 0).is_none());
+    }
+
+    #[test]
+    fn fold_requires_plain_ret_exact_page_fixup_and_no_barriers() {
+        use super::fold;
+        use crate::post_alloc_opt::tests::make_row;
+        use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
+        use machine_code::{
+            FunctionFragment, FunctionFragmentBlockSpan as Block,
+            FunctionFragmentControlProvenance as Control, FunctionFragmentImageAddressFixup,
+            ImageAddressFields,
+        };
+        use selected_instructions::{
+            MachineAlternativeFamily, MachineAlternativeKey, SelectedBlockId,
+            SelectedImageAddressReference, SelectedProgramContracts,
+        };
+        use semantic_vocabulary::{EdgeId, MachineId, OperationId, PlaceId};
+        use std::sync::Arc;
+        use target_vocabulary::{
+            LegalizedFunctionAbi, NativeByteLiteral, NativeExecutionFacts, NativeExecutionRoots,
+            NativeFunctionPublication, NativePublicationFacts,
+        };
+
+        let machine = MachineId::new(1).unwrap();
+        let operation = OperationId::new(1).unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::Aapcs64,
+            &CallSignature {
+                parameters: Vec::new(),
+                result: None,
+            },
+        )
+        .unwrap();
+        let abis = [LegalizedFunctionAbi {
+            machine,
+            call_plan,
+            entry_scalar_codecs: Vec::new(),
+            scalar_parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            scalar: None,
+            mixed_structural_scalar: None,
+            assembly_return: None,
+            assembly_register_versions: Vec::new(),
+            assembly_hardware_entry: None,
+        }];
+        let publication = [NativeFunctionPublication {
+            machine,
+            operation_count: 1,
+            sites: vec![(
+                target_vocabulary::publication::PsiProvenance::Operation(operation),
+                0,
+            )],
+            call_targets: Vec::new(),
+            byte_literals: vec![NativeByteLiteral {
+                operation,
+                place,
+                alignment: 16,
+                bytes: Arc::from(
+                    [0u8, 2, 4, 6, 8, 10, 12, 14, 1, 3, 5, 7, 9, 11, 13, 15].as_slice(),
+                ),
+            }],
+        }];
+        let summary = Arc::new(
+            target_vocabulary::execution_facts::ReachableCallableInvocations {
+                roots: vec![machine],
+                reached_machines: vec![machine],
+                invocations: Vec::new(),
+                inputs: Vec::new(),
+            },
+        );
+        let execution = NativeExecutionFacts::seal(
+            NativeExecutionRoots {
+                psi: terminal_psi::TerminalPsiIdentity {
+                    vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+                    program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([1; 32]),
+                },
+                optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
+                work_schedule: semantic_vocabulary::WorkScheduleIdentity::new(1).unwrap(),
+                selection: optimization_core::OptimizationSelectionIdentity::from_bytes([3; 32]),
+                budget_per_pass: optimization_core::OptimizationWorkBudget::new(1, 1, 1, 1, 1)
+                    .unwrap(),
+                entry: machine,
+            },
+            summary,
+            Vec::new(),
+        )
+        .unwrap();
+        let contracts = SelectedProgramContracts::new(
+            Default::default(),
+            None,
+            Arc::from(abis),
+            NativePublicationFacts::seal(publication.into(), Default::default()).unwrap(),
+            Some(execution),
+        )
+        .unwrap();
+
+        let make_fragment = |ret_bytes: Vec<u8>,
+                             fixup_page_offset: u64,
+                             barrier_on_sum: bool|
+         -> FunctionFragment {
+            let mut addr_bytes = 0x9000_0001u32.to_le_bytes().to_vec(); // adrp x1, #0
+            addr_bytes.extend_from_slice(&0x9100_0021u32.to_le_bytes()); // add x1, x1, #0
+            let mut addr_row = make_row(0, 0, addr_bytes, Control::None);
+            addr_row.image_address_fixup = Some(Box::new(FunctionFragmentImageAddressFixup {
+                reference: SelectedImageAddressReference::ByteLiteral { operation, place },
+                fields: ImageAddressFields::Aarch64PageAddress {
+                    page_patch_offset: fixup_page_offset,
+                    page_offset_patch_offset: fixup_page_offset + 4,
+                },
+            }));
+            let load_order = make_row(1, 8, 0x3dc0_0020u32.to_le_bytes().to_vec(), Control::None); // ldr q0, [x1]
+            let mut rows = vec![addr_row, load_order];
+            for (idx, word) in SUM.iter().enumerate() {
+                let mut row = make_row(
+                    (idx + 2) as u32,
+                    12 + 4 * idx as u64,
+                    word.to_le_bytes().to_vec(),
+                    Control::None,
+                );
+                if barrier_on_sum && idx == 4 {
+                    row.alternative = MachineAlternativeKey {
+                        family: MachineAlternativeFamily::HostedWriteByteI32,
+                        variant: 0,
+                    };
+                }
+                rows.push(row);
+            }
+            rows.push(make_row(
+                7,
+                32,
+                ret_bytes,
+                Control::Return {
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            ));
+            FunctionFragment {
+                machine,
+                attachment: None,
+                provenance: Default::default(),
+                byte_count: 0,
+                bytes: Vec::new(),
+                blocks: vec![Block {
+                    block: SelectedBlockId(0),
+                    offset: 0,
+                    byte_count: 0,
+                    instructions: rows,
+                }],
+            }
+        };
+
+        let plain_ret = 0xd65f_03c0u32.to_le_bytes().to_vec();
+        let mut positive = make_fragment(plain_ret.clone(), 0, false);
+        assert!(fold(&mut positive, &contracts));
+        assert_eq!(
+            positive.blocks[0].instructions[6].bytes,
+            0x4e32_be31u32.to_le_bytes().to_vec()
+        );
+
+        // Spliced epilogue before `ret` must decline folding.
+        let mut epilogue_ret = 0x9100_43ffu32.to_le_bytes().to_vec();
+        epilogue_ret.extend_from_slice(&plain_ret);
+        let mut bad_ret = make_fragment(epilogue_ret, 0, false);
+        assert!(!fold(&mut bad_ret, &contracts));
+
+        // Mismatched page fixup offset must decline folding.
+        let mut bad_fixup = make_fragment(plain_ret.clone(), 4, false);
+        assert!(!fold(&mut bad_fixup, &contracts));
+
+        // External-effect barrier in the candidate sequence must decline folding.
+        let mut bad_barrier = make_fragment(plain_ret, 0, true);
+        assert!(!fold(&mut bad_barrier, &contracts));
     }
 }

@@ -749,14 +749,16 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
     }
 
     // Register-offset loads/stores (`ldr/str rt, [rn, rm, ...]`).
-    if (word & 0x3b20_0c00) == 0x3820_0800 {
+    // Bit 14 (`option[1]`) must be set (`UXTW`/`LSL`/`SXTW`/`SXTX`); `bit 14 == 0` is unallocated.
+    if (word & 0x3b20_4c00) == 0x3820_4800 {
         let rt = word & 0x1f;
         let rn = (word >> 5) & 0x1f;
         let rm = (word >> 16) & 0x1f;
         let is_simd = (word & 0x0400_0000) != 0;
+        let size = word >> 30;
         let opc = (word >> 22) & 3;
-        if !is_simd && (word >> 30) == 3 && opc == 2 {
-            // `prfm` (prefetch memory) encodes a prefetch operation in `rt`, not a GPR load.
+        if (!is_simd && size == 3 && opc == 2) || (is_simd && size != 0 && opc >= 2) {
+            // `prfm` (prefetch memory) and unallocated SIMD size/opc combinations fail closed.
             return DecodedInsn::BARRIER;
         }
         let is_load = if is_simd {
@@ -948,4 +950,33 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
     }
 
     DecodedInsn::BARRIER
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn register_offset_decoder_rejects_unallocated_option_and_simd_opc() {
+        // Valid: `ldr x0, [x1, x2, lsl #3]` (option=011, S=1 -> bit 14 set)
+        let ldr_x = 0xf862_7820u32;
+        let decoded = decode_aarch64(ldr_x);
+        assert!(!decoded.is_barrier);
+        assert_eq!(decoded.writes, gpr_or_zr(0));
+        assert_eq!(decoded.reads, gpr_or_sp(1) | gpr_or_zr(2));
+
+        // Valid: `ldr q0, [x1, x2, lsl #4]` (size=00, V=1, opc=11, option=011)
+        let ldr_q = 0x3ce2_7820u32;
+        let decoded_q = decode_aarch64(ldr_q);
+        assert!(!decoded_q.is_barrier);
+        assert_eq!(decoded_q.writes, simd_reg(0));
+
+        // Unallocated `option = 001` (bit 14 == 0) must fail closed as a barrier.
+        let bad_option = ldr_x & !(1 << 14);
+        assert!(decode_aarch64(bad_option).is_barrier);
+
+        // Unallocated SIMD register-offset with `size != 0 && opc >= 2` must fail closed.
+        let bad_simd = ldr_q | (1 << 30);
+        assert!(decode_aarch64(bad_simd).is_barrier);
+    }
 }

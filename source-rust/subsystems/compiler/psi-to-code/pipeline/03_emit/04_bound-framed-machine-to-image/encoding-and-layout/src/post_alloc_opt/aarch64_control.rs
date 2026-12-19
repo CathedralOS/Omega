@@ -119,12 +119,38 @@ pub(super) fn flags_unused(
         remaining -= 1;
         for row in &blocks[index].instructions {
             if matches!(row.control, Control::Return { .. }) {
+                let (words, tail) = row.bytes.as_chunks::<4>();
+                if !tail.is_empty() {
+                    return false;
+                }
+                let Some((&last, prefix)) = words.split_last() else {
+                    return false;
+                };
+                if u32::from_le_bytes(last) != 0xd65f_03c0 {
+                    return false;
+                }
+                for &bytes in prefix {
+                    let decoded = decode_aarch64(u32::from_le_bytes(bytes));
+                    if decoded.is_barrier || decoded.reads & REG_FLAGS != 0 {
+                        return false;
+                    }
+                    if decoded.writes & REG_FLAGS != 0 {
+                        return true;
+                    }
+                }
                 return true;
             }
             if matches!(row.branch.as_deref(), Some(Branch::Jump(_))) {
                 break;
             }
-            if row.branch.is_some() || !matches!(row.control, Control::None) || remaining == 0 {
+            if row.branch.is_some()
+                || !matches!(row.control, Control::None)
+                || row.internal_machine_fixup.is_some()
+                || row.image_address_fixup.is_some()
+                || row.normalized_foreign_call_fixup.is_some()
+                || row.alternative.family.is_external_effect_barrier()
+                || remaining == 0
+            {
                 return false;
             }
             remaining -= 1;
@@ -163,6 +189,7 @@ pub(super) fn guard(block: &Block) -> Option<(u32, &Conditional)> {
         || compare.internal_machine_fixup.is_some()
         || compare.image_address_fixup.is_some()
         || compare.normalized_foreign_call_fixup.is_some()
+        || compare.alternative.family.is_external_effect_barrier()
         || matches!(
             condition.predicate,
             Predicate::BranchIfNonZeroI64V1 | Predicate::BranchIfZeroI64V1
@@ -182,6 +209,7 @@ fn leaves_inputs_unchanged(row: &Row, inputs: u128) -> bool {
         || row.internal_machine_fixup.is_some()
         || row.normalized_foreign_call_fixup.is_some()
         || row.image_address_fixup.is_some()
+        || row.alternative.family.is_external_effect_barrier()
     {
         return false;
     }
@@ -285,6 +313,7 @@ fn inert(row: &Row) -> bool {
         && row.internal_machine_fixup.is_none()
         && row.image_address_fixup.is_none()
         && row.normalized_foreign_call_fixup.is_none()
+        && !row.alternative.family.is_external_effect_barrier()
 }
 
 /// A compare-only header can repeat its exact comparison at the end of the
@@ -415,4 +444,73 @@ pub(super) fn rotate_loop_tests(
     let changed = !backedges.is_empty();
     controls.extend_backedges(backedges);
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::flags_unused;
+    use crate::post_alloc_opt::{spill_reload::build_successors, tests::make_row};
+    use machine_code::{
+        FunctionFragment, FunctionFragmentBlockSpan as Block,
+        FunctionFragmentControlProvenance as Control,
+    };
+    use selected_instructions::{MachineAlternativeFamily, MachineAlternativeKey, SelectedBlockId};
+    use semantic_vocabulary::{EdgeId, MachineId};
+
+    fn single_block_fragment(
+        instructions: Vec<machine_code::FunctionFragmentInstructionSpan>,
+    ) -> FunctionFragment {
+        FunctionFragment {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            byte_count: 0,
+            bytes: Vec::new(),
+            blocks: vec![Block {
+                block: SelectedBlockId(0),
+                offset: 0,
+                byte_count: 0,
+                instructions,
+            }],
+        }
+    }
+
+    #[test]
+    fn flags_unused_checks_return_epilogue_and_external_barriers() {
+        let ret = 0xd65f_03c0u32;
+        let add_sp = 0x9100_43ffu32; // add sp, sp, #16
+        let csel_eq = 0x9a82_0020u32; // csel x0, x1, x2, eq (reads NZCV)
+        let return_control = Control::Return {
+            psi_return_edge: EdgeId::new(1).unwrap(),
+        };
+
+        // Plain epilogue (`add sp, sp, #16; ret`) does not read flags.
+        let mut epilogue_bytes = add_sp.to_le_bytes().to_vec();
+        epilogue_bytes.extend_from_slice(&ret.to_le_bytes());
+        let plain =
+            single_block_fragment(vec![make_row(0, 0, epilogue_bytes, return_control.clone())]);
+        let succ = build_successors(&plain).unwrap();
+        assert!(flags_unused(&plain.blocks, &succ, 0));
+
+        // Return row with a flag-reading word before `ret` must keep flags live.
+        let mut reading_bytes = csel_eq.to_le_bytes().to_vec();
+        reading_bytes.extend_from_slice(&ret.to_le_bytes());
+        let reading =
+            single_block_fragment(vec![make_row(0, 0, reading_bytes, return_control.clone())]);
+        let succ = build_successors(&reading).unwrap();
+        assert!(!flags_unused(&reading.blocks, &succ, 0));
+
+        // External-effect barrier before return must keep flags live.
+        let mut barrier = make_row(0, 0, 0x9100_0400u32.to_le_bytes().to_vec(), Control::None);
+        barrier.alternative = MachineAlternativeKey {
+            family: MachineAlternativeFamily::HostedWriteByteI32,
+            variant: 0,
+        };
+        let with_barrier = single_block_fragment(vec![
+            barrier,
+            make_row(1, 4, ret.to_le_bytes().to_vec(), return_control),
+        ]);
+        let succ = build_successors(&with_barrier).unwrap();
+        assert!(!flags_unused(&with_barrier.blocks, &succ, 0));
+    }
 }

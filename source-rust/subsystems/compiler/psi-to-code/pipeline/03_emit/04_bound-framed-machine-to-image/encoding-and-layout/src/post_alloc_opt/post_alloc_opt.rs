@@ -231,6 +231,9 @@ pub(crate) fn optimize_function_fragment(
             if let Some(abi) = context
                 .contracts
                 .and_then(|contracts| contracts.function_abi(fragment.machine))
+                && abi.assembly_return.is_none()
+                && abi.assembly_hardware_entry.is_none()
+                && abi.assembly_register_versions.is_empty()
             {
                 let scratch = aarch64_arguments::return_scratch(&abi.call_plan);
                 changed |= aarch64_bounds::prune_redundant_bounds(
