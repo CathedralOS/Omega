@@ -14,6 +14,7 @@
 // remain with Terminal Psi and `native_provider_runtime`.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use bounded_process::{BoundedProcessChild, BoundedProcessLimits, BoundedProcessPrepared};
 use calling_conventions::PublishedForeignAdapterIdentity;

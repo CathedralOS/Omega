@@ -22,7 +22,7 @@ impl PrivateLinuxFilesystem {
         };
         let blocks = match &entry.contents {
             Contents::File(bytes) => (bytes.len() as u64).div_ceil(PAGE) * (PAGE / 512),
-            _ => 0,
+            Contents::Directory { .. } | Contents::Symlink(_) => 0,
         };
         let mode = kind | entry.permissions;
         let inode = node as u64 + 1;

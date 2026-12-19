@@ -50,7 +50,7 @@ where
         match raw_errno {
             // Linux reserves `-1..=-4095` (`MAX_ERRNO`) for negated syscall error codes.
             Some(errno @ 1..=4095) => -i64::from(errno),
-            _ => {
+            Some(_) | None => {
                 return Err(io::Error::other(
                     "Linux process identity syscall returned no errno",
                 ));
