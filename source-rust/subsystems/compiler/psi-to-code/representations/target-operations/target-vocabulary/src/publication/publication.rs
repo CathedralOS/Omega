@@ -1,7 +1,7 @@
 // Sealed publication rosters, entry custody facts, and emission provenance for
 // native code generation. While target lowering still owns the source function,
 // we snapshot its source-site ordinals, quoted byte literals, evaluated structural
-// call targets, and code catalogs into `NativePublicationFacts::seal`. Sealing
+// call targets, boundary owners and code catalogs into `NativePublicationFacts`. Sealing
 // verifies strict ordering and alignment invariants, freezes the rows behind an
 // `Arc` slice for cheap cloning across stages, and hashes the canonical byte
 // encoding under `NATIVE_PUBLICATION_DOMAIN` into a 32-byte content identity.
@@ -146,7 +146,7 @@ impl NativeEntryFacts {
     }
 }
 
-pub const NATIVE_PUBLICATION_DOMAIN: &[u8] = b"omega.native-publication-facts.v3\0";
+pub const NATIVE_PUBLICATION_DOMAIN: &[u8] = b"omega.native-publication-facts.v4\0";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeByteLiteral {
@@ -196,7 +196,8 @@ impl NativeFunctionPublication {
 pub struct NativePublicationFacts {
     functions: Arc<[NativeFunctionPublication]>, // Strictly sorted by `machine`; verified in `seal`.
     code_catalogs: crate::code_catalogs::NativeCodeCatalogs,
-    identity: [u8; 32], // Content digest of `encode(functions, code_catalogs)`.
+    boundary_owners: Arc<[MachineId]>, // Sorted subset of functions with a boundary call or external completion.
+    identity: [u8; 32],                // Content digest of the canonical encoding.
 }
 
 impl NativePublicationFacts {
@@ -204,11 +205,25 @@ impl NativePublicationFacts {
         functions: Vec<NativeFunctionPublication>,
         code_catalogs: crate::code_catalogs::NativeCodeCatalogs,
     ) -> Result<Self, &'static str> {
+        Self::seal_with_boundary_owners(functions, code_catalogs, Vec::new())
+    }
+
+    pub fn seal_with_boundary_owners(
+        functions: Vec<NativeFunctionPublication>,
+        code_catalogs: crate::code_catalogs::NativeCodeCatalogs,
+        boundary_owners: Vec<MachineId>,
+    ) -> Result<Self, &'static str> {
         if functions
             .windows(2)
             .any(|rows| rows[0].machine >= rows[1].machine)
         {
             return Err("publication functions are unordered or repeated");
+        }
+        let mut remaining = functions.iter();
+        for &owner in &boundary_owners {
+            if !remaining.any(|function| function.machine == owner) {
+                return Err("publication boundary owners must be an ordered subset of functions");
+            }
         }
         for function in &functions {
             let mut prev_site: Option<PsiProvenance> = None;
@@ -256,9 +271,12 @@ impl NativePublicationFacts {
         // `encode` already prepends `NATIVE_PUBLICATION_DOMAIN`, so we pass an
         // empty domain here to keep `identity` equal to `content_identity(&encoded)`.
         let mut digest = DomainDigestEncoder::new(b"");
-        encode(&functions, &code_catalogs, |bytes| digest.raw(bytes));
+        encode(&functions, &code_catalogs, &boundary_owners, |bytes| {
+            digest.raw(bytes)
+        });
         Ok(Self {
             functions: functions.into(),
+            boundary_owners: boundary_owners.into(),
             code_catalogs,
             identity: digest.finish(),
         })
@@ -270,6 +288,10 @@ impl NativePublicationFacts {
 
     pub const fn code_catalogs(&self) -> &crate::code_catalogs::NativeCodeCatalogs {
         &self.code_catalogs
+    }
+
+    pub fn owns_boundary(&self, machine: MachineId) -> bool {
+        self.boundary_owners.binary_search(&machine).is_ok()
     }
 
     pub fn function(&self, machine: MachineId) -> Option<&NativeFunctionPublication> {
@@ -284,10 +306,17 @@ impl NativePublicationFacts {
     }
 
     pub fn encode(&self, bytes: &mut Vec<u8>) {
-        bytes.reserve(encoded_len(&self.functions, &self.code_catalogs));
-        encode(&self.functions, &self.code_catalogs, |part| {
-            bytes.extend_from_slice(part)
-        });
+        bytes.reserve(encoded_len(
+            &self.functions,
+            &self.code_catalogs,
+            &self.boundary_owners,
+        ));
+        encode(
+            &self.functions,
+            &self.code_catalogs,
+            &self.boundary_owners,
+            |part| bytes.extend_from_slice(part),
+        );
     }
 }
 
@@ -302,8 +331,13 @@ impl Default for NativePublicationFacts {
 fn encoded_len(
     functions: &[NativeFunctionPublication],
     code_catalogs: &crate::code_catalogs::NativeCodeCatalogs,
+    boundary_owners: &[MachineId],
 ) -> usize {
-    let mut total = NATIVE_PUBLICATION_DOMAIN.len() + 8 + code_catalogs.encoded_len();
+    let mut total = NATIVE_PUBLICATION_DOMAIN.len()
+        + 8
+        + code_catalogs.encoded_len()
+        + 8
+        + 8 * boundary_owners.len();
     for function in functions {
         total += 8 + 4 + 8 + function.sites.len() * (1 + 8 + 4) + 8 + 8;
         for literal in &function.byte_literals {
@@ -323,6 +357,7 @@ fn encoded_len(
 fn encode(
     functions: &[NativeFunctionPublication],
     code_catalogs: &crate::code_catalogs::NativeCodeCatalogs,
+    boundary_owners: &[MachineId],
     mut write: impl FnMut(&[u8]),
 ) {
     write(NATIVE_PUBLICATION_DOMAIN);
@@ -353,6 +388,10 @@ fn encode(
             write(&operation.get().to_le_bytes());
             target.visit_canonical_bytes(&mut write);
         }
+    }
+    write(&(boundary_owners.len() as u64).to_le_bytes());
+    for owner in boundary_owners {
+        write(&owner.get().to_le_bytes());
     }
     code_catalogs.encode(write);
 }

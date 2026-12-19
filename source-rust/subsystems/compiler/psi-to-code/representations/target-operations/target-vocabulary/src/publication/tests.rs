@@ -68,6 +68,44 @@ fn publication_shares_payloads_and_commits_exact_sites_and_bytes() {
 }
 
 #[test]
+fn publication_commits_only_ordered_boundary_owners_from_its_roster() {
+    let first = function();
+    let mut second = first.clone();
+    second.machine = MachineId::new(2).unwrap();
+    let seal = |owners| {
+        NativePublicationFacts::seal_with_boundary_owners(
+            vec![first.clone(), second.clone()],
+            Default::default(),
+            owners,
+        )
+    };
+    let facts = seal(vec![second.machine]).unwrap();
+    assert!(!facts.owns_boundary(first.machine));
+    assert!(facts.owns_boundary(second.machine));
+    assert_ne!(
+        facts.identity_bytes(),
+        seal(Vec::new()).unwrap().identity_bytes()
+    );
+    let mut bytes = Vec::new();
+    facts.encode(&mut bytes);
+    assert_eq!(
+        bytes.len(),
+        encoded_len(
+            &facts.functions,
+            &facts.code_catalogs,
+            &facts.boundary_owners
+        )
+    );
+    assert_eq!(
+        facts.identity_bytes(),
+        ::wire::digest_encoder::content_identity(&bytes)
+    );
+    assert!(seal(vec![second.machine, first.machine]).is_err());
+    assert!(seal(vec![first.machine, first.machine]).is_err());
+    assert!(seal(vec![MachineId::new(3).unwrap()]).is_err());
+}
+
+#[test]
 fn publication_refuses_duplicate_missing_and_out_of_range_source_rows() {
     let original = function();
     let mut duplicate = original.clone();

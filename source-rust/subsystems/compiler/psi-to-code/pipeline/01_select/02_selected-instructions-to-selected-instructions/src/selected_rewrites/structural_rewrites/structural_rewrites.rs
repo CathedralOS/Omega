@@ -347,6 +347,9 @@ fn internal_body(input: &SelectedInstructionPlan, machine: semantic_vocabulary::
     let contracts = &input.contracts;
     machine != input.entry
         && !contracts.requires_entry_integer_normalization(machine)
+        // Even an intrinsic lowered to plain instructions needs its original
+        // function and site provenance when projecting native boundary evidence.
+        && !contracts.publication().owns_boundary(machine)
         && contracts.function_abi(machine).is_some_and(|abi| {
             abi.assembly_return.is_none() && abi.assembly_hardware_entry.is_none()
         })

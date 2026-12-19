@@ -1,5 +1,5 @@
 // Captures and verifies `NativePublicationFacts`—source-site ordinals, quoted byte
-// literals, read-only constant aggregate pools, and structural call targets—before
+// literals, read-only constant aggregate pools, boundary owners and call targets—before
 // the working `AbstractOperationPlan` is dropped.
 //
 // In addition to recording explicit `EstablishByteSequenceLiteral` operations,
@@ -37,12 +37,20 @@ use terminal_psi::{
     TerminalAffineCleanupAction as CleanupAction,
 };
 
+fn is_boundary_occurrence(operation: &Operation) -> bool {
+    matches!(
+        operation,
+        Operation::BoundaryCall { .. } | Operation::ExternalCompletion { .. }
+    )
+}
+
 pub fn capture_source_publication(
     plan: &AbstractOperationPlan,
 ) -> Result<NativePublicationFacts, String> {
     let layouts = StructuralLayouts::new(plan.structural_types.as_slice()).ok();
     let escape_facts = analyze_shared_borrow_escapes(plan);
     let mut functions = Vec::with_capacity(plan.functions.len());
+    let mut boundary_owners = Vec::new();
     for function in &plan.functions {
         let count = function
             .blocks
@@ -68,7 +76,9 @@ pub fn capture_source_publication(
         };
         let mut byte_literals = Vec::new();
         let mut call_targets = Vec::new();
+        let mut owns_boundary = false;
         for (ordinal, operation) in function.operations().enumerate() {
+            owns_boundary |= is_boundary_occurrence(operation);
             let ordinal = u32::try_from(ordinal)
                 .map_err(|_| "publication source ordinal exceeds its wire range")?;
             if let Some(identity) = operation.psi_operation() {
@@ -122,6 +132,9 @@ pub fn capture_source_publication(
                 call_targets.push((*psi_operation, *callee));
             }
         }
+        if owns_boundary {
+            boundary_owners.push(function.machine);
+        }
         if sites.len() > 1 {
             if !sites.is_sorted_by_key(|row| row.0) {
                 sites.sort_unstable_by_key(|row| row.0);
@@ -146,7 +159,8 @@ pub fn capture_source_publication(
     }
     let catalogs = target_vocabulary::NativeCodeCatalogs::seal(plan.callables.clone())
         .map_err(|error| format!("publication code catalogs cannot be encoded: {error}"))?;
-    NativePublicationFacts::seal(functions, catalogs).map_err(str::to_owned)
+    NativePublicationFacts::seal_with_boundary_owners(functions, catalogs, boundary_owners)
+        .map_err(str::to_owned)
 }
 
 pub(crate) fn verify_source_publication(
@@ -190,7 +204,9 @@ pub(crate) fn verify_source_publication(
         let mut expected_literal_count = 0usize;
         let mut expected_call_count = 0usize;
         let mut edges = Vec::new();
+        let mut owns_boundary = false;
         for (ordinal, operation) in source.operations().enumerate() {
+            owns_boundary |= is_boundary_occurrence(operation);
             let ordinal = u32::try_from(ordinal)
                 .map_err(|_| "publication source ordinal exceeds its wire range")?;
             edges.clear();
@@ -278,6 +294,9 @@ pub(crate) fn verify_source_publication(
                 }
                 expected_literal_count += 1;
             }
+        }
+        if owns_boundary != facts.owns_boundary(source.machine) {
+            return Err("publication boundary ownership differs from its source");
         }
         if expected_site_count != current.sites.len()
             || expected_literal_count != current.byte_literals.len()
@@ -2503,6 +2522,22 @@ mod tests {
                 }],
             }],
         }
+    }
+
+    #[test]
+    fn resealed_boundary_ownership_must_match_the_source() {
+        let source = source();
+        let original = capture_source_publication(&source).unwrap();
+        let forged = NativePublicationFacts::seal_with_boundary_owners(
+            original.functions().to_vec(),
+            original.code_catalogs().clone(),
+            vec![source.entry],
+        )
+        .unwrap();
+        assert_eq!(
+            verify_source_publication(&source, &forged),
+            Err("publication boundary ownership differs from its source")
+        );
     }
 
     #[test]
