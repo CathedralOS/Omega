@@ -181,38 +181,89 @@ public machine test_display_literal_bytes_escapes_and_bounds(
     crashes? Trap
 {
     // Empty input -> "\"\""
-    let empty_buf: [u8; 1] = [0u8];
-    let exp_empty: [u8; 2] = "\"\"";
-    let r_empty: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@empty_buf[0..0], @mutable bufs.out[..]);
-    require_true(r_empty.ok && r_empty.out_len == 2);
-    require_true(|st|::display_literal_bytes_len(@empty_buf[0..0]) == 2);
-    require_true(bytes_equal(@bufs.out[..], r_empty.out_len, @exp_empty[..]));
+    let empty_storage: [u8; 1] = [0u8];
+    let expected_empty: [u8; 2] = "\"\"";
+    let empty_result: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@empty_storage[0..0], @mutable bufs.out[..]);
+    require_true(empty_result.ok && empty_result.out_len == 2);
+    require_true(|st|::display_literal_bytes_len(@empty_storage[0..0]) == 2);
+    require_true(bytes_equal(@bufs.out[..], empty_result.out_len, @expected_empty[..]));
 
     // Plain printable ASCII
     let plain: [u8; 8] = "hello ~!";
-    let exp_plain: [u8; 10] = "\"hello ~!\"";
-    let r_plain: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@plain[..], @mutable bufs.out[..]);
-    require_true(r_plain.ok && r_plain.out_len == 10);
+    let expected_plain: [u8; 10] = "\"hello ~!\"";
+    let plain_result: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@plain[..], @mutable bufs.out[..]);
+    require_true(plain_result.ok && plain_result.out_len == 10);
     require_true(|st|::display_literal_bytes_len(@plain[..]) == 10);
-    require_true(bytes_equal(@bufs.out[..], r_plain.out_len, @exp_plain[..]));
+    require_true(bytes_equal(@bufs.out[..], plain_result.out_len, @expected_plain[..]));
 
     // All special escapes + low/high hex bytes: [\ , " , \n , \r , \t , 0x00 , 0x1f , 0x7f , 0xff]
     let mixed: [u8; 9] = [92u8, 34u8, 10u8, 13u8, 9u8, 0u8, 31u8, 127u8, 255u8];
-    let r_mixed: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@mixed[..], @mutable bufs.out[..]);
+    let mixed_result: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@mixed[..], @mutable bufs.out[..]);
     let expected_mixed: [u8; 28] = "\"\\\\\\\"\\n\\r\\t\\x00\\x1f\\x7f\\xff\"";
-    require_true(r_mixed.ok && r_mixed.out_len == 28);
+    require_true(mixed_result.ok && mixed_result.out_len == 28);
     require_true(|st|::display_literal_bytes_len(@mixed[..]) == 28);
-    require_true(bytes_equal(@bufs.out[..], r_mixed.out_len, @expected_mixed[..]));
+    require_true(bytes_equal(@bufs.out[..], mixed_result.out_len, @expected_mixed[..]));
 
     // Too-small buffer fails closed without trapping; exact 2-byte buffer fits empty literal.
     mutable tiny: [u8; 3] = [0u8, 0u8, 0u8];
-    let r_tiny: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@plain[..], @mutable tiny[..]);
-    require_true(!r_tiny.ok);
+    let short_result: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@plain[..], @mutable tiny[..]);
+    require_true(!short_result.ok);
     mutable exact_empty: [u8; 2] = [0u8, 0u8];
-    let r_exact_empty: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@empty_buf[0..0], @mutable exact_empty[..]);
-    require_true(r_exact_empty.ok && r_exact_empty.out_len == 2u64 && bytes_equal(@exact_empty[..], 2u64, @exp_empty[..]));
+    let exact_result: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@empty_storage[0..0], @mutable exact_empty[..]);
+    require_true(exact_result.ok && exact_result.out_len == 2u64 && bytes_equal(@exact_empty[..], 2u64, @expected_empty[..]));
     mutable one_byte: [u8; 1] = [0u8];
-    require_true(!|st|::display_literal_bytes(@empty_buf[0..0], @mutable one_byte[..]).ok);
+    require_true(!|st|::display_literal_bytes(@empty_storage[0..0], @mutable one_byte[..]).ok);
+}
+
+public machine test_every_byte_fits_its_quoted_width_without_partial_writes(
+    buffers: @mutable SourceTextTestBufs
+)
+    satisfies SourceTextTests::run
+    crashes? Trap
+{
+    check_byte(@mutable buffers.out, 0u8)
+
+    machine check_byte(
+        output: @mutable [u8; 256],
+        byte: u8
+    )
+        terminates by 255u8 - byte
+        crashes? Trap
+    {
+        let input: [u8; 1] = [byte];
+        let length: u64 = |st|::display_literal_bytes_len(@input[..]);
+        match length >= 3u64 && length <= 6u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                mutable guard: [u8; 6] = "abcdef";
+                let short: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@input[..], @mutable guard[..length - 1u64]);
+                require_true(!short.ok && short.out_len == 0u64 && bytes_equal(@guard[..], 6u64, "abcdef"));
+                let exact: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@input[..], @mutable output[..length]);
+                require_true(exact.ok && exact.out_len == length);
+                require_true(output[0] == 34u8 && output[length - 1u64] == 34u8);
+                match byte == 9u8 || byte == 10u8 || byte == 13u8 || byte == 34u8 || byte == 92u8 {
+                    true -> require_true(length == 4u64 && output[1] == 92u8),
+                    false ->
+                        match byte >= 32u8 && byte <= 126u8 {
+                            true -> require_true(length == 3u64 && output[1] == byte),
+                            false -> {
+                                let digits: [u8; 16] = "0123456789abcdef";
+                                let high: u64 = (byte >> 4) as u64;
+                                let low: u64 = (byte & 15u8) as u64;
+                                require_true(length == 6u64 && output[1] == 92u8 && output[2] == 120u8);
+                                require_true(high < 16u64 && low < 16u64 && output[3] == digits[high] && output[4] == digits[low]);
+                            }
+                        }
+                }
+            }
+        };
+        transition byte < 255u8 {
+            true -> check_byte(output, byte + 1u8),
+            false -> {}
+        }
+    }
 }
 
 public machine test_utf8_validation_and_write_escaped_bytes(
@@ -271,12 +322,12 @@ public machine test_utf8_validation_and_write_escaped_bytes(
     require_true(!|st|::write_escaped_bytes(@payload[..], @mutable bufs.out[0..4], 5u64).ok);
 
     // Capacity overflow in write_escaped_bytes and display_literal_bytes leaves output untouched.
-    mutable guard_buf: [u8; 5] = [0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8, 0xEEu8];
-    let esc_ovf: |st|::DisplayLiteralResult = |st|::write_escaped_bytes(@payload[..], @mutable guard_buf[..], 1u64);
-    require_true(!esc_ovf.ok && esc_ovf.out_len == 1u64 && guard_buf[1u64] == 0xBBu8 && guard_buf[2u64] == 0xCCu8);
+    mutable guarded_output: [u8; 5] = [0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8, 0xEEu8];
+    let short_body: |st|::DisplayLiteralResult = |st|::write_escaped_bytes(@payload[..], @mutable guarded_output[..], 1u64);
+    require_true(!short_body.ok && short_body.out_len == 1u64 && guarded_output[1u64] == 0xBBu8 && guarded_output[2u64] == 0xCCu8);
 
-    let lit_ovf: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@payload[..], @mutable guard_buf[..]);
-    require_true(!lit_ovf.ok && lit_ovf.out_len == 0u64 && guard_buf[0u64] == 0xAAu8 && guard_buf[1u64] == 0xBBu8);
+    let short_literal: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@payload[..], @mutable guarded_output[..]);
+    require_true(!short_literal.ok && short_literal.out_len == 0u64 && guarded_output[0u64] == 0xAAu8 && guarded_output[1u64] == 0xBBu8);
 }
 
 machine verify_cursor_matches_every_offset(

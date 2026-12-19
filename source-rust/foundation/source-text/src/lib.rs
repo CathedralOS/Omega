@@ -230,44 +230,82 @@ impl std::hash::Hash for SourceBytes {
     }
 }
 
-pub fn display_literal_bytes(bytes: &[u8]) -> String {
-    if bytes.is_empty() {
-        return "\"\"".to_owned();
+enum LiteralEscape {
+    Plain,
+    Short(&'static str),
+    Hex,
+}
+
+fn literal_escape(byte: u8) -> LiteralEscape {
+    match byte {
+        b'\\' => LiteralEscape::Short("\\\\"),
+        b'"' => LiteralEscape::Short("\\\""),
+        b'\n' => LiteralEscape::Short("\\n"),
+        b'\r' => LiteralEscape::Short("\\r"),
+        b'\t' => LiteralEscape::Short("\\t"),
+        b' '..=b'~' => LiteralEscape::Plain,
+        _ => LiteralEscape::Hex,
     }
+}
+
+fn plain_text(bytes: &[u8]) -> &str {
+    std::str::from_utf8(bytes).expect("plain ASCII run is valid UTF-8")
+}
+
+/// Write the body of a byte literal directly into a diagnostic or string.
+/// Consecutive printable bytes share a single write.
+pub fn write_escaped_bytes(output: &mut impl fmt::Write, bytes: &[u8]) -> fmt::Result {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut escaped_bytes = Vec::with_capacity(bytes.len().saturating_add(2));
-    escaped_bytes.push(b'"');
-    // Copy contiguous runs of printable unescaped ASCII as whole slices instead
-    // of pushing one byte at a time.
-    let mut plain_run_start_offset = 0usize;
-    for (byte_index, &byte) in bytes.iter().enumerate() {
-        let is_unescaped_ascii = (0x20..=0x7e).contains(&byte) && byte != b'\\' && byte != b'"';
-        if is_unescaped_ascii {
-            continue;
+    let mut plain_start = 0;
+    for (position, &byte) in bytes.iter().enumerate() {
+        let hex_escape;
+        let escape = match literal_escape(byte) {
+            LiteralEscape::Plain => continue,
+            LiteralEscape::Short(text) => text,
+            LiteralEscape::Hex => {
+                hex_escape = [
+                    b'\\',
+                    b'x',
+                    HEX[usize::from(byte >> 4)],
+                    HEX[usize::from(byte & 15)],
+                ];
+                plain_text(&hex_escape)
+            }
+        };
+        if plain_start < position {
+            output.write_str(plain_text(&bytes[plain_start..position]))?;
         }
-        if plain_run_start_offset < byte_index {
-            escaped_bytes.extend_from_slice(&bytes[plain_run_start_offset..byte_index]);
-        }
-        match byte {
-            b'\\' => escaped_bytes.extend_from_slice(b"\\\\"),
-            b'"' => escaped_bytes.extend_from_slice(b"\\\""),
-            b'\n' => escaped_bytes.extend_from_slice(b"\\n"),
-            b'\r' => escaped_bytes.extend_from_slice(b"\\r"),
-            b'\t' => escaped_bytes.extend_from_slice(b"\\t"),
-            _ => escaped_bytes.extend_from_slice(&[
-                b'\\',
-                b'x',
-                HEX[(byte >> 4) as usize],
-                HEX[(byte & 0x0f) as usize],
-            ]),
-        }
-        plain_run_start_offset = byte_index + 1;
+        output.write_str(escape)?;
+        plain_start = position + 1;
     }
-    if plain_run_start_offset < bytes.len() {
-        escaped_bytes.extend_from_slice(&bytes[plain_run_start_offset..]);
+    if plain_start < bytes.len() {
+        output.write_str(plain_text(&bytes[plain_start..]))?;
     }
-    escaped_bytes.push(b'"');
-    String::from_utf8(escaped_bytes).expect("escaped literal bytes are valid ASCII")
+    Ok(())
+}
+
+pub fn display_literal_bytes(bytes: &[u8]) -> String {
+    // Copy the first plain run directly. Only an escaped suffix needs
+    // a sizing pass before reserving the complete quoted output.
+    let plain_length = bytes
+        .iter()
+        .position(|&byte| !matches!(literal_escape(byte), LiteralEscape::Plain))
+        .unwrap_or(bytes.len());
+    let (prefix, suffix) = bytes.split_at(plain_length);
+    let length = suffix.iter().fold(plain_length + 2, |length, &byte| {
+        let width = match literal_escape(byte) {
+            LiteralEscape::Plain => 1,
+            LiteralEscape::Short(text) => text.len(),
+            LiteralEscape::Hex => 4,
+        };
+        length.saturating_add(width)
+    });
+    let mut output = String::with_capacity(length);
+    output.push('"');
+    output.push_str(plain_text(prefix));
+    write_escaped_bytes(&mut output, suffix).expect("writing into a String cannot fail");
+    output.push('"');
+    output
 }
 
 #[cfg(test)]
@@ -341,6 +379,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn quoted_and_streamed_literals_cover_every_byte() {
+        use std::fmt::Write;
+        let bytes: [u8; 256] = std::array::from_fn(|index| index as u8);
+        let mut expected = String::new();
+        for byte in bytes {
+            match byte {
+                b'\\' => expected.push_str("\\\\"),
+                b'"' => expected.push_str("\\\""),
+                b'\n' => expected.push_str("\\n"),
+                b'\r' => expected.push_str("\\r"),
+                b'\t' => expected.push_str("\\t"),
+                b' '..=b'~' => expected.push(char::from(byte)),
+                _ => write!(expected, "\\x{byte:02x}").unwrap(),
+            }
+        }
+        assert_eq!(display_literal_bytes(&bytes), format!("\"{expected}\""));
+        let mut message = String::from("prefix ");
+        write_escaped_bytes(&mut message, &bytes).unwrap();
+        assert_eq!(message, format!("prefix {expected}"));
+        assert_eq!(display_literal_bytes(b"plain\nend"), "\"plain\\nend\"");
     }
 
     #[test]

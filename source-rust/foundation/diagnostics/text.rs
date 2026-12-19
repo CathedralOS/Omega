@@ -91,51 +91,6 @@ pub fn write_full_diagnostic(
     write_diagnostic(formatter, diagnostic, diagnostic.message.len())
 }
 
-// Flush maximal runs of printable unescaped ASCII in one `write_str` call and escape
-// control/non-ASCII bytes so terminal reports stay single-line and free of raw control sequences.
-#[cold]
-#[inline(never)]
-fn write_escaped_literal_bytes(formatter: &mut impl fmt::Write, bytes: &[u8]) -> fmt::Result {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut plain_run_start_offset = 0usize;
-    for (byte_index, &byte) in bytes.iter().enumerate() {
-        let is_unescaped_ascii = (0x20..=0x7e).contains(&byte) && byte != b'\\' && byte != b'"';
-        if is_unescaped_ascii {
-            continue;
-        }
-        if plain_run_start_offset < byte_index {
-            let plain_text = std::str::from_utf8(&bytes[plain_run_start_offset..byte_index])
-                .expect("plain ASCII byte run is valid UTF-8");
-            formatter.write_str(plain_text)?;
-        }
-        match byte {
-            b'\\' => formatter.write_str("\\\\")?,
-            b'"' => formatter.write_str("\\\"")?,
-            b'\n' => formatter.write_str("\\n")?,
-            b'\r' => formatter.write_str("\\r")?,
-            b'\t' => formatter.write_str("\\t")?,
-            _ => {
-                let hex_escape_bytes = [
-                    b'\\',
-                    b'x',
-                    HEX[(byte >> 4) as usize],
-                    HEX[(byte & 0x0f) as usize],
-                ];
-                let hex_escape =
-                    std::str::from_utf8(&hex_escape_bytes).expect("hex escape is valid ASCII");
-                formatter.write_str(hex_escape)?;
-            }
-        }
-        plain_run_start_offset = byte_index + 1;
-    }
-    if plain_run_start_offset < bytes.len() {
-        let plain_text = std::str::from_utf8(&bytes[plain_run_start_offset..])
-            .expect("plain ASCII byte run is valid UTF-8");
-        formatter.write_str(plain_text)?;
-    }
-    Ok(())
-}
-
 #[cold]
 #[inline(never)]
 fn write_diagnostic(
@@ -151,7 +106,7 @@ fn write_diagnostic(
     formatter.write_str(header_prefix)?;
     let message_bytes = diagnostic.message.as_bytes();
     let displayed_byte_count = message_bytes.len().min(message_byte_limit);
-    write_escaped_literal_bytes(formatter, &message_bytes[..displayed_byte_count])?;
+    source_text::write_escaped_bytes(formatter, &message_bytes[..displayed_byte_count])?;
     if displayed_byte_count != message_bytes.len() {
         write!(
             formatter,
@@ -304,6 +259,11 @@ mod tests {
         let mut rendered = String::new();
         write_one_diagnostic(&mut rendered, &escaped).unwrap();
         assert_eq!(rendered, "\n  warning: line1\\nline2\\t\\\"\\\\");
+
+        let split_scalar = Diagnostic::error(format!("{}é", "a".repeat(MAXIMUM_MESSAGE_BYTES - 1)));
+        rendered.clear();
+        write_one_diagnostic(&mut rendered, &split_scalar).unwrap();
+        assert!(rendered.ends_with("\\xc3 [truncated; 1 message bytes omitted]"));
 
         let long_message = "a".repeat(MAXIMUM_MESSAGE_BYTES + 7);
         let long_diagnostic = Diagnostic::error(long_message);
