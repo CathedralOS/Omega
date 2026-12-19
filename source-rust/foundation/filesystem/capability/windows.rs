@@ -1,7 +1,11 @@
 // Windows handle-relative backend for `capability::fs`, walking components via
 // `NtCreateFile(RootDirectory = parent)` and running leaf NT/Win32 handle calls.
 
-use super::fs::{DirBuilder, FollowSymlinks, OpenOptions, ValidatedPath, validate_relative_path};
+use super::fs::{
+    DirBuilder, FollowSymlinks, MAX_SYMLINK_HOPS, OpenOptions, ValidatedPath,
+    push_confined_symlink_target, validate_relative_path,
+};
+use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString, c_void};
 use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -55,8 +59,6 @@ const OPEN_EXISTING: u32 = 3;
 const FILE_OPEN: u32 = 0x0000_0001;
 const FILE_CREATE: u32 = 0x0000_0002;
 const FILE_OPEN_IF: u32 = 0x0000_0003;
-const FILE_OVERWRITE: u32 = 0x0000_0004;
-const FILE_OVERWRITE_IF: u32 = 0x0000_0005;
 
 const FILE_DIRECTORY_FILE: u32 = 0x0000_0001;
 const FILE_WRITE_THROUGH: u32 = 0x0000_0002;
@@ -88,6 +90,7 @@ const STATUS_NO_MORE_FILES: NtStatus = 0x8000_0006u32 as NtStatus;
 const FSCTL_GET_REPARSE_POINT: u32 = 0x0009_00A8;
 const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
 const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
+const SYMLINK_FLAG_RELATIVE: u32 = 0x0000_0001;
 
 const WINDOWS_EPOCH_TO_UNIX_SECS: u64 = 11_644_473_600;
 
@@ -486,8 +489,18 @@ fn rename_or_link_handle(
     dst_leaf: &[u16],
 ) -> io::Result<()> {
     let name_offset = std::mem::offset_of!(FileRenameOrLinkInfo, file_name);
-    let name_bytes = dst_leaf.len() * 2;
-    let total_size = (name_offset + name_bytes).max(std::mem::size_of::<FileRenameOrLinkInfo>());
+    let name_bytes = dst_leaf
+        .len()
+        .checked_mul(2)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path name length overflow"))?;
+    let name_bytes_u32 = u32::try_from(name_bytes)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path name exceeds u32"))?;
+    let total_size = name_offset
+        .checked_add(name_bytes)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "rename buffer size overflow"))?
+        .max(std::mem::size_of::<FileRenameOrLinkInfo>());
+    let total_size_u32 = u32::try_from(total_size)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "rename buffer exceeds u32"))?;
     let mut information_buffer = vec![0u64; total_size.div_ceil(8)];
     let information_bytes = information_buffer.as_mut_ptr().cast::<u8>();
     // SAFETY: `information_buffer` is 8-byte aligned and at least `size_of::<FileRenameOrLinkInfo>()` bytes.
@@ -495,7 +508,7 @@ fn rename_or_link_handle(
         let info = &mut *information_bytes.cast::<FileRenameOrLinkInfo>();
         info.flags_or_replace = flags_or_replace;
         info.root_directory = dst_parent;
-        info.file_name_length = name_bytes as u32;
+        info.file_name_length = name_bytes_u32;
         std::ptr::copy_nonoverlapping(
             dst_leaf.as_ptr().cast::<u8>(),
             information_bytes.add(name_offset),
@@ -512,7 +525,7 @@ fn rename_or_link_handle(
             handle,
             &raw mut iosb,
             information_bytes.cast::<c_void>(),
-            total_size as u32,
+            total_size_u32,
             class,
         )
     };
@@ -526,6 +539,296 @@ fn symlink_refused() -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
         "symbolic link or reparse point rejected",
+    )
+}
+
+fn read_reparse_target_from_handle(
+    handle: RawHandle,
+    require_relative_symlink: bool,
+) -> io::Result<PathBuf> {
+    let mut reparse_buffer = vec![0u8; 16 * 1024];
+    let mut returned_byte_count = 0u32;
+    // SAFETY: `handle` is live and `reparse_buffer` is a 16 KiB output buffer (max reparse data size).
+    if unsafe {
+        DeviceIoControl(
+            handle,
+            FSCTL_GET_REPARSE_POINT,
+            std::ptr::null(),
+            0,
+            reparse_buffer.as_mut_ptr().cast::<c_void>(),
+            reparse_buffer.len() as u32,
+            &raw mut returned_byte_count,
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let reparse_byte_count = returned_byte_count as usize;
+    if reparse_byte_count < 16 || reparse_byte_count > reparse_buffer.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid reparse point buffer length",
+        ));
+    }
+    let tag = u32::from_le_bytes(reparse_buffer[0..4].try_into().unwrap());
+    let (substitute_name_offset, substitute_name_byte_count, path_bytes_offset) = match tag {
+        IO_REPARSE_TAG_SYMLINK if reparse_byte_count >= 20 => {
+            if require_relative_symlink {
+                let flags = u32::from_le_bytes(reparse_buffer[16..20].try_into().unwrap());
+                if flags & SYMLINK_FLAG_RELATIVE == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "symbolic link escapes capability directory",
+                    ));
+                }
+            }
+            let name_offset =
+                u16::from_le_bytes(reparse_buffer[8..10].try_into().unwrap()) as usize;
+            let name_byte_count =
+                u16::from_le_bytes(reparse_buffer[10..12].try_into().unwrap()) as usize;
+            (name_offset, name_byte_count, 20usize)
+        }
+        IO_REPARSE_TAG_MOUNT_POINT => {
+            if require_relative_symlink {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "symbolic link escapes capability directory",
+                ));
+            }
+            let name_offset =
+                u16::from_le_bytes(reparse_buffer[8..10].try_into().unwrap()) as usize;
+            let name_byte_count =
+                u16::from_le_bytes(reparse_buffer[10..12].try_into().unwrap()) as usize;
+            (name_offset, name_byte_count, 16usize)
+        }
+        _ => {
+            if require_relative_symlink {
+                return Err(symlink_refused());
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "reparse point is not a symbolic link or mount point",
+            ));
+        }
+    };
+    let start = path_bytes_offset
+        .checked_add(substitute_name_offset)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "reparse offset overflow"))?;
+    let end = start
+        .checked_add(substitute_name_byte_count)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "reparse bounds overflow"))?;
+    if end > reparse_byte_count || !substitute_name_byte_count.is_multiple_of(2) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "reparse target bounds exceed buffer",
+        ));
+    }
+    let words: Vec<u16> = reparse_buffer[start..end]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    if require_relative_symlink {
+        return Ok(PathBuf::from(OsString::from_wide(&words)));
+    }
+    // Strip the NT object-manager `\??\` prefix when present so callers see
+    // a normal Win32/relative link target.
+    let trimmed = words
+        .strip_prefix(&[b'\\' as u16, b'?' as u16, b'?' as u16, b'\\' as u16])
+        .unwrap_or(&words);
+    Ok(PathBuf::from(OsString::from_wide(trimmed)))
+}
+
+enum LeafOutcome<T> {
+    Done(T),
+    Symlink(PathBuf),
+}
+
+fn resolve_confined_from<T>(
+    root_handle: RawHandle,
+    path: &Path,
+    mut on_dot: impl FnMut(RawHandle) -> io::Result<T>,
+    mut on_leaf: impl FnMut(RawHandle, &[u16]) -> io::Result<LeafOutcome<T>>,
+) -> io::Result<T> {
+    let mut queue = match validate_relative_path(path)? {
+        ValidatedPath::Dot => return on_dot(root_handle),
+        ValidatedPath::Relative { parents, leaf } => {
+            let mut queue = VecDeque::with_capacity(parents.len() + 1);
+            for part in parents {
+                queue.push_back(part.to_os_string());
+            }
+            queue.push_back(leaf.to_os_string());
+            queue
+        }
+    };
+
+    let mut dir_stack: Vec<OwnedHandle> = Vec::new();
+    let mut symlinks_followed = 0usize;
+    loop {
+        let current_handle = dir_stack
+            .last()
+            .map_or(root_handle, |handle| handle.as_raw_handle());
+        let Some(part) = queue.pop_front() else {
+            return on_dot(current_handle);
+        };
+        if part == "." {
+            continue;
+        }
+        if part == ".." {
+            if dir_stack.pop().is_none() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "symbolic link escapes capability directory",
+                ));
+            }
+            continue;
+        }
+        let wide = encode_wide_component(&part)?;
+        if !queue.is_empty() {
+            let child = nt_create_relative(
+                current_handle,
+                &wide,
+                FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                0,
+                FILE_OPEN,
+                FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            )?;
+            let info = info_by_handle(child.as_raw_handle())?;
+            if info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                symlinks_followed += 1;
+                if symlinks_followed > MAX_SYMLINK_HOPS {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "too many levels of symbolic links",
+                    ));
+                }
+                let target = read_reparse_target_from_handle(child.as_raw_handle(), true)?;
+                push_confined_symlink_target(&target, &mut queue)?;
+                continue;
+            }
+            if info.file_attributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotADirectory,
+                    "path component is not a directory",
+                ));
+            }
+            dir_stack.push(child);
+        } else {
+            match on_leaf(current_handle, &wide)? {
+                LeafOutcome::Done(value) => return Ok(value),
+                LeafOutcome::Symlink(target) => {
+                    symlinks_followed += 1;
+                    if symlinks_followed > MAX_SYMLINK_HOPS {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "too many levels of symbolic links",
+                        ));
+                    }
+                    push_confined_symlink_target(&target, &mut queue)?;
+                }
+            }
+        }
+    }
+}
+
+fn open_dir_confined(root_handle: RawHandle, path: &Path) -> io::Result<OwnedHandle> {
+    resolve_confined_from(root_handle, path, dup_handle, |parent, wide| {
+        let handle = nt_create_relative(
+            parent,
+            wide,
+            FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            0,
+            FILE_OPEN,
+            FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+        )?;
+        let info = info_by_handle(handle.as_raw_handle())?;
+        if info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            let target = read_reparse_target_from_handle(handle.as_raw_handle(), true)?;
+            return Ok(LeafOutcome::Symlink(target));
+        }
+        if info.file_attributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "path component is not a directory",
+            ));
+        }
+        Ok(LeafOutcome::Done(handle))
+    })
+}
+
+fn build_open_params(options: &OpenOptions) -> io::Result<(u32, u32, u32, bool)> {
+    let mut access = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
+    if options.read {
+        access |= FILE_GENERIC_READ;
+    }
+    if options.write {
+        access |= FILE_GENERIC_WRITE;
+    } else if options.append {
+        access |= READ_CONTROL | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA;
+    }
+    if !options.read && !options.write && !options.append {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "open options must specify read or write",
+        ));
+    }
+
+    // Always open with `FILE_OPEN_REPARSE_POINT` and defer truncation until we
+    // verify the opened handle is not a reparse point.
+    let defer_truncate = options.truncate;
+    let disposition = if options.create_new {
+        FILE_CREATE
+    } else if options.create {
+        FILE_OPEN_IF
+    } else {
+        FILE_OPEN
+    };
+
+    let mut create_opts =
+        FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT;
+    if options.sync {
+        create_opts |= FILE_WRITE_THROUGH;
+    }
+    Ok((access, disposition, create_opts, defer_truncate))
+}
+
+fn open_with_confined(
+    root_handle: RawHandle,
+    path: &Path,
+    options: &OpenOptions,
+) -> io::Result<std::fs::File> {
+    let (access, disposition, create_opts, defer_truncate) = build_open_params(options)?;
+    resolve_confined_from(
+        root_handle,
+        path,
+        |_dir_handle| {
+            Err(io::Error::new(
+                io::ErrorKind::IsADirectory,
+                "cannot open directory as a file",
+            ))
+        },
+        |parent, wide| {
+            let handle = nt_create_relative(
+                parent,
+                wide,
+                access,
+                FILE_ATTRIBUTE_NORMAL,
+                disposition,
+                create_opts,
+            )?;
+            let info = info_by_handle(handle.as_raw_handle())?;
+            if info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                let target = read_reparse_target_from_handle(handle.as_raw_handle(), true)?;
+                return Ok(LeafOutcome::Symlink(target));
+            }
+            let file = std::fs::File::from(handle);
+            if defer_truncate {
+                file.set_len(0)?;
+            }
+            Ok(LeafOutcome::Done(file))
+        },
     )
 }
 
@@ -691,28 +994,13 @@ impl DirEntryInner {
     }
 
     pub(super) fn open(&self) -> io::Result<std::fs::File> {
-        let wide = encode_wide_component(&self.name)?;
-        let handle = nt_create_relative(
-            self.parent.as_raw_handle(),
-            &wide,
-            FILE_GENERIC_READ,
-            0,
-            FILE_OPEN,
-            FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
-        )?;
-        Ok(std::fs::File::from(handle))
+        let mut options = OpenOptions::new();
+        options.read(true);
+        open_with_confined(self.parent.as_raw_handle(), Path::new(&self.name), &options)
     }
 
     pub(super) fn open_dir(&self) -> io::Result<DirInner> {
-        let wide = encode_wide_component(&self.name)?;
-        let handle = nt_create_relative(
-            self.parent.as_raw_handle(),
-            &wide,
-            FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
-            0,
-            FILE_OPEN,
-            FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
-        )?;
+        let handle = open_dir_confined(self.parent.as_raw_handle(), Path::new(&self.name))?;
         Ok(DirInner { handle })
     }
 }
@@ -790,16 +1078,9 @@ impl DirInner {
         Ok(())
     }
 
-    fn open_child_dir(
-        parent: RawHandle,
-        name: &OsStr,
-        follow: FollowSymlinks,
-    ) -> io::Result<OwnedHandle> {
+    fn open_child_dir_nofollow(parent: RawHandle, name: &OsStr) -> io::Result<OwnedHandle> {
         let wide = encode_wide_component(name)?;
-        let mut opts = FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT;
-        if follow == FollowSymlinks::No {
-            opts |= FILE_OPEN_REPARSE_POINT;
-        }
+        let opts = FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT;
         let handle = nt_create_relative(
             parent,
             &wide,
@@ -809,9 +1090,7 @@ impl DirInner {
             opts,
         )?;
         let info = info_by_handle(handle.as_raw_handle())?;
-        if follow == FollowSymlinks::No
-            && (info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0)
-        {
+        if info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(symlink_refused());
         }
         if info.file_attributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
@@ -826,21 +1105,24 @@ impl DirInner {
     fn walk_parents(&self, parents: &[&OsStr]) -> io::Result<DirectoryHandle<'_>> {
         let mut current = DirectoryHandle::Borrowed(self.handle.as_handle());
         for part in parents {
-            current = DirectoryHandle::Owned(Self::open_child_dir(
+            current = DirectoryHandle::Owned(Self::open_child_dir_nofollow(
                 current.as_raw_handle(),
                 part,
-                FollowSymlinks::No,
             )?);
         }
         Ok(current)
     }
 
     pub(super) fn open_dir(&self, path: &Path, follow: FollowSymlinks) -> io::Result<Self> {
+        if follow == FollowSymlinks::Yes {
+            let handle = open_dir_confined(self.handle.as_raw_handle(), path)?;
+            return Ok(Self { handle });
+        }
         match validate_relative_path(path)? {
             ValidatedPath::Dot => self.try_clone(),
             ValidatedPath::Relative { parents, leaf } => {
                 let parent = self.walk_parents(&parents)?;
-                let handle = Self::open_child_dir(parent.as_raw_handle(), leaf, follow)?;
+                let handle = Self::open_child_dir_nofollow(parent.as_raw_handle(), leaf)?;
                 Ok(Self { handle })
             }
         }
@@ -851,6 +1133,9 @@ impl DirInner {
         path: &Path,
         options: &OpenOptions,
     ) -> io::Result<std::fs::File> {
+        if options.follow == FollowSymlinks::Yes {
+            return open_with_confined(self.handle.as_raw_handle(), path, options);
+        }
         let (parent, leaf) = match validate_relative_path(path)? {
             ValidatedPath::Dot => {
                 return Err(io::Error::new(
@@ -861,48 +1146,7 @@ impl DirInner {
             ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
         };
         let wide = encode_wide_component(leaf)?;
-
-        let mut access = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
-        if options.read {
-            access |= FILE_GENERIC_READ;
-        }
-        if options.write {
-            access |= FILE_GENERIC_WRITE;
-        } else if options.append {
-            access |= READ_CONTROL | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA;
-        }
-        if !options.read && !options.write && !options.append {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "open options must specify read or write",
-            ));
-        }
-
-        // If `FollowSymlinks::No` and `truncate` are both requested, open without
-        // overwriting first, verify the target is not a reparse point, then truncate.
-        let defer_truncate = options.truncate && options.follow == FollowSymlinks::No;
-        let disposition = if options.create_new {
-            FILE_CREATE
-        } else if options.create {
-            if options.truncate && !defer_truncate {
-                FILE_OVERWRITE_IF
-            } else {
-                FILE_OPEN_IF
-            }
-        } else if options.truncate && !defer_truncate {
-            FILE_OVERWRITE
-        } else {
-            FILE_OPEN
-        };
-
-        let mut create_opts = FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE;
-        if options.follow == FollowSymlinks::No {
-            create_opts |= FILE_OPEN_REPARSE_POINT;
-        }
-        if options.sync {
-            create_opts |= FILE_WRITE_THROUGH;
-        }
-
+        let (access, disposition, create_opts, defer_truncate) = build_open_params(options)?;
         let handle = nt_create_relative(
             parent.as_raw_handle(),
             &wide,
@@ -911,11 +1155,9 @@ impl DirInner {
             disposition,
             create_opts,
         )?;
-        if options.follow == FollowSymlinks::No {
-            let info = info_by_handle(handle.as_raw_handle())?;
-            if info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                return Err(symlink_refused());
-            }
+        let info = info_by_handle(handle.as_raw_handle())?;
+        if info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(symlink_refused());
         }
         let file = std::fs::File::from(handle);
         if defer_truncate {
@@ -964,10 +1206,9 @@ impl DirInner {
                     ) {
                         Ok(created) => current = DirectoryHandle::Owned(created),
                         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                            current = DirectoryHandle::Owned(Self::open_child_dir(
+                            current = DirectoryHandle::Owned(Self::open_child_dir_nofollow(
                                 current.as_raw_handle(),
                                 part,
-                                FollowSymlinks::No,
                             )?);
                         }
                         Err(err) => return Err(err),
@@ -1020,16 +1261,45 @@ impl DirInner {
             if status < 0 {
                 return Err(ntstatus_to_io_error(status));
             }
+            let valid_bytes = iosb.information.min(directory_entry_buffer.len() * 8);
+            if valid_bytes == 0 {
+                break;
+            }
             let base = directory_entry_buffer.as_ptr().cast::<u8>();
+            let name_field_offset = std::mem::offset_of!(FileDirectoryInformation, file_name);
+            let entry_align = std::mem::align_of::<FileDirectoryInformation>();
             let mut entry_byte_offset = 0usize;
             loop {
-                // SAFETY: Kernel guarantees aligned `FileDirectoryInformation` entries within `directory_entry_buffer`.
+                if !entry_byte_offset.is_multiple_of(entry_align)
+                    || entry_byte_offset
+                        .checked_add(name_field_offset)
+                        .is_none_or(|end| end > valid_bytes)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "directory query entry exceeds buffer bounds",
+                    ));
+                }
+                // SAFETY: Alignment and header bounds within `directory_entry_buffer[..valid_bytes]` are verified above.
                 let entry = unsafe {
                     &*base
                         .add(entry_byte_offset)
                         .cast::<FileDirectoryInformation>()
                 };
-                let name_u16_len = (entry.file_name_length as usize) / 2;
+                let name_byte_len = entry.file_name_length as usize;
+                if !name_byte_len.is_multiple_of(2)
+                    || entry_byte_offset
+                        .checked_add(name_field_offset)
+                        .and_then(|start| start.checked_add(name_byte_len))
+                        .is_none_or(|end| end > valid_bytes)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "directory entry file name exceeds buffer bounds",
+                    ));
+                }
+                let name_u16_len = name_byte_len / 2;
+                // SAFETY: `file_name` lies inside `directory_entry_buffer[..valid_bytes]` and is 2-byte aligned.
                 let name_slice =
                     unsafe { std::slice::from_raw_parts(entry.file_name.as_ptr(), name_u16_len) };
                 let is_dot =
@@ -1044,7 +1314,20 @@ impl DirInner {
                 if entry.next_entry_offset == 0 {
                     break;
                 }
-                entry_byte_offset += entry.next_entry_offset as usize;
+                entry_byte_offset = entry_byte_offset
+                    .checked_add(entry.next_entry_offset as usize)
+                    .ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "directory entry offset overflow",
+                        )
+                    })?;
+                if entry_byte_offset >= valid_bytes {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "directory next entry offset exceeds buffer bounds",
+                    ));
+                }
             }
         }
         Ok(ReadDirInner {
@@ -1080,53 +1363,63 @@ impl DirInner {
     }
 
     pub(super) fn metadata(&self, path: &Path) -> io::Result<MetadataInner> {
-        match validate_relative_path(path)? {
-            ValidatedPath::Dot => self.dir_metadata(),
-            ValidatedPath::Relative { parents, leaf } => {
-                let parent = self.walk_parents(&parents)?;
-                let wide = encode_wide_component(leaf)?;
+        resolve_confined_from(
+            self.handle.as_raw_handle(),
+            path,
+            |dir_handle| Ok(MetadataInner::from_handle_info(info_by_handle(dir_handle)?)),
+            |parent, wide| {
                 let handle = nt_create_relative(
-                    parent.as_raw_handle(),
-                    &wide,
+                    parent,
+                    wide,
                     FILE_READ_ATTRIBUTES | SYNCHRONIZE,
                     0,
                     FILE_OPEN,
-                    FILE_SYNCHRONOUS_IO_NONALERT,
+                    FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
                 )?;
-                Ok(MetadataInner::from_handle_info(info_by_handle(
-                    handle.as_raw_handle(),
-                )?))
-            }
-        }
+                let info = info_by_handle(handle.as_raw_handle())?;
+                if info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    let target = read_reparse_target_from_handle(handle.as_raw_handle(), true)?;
+                    return Ok(LeafOutcome::Symlink(target));
+                }
+                Ok(LeafOutcome::Done(MetadataInner::from_handle_info(info)))
+            },
+        )
     }
 
     pub(super) fn set_permissions(&self, path: &Path, perm: PermissionsInner) -> io::Result<()> {
-        match validate_relative_path(path)? {
-            ValidatedPath::Dot => {
+        let readonly = perm.readonly();
+        resolve_confined_from(
+            self.handle.as_raw_handle(),
+            path,
+            |dir_handle| {
                 let handle = nt_create_relative(
-                    self.handle.as_raw_handle(),
+                    dir_handle,
                     &[],
                     FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
                     0,
                     FILE_OPEN,
                     FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
                 )?;
-                set_readonly_on_handle(handle.as_raw_handle(), perm.readonly())
-            }
-            ValidatedPath::Relative { parents, leaf } => {
-                let parent = self.walk_parents(&parents)?;
-                let wide = encode_wide_component(leaf)?;
+                set_readonly_on_handle(handle.as_raw_handle(), readonly)
+            },
+            |parent, wide| {
                 let handle = nt_create_relative(
-                    parent.as_raw_handle(),
-                    &wide,
+                    parent,
+                    wide,
                     FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
                     0,
                     FILE_OPEN,
                     FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
                 )?;
-                set_readonly_on_handle(handle.as_raw_handle(), perm.readonly())
-            }
-        }
+                let info = info_by_handle(handle.as_raw_handle())?;
+                if info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    let target = read_reparse_target_from_handle(handle.as_raw_handle(), true)?;
+                    return Ok(LeafOutcome::Symlink(target));
+                }
+                set_readonly_on_handle(handle.as_raw_handle(), readonly)?;
+                Ok(LeafOutcome::Done(()))
+            },
+        )
     }
 
     pub(super) fn remove_file(&self, path: &Path) -> io::Result<()> {
@@ -1199,7 +1492,7 @@ impl DirInner {
             && (info.file_attributes & FILE_ATTRIBUTE_DIRECTORY != 0)
         {
             let sub = DirInner {
-                handle: Self::open_child_dir(parent.as_raw_handle(), leaf, FollowSymlinks::No)?,
+                handle: Self::open_child_dir_nofollow(parent.as_raw_handle(), leaf)?,
             };
             sub.remove_open_dir_all()
         } else {
@@ -1223,11 +1516,7 @@ impl DirInner {
             let ftype = entry.file_type()?;
             if ftype.is_dir() {
                 let sub = DirInner {
-                    handle: Self::open_child_dir(
-                        self.handle.as_raw_handle(),
-                        &name,
-                        FollowSymlinks::No,
-                    )?,
+                    handle: Self::open_child_dir_nofollow(self.handle.as_raw_handle(), &name)?,
                 };
                 sub.remove_open_dir_all()?;
             } else {
@@ -1342,74 +1631,7 @@ impl DirInner {
             FILE_OPEN,
             FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
         )?;
-        let mut reparse_buffer = vec![0u8; 16 * 1024];
-        let mut returned_byte_count = 0u32;
-        // SAFETY: `handle` is live and `reparse_buffer` is a 16 KiB output buffer (max reparse data size).
-        if unsafe {
-            DeviceIoControl(
-                handle.as_raw_handle(),
-                FSCTL_GET_REPARSE_POINT,
-                std::ptr::null(),
-                0,
-                reparse_buffer.as_mut_ptr().cast::<c_void>(),
-                reparse_buffer.len() as u32,
-                &raw mut returned_byte_count,
-                std::ptr::null_mut(),
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        let reparse_byte_count = returned_byte_count as usize;
-        if reparse_byte_count < 16 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "truncated reparse point buffer",
-            ));
-        }
-        let tag = u32::from_le_bytes(reparse_buffer[0..4].try_into().unwrap());
-        let (substitute_name_offset, substitute_name_byte_count, path_bytes_offset) = match tag {
-            IO_REPARSE_TAG_SYMLINK if reparse_byte_count >= 20 => {
-                let name_offset =
-                    u16::from_le_bytes(reparse_buffer[8..10].try_into().unwrap()) as usize;
-                let name_byte_count =
-                    u16::from_le_bytes(reparse_buffer[10..12].try_into().unwrap()) as usize;
-                (name_offset, name_byte_count, 20usize)
-            }
-            IO_REPARSE_TAG_MOUNT_POINT => {
-                let name_offset =
-                    u16::from_le_bytes(reparse_buffer[8..10].try_into().unwrap()) as usize;
-                let name_byte_count =
-                    u16::from_le_bytes(reparse_buffer[10..12].try_into().unwrap()) as usize;
-                (name_offset, name_byte_count, 16usize)
-            }
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "reparse point is not a symbolic link or mount point",
-                ));
-            }
-        };
-        let start = path_bytes_offset + substitute_name_offset;
-        let end = start + substitute_name_byte_count;
-        if end > reparse_byte_count || !substitute_name_byte_count.is_multiple_of(2) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "reparse target bounds exceed buffer",
-            ));
-        }
-        let words: Vec<u16> = reparse_buffer[start..end]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| u16::from_le_bytes(*pair))
-            .collect();
-        // Strip the NT object-manager `\??\` prefix when present so callers see
-        // a normal Win32/relative link target.
-        let trimmed = words
-            .strip_prefix(&[b'\\' as u16, b'?' as u16, b'?' as u16, b'\\' as u16])
-            .unwrap_or(&words);
-        Ok(PathBuf::from(OsString::from_wide(trimmed)))
+        read_reparse_target_from_handle(handle.as_raw_handle(), false)
     }
 
     // Win32 has no handle-relative symlink creation API, so we resolve the

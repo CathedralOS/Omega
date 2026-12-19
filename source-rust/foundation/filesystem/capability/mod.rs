@@ -8,11 +8,15 @@
 //   at a time via `openat` with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` and run
 //   leaf operations via `*at` syscalls (`openat`, `mkdirat`, `unlinkat`,
 //   `renameat`, `linkat`, `readlinkat`, `fstatat`, `fchmodat`, `fdopendir`).
+//   Operations with `FollowSymlinks::Yes` resolve symbolic links strictly
+//   inside the capability root using an open directory stack and a 40-hop cap,
+//   never letting the kernel follow an escaping link.
 // - On Windows (`windows.rs`), we walk intermediate parents via native NT
 //   handle-relative `NtCreateFile(RootDirectory = parent, FILE_OPEN_REPARSE_POINT)`
 //   and run leaf operations via `SetFileInformationByHandle`,
 //   `GetFileInformationByHandle`, `NtQueryDirectoryFile`, and
-//   `DeviceIoControl(FSCTL_GET_REPARSE_POINT)`.
+//   `DeviceIoControl(FSCTL_GET_REPARSE_POINT)`, likewise confining
+//   `FollowSymlinks::Yes` resolution strictly to relative links inside the root.
 // - `Dir::canonicalize` expands relative symbolic links strictly inside the
 //   capability root with a 40-hop loop cap, refusing any `..` or link target
 //   that would climb above the root.
@@ -85,6 +89,36 @@ pub mod fs {
     pub enum FollowSymlinks {
         Yes,
         No,
+    }
+
+    /// Maximum number of symbolic link hops allowed per confined path resolution
+    /// (matching POSIX `SYMLOOP_MAX`).
+    pub(super) const MAX_SYMLINK_HOPS: usize = 40;
+
+    /// Validate a symbolic link target and prepend its relative components to
+    /// `queue`, refusing absolute paths and Windows prefixes.
+    pub(super) fn push_confined_symlink_target(
+        target: &Path,
+        queue: &mut std::collections::VecDeque<OsString>,
+    ) -> io::Result<()> {
+        let mut target_parts = Vec::new();
+        for comp in target.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::ParentDir => target_parts.push(OsString::from("..")),
+                Component::Normal(part) => target_parts.push(part.to_os_string()),
+                Component::RootDir | Component::Prefix(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "symbolic link escapes capability directory",
+                    ));
+                }
+            }
+        }
+        for segment in target_parts.into_iter().rev() {
+            queue.push_front(segment);
+        }
+        Ok(())
     }
 
     /// Validated relative path components inside a capability directory.
@@ -774,8 +808,13 @@ pub mod fs {
         pub fn canonicalize(&self, path: impl AsRef<Path>) -> io::Result<PathBuf> {
             use std::collections::VecDeque;
 
+            let path = path.as_ref();
+            if path.as_os_str().is_empty() {
+                return Err(io::Error::new(io::ErrorKind::NotFound, "empty path"));
+            }
+
             let mut queue: VecDeque<OsString> = VecDeque::new();
-            for comp in path.as_ref().components() {
+            for comp in path.components() {
                 match comp {
                     Component::CurDir => {}
                     Component::ParentDir => queue.push_back(OsString::from("..")),
@@ -812,8 +851,7 @@ pub mod fs {
                 let meta = self.symlink_metadata(&candidate)?;
                 if meta.is_symlink() {
                     symlinks_followed += 1;
-                    // Match POSIX `SYMLOOP_MAX` (40) to bound symlink cycles.
-                    if symlinks_followed > 40 {
+                    if symlinks_followed > MAX_SYMLINK_HOPS {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidInput,
                             "too many levels of symbolic links",
@@ -821,24 +859,14 @@ pub mod fs {
                     }
                     let target = self.read_link_contents(&candidate)?;
                     candidate.pop();
-                    let mut target_parts = Vec::new();
-                    for comp in target.components() {
-                        match comp {
-                            Component::CurDir => {}
-                            Component::ParentDir => target_parts.push(OsString::from("..")),
-                            Component::Normal(p) => target_parts.push(p.to_os_string()),
-                            Component::RootDir | Component::Prefix(_) => {
-                                return Err(io::Error::new(
-                                    io::ErrorKind::PermissionDenied,
-                                    "symbolic link escapes capability directory",
-                                ));
-                            }
-                        }
-                    }
-                    for seg in target_parts.into_iter().rev() {
-                        queue.push_front(seg);
-                    }
+                    push_confined_symlink_target(&target, &mut queue)?;
                 } else {
+                    if !queue.is_empty() && !meta.is_dir() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::NotADirectory,
+                            "path component is not a directory",
+                        ));
+                    }
                     resolved_depth += 1;
                 }
             }
@@ -1004,6 +1032,216 @@ pub mod fs {
             );
             assert!(dir.canonicalize("alpha/escape.txt").is_err());
             assert!(dir.canonicalize("loop_a").is_err());
+            assert_eq!(
+                dir.canonicalize("").unwrap_err().kind(),
+                io::ErrorKind::NotFound
+            );
+            assert_eq!(
+                dir.canonicalize("alpha/beta/target.txt/..")
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::NotADirectory
+            );
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn follow_operations_stay_confined_to_capability_root() {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            let test_directory =
+                TemporaryDirectory::create("capability-symlink-confinement", false).unwrap();
+            let root_path = test_directory.path().join("root");
+            let outside_dir = test_directory.path().join("outside");
+            let outside_file = outside_dir.join("secret.txt");
+            let outside_new = outside_dir.join("created.txt");
+            std::fs::create_dir_all(&root_path).unwrap();
+            std::fs::create_dir_all(&outside_dir).unwrap();
+            std::fs::write(&outside_file, b"outside secret").unwrap();
+            std::fs::set_permissions(&outside_file, std::fs::Permissions::from_mode(0o600))
+                .unwrap();
+
+            let dir = Dir::open_ambient_dir(&root_path, super::super::ambient_authority()).unwrap();
+            dir.create_dir_all("sub/inner").unwrap();
+            {
+                let mut create = OpenOptions::new();
+                create.write(true).create_new(true);
+                let mut f = dir.open_with("sub/inner/data.txt", &create).unwrap();
+                f.write_all(b"inside data").unwrap();
+            }
+
+            // Internal relative links (leaf, intermediate directory, and parent climb within root).
+            dir.symlink_file("sub/inner/data.txt", "internal_file_link")
+                .unwrap();
+            dir.symlink_file("sub/inner", "internal_dir_link").unwrap();
+            dir.symlink_file("../inner/data.txt", "sub/inner/loopback.txt")
+                .unwrap();
+            dir.symlink_file("sub/new_inside.txt", "dangling_inside")
+                .unwrap();
+
+            // Escaping links (relative parent climb, absolute target, directory escape, dangling escape, and loop).
+            dir.symlink_file("../outside/secret.txt", "rel_escape_file")
+                .unwrap();
+            dir.symlink_file(&outside_file, "abs_escape_file").unwrap();
+            dir.symlink_file("../outside", "rel_escape_dir").unwrap();
+            dir.symlink_file(&outside_dir, "abs_escape_dir").unwrap();
+            dir.symlink_file("../outside/created.txt", "dangling_escape")
+                .unwrap();
+            dir.symlink_file("cycle_b", "cycle_a").unwrap();
+            dir.symlink_file("cycle_a", "cycle_b").unwrap();
+
+            // Internal links resolve cleanly across open, open_dir, metadata, set_permissions, and DirEntry.
+            let mut content = String::new();
+            dir.open("internal_file_link")
+                .unwrap()
+                .read_to_string(&mut content)
+                .unwrap();
+            assert_eq!(content, "inside data");
+
+            content.clear();
+            dir.open("internal_dir_link/data.txt")
+                .unwrap()
+                .read_to_string(&mut content)
+                .unwrap();
+            assert_eq!(content, "inside data");
+
+            content.clear();
+            dir.open("sub/inner/loopback.txt")
+                .unwrap()
+                .read_to_string(&mut content)
+                .unwrap();
+            assert_eq!(content, "inside data");
+
+            let inner_dir = dir.open_dir("internal_dir_link").unwrap();
+            assert!(inner_dir.metadata("data.txt").unwrap().is_file());
+            assert!(dir.metadata("internal_file_link").unwrap().is_file());
+            dir.set_permissions("internal_file_link", Permissions::from_mode(0o640))
+                .unwrap();
+            assert_eq!(
+                dir.symlink_metadata("sub/inner/data.txt")
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o640
+            );
+
+            // Creating through an internal dangling symlink creates the file inside the root.
+            let mut create_opts = OpenOptions::new();
+            create_opts.write(true).create(true);
+            dir.open_with("dangling_inside", &create_opts)
+                .unwrap()
+                .write_all(b"created inside")
+                .unwrap();
+            assert_eq!(
+                std::fs::read(root_path.join("sub/new_inside.txt")).unwrap(),
+                b"created inside"
+            );
+
+            // FollowSymlinks::No still rejects even internal symlinks.
+            let mut nofollow_opts = OpenOptions::new();
+            nofollow_opts.read(true).follow(FollowSymlinks::No);
+            assert!(dir.open_with("internal_file_link", &nofollow_opts).is_err());
+            assert!(dir.open_dir_nofollow("internal_dir_link").is_err());
+
+            // Escaping file links are refused by open, open_with (read/write/truncate), metadata, and set_permissions.
+            for escape in [
+                "rel_escape_file",
+                "abs_escape_file",
+                "rel_escape_dir/secret.txt",
+                "abs_escape_dir/secret.txt",
+            ] {
+                assert_eq!(
+                    dir.open(escape).unwrap_err().kind(),
+                    io::ErrorKind::PermissionDenied,
+                    "open must reject {escape}"
+                );
+                let mut write_trunc = OpenOptions::new();
+                write_trunc.write(true).truncate(true);
+                assert_eq!(
+                    dir.open_with(escape, &write_trunc).unwrap_err().kind(),
+                    io::ErrorKind::PermissionDenied,
+                    "open_with(write+trunc) must reject {escape}"
+                );
+                assert_eq!(
+                    dir.metadata(escape).unwrap_err().kind(),
+                    io::ErrorKind::PermissionDenied,
+                    "metadata must reject {escape}"
+                );
+                assert_eq!(
+                    dir.set_permissions(escape, Permissions::from_mode(0o666))
+                        .unwrap_err()
+                        .kind(),
+                    io::ErrorKind::PermissionDenied,
+                    "set_permissions must reject {escape}"
+                );
+            }
+
+            // Escaping directory links are refused by open_dir.
+            for escape_dir in ["rel_escape_dir", "abs_escape_dir"] {
+                assert_eq!(
+                    dir.open_dir(escape_dir).unwrap_err().kind(),
+                    io::ErrorKind::PermissionDenied,
+                    "open_dir must reject {escape_dir}"
+                );
+            }
+
+            // Dangling escaping link must not create files outside the capability root.
+            assert_eq!(
+                dir.open_with("dangling_escape", &create_opts)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::PermissionDenied
+            );
+            assert!(!outside_new.exists());
+
+            // Symlink loops fail closed without hanging.
+            assert!(dir.open("cycle_a").is_err());
+            assert!(dir.open_dir("cycle_a").is_err());
+            assert!(dir.metadata("cycle_a").is_err());
+            assert!(
+                dir.set_permissions("cycle_a", Permissions::from_mode(0o644))
+                    .is_err()
+            );
+
+            // DirEntry::open and DirEntry::open_dir also confine symlink traversal.
+            for entry in dir.entries().unwrap() {
+                let entry = entry.unwrap();
+                let name = entry.file_name();
+                if name == "rel_escape_file" || name == "abs_escape_file" {
+                    assert_eq!(
+                        entry.open().unwrap_err().kind(),
+                        io::ErrorKind::PermissionDenied
+                    );
+                } else if name == "rel_escape_dir" || name == "abs_escape_dir" {
+                    assert_eq!(
+                        entry.open_dir().unwrap_err().kind(),
+                        io::ErrorKind::PermissionDenied
+                    );
+                } else if name == "internal_file_link" {
+                    let mut entry_content = String::new();
+                    entry
+                        .open()
+                        .unwrap()
+                        .read_to_string(&mut entry_content)
+                        .unwrap();
+                    assert_eq!(entry_content, "inside data");
+                } else if name == "internal_dir_link" {
+                    let opened_sub = entry.open_dir().unwrap();
+                    assert!(opened_sub.metadata("data.txt").unwrap().is_file());
+                }
+            }
+
+            // External file contents and permissions remain completely untouched.
+            assert_eq!(std::fs::read(&outside_file).unwrap(), b"outside secret");
+            assert_eq!(
+                std::fs::symlink_metadata(&outside_file)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
         }
     }
 }

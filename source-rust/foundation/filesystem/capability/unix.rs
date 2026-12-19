@@ -1,7 +1,11 @@
 // POSIX `*at`-syscall backend for `capability::fs`, walking components via
 // `openat(..., O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)` and running leaf `*at` calls.
 
-use super::fs::{DirBuilder, FollowSymlinks, OpenOptions, ValidatedPath, validate_relative_path};
+use super::fs::{
+    DirBuilder, FollowSymlinks, MAX_SYMLINK_HOPS, OpenOptions, ValidatedPath,
+    push_confined_symlink_target, validate_relative_path,
+};
+use std::collections::VecDeque;
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
@@ -10,6 +14,9 @@ use std::os::unix::fs::PermissionsExt as StdPermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+// Upper cap on a single symlink target read via `readlinkat` (16x Linux `PATH_MAX`).
+const MAX_SYMLINK_TARGET_BYTES: usize = 64 * 1024;
 
 fn os_str_to_cstring(s: &OsStr) -> io::Result<CString> {
     CString::new(s.as_bytes()).map_err(|_| {
@@ -20,11 +27,8 @@ fn os_str_to_cstring(s: &OsStr) -> io::Result<CString> {
     })
 }
 
-fn openat_dir(parent: RawFd, name: &CStr, follow: FollowSymlinks) -> io::Result<OwnedFd> {
-    let mut flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
-    if follow == FollowSymlinks::No {
-        flags |= libc::O_NOFOLLOW;
-    }
+fn openat_dir_nofollow(parent: RawFd, name: &CStr) -> io::Result<OwnedFd> {
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW;
     // SAFETY: `name` is a valid NUL-terminated string and `parent` is a live directory fd.
     let fd = unsafe { libc::openat(parent, name.as_ptr(), flags) };
     if fd < 0 {
@@ -32,6 +36,329 @@ fn openat_dir(parent: RawFd, name: &CStr, follow: FollowSymlinks) -> io::Result<
     }
     // SAFETY: `fd` was just returned by `openat` and is exclusively owned here.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+fn readlinkat_name(parent: RawFd, cname: &CStr) -> io::Result<PathBuf> {
+    let mut link_target_buffer = vec![0u8; 256];
+    loop {
+        // SAFETY: `parent` is live, `cname` is NUL-terminated, `link_target_buffer` is writable.
+        let readlink_result = unsafe {
+            libc::readlinkat(
+                parent,
+                cname.as_ptr(),
+                link_target_buffer.as_mut_ptr().cast::<libc::c_char>(),
+                link_target_buffer.len(),
+            )
+        };
+        if readlink_result < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let target_byte_count = readlink_result as usize;
+        // `readlinkat` silently truncates to the buffer length, so only a
+        // strictly shorter return proves the entire target fit.
+        if target_byte_count < link_target_buffer.len() {
+            link_target_buffer.truncate(target_byte_count);
+            return Ok(PathBuf::from(OsString::from_vec(link_target_buffer)));
+        }
+        if link_target_buffer.len() >= MAX_SYMLINK_TARGET_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "symbolic link target exceeds maximum length",
+            ));
+        }
+        let next_len = link_target_buffer
+            .len()
+            .saturating_mul(2)
+            .min(MAX_SYMLINK_TARGET_BYTES);
+        link_target_buffer.resize(next_len, 0);
+    }
+}
+
+enum LeafOutcome<T> {
+    Done(T),
+    Symlink(PathBuf),
+}
+
+/// Resolve `path` strictly beneath `root_fd`, following symbolic links only
+/// while they stay inside the capability root. `on_leaf` MUST execute without
+/// following symlinks (e.g. `O_NOFOLLOW` / `AT_SYMLINK_NOFOLLOW`) and return
+/// `LeafOutcome::Symlink` when the leaf itself is a symbolic link.
+fn resolve_confined_from<T>(
+    root_fd: RawFd,
+    path: &Path,
+    mut on_dot: impl FnMut(RawFd) -> io::Result<T>,
+    mut on_leaf: impl FnMut(RawFd, &CStr) -> io::Result<LeafOutcome<T>>,
+) -> io::Result<T> {
+    let mut queue = match validate_relative_path(path)? {
+        ValidatedPath::Dot => return on_dot(root_fd),
+        ValidatedPath::Relative { parents, leaf } => {
+            let mut queue = VecDeque::with_capacity(parents.len() + 1);
+            for part in parents {
+                queue.push_back(part.to_os_string());
+            }
+            queue.push_back(leaf.to_os_string());
+            queue
+        }
+    };
+
+    let mut dir_stack: Vec<OwnedFd> = Vec::new();
+    let mut symlinks_followed = 0usize;
+    loop {
+        let current_fd = dir_stack.last().map_or(root_fd, |fd| fd.as_raw_fd());
+        let Some(part) = queue.pop_front() else {
+            return on_dot(current_fd);
+        };
+        if part == "." {
+            continue;
+        }
+        if part == ".." {
+            if dir_stack.pop().is_none() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "symbolic link escapes capability directory",
+                ));
+            }
+            continue;
+        }
+        let cname = os_str_to_cstring(&part)?;
+        if !queue.is_empty() {
+            match openat_dir_nofollow(current_fd, &cname) {
+                Ok(child) => {
+                    dir_stack.push(child);
+                }
+                Err(err)
+                    if err.raw_os_error() == Some(libc::ELOOP)
+                        || err.kind() == io::ErrorKind::NotADirectory =>
+                {
+                    let Ok(target) = readlinkat_name(current_fd, &cname) else {
+                        return Err(err);
+                    };
+                    symlinks_followed += 1;
+                    if symlinks_followed > MAX_SYMLINK_HOPS {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "too many levels of symbolic links",
+                        ));
+                    }
+                    push_confined_symlink_target(&target, &mut queue)?;
+                }
+                Err(err) => return Err(err),
+            }
+        } else {
+            match on_leaf(current_fd, &cname)? {
+                LeafOutcome::Done(value) => return Ok(value),
+                LeafOutcome::Symlink(target) => {
+                    symlinks_followed += 1;
+                    if symlinks_followed > MAX_SYMLINK_HOPS {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "too many levels of symbolic links",
+                        ));
+                    }
+                    push_confined_symlink_target(&target, &mut queue)?;
+                }
+            }
+        }
+    }
+}
+
+fn open_dir_confined(root_fd: RawFd, path: &Path) -> io::Result<OwnedFd> {
+    resolve_confined_from(
+        root_fd,
+        path,
+        dup_fd,
+        |parent, cname| match openat_dir_nofollow(parent, cname) {
+            Ok(fd) => Ok(LeafOutcome::Done(fd)),
+            Err(err)
+                if err.raw_os_error() == Some(libc::ELOOP)
+                    || err.kind() == io::ErrorKind::NotADirectory =>
+            {
+                match readlinkat_name(parent, cname) {
+                    Ok(target) => Ok(LeafOutcome::Symlink(target)),
+                    Err(_) => Err(err),
+                }
+            }
+            Err(err) => Err(err),
+        },
+    )
+}
+
+fn build_open_flags(options: &OpenOptions) -> io::Result<libc::c_int> {
+    let access = match (options.read, options.write || options.append) {
+        (true, true) => libc::O_RDWR,
+        (false, true) => libc::O_WRONLY,
+        (true, false) => libc::O_RDONLY,
+        (false, false) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "open options must specify read or write",
+            ));
+        }
+    };
+    let mut flags = access | libc::O_CLOEXEC | options.custom_flags;
+    if options.append {
+        flags |= libc::O_APPEND;
+    }
+    if options.truncate {
+        flags |= libc::O_TRUNC;
+    }
+    if options.create_new {
+        flags |= libc::O_CREAT | libc::O_EXCL;
+    } else if options.create {
+        flags |= libc::O_CREAT;
+    }
+    if options.nonblock {
+        flags |= libc::O_NONBLOCK;
+    }
+    if options.sync {
+        flags |= libc::O_SYNC;
+    }
+    Ok(flags)
+}
+
+fn open_dot_as_file(dir_fd: RawFd, options: &OpenOptions) -> io::Result<std::fs::File> {
+    if options.read
+        && !options.write
+        && !options.append
+        && !options.create
+        && !options.create_new
+        && !options.truncate
+    {
+        return Ok(std::fs::File::from(dup_fd(dir_fd)?));
+    }
+    Err(io::Error::new(
+        io::ErrorKind::IsADirectory,
+        "cannot open directory for writing",
+    ))
+}
+
+fn open_with_confined(
+    root_fd: RawFd,
+    path: &Path,
+    options: &OpenOptions,
+) -> io::Result<std::fs::File> {
+    let flags = build_open_flags(options)? | libc::O_NOFOLLOW;
+    let mode = options.mode as libc::c_uint;
+    resolve_confined_from(
+        root_fd,
+        path,
+        |dir_fd| open_dot_as_file(dir_fd, options),
+        |parent, cname| {
+            // SAFETY: `parent` is a live directory fd and `cname` is NUL-terminated.
+            let fd = unsafe { libc::openat(parent, cname.as_ptr(), flags, mode) };
+            if fd >= 0 {
+                // SAFETY: `fd` is freshly opened and exclusively owned.
+                return Ok(LeafOutcome::Done(unsafe { std::fs::File::from_raw_fd(fd) }));
+            }
+            let err = io::Error::last_os_error();
+            if !options.create_new
+                && err.raw_os_error() == Some(libc::ELOOP)
+                && let Ok(target) = readlinkat_name(parent, cname)
+            {
+                return Ok(LeafOutcome::Symlink(target));
+            }
+            Err(err)
+        },
+    )
+}
+
+fn fchmod_fd(fd: RawFd, mode: libc::mode_t) -> io::Result<()> {
+    // SAFETY: `fd` is a live open descriptor.
+    if unsafe { libc::fchmod(fd, mode) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn chmod_leaf_nofollow(
+    parent: RawFd,
+    cname: &CStr,
+    mode: libc::mode_t,
+) -> io::Result<LeafOutcome<()>> {
+    #[cfg(target_os = "macos")]
+    {
+        let meta = fstatat_name(parent, cname, libc::AT_SYMLINK_NOFOLLOW)?;
+        if meta.file_type().is_symlink() {
+            return Ok(LeafOutcome::Symlink(readlinkat_name(parent, cname)?));
+        }
+        // SAFETY: `parent` is a live directory fd and `cname` is NUL-terminated;
+        // `AT_SYMLINK_NOFOLLOW` ensures a racing symlink can never escape `parent`.
+        if unsafe { libc::fchmodat(parent, cname.as_ptr(), mode, libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(LeafOutcome::Done(()))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // Pin the exact entry without following symlinks or opening FIFOs/devices.
+        // SAFETY: `parent` is a live directory fd and `cname` is NUL-terminated.
+        let pinned_raw = unsafe {
+            libc::openat(
+                parent,
+                cname.as_ptr(),
+                libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if pinned_raw < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `pinned_raw` was just returned by `openat` and is owned here.
+        let pinned = unsafe { OwnedFd::from_raw_fd(pinned_raw) };
+        let meta = fstat_fd(pinned.as_raw_fd())?;
+        if meta.file_type().is_symlink() {
+            return Ok(LeafOutcome::Symlink(readlinkat_name(parent, cname)?));
+        }
+        let proc_path = CString::new(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        // SAFETY: `proc_path` refers to the pinned non-symlink inode owned by `pinned`.
+        if unsafe { libc::fchmodat(libc::AT_FDCWD, proc_path.as_ptr(), mode, 0) } == 0 {
+            return Ok(LeafOutcome::Done(()));
+        }
+        let proc_error = io::Error::last_os_error();
+        if proc_error.kind() != io::ErrorKind::NotFound
+            && proc_error.kind() != io::ErrorKind::NotADirectory
+        {
+            return Err(proc_error);
+        }
+        // Fallback when `/proc` is unavailable: open without following symlinks and `fchmod`.
+        // SAFETY: `parent` is a live directory fd and `cname` is NUL-terminated.
+        let opened_raw = unsafe {
+            libc::openat(
+                parent,
+                cname.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+            )
+        };
+        if opened_raw < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `opened_raw` was just returned by `openat` and is owned here.
+        let opened = unsafe { OwnedFd::from_raw_fd(opened_raw) };
+        fchmod_fd(opened.as_raw_fd(), mode)?;
+        Ok(LeafOutcome::Done(()))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let meta = fstatat_name(parent, cname, libc::AT_SYMLINK_NOFOLLOW)?;
+        if meta.file_type().is_symlink() {
+            return Ok(LeafOutcome::Symlink(readlinkat_name(parent, cname)?));
+        }
+        // SAFETY: `parent` is a live directory fd and `cname` is NUL-terminated.
+        let opened_raw = unsafe {
+            libc::openat(
+                parent,
+                cname.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+            )
+        };
+        if opened_raw < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `opened_raw` was just returned by `openat` and is owned here.
+        let opened = unsafe { OwnedFd::from_raw_fd(opened_raw) };
+        fchmod_fd(opened.as_raw_fd(), mode)?;
+        Ok(LeafOutcome::Done(()))
+    }
 }
 
 fn dup_fd(fd: RawFd) -> io::Result<OwnedFd> {
@@ -260,25 +587,13 @@ impl DirEntryInner {
     }
 
     pub(super) fn open(&self) -> io::Result<std::fs::File> {
-        let cname = os_str_to_cstring(&self.name)?;
-        // SAFETY: `self.parent` is a live directory fd and `cname` is NUL-terminated.
-        let fd = unsafe {
-            libc::openat(
-                self.parent.as_raw_fd(),
-                cname.as_ptr(),
-                libc::O_RDONLY | libc::O_CLOEXEC,
-            )
-        };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: `fd` is freshly opened and owned here.
-        Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+        let mut options = OpenOptions::new();
+        options.read(true);
+        open_with_confined(self.parent.as_raw_fd(), Path::new(&self.name), &options)
     }
 
     pub(super) fn open_dir(&self) -> io::Result<DirInner> {
-        let cname = os_str_to_cstring(&self.name)?;
-        let fd = openat_dir(self.parent.as_raw_fd(), &cname, FollowSymlinks::Yes)?;
+        let fd = open_dir_confined(self.parent.as_raw_fd(), Path::new(&self.name))?;
         Ok(DirInner { fd })
     }
 }
@@ -411,22 +726,22 @@ impl DirInner {
         let mut current = DirectoryDescriptor::Borrowed(self.fd.as_fd());
         for part in parents {
             let cname = os_str_to_cstring(part)?;
-            current = DirectoryDescriptor::Owned(openat_dir(
-                current.as_raw_fd(),
-                &cname,
-                FollowSymlinks::No,
-            )?);
+            current = DirectoryDescriptor::Owned(openat_dir_nofollow(current.as_raw_fd(), &cname)?);
         }
         Ok(current)
     }
 
     pub(super) fn open_dir(&self, path: &Path, follow: FollowSymlinks) -> io::Result<Self> {
+        if follow == FollowSymlinks::Yes {
+            let fd = open_dir_confined(self.fd.as_raw_fd(), path)?;
+            return Ok(Self { fd });
+        }
         match validate_relative_path(path)? {
             ValidatedPath::Dot => self.try_clone(),
             ValidatedPath::Relative { parents, leaf } => {
                 let parent = self.walk_parents(&parents)?;
                 let cname = os_str_to_cstring(leaf)?;
-                let fd = openat_dir(parent.as_raw_fd(), &cname, follow)?;
+                let fd = openat_dir_nofollow(parent.as_raw_fd(), &cname)?;
                 Ok(Self { fd })
             }
         }
@@ -437,59 +752,15 @@ impl DirInner {
         path: &Path,
         options: &OpenOptions,
     ) -> io::Result<std::fs::File> {
+        if options.follow == FollowSymlinks::Yes && (options.custom_flags & libc::O_NOFOLLOW) == 0 {
+            return open_with_confined(self.fd.as_raw_fd(), path, options);
+        }
+        let flags = build_open_flags(options)? | libc::O_NOFOLLOW;
         let (parent, leaf) = match validate_relative_path(path)? {
-            ValidatedPath::Dot => {
-                if options.read
-                    && !options.write
-                    && !options.append
-                    && !options.create
-                    && !options.create_new
-                    && !options.truncate
-                {
-                    return Ok(std::fs::File::from(dup_fd(self.fd.as_raw_fd())?));
-                }
-                return Err(io::Error::new(
-                    io::ErrorKind::IsADirectory,
-                    "cannot open directory for writing",
-                ));
-            }
+            ValidatedPath::Dot => return open_dot_as_file(self.fd.as_raw_fd(), options),
             ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
         };
         let cname = os_str_to_cstring(leaf)?;
-
-        let access = match (options.read, options.write || options.append) {
-            (true, true) => libc::O_RDWR,
-            (false, true) => libc::O_WRONLY,
-            (true, false) => libc::O_RDONLY,
-            (false, false) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "open options must specify read or write",
-                ));
-            }
-        };
-        let mut flags = access | libc::O_CLOEXEC | options.custom_flags;
-        if options.append {
-            flags |= libc::O_APPEND;
-        }
-        if options.truncate {
-            flags |= libc::O_TRUNC;
-        }
-        if options.create_new {
-            flags |= libc::O_CREAT | libc::O_EXCL;
-        } else if options.create {
-            flags |= libc::O_CREAT;
-        }
-        if options.follow == FollowSymlinks::No {
-            flags |= libc::O_NOFOLLOW;
-        }
-        if options.nonblock {
-            flags |= libc::O_NONBLOCK;
-        }
-        if options.sync {
-            flags |= libc::O_SYNC;
-        }
-
         let mode = options.mode as libc::c_uint;
         // SAFETY: `parent` is a live directory fd and `cname` is NUL-terminated.
         let fd = unsafe { libc::openat(parent.as_raw_fd(), cname.as_ptr(), flags, mode) };
@@ -530,10 +801,9 @@ impl DirInner {
                             return Err(err);
                         }
                     }
-                    current = DirectoryDescriptor::Owned(openat_dir(
+                    current = DirectoryDescriptor::Owned(openat_dir_nofollow(
                         current.as_raw_fd(),
                         &cname,
-                        FollowSymlinks::No,
                     )?);
                 }
                 Ok(())
@@ -544,7 +814,7 @@ impl DirInner {
     pub(super) fn entries(&self) -> io::Result<ReadDirInner> {
         // Open a fresh descriptor for `fdopendir` so the directory stream has
         // its own seek offset independent of `self.fd` and concurrent scans.
-        let scan_descriptor = openat_dir(self.fd.as_raw_fd(), c".", FollowSymlinks::No)?;
+        let scan_descriptor = openat_dir_nofollow(self.fd.as_raw_fd(), c".")?;
         let parent = Arc::new(dup_fd(self.fd.as_raw_fd())?);
         let raw_scan_descriptor = std::os::fd::IntoRawFd::into_raw_fd(scan_descriptor);
         // SAFETY: `raw_scan_descriptor` is a freshly opened directory descriptor consumed by `fdopendir`.
@@ -579,36 +849,23 @@ impl DirInner {
     }
 
     pub(super) fn metadata(&self, path: &Path) -> io::Result<MetadataInner> {
-        match validate_relative_path(path)? {
-            ValidatedPath::Dot => self.dir_metadata(),
-            ValidatedPath::Relative { parents, leaf } => {
-                let parent = self.walk_parents(&parents)?;
-                let cname = os_str_to_cstring(leaf)?;
-                fstatat_name(parent.as_raw_fd(), &cname, 0)
+        resolve_confined_from(self.fd.as_raw_fd(), path, fstat_fd, |parent, cname| {
+            let meta = fstatat_name(parent, cname, libc::AT_SYMLINK_NOFOLLOW)?;
+            if meta.file_type().is_symlink() {
+                return Ok(LeafOutcome::Symlink(readlinkat_name(parent, cname)?));
             }
-        }
+            Ok(LeafOutcome::Done(meta))
+        })
     }
 
     pub(super) fn set_permissions(&self, path: &Path, perm: PermissionsInner) -> io::Result<()> {
         let mode = perm.mode() as libc::mode_t;
-        match validate_relative_path(path)? {
-            ValidatedPath::Dot => {
-                // SAFETY: `self.fd` is a live directory descriptor.
-                if unsafe { libc::fchmod(self.fd.as_raw_fd(), mode) } != 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            }
-            ValidatedPath::Relative { parents, leaf } => {
-                let parent = self.walk_parents(&parents)?;
-                let cname = os_str_to_cstring(leaf)?;
-                // SAFETY: `parent` is a live directory fd and `cname` is NUL-terminated.
-                if unsafe { libc::fchmodat(parent.as_raw_fd(), cname.as_ptr(), mode, 0) } != 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            }
-        }
+        resolve_confined_from(
+            self.fd.as_raw_fd(),
+            path,
+            |fd| fchmod_fd(fd, mode),
+            |parent, cname| chmod_leaf_nofollow(parent, cname, mode),
+        )
     }
 
     pub(super) fn remove_file(&self, path: &Path) -> io::Result<()> {
@@ -646,7 +903,7 @@ impl DirInner {
         let meta = fstatat_name(parent.as_raw_fd(), &cname, libc::AT_SYMLINK_NOFOLLOW)?;
         if meta.file_type().is_dir() {
             let child = DirInner {
-                fd: openat_dir(parent.as_raw_fd(), &cname, FollowSymlinks::No)?,
+                fd: openat_dir_nofollow(parent.as_raw_fd(), &cname)?,
             };
             child.remove_children()?;
             // SAFETY: `parent` is a live directory fd and `cname` is NUL-terminated.
@@ -675,7 +932,7 @@ impl DirInner {
             if ftype.is_dir() {
                 let cname = os_str_to_cstring(&name)?;
                 let sub = DirInner {
-                    fd: openat_dir(self.fd.as_raw_fd(), &cname, FollowSymlinks::No)?,
+                    fd: openat_dir_nofollow(self.fd.as_raw_fd(), &cname)?,
                 };
                 sub.remove_children()?;
                 // SAFETY: `self.fd` is a live directory fd and `cname` is NUL-terminated.
@@ -702,7 +959,7 @@ impl DirInner {
         self.remove_children()?;
         let self_meta = self.dir_metadata()?;
         let parent = DirInner {
-            fd: openat_dir(self.fd.as_raw_fd(), c"..", FollowSymlinks::No)?,
+            fd: openat_dir_nofollow(self.fd.as_raw_fd(), c"..")?,
         };
         for entry in parent.entries()? {
             let entry = entry?;
@@ -795,29 +1052,7 @@ impl DirInner {
             ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
         };
         let cname = os_str_to_cstring(leaf)?;
-        let mut link_target_buffer = vec![0u8; 256];
-        loop {
-            // SAFETY: `parent` is live, `cname` is NUL-terminated, `link_target_buffer` is writable.
-            let readlink_result = unsafe {
-                libc::readlinkat(
-                    parent.as_raw_fd(),
-                    cname.as_ptr(),
-                    link_target_buffer.as_mut_ptr().cast::<libc::c_char>(),
-                    link_target_buffer.len(),
-                )
-            };
-            if readlink_result < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let target_byte_count = readlink_result as usize;
-            // `readlinkat` silently truncates to the buffer length, so only a
-            // strictly shorter return proves the entire target fit.
-            if target_byte_count < link_target_buffer.len() {
-                link_target_buffer.truncate(target_byte_count);
-                return Ok(PathBuf::from(OsString::from_vec(link_target_buffer)));
-            }
-            link_target_buffer.resize(link_target_buffer.len().saturating_mul(2), 0);
-        }
+        readlinkat_name(parent.as_raw_fd(), &cname)
     }
 
     pub(super) fn symlink_file(&self, original: &Path, link: &Path) -> io::Result<()> {
