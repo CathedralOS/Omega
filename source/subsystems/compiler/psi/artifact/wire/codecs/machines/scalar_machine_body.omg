@@ -117,8 +117,8 @@ public machine local_record_operation(
     kind: u8
 ) -> bool {
     kind == |structural|::OP_BYTE_SEQUENCE_READ || kind == |structural|::OP_ELEMENT_VIEW_WRITE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE
-        || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || local_constructor(kind)
-        || local_move(kind) || record_copy(kind) || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
+        || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL
+        || local_constructor(kind) || local_move(kind) || record_copy(kind) || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
         || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind) || reference_operation(kind) || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP
 }
 
@@ -792,6 +792,8 @@ public data CrashGuards [copy] {
     second: BooleanGuard;
 }
 
+public const MAX_BYTE_LITERAL_POOL: u64 = 8192;
+
 public data ScalarBlocks {
     returns: |returns|::Table;
     choices: |choices|::Table;
@@ -804,6 +806,8 @@ public data ScalarBlocks {
     rows: [ScalarBlock; 512];
     param_count: u64;
     params: [ScalarValue; 1024];
+    literal_count: u64;
+    literals: [u8; MAX_BYTE_LITERAL_POOL];
 }
 
 public machine reset_blocks(
@@ -816,6 +820,7 @@ public machine reset_blocks(
     table.cases.count = 0;
     table.cases.used = 0;
     table.records.count = 0;
+    table.literal_count = 0;
 }
 
 public machine scalar_type_to_wire(
@@ -1409,7 +1414,7 @@ machine unit_operation(
 ) -> bool {
     kind == |structural|::OP_RELEASE_REFERENCE || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE
         || kind == UNIT_CALL || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE
-        || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || kind == |structural|::OP_ELEMENT_VIEW_WRITE
+        || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || kind == |structural|::OP_ELEMENT_VIEW_WRITE || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL
 }
 
 machine storage_operation(
@@ -1430,7 +1435,7 @@ machine read_operations(
     sites: @[CallSite],
     block_id: u64,
     body: @mutable ScalarBodyResult,
-    records: @mutable |inputs|::Table,
+    table: @mutable ScalarBlocks,
     arguments: @mutable [u64],
     count: u64,
     op_index: u64
@@ -1500,7 +1505,7 @@ machine read_operations(
                         (result.scalar_type.tag == |places|::SCALAR_CALLABLE) != (op.kind == SELECT_MACHINE) -> false,
                         !kind.ok || (op.kind != CALL_MACHINE && unit != unit_operation(op.kind)) || storage != storage_operation(op.kind) || (!unit && !storage && result.id == 0) ->
                             false,
-                        (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id) != call || !read_operands(bytes, pos, @mutable op, site, records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
+                        (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id) != call || !(match op.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL { true -> read_byte_sequence_literal(bytes, pos, @mutable op, locals, @mutable table.literals[..], @mutable table.literal_count), false -> read_operands(bytes, pos, @mutable op, site, @mutable table.records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) }) || !byte_is(bytes, pos, 0) ->
                             false,
                         !call && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.result.scalar_type.qualifications != 0 -> false,
                         !|obligations|::retain(locals, @mutable op) -> false,
@@ -1508,7 +1513,7 @@ machine read_operations(
                         _ -> {
                             |obligations|::join_stores(locals, rows, body.operation_count, op_index, @mutable op);
                             rows[op_index] = op;
-                            read_operations(qualifications, locals, bytes, pos, rows, sites, block_id, body, records, arguments, count, op_index + 1)
+                            read_operations(qualifications, locals, bytes, pos, rows, sites, block_id, body, table, arguments, count, op_index + 1)
                         }
                     }
                 }
@@ -1929,6 +1934,7 @@ public machine read_collection(
             let home: |local_records|::Place = locals.slots[place - 1];
             transition {
                 !home.live -> false,
+                home.byte_literal && locals.closed && !|sets|::contains (locals.copies, place) -> false,
                 !element_view_read && source.access == |tags|::ACCESS_MUTABLE_BORROW && !(home.byte_view && home.view_mutable) -> false,
                 projected_view_read -> {
                     let index: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
@@ -2500,11 +2506,10 @@ public machine subslice(
             let target_home: |local_records|::Place = locals.slots[result - 1];
             let writable: bool = target_home.view_mutable;
             let source_allowed: bool = locals.open_reference == 0 && (|local_records|::is_open_view(locals, place) || |local_records|::is_shared(locals, place)
-                || (source_home.view_mutable && !|local_records|::is_write_only(locals, place))) && !|local_records|::open_view_conflicts_borrow(
+                || (source_home.byte_literal && (!locals.closed || |sets|::contains (locals.copies, place))) || (source_home.view_mutable && !|local_records|::is_write_only(
                 locals,
-                place,
-                writable
-            );
+                place
+            ))) && !|local_records|::open_view_conflicts_borrow(locals, place, writable);
             let access_ok: bool = match {
                 byte_only -> !writable && source.access == |tags|::ACCESS_SHARED_BORROW,
                 writable -> source.access == |tags|::ACCESS_MUTABLE_BORROW && source_home.view_mutable,
@@ -2712,6 +2717,69 @@ machine view_copy_fields_match(
                         true -> false,
                         false -> view_copy_fields_match(locals, layout, source_home, target_place, field_index + 1)
                     }
+                }
+            }
+        }
+    }
+}
+
+machine copy_literal_bytes(
+    source: @[u8],
+    destination: @mutable [u8],
+    byte_index: u64
+)
+    requires byte_index <= source.length && source.length == destination.length
+    terminates by source.length - byte_index
+{
+    transition byte_index == source.length {
+        true -> {},
+        false -> {
+            destination[byte_index] = source[byte_index];
+            copy_literal_bytes(source, destination, byte_index + 1u64)
+        }
+    }
+}
+
+public machine read_byte_sequence_literal(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable ScalarOperation,
+    locals: @mutable |local_records|::Locals,
+    literals: @mutable [u8],
+    literal_count: @mutable u64
+) -> bool {
+    locals.retire = |sets|::PlaceSet { .. };
+    transition {
+        op.kind != |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || op.result.id != 0 || !same_type(op.result.scalar_type, unit_result_type()) -> false,
+        locals.vacant != 0 || locals.discard != 0 || locals.open_reference != 0 -> false,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            let dest_wire: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            let span: |wire|::ReadSpanResult = match dest_wire.status == |err|::CODEC_OK {
+                true -> |wire|::read_bytes_span(@mutable reader, bytes),
+                false -> |wire|::ReadSpanResult { status: dest_wire.status, start: 0u64, len: 0u64 }
+            };
+            let qual_count: |wire|::ReadU32Result = match span.status == |err|::CODEC_OK {
+                true -> |wire|::read_u32(@mutable reader, bytes),
+                false -> |wire|::ReadU32Result { status: span.status, value: 0u32 }
+            };
+            pos.offset = reader.offset;
+            let current_count: u64 = $literal_count;
+            let dest_place: u64 = |local_records|::local_id(locals, dest_wire.value);
+            transition {
+                dest_wire.status != |err|::CODEC_OK || span.status != |err|::CODEC_OK || qual_count.status != |err|::CODEC_OK || qual_count.value != 0u32 ->
+                    false,
+                span.start > bytes.length || span.len > bytes.length - span.start || span.len > 65535u64 -> false,
+                current_count > literals.length || span.len > literals.length - current_count -> false,
+                !|local_records|::establish_byte_literal(locals, dest_place) -> false,
+                _ -> {
+                    copy_literal_bytes(@bytes[span.start..span.start + span.len], @mutable literals[current_count..current_count + span.len], 0u64);
+                    $literal_count = current_count + span.len;
+                    op.left = dest_place;
+                    op.right = 0u64;
+                    op.constant = current_count;
+                    op.constant_high = span.len;
+                    true
                 }
             }
         }
@@ -3648,20 +3716,7 @@ machine read_blocks(
                         transition count.ok && end >= start && end <= ops.length {
                             false -> false,
                             _ -> {
-                                let ok: bool = read_operations(
-                                    qualifications,
-                                    locals,
-                                    bytes,
-                                    pos,
-                                    ops,
-                                    sites,
-                                    row.id,
-                                    body,
-                                    @mutable table.records,
-                                    arguments,
-                                    end,
-                                    start
-                                );
+                                let ok: bool = read_operations(qualifications, locals, bytes, pos, ops, sites, row.id, body, table, arguments, end, start);
                                 mutable guards: CrashGuards = CrashGuards { .. };
                                 transition ok && locals.vacant == 0 && read_exit(
                                         ops,

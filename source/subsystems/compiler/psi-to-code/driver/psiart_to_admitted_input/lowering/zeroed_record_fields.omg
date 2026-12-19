@@ -2483,6 +2483,144 @@ machine store_view_element(
     }
 }
 
+machine pack_literal_word(
+    literals: @[u8],
+    offset: u64,
+    chunk_bytes: u64
+) -> u64
+    requires chunk_bytes > 0 && chunk_bytes <= 8 && offset <= literals.length && chunk_bytes <= literals.length - offset
+{
+    pack(literals, offset, chunk_bytes, 0u64, 0u64)
+
+    machine pack(
+        literals: @[u8],
+        offset: u64,
+        chunk_bytes: u64,
+        byte_index: u64,
+        accumulated: u64
+    ) -> u64
+        requires byte_index <= chunk_bytes && chunk_bytes <= 8 && offset <= literals.length && chunk_bytes <= literals.length - offset
+        terminates by chunk_bytes - byte_index
+    {
+        transition byte_index == chunk_bytes {
+            true -> accumulated,
+            false -> {
+                let shift: u64 = byte_index *| 8u64;
+                let next_accumulated: u64 = accumulated | ((literals[offset + byte_index] as u64) <<% shift);
+                pack(literals, offset, chunk_bytes, byte_index + 1u64, next_accumulated)
+            }
+        }
+    }
+}
+
+machine store_literal_chunks(
+    literal: @[u8],
+    offset: u64,
+    base_ptr: u64,
+    locals: @mutable LocalFields,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> bool
+    requires offset <= literal.length && literal.length <= 65535u64
+    terminates by literal.length - offset
+{
+    transition offset == literal.length {
+        true -> true,
+        false -> {
+            let remaining: u64 = literal.length - offset;
+            let chunk_bytes: u64 = match {
+                remaining >= 8u64 -> 8u64,
+                remaining >= 4u64 -> 4u64,
+                remaining >= 2u64 -> 2u64,
+                _ -> 1u64
+            };
+            let val_reg: u64 = locals.next_register;
+            let at: u64 = $cursor;
+            transition {
+                val_reg == 0 || val_reg >= |ir|::MAX_ABSTRACT_VREGS || at >= operations.length -> false,
+                _ -> {
+                    let word: u64 = pack_literal_word(literal, offset, chunk_bytes);
+                    operations[at] = constant(val_reg, word);
+                    locals.next_register = val_reg + 1u64;
+                    let field: LocalField = LocalField {
+                        address: base_ptr,
+                        byte_offset: offset as u32,
+                        byte_size: chunk_bytes as u32,
+                        ..
+                    };
+                    let step: FieldStep = access_field(operations, at + 1u64, field, val_reg, 0u64, |ir|::SCALAR_TYPE_UNIT);
+                    transition step.ok {
+                        false -> false,
+                        true -> {
+                            $cursor = step.next_dest;
+                            store_literal_chunks(literal, offset + chunk_bytes, base_ptr, locals, operations, cursor)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lower_byte_literal(
+    literals: @[u8],
+    locals: @mutable LocalFields,
+    op: |body|::ScalarOperation,
+    dest: u64,
+    out_input: @mutable |ir|::AdmittedNativeInputProgram
+) -> FieldStep {
+    let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
+    let unit: bool = op.result.id == 0u64 && |body|::same_type(op.result.scalar_type, |body|::unit_result_type());
+    let place: u64 = op.left;
+    let literal_start: u64 = op.constant;
+    let byte_length: u64 = op.constant_high;
+    transition {
+        !unit || op.kind != |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL -> rejected,
+        place == 0 || place > locals.homes.length || !|sets|::contains (locals.layout.byte_views, place) -> rejected,
+        !|body|::same_type(|body|::local_field_type(@locals.layout, place, 0), |body|::address_type()) || !|body|::same_type(|body|::local_field_type(@locals.layout, place, 1), |body|::unsigned_type(64)) ->
+            rejected,
+        literal_start > literals.length || byte_length > literals.length - literal_start || byte_length > 65535u64 -> rejected,
+        _ -> {
+            let frame_bytes: u64 = match byte_length == 0u64 {
+                true -> 1u64,
+                false -> byte_length
+            };
+            mutable cursor: u64 = dest;
+            let base_ptr: u64 = frame_address(locals, frame_bytes, true, @mutable out_input.operations[..], @mutable cursor);
+            transition base_ptr == 0 || !store_literal_chunks(
+                    @literals[literal_start..literal_start + byte_length],
+                    0u64,
+                    base_ptr,
+                    locals,
+                    @mutable out_input.operations[..],
+                    @mutable cursor
+                ) {
+                true -> rejected,
+                false -> {
+                    let length_reg: u64 = locals.next_register;
+                    let len_at: u64 = cursor;
+                    transition {
+                        length_reg == 0 || length_reg >= |ir|::MAX_ABSTRACT_VREGS || len_at >= out_input.operations.length || !establish(locals, place, 2) ->
+                            rejected,
+                        _ -> {
+                            let pointer: LocalField = field_at(locals, place, 0);
+                            let extent: LocalField = field_at(locals, place, 1);
+                            transition store_field(locals, pointer, base_ptr) && store_field(locals, extent, length_reg) {
+                                false -> rejected,
+                                true -> {
+                                    out_input.operations[len_at] = constant(length_reg, byte_length);
+                                    locals.next_register = length_reg + 1u64;
+                                    FieldStep { ok: true, next_dest: len_at + 1u64 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine lower(
     records: @|inputs|::Table,
     arguments: @[u64],
