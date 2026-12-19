@@ -3910,14 +3910,13 @@ def committed_sources(snapshot, revision, package, imports=()):
             yield path, read(oid)
 
 
-def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT):
+def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, target='hosted'):
     if revision is not None:
         deployment_origins.check_revision(snapshot, revision)
     package_specs, dependency_edges = package_graph(snapshot=snapshot, revision=revision)
     imports = deployment_origins.hosted_imports(snapshot, revision)
     if not imports.keys() <= {root.encode('ascii') for _, root, _ in package_specs}:
         raise ValueError('explicit hosted import belongs to an absent package')
-    entry = package_specs[0][1] + '/main.omg'
     sources = []
     declarations = []
     build_sources = []
@@ -3940,6 +3939,11 @@ def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT):
             else:
                 sources.append((package, path, data))
     paths = [path for _, path, _ in sources]
+    # The two entry_start machines belong to different files. Older snapshots
+    # have only main.omg. The executed Build still has to confirm the binding.
+    root = package_specs[0][1]
+    alpha_entry = root + '/alpha_main.omg'
+    entry = alpha_entry if target == 'alpha_bootstrap' and alpha_entry in paths else root + '/main.omg'
     entry_unit = paths.index(entry)
     build_entries = []
     if with_build_sources:
@@ -3959,7 +3963,7 @@ def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT):
         build_sources if with_build_sources else None, build_entries if with_build_sources else None)
     manifest = {
         'contract': 'closed-source-set construction; not OCREQ admission',
-        'target': 'Alpha', 'entry_unit': entry_unit, 'entry_name': ENTRY_NAME.decode(),
+        'target': target, 'entry_unit': entry_unit, 'entry_name': ENTRY_NAME.decode(),
         'input_sha256': digest(wire), 'input_bytes': len(wire),
         'source_bytes': sum(len(data) for _, _, data in sources),
         'packages': [{'name': name, 'root': root, 'role': role, 'row': list(row)}
@@ -4042,7 +4046,7 @@ def main():
                  producer, args.output]
         if len({path.resolve() for path in paths}) != len(paths):
             parser.error('the constructor, input, manifests and output need distinct paths')
-    wire, manifest = compiler_input(with_build_sources=args.with_build_sources)
+    wire, manifest = compiler_input(with_build_sources=args.with_build_sources, target='alpha_bootstrap')
     args.input.parent.mkdir(parents=True, exist_ok=True)
     args.input.write_bytes(wire)
     manifest_path = args.input.with_suffix('.json')
@@ -4057,7 +4061,7 @@ def main():
     started = time.monotonic()
     result = subprocess.run([str(compiler)], input=wire, capture_output=True, check=False)
     tape, outcome = construction_observation(result.stdout, wire, manifest)
-    current, _ = compiler_input(with_build_sources=args.with_build_sources)
+    current, _ = compiler_input(with_build_sources=args.with_build_sources, target='alpha_bootstrap')
     unchanged = current == wire and digest(compiler.read_bytes()) == compiler_sha
     accepted = result.returncode == 0 and bool(tape) and unchanged
     receipt = {'compiler': str(compiler), 'compiler_kind': 'epsilon-executable', 'compiler_sha256': compiler_sha,

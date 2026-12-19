@@ -8,8 +8,12 @@ The [earlier 368-unit results](https://github.com/CathedralOS/Omega/blob/6d865a5
 
 ## Capture the hosted CLI
 
-The hosted CLI selects `source/application/main.omg` through
-`source/application/build.omg` and its interpreted Build, `product.omg`.
+The application Build selects `product.omg`. Its Alpha binding requests
+`alpha_main.omg::entry_start`. Linux, macOS and Windows request
+`main.omg::entry_start`. Construction and Alpha plan or probe packets
+select the Alpha file when present in the captured revision. Older revisions
+with a single entry file retain `main.omg`. Build replay checks the requested
+file and machine name against the executed binding.
 To capture this customer from immutable sources, run the following command
 from the repository root. Use the [hosted Build replay](#replay-the-selected-hosted-build)
 to check all roots from the same commit and prepare the selected constructor.
@@ -622,7 +626,7 @@ separate invocation bytes before reading its Build or Product.
 
 ### Plan a concrete target from the complete deployment
 
-The hosted CLI binds six hosted entries. Its Build has no Alpha entry.
+At `cffe9d4be687` the CLI bound six hosted entries and had no Alpha entry.
 Give the embedding a concrete target to replay the Builds independently
 of Product compilation. Keep the complete inventory. For example, at
 `cffe9d4be687` the [backend target Build](../../../source/subsystems/compiler/psi-to-code/targets/target/build.omg)
@@ -639,7 +643,8 @@ python3 "$tools/whole_request.py" "$work/plan" \
 
 Follow [the compiled deployment steps](#compile-epsilon-on-the-deployment-input-profile)
 with `$work/plan/whole.epsilon` as the source and `$work/plan/product.bin`
-as the guest input. The guest receives the same bytes for every target.
+as the guest input. Targets that share an entry file use the same packet.
+Changing the entry file changes the requested unit ordinal and packet digest.
 The source and input travel separately on this route. At the revision above
 the combined interpreter request exceeds 64 MiB.
 
