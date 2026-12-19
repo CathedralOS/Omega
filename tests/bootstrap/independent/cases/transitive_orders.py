@@ -31076,6 +31076,376 @@ public machine main() -> u8 {
     ]
     return positives, negatives
 
+
+def terminates_arrow_and_weighted_polynomial_rank_cases():
+    """PR #152: explicit `-> |nat|::Nat::Descending` arrow syntax on expression forms,
+    wide u64 constant weights (>= 2^30) and widening casts, dynamic weight pairs (`W * a + b`),
+    weighted slice-difference pairs (`W * (s.length - idx) + b`), 4-term weighted quads,
+    and u64 StrictOrder overflow safety for shifted-param ranks."""
+    nat_src = b"public data Nat {}\n"
+
+    pos_arrow_descending = b"""use {omega}/language/core/math/nat.omg as nat;
+machine sum_slice(xs: @[u64], idx: u64, acc: u64) -> u64
+    requires idx <= xs.length && acc <= 1000u64
+    terminates by (xs.length - idx) -> |nat|::Nat::Descending
+{
+    match idx >= xs.length {
+        true -> acc,
+        false -> {
+            let v: u64 = xs[idx];
+            match v <= 100u64 && acc <= 900u64 {
+                true -> sum_slice(xs, idx + 1u64, acc + v),
+                false -> acc
+            }
+        }
+    }
+}
+machine param_arrow_scan(limit: u64, cur: u64, acc: u64) -> u64
+    requires limit <= 16u64 && cur <= limit && acc <= 1000u64
+    terminates by (limit - cur) -> |nat|::Nat::Descending
+{
+    match cur >= limit {
+        true -> acc,
+        false -> match acc <= 900u64 {
+            true -> param_arrow_scan(limit, cur + 1u64, acc + 10u64),
+            false -> acc
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable a: [u64; 3] = [4u64, 5u64, 3u64];
+    let s1: u64 = sum_slice(@a[0..3], 0u64, 0u64);
+    let s2: u64 = param_arrow_scan(3u64, 0u64, 0u64);
+    match s1 == 12u64 && s2 == 30u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    pos_wide_and_cast_pair = b"""machine wide_cast_pair(a: u32, b: u64, acc: u64) -> u64
+    requires a <= 3u32 && b <= 4u64 && acc <= 100u64
+    terminates by 4294967296u64 * (a as u64) + b
+{
+    match b > 0u64 {
+        true -> match acc <= 90u64 {
+            true -> wide_cast_pair(a, b - 1u64, acc + 2u64),
+            false -> acc
+        },
+        false -> match a > 0u32 {
+            true -> match acc <= 90u64 {
+                true -> wide_cast_pair(a - 1u32, 3u64, acc + 1u64),
+                false -> acc
+            },
+            false -> acc
+        }
+    }
+}
+machine wide_triple(a: u64, b: u64, c: u64, acc: u64) -> u64
+    requires a <= 2u64 && b <= 2u64 && c <= 1u64 && acc <= 100u64
+    terminates by 4294967296u64 * a + 2u64 * b + c
+{
+    match c > 0u64 {
+        true -> match acc <= 90u64 {
+            true -> wide_triple(a, b, 0u64, acc + 1u64),
+            false -> acc
+        },
+        false -> match b > 0u64 {
+            true -> match acc <= 90u64 {
+                true -> wide_triple(a, b - 1u64, 1u64, acc + 1u64),
+                false -> acc
+            },
+            false -> match a > 0u64 {
+                true -> match acc <= 90u64 {
+                    true -> wide_triple(a - 1u64, 2u64, 1u64, acc + 1u64),
+                    false -> acc
+                },
+                false -> acc
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    let r1: u64 = wide_cast_pair(2u32, 1u64, 0u64);
+    let r2: u64 = wide_triple(1u64, 1u64, 1u64, 0u64);
+    match r1 == 16u64 && r2 == 9u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    pos_dyn_weight_pair = b"""machine stride_dfs(stack: @[u64], stack_stride: u64, rem: u64, sp: u64, acc: u64) -> u64
+    requires stack.length <= 16u64
+    requires stack_stride == stack.length + 1u64
+    requires sp <= stack.length
+    requires rem <= 8u64
+    requires acc <= 100u64
+    terminates by stack_stride * rem + sp
+{
+    match sp > 0u64 {
+        true -> match acc <= 90u64 {
+            true -> stride_dfs(stack, stack_stride, rem, sp - 1u64, acc + 3u64),
+            false -> acc
+        },
+        false -> match rem > 0u64 {
+            true -> match acc <= 90u64 {
+                true -> stride_dfs(stack, stack_stride, rem - 1u64, stack.length, acc + 1u64),
+                false -> acc
+            },
+            false -> acc
+        }
+    }
+}
+machine cap_plus_one(cap: u64, rem: u64, sp: u64, acc: u64) -> u64
+    requires cap <= 8u64 && sp <= cap && rem <= 4u64 && acc <= 100u64
+    terminates by (((cap + 1u64) * rem) + sp)
+{
+    match sp > 0u64 {
+        true -> match acc <= 90u64 {
+            true -> cap_plus_one(cap, rem, sp - 1u64, acc + 2u64),
+            false -> acc
+        },
+        false -> match rem > 0u64 {
+            true -> match acc <= 90u64 {
+                true -> cap_plus_one(cap, rem - 1u64, cap, acc + 1u64),
+                false -> acc
+            },
+            false -> acc
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable st: [u64; 3] = [0u64, 0u64, 0u64];
+    let r1: u64 = stride_dfs(@st[0..3], 4u64, 2u64, 1u64, 0u64);
+    let r2: u64 = cap_plus_one(2u64, 2u64, 1u64, 0u64);
+    match r1 == 23u64 && r2 == 12u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    pos_weighted_slice_diff = b"""machine pool_dfs(stack: @[u64], stack_stride: u64, stack_len: u64, pool: @[u64], pool_len: u64, acc: u64) -> u64
+    requires stack.length <= 16u64
+    requires stack_stride == stack.length + 1u64
+    requires stack_len <= stack.length
+    requires pool.length <= 16u64
+    requires pool_len <= pool.length
+    requires acc <= 100u64
+    terminates by stack_stride * (pool.length - pool_len) + stack_len
+{
+    match stack_len == 0u64 {
+        true -> acc,
+        false -> match pool_len < pool.length {
+            true -> match acc <= 90u64 {
+                true -> pool_dfs(stack, stack_stride, stack.length, pool, pool_len + 1u64, acc + 5u64),
+                false -> acc
+            },
+            false -> match acc <= 90u64 {
+                true -> pool_dfs(stack, stack_stride, stack_len - 1u64, pool, pool_len, acc + 1u64),
+                false -> acc
+            }
+        }
+    }
+}
+machine subst_dfs(pending: @[u64], pending_len: u64, seen: @[u64], seen_len: u64, acc: u64) -> u64
+    requires pending.length <= 16u64 && seen.length <= 16u64
+    requires pending_len <= pending.length && seen_len <= seen.length && acc <= 100u64
+    terminates by (((pending.length + 1u64) * (seen.length - seen_len)) + pending_len)
+{
+    match pending_len == 0u64 {
+        true -> acc,
+        false -> match seen_len < seen.length {
+            true -> match acc <= 90u64 {
+                true -> subst_dfs(pending, pending.length, seen, seen_len + 1u64, acc + 4u64),
+                false -> acc
+            },
+            false -> match acc <= 90u64 {
+                true -> subst_dfs(pending, pending_len - 1u64, seen, seen_len, acc + 1u64),
+                false -> acc
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable st: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable pl: [u64; 2] = [0u64, 0u64];
+    let r1: u64 = pool_dfs(@st[0..3], 4u64, 1u64, @pl[0..2], 0u64, 0u64);
+    let r2: u64 = subst_dfs(@st[0..3], 1u64, @pl[0..2], 0u64, 0u64);
+    match r1 == 13u64 && r2 == 11u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    pos_weighted_quad = b"""machine quad_dfs(pushes: u64, edges: u64, depth: u64, phase: u64, acc: u64) -> u64
+    requires pushes <= 2u64 && edges <= 4u64 && depth <= 3u64 && phase <= 1u64 && acc <= 200u64
+    terminates by 4294967296u64 * pushes + 4u64 * edges + 2u64 * depth + phase
+{
+    match phase == 1u64 {
+        true -> match acc <= 190u64 {
+            true -> quad_dfs(pushes, edges, depth, 0u64, acc + 1u64),
+            false -> acc
+        },
+        false -> match edges > 0u64 {
+            true -> match acc <= 190u64 {
+                true -> quad_dfs(pushes, edges - 1u64, depth, 1u64, acc + 2u64),
+                false -> acc
+            },
+            false -> match depth > 0u64 {
+                true -> match acc <= 190u64 {
+                    true -> quad_dfs(pushes, 0u64, depth - 1u64, 1u64, acc + 3u64),
+                    false -> acc
+                },
+                false -> match pushes > 0u64 {
+                    true -> match acc <= 190u64 {
+                        true -> quad_dfs(pushes - 1u64, 2u64, 1u64, 0u64, acc + 4u64),
+                        false -> acc
+                    },
+                    false -> acc
+                }
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    let r: u64 = quad_dfs(1u64, 1u64, 1u64, 1u64, 0u64);
+    match r == 22u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # Negative 1: non-decreasing explicit `-> |nat|::Nat::Descending` rank (idx unchanged)
+    neg_arrow_nondecreasing = b"""use {omega}/language/core/math/nat.omg as nat;
+machine bad_arrow(xs: @[u64], idx: u64) -> u64
+    requires idx <= xs.length
+    terminates by (xs.length - idx) -> |nat|::Nat::Descending
+{
+    match idx >= xs.length {
+        true -> 0u64,
+        false -> bad_arrow(xs, idx)
+    }
+}
+public machine main() -> u8 {
+    mutable a: [u64; 2] = [1u64, 2u64];
+    let r: u64 = bad_arrow(@a[0..2], 0u64);
+    match r == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # Negative 2: dynamic weight pair where sp' == stack_stride (NOT < stack_stride)
+    neg_dyn_weight_sp_not_lt = b"""machine bad_stride(stack: @[u64], stack_stride: u64, rem: u64, sp: u64) -> u64
+    requires stack.length <= 16u64
+    requires stack_stride == stack.length + 1u64
+    requires sp <= stack_stride
+    requires rem <= 8u64
+    terminates by stack_stride * rem + sp
+{
+    match rem == 0u64 {
+        true -> 0u64,
+        false -> bad_stride(stack, stack_stride, rem - 1u64, stack_stride)
+    }
+}
+public machine main() -> u8 {
+    mutable st: [u64; 2] = [0u64, 0u64];
+    let r: u64 = bad_stride(@st[0..2], 3u64, 2u64, 0u64);
+    match r == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # Negative 3: dynamic weight mutated across recursive call
+    neg_dyn_weight_mutated = b"""machine bad_mut_stride(w: u64, rem: u64, sp: u64) -> u64
+    requires w >= 1u64 && w <= 16u64 && sp < w && rem <= 8u64
+    terminates by w * rem + sp
+{
+    match rem == 0u64 {
+        true -> 0u64,
+        false -> match w < 16u64 {
+            true -> bad_mut_stride(w + 1u64, rem - 1u64, 0u64),
+            false -> 0u64
+        }
+    }
+}
+public machine main() -> u8 {
+    let r: u64 = bad_mut_stride(2u64, 2u64, 0u64);
+    match r == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # Negative 4: wide u64 constant weight without upper bound on `a` (entry overflow)
+    neg_wide_overflow = b"""machine bad_wide(a: u64, b: u64) -> u64
+    requires b <= 4u64
+    terminates by 4294967296u64 * a + b
+{
+    match a == 0u64 {
+        true -> 0u64,
+        false -> bad_wide(a - 1u64, 0u64)
+    }
+}
+public machine main() -> u8 {
+    let r: u64 = bad_wide(1u64, 0u64);
+    match r == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # Negative 5: weighted slice-diff with non-decreasing (pool_len unchanged, stack_len unchanged)
+    neg_slice_diff_stall = b"""machine bad_slice_diff(stack: @[u64], stack_stride: u64, stack_len: u64, pool: @[u64], pool_len: u64) -> u64
+    requires stack.length <= 16u64
+    requires stack_stride == stack.length + 1u64
+    requires stack_len <= stack.length
+    requires pool.length <= 16u64
+    requires pool_len <= pool.length
+    terminates by stack_stride * (pool.length - pool_len) + stack_len
+{
+    match stack_len == 0u64 {
+        true -> 0u64,
+        false -> bad_slice_diff(stack, stack_stride, stack_len, pool, pool_len)
+    }
+}
+public machine main() -> u8 {
+    mutable st: [u64; 2] = [0u64, 0u64];
+    mutable pl: [u64; 2] = [0u64, 0u64];
+    let r: u64 = bad_slice_diff(@st[0..2], 3u64, 1u64, @pl[0..2], 0u64);
+    match r == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # Negative 6: 4-term quad where c decreases by 1 but d resets to 2 == W2 (NOT strictly decreasing)
+    neg_quad_d_not_lt_w2 = b"""machine bad_quad(pushes: u64, edges: u64, depth: u64, phase: u64) -> u64
+    requires pushes <= 2u64 && edges <= 4u64 && depth <= 3u64 && phase <= 2u64
+    terminates by 4294967296u64 * pushes + 4u64 * edges + 2u64 * depth + phase
+{
+    match depth == 0u64 {
+        true -> 0u64,
+        false -> bad_quad(pushes, edges, depth - 1u64, 2u64)
+    }
+}
+public machine main() -> u8 {
+    let r: u64 = bad_quad(0u64, 0u64, 2u64, 0u64);
+    match r == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    p1 = encode([("app", 0), ("omega_language_core", 1)], [], [(0, pos_arrow_descending), (1, nat_src)], 0, b"main", paths=["main.omg", "math/nat.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_wide_and_cast_pair)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_dyn_weight_pair)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_weighted_slice_diff)], 0, b"main", paths=["main.omg"])[0]
+    p5 = encode([("app", 0)], [], [(0, pos_weighted_quad)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0), ("omega_language_core", 1)], [], [(0, neg_arrow_nondecreasing), (1, nat_src)], 0, b"main", paths=["main.omg", "math/nat.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_dyn_weight_sp_not_lt)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_dyn_weight_mutated)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_wide_overflow)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_slice_diff_stall)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_quad_d_not_lt_w2)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("terminates-arrow-nat-descending-pr152", p1, 42),
+            ("terminates-wide-u64-and-cast-pr152", p2, 42),
+            ("terminates-dyn-weight-pair-pr152", p3, 42),
+            ("terminates-weighted-slice-diff-pr152", p4, 42),
+            ("terminates-weighted-quad-pr152", p5, 42),
+        ],
+        [
+            ("terminates-arrow-nondecreasing-pr152", n1, (2, n1r[0][1] + neg_arrow_nondecreasing.index(b"bad_arrow(xs, idx)"))),
+            ("terminates-dyn-weight-sp-not-lt-pr152", n2, (1, n2r[0][1] + neg_dyn_weight_sp_not_lt.index(b"machine bad_stride"))),
+            ("terminates-dyn-weight-mutated-pr152", n3, (2, n3r[0][1] + neg_dyn_weight_mutated.index(b"bad_mut_stride(w + 1u64"))),
+            ("terminates-wide-u64-overflow-pr152", n4, (1, n4r[0][1] + neg_wide_overflow.index(b"machine bad_wide"))),
+            ("terminates-slice-diff-stall-pr152", n5, (2, n5r[0][1] + neg_slice_diff_stall.index(b"bad_slice_diff(stack, stack_stride"))),
+            ("terminates-quad-d-not-lt-w2-pr152", n6, (2, n6r[0][1] + neg_quad_d_not_lt_w2.index(b"bad_quad(pushes, edges, depth - 1u64"))),
+        ],
+    )
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -31544,6 +31914,9 @@ if __name__ == "__main__":
     fw_pr154_pos, fw_pr154_neg = facade_wire_pfield_eq_cond_pair_and_preserved_mut_place_cases()
     programs.extend(fw_pr154_pos)
     refusals.extend(fw_pr154_neg)
+    tr_pr152_pos, tr_pr152_neg = terminates_arrow_and_weighted_polynomial_rank_cases()
+    programs.extend(tr_pr152_pos)
+    refusals.extend(tr_pr152_neg)
     run_cases(__doc__, programs, refusals)
 
 
