@@ -37919,6 +37919,449 @@ public machine main() -> u8 { 0u8 }
     ]
     return positives, negatives
 
+
+def calls_and_natural_ranking_pr175_cases():
+    def pos_case(name, src):
+        wire, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, 42)
+
+    def neg_case(name, src, needle, code=2):
+        wire, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        off = rows[0][1] + src.index(needle)
+        return (name, wire, (code, off))
+
+    # 1. Constant-sum upper (`MAX_P + 1u8 - pass`) and 3-member fixed-array `.length` rank (`table.names.length - slot`).
+    pos_const_arr = b"""
+const MAX_P: u8 = 4u8;
+
+data NameTable [copy] {
+    names: [u64; 4];
+}
+
+machine step_pass(pass: u8, acc: u64) -> u64
+    requires pass <= MAX_P + 1u8
+    terminates by MAX_P + 1u8 - pass
+{
+    match pass <= MAX_P && acc < 1000u64 {
+        true -> step_pass(pass + 1u8, acc + 6u64),
+        false -> acc
+    }
+}
+
+machine scan_table(table: @mutable NameTable, slot: u64, acc: u64) -> u64
+    requires slot <= table.names.length
+    terminates by table.names.length - slot
+{
+    match slot < table.names.length && acc < 1000u64 {
+        true -> {
+            table.names[slot] = slot + 1u64;
+            scan_table(table, slot + 1u64, acc + 3u64)
+        },
+        false -> acc
+    }
+}
+
+public machine main() -> u8 {
+    mutable t: NameTable = NameTable { names: [0u64, 0u64, 0u64, 0u64] };
+    let a: u64 = step_pass(0u8, 0u64);
+    let b: u64 = scan_table(@mutable t, 0u64, 0u64);
+    match a == 30u64 && b == 12u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_const_arr = b"""
+const MAX_P: u8 = 4u8;
+
+machine step_pass(pass: u8, acc: u64) -> u64
+    terminates by MAX_P + 1u8 - pass
+{
+    match pass <= MAX_P {
+        true -> step_pass(pass + 1u8, acc),
+        false -> acc
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = step_pass(0u8, 0u64);
+    match a == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    # 2. Unsigned u32::MAX rank on u64 (`4294967295 - index`) and widened cast (`4294967295u64 - (offset as u64)`).
+    pos_u32_max = b"""
+machine count_u64(index: u64, limit: u64, acc: u64) -> u64
+    requires index <= 4294967295
+    terminates by 4294967295 - index
+{
+    match index < limit && index < 4294967295 && acc < 1000u64 {
+        true -> count_u64(index + 1u64, limit, acc + 7u64),
+        false -> acc
+    }
+}
+
+machine count_cast(offset: u32, limit: u32, acc: u64) -> u64
+    terminates by 4294967295u64 - (offset as u64)
+{
+    match offset < limit && offset < 4294967295u32 && acc < 1000u64 {
+        true -> count_cast(offset + 1u32, limit, acc + 7u64),
+        false -> acc
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = count_u64(0u64, 3u64, 0u64);
+    let b: u64 = count_cast(0u32, 3u32, 0u64);
+    match a == 21u64 && b == 21u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_u32_max = b"""
+machine count_u64(index: u64, limit: u64, acc: u64) -> u64
+    terminates by 4294967295 - index
+{
+    match index < limit && index < 4294967295 {
+        true -> count_u64(index + 1u64, limit, acc),
+        false -> acc
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = count_u64(0u64, 1u64, 0u64);
+    match a == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    # 3. Weighted slice-diff + param-diff rank (`257u64 * (edges.length - edge_idx) + (node_count - alias_w)`).
+    pos_wsdpd = b"""
+machine scan_edges(
+    node_count: u64,
+    edges: @[u64],
+    edge_idx: u64,
+    alias_w: u64,
+    acc: u64
+) -> u64
+    requires node_count <= 256u64 && edges.length <= 1000u64 && edge_idx <= edges.length && alias_w <= node_count
+    terminates by 257u64 * (edges.length - edge_idx) + (node_count - alias_w)
+{
+    match edge_idx < edges.length && acc < 1000u64 {
+        false -> acc,
+        true ->
+            match alias_w >= node_count {
+                true -> scan_edges(node_count, edges, edge_idx + 1u64, 0u64, acc),
+                false -> scan_edges(node_count, edges, edge_idx, alias_w + 1u64, acc + 7u64)
+            }
+    }
+}
+
+public machine main() -> u8 {
+    let edges: [u64; 2] = [1u64, 2u64];
+    let total: u64 = scan_edges(3u64, @edges[..], 0u64, 0u64, 0u64);
+    match total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_wsdpd = b"""
+machine scan_edges(
+    node_count: u64,
+    edges: @[u64],
+    edge_idx: u64,
+    alias_w: u64,
+    acc: u64
+) -> u64
+    requires node_count <= 257u64 && edges.length <= 1000u64 && edge_idx <= edges.length && alias_w <= node_count
+    terminates by 257u64 * (edges.length - edge_idx) + (node_count - alias_w)
+{
+    match edge_idx < edges.length {
+        false -> acc,
+        true ->
+            match alias_w >= node_count {
+                true -> scan_edges(node_count, edges, edge_idx + 1u64, 0u64, acc),
+                false -> scan_edges(node_count, edges, edge_idx, alias_w + 1u64, acc)
+            }
+    }
+}
+
+public machine main() -> u8 {
+    let edges: [u64; 1] = [1u64];
+    let total: u64 = scan_edges(1u64, @edges[..], 0u64, 0u64, 0u64);
+    match total == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    # 4. Shifted record-field rank (`base.operand_count + 1u64 - idx`) and record-field OffsetOrder.
+    pos_shifted_rf = b"""
+data Row [copy] {
+    operand_count: u64;
+}
+
+machine walk_row(base: @Row, idx: u64, acc: u64) -> u64
+    requires base.operand_count < 8u64
+    requires idx <= base.operand_count + 1u64
+    terminates by base.operand_count + 1u64 - idx
+{
+    transition idx < base.operand_count + 1u64 && acc < 1000u64 {
+        false -> acc,
+        true -> walk_row(base, idx + 1u64, acc + 7u64)
+    }
+}
+
+public machine main() -> u8 {
+    let r: Row = Row { operand_count: 5u64 };
+    let total: u64 = walk_row(@r, 0u64, 0u64);
+    match total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_shifted_rf = b"""
+data Row [copy] {
+    operand_count: u64;
+}
+
+machine walk_row(base: @Row, idx: u64, acc: u64) -> u64
+    requires idx <= base.operand_count + 1u64
+    terminates by base.operand_count + 1u64 - idx
+{
+    transition idx < base.operand_count + 1u64 {
+        false -> acc,
+        true -> walk_row(base, idx + 1u64, acc)
+    }
+}
+
+public machine main() -> u8 {
+    let r: Row = Row { operand_count: 5u64 };
+    let total: u64 = walk_row(@r, 0u64, 0u64);
+    match total == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    # 5. JoinedMatchValue + MatchExpr call-site arm-splitting with outer guard preservation.
+    pos_joined_call = b"""
+machine expand(blocks: @[u64], tail_index: u64) -> u64
+    requires tail_index <= blocks.length
+    ensures result >= tail_index && result <= blocks.length
+{
+    match tail_index < blocks.length {
+        true -> tail_index + 1u64,
+        false -> tail_index
+    }
+}
+
+machine walk_worklist(blocks: @[u64], head_index: u64, tail_index: u64) -> u64
+    requires head_index <= tail_index && tail_index <= blocks.length
+    terminates by blocks.length - head_index
+{
+    transition head_index < tail_index {
+        false -> head_index,
+        true -> {
+            let v: u64 = blocks[head_index];
+            let next_tail: u64 = match v < blocks.length {
+                true -> {
+                    let bump: u64 = blocks[v];
+                    match bump > 0u64 {
+                        true -> expand(blocks, tail_index),
+                        false -> tail_index
+                    }
+                },
+                false -> tail_index
+            };
+            walk_worklist(blocks, head_index + 1u64, next_tail)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let b: [u64; 3] = [1u64, 2u64, 0u64];
+    let n: u64 = walk_worklist(@b[..], 0u64, 1u64);
+    match n == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_joined_call = b"""
+machine walk_worklist(blocks: @[u64], head_index: u64, tail_index: u64) -> u64
+    requires blocks.length < 100u64 && head_index <= tail_index && tail_index <= blocks.length
+    terminates by blocks.length - head_index
+{
+    transition head_index < tail_index {
+        false -> head_index,
+        true -> {
+            let v: u64 = blocks[head_index];
+            let next_tail: u64 = match v < blocks.length {
+                true -> {
+                    let bad: u64 = blocks.length + 1u64;
+                    bad
+                },
+                false -> tail_index
+            };
+            walk_worklist(blocks, head_index + 1u64, next_tail)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let b: [u64; 2] = [1u64, 0u64];
+    let n: u64 = walk_worklist(@b[..], 0u64, 1u64);
+    match n == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    # 6. Local immutable SliceSubrange length equality (suffix `a.length - b.length..a.length`) and prefix order (`0..n`).
+    pos_subrange_call = b"""
+machine bytes_eq(a: @[u8], b: @[u8]) -> bool
+    requires a.length == b.length
+{
+    match a.length > 0u64 {
+        true -> a[0u64] == b[0u64],
+        false -> true
+    }
+}
+
+machine prefix_ok(active: @[u8], slots: @[u8]) -> bool
+    requires active.length <= slots.length
+{
+    active.length <= slots.length
+}
+
+machine check_views(a: @[u8], b: @[u8], n: u64) -> bool
+    requires n <= a.length && n <= b.length
+{
+    match a.length < b.length {
+        true -> false,
+        false -> {
+            let offset: u64 = a.length - b.length;
+            let tail: @[u8] = @a[offset..a.length];
+            let active: @[u8] = @a[0u64..n];
+            bytes_eq(tail, b) && prefix_ok(active, b)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let b: [u8; 2] = [3u8, 4u8];
+    match check_views(@a[..], @b[..], 2u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_subrange_call = b"""
+machine bytes_eq(a: @[u8], b: @[u8]) -> bool
+    requires a.length == b.length
+{
+    a.length == b.length
+}
+
+machine check_views(a: @[u8], b: @[u8]) -> bool {
+    match a.length < b.length || b.length == 0u64 {
+        true -> false,
+        false -> {
+            let offset: u64 = a.length - b.length;
+            let tail: @[u8] = @a[offset..(a.length - 1u64)];
+            bytes_eq(tail, b)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let b: [u8; 2] = [3u8, 4u8];
+    match check_views(@a[..], @b[..]) { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    # 7. Negated boolean branch guard on MatchExpr fallback arm (selected_liveness_flow cyclic wrap).
+    pos_bool_fb = b"""
+machine enqueue_preds(
+    block_count: u64,
+    queue: @mutable [u64],
+    q_tail: u64,
+    remaining: u64
+) -> u64
+    requires block_count > 0u64 && block_count <= queue.length && q_tail < block_count && q_tail < queue.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> q_tail,
+        true -> {
+            queue[q_tail] = remaining;
+            let next_tail: u64 = match q_tail + 1u64 == block_count {
+                true -> 0u64,
+                false -> q_tail + 1u64
+            };
+            enqueue_preds(block_count, queue, next_tail, remaining - 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable q: [u64; 3] = [0u64, 0u64, 0u64];
+    let end_tail: u64 = enqueue_preds(3u64, @mutable q[..], 1u64, 4u64);
+    match end_tail == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_bool_fb = b"""
+machine enqueue_preds(
+    block_count: u64,
+    queue: @mutable [u64],
+    q_tail: u64,
+    remaining: u64
+) -> u64
+    requires block_count > 0u64 && block_count <= queue.length && q_tail < block_count && q_tail < queue.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> q_tail,
+        true -> {
+            queue[q_tail] = remaining;
+            let next_tail: u64 = match q_tail == block_count {
+                true -> 0u64,
+                false -> q_tail + 1u64
+            };
+            enqueue_preds(block_count, queue, next_tail, remaining - 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable q: [u64; 3] = [0u64, 0u64, 0u64];
+    let end_tail: u64 = enqueue_preds(3u64, @mutable q[..], 1u64, 4u64);
+    match end_tail == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    positives = [
+        pos_case("pr175_const_add_and_array_len_rank", pos_const_arr),
+        pos_case("pr175_u32_max_and_cast_rank", pos_u32_max),
+        pos_case("pr175_weighted_slice_diff_plus_diff_rank", pos_wsdpd),
+        pos_case("pr175_shifted_record_field_rank", pos_shifted_rf),
+        pos_case("pr175_joined_match_call_bounds", pos_joined_call),
+        pos_case("pr175_subrange_slice_length_and_suffix_eq", pos_subrange_call),
+        pos_case("pr175_bool_match_fallback_call_bounds", pos_bool_fb),
+    ]
+    refusals = [
+        neg_case("pr175_const_add_rank_missing_requires", neg_const_arr, b"machine step_pass", code=1),
+        neg_case("pr175_u32_max_rank_missing_requires", neg_u32_max, b"machine count_u64", code=1),
+        neg_case("pr175_weighted_slice_diff_overflow_weight", neg_wsdpd, b"scan_edges(node_count, edges, edge_idx + 1u64, 0u64, acc)"),
+        neg_case("pr175_shifted_rf_missing_overflow_guard", neg_shifted_rf, b"machine walk_row", code=1),
+        neg_case("pr175_joined_match_call_overflow_arm", neg_joined_call, b"walk_worklist(blocks, head_index + 1u64, next_tail)"),
+        neg_case("pr175_subrange_suffix_len_mismatch", neg_subrange_call, b"bytes_eq(tail, b)"),
+        neg_case("pr175_bool_match_fallback_unbounded_inc", neg_bool_fb, b"enqueue_preds(block_count, queue, next_tail, remaining - 1u64)"),
+    ]
+    return positives, refusals
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -38453,6 +38896,9 @@ if __name__ == "__main__":
     si_pr174_pos, si_pr174_neg = slice_indexing_and_subslice_bounds_pr174_cases()
     programs.extend(si_pr174_pos)
     refusals.extend(si_pr174_neg)
+    cr_pr175_pos, cr_pr175_neg = calls_and_natural_ranking_pr175_cases()
+    programs.extend(cr_pr175_pos)
+    refusals.extend(cr_pr175_neg)
     run_cases(__doc__, programs, refusals)
 
 
