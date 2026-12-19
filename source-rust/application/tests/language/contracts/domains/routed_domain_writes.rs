@@ -742,6 +742,104 @@ machine build(builder: @mutable BuildPlan) {
 }
 
 #[test]
+fn native_mutable_byte_view_checks_the_callers_backing() {
+    // Native calls are checked only. No foreign routine is loaded or executed.
+    let source = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
+
+public data Page {
+    bytes: [u8; 4];
+}
+public domain Page::Sealed access Policy;
+Policy satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none
+    {
+        mutable p: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(seal_page)] });
+        |access|::allow_writers(@mutable p, schema, []);
+        p
+    }
+}
+machine seal_page(
+) -> Page in Page::Sealed {
+    Page { bytes: [0, 0, 0, 0] } as + Page::Sealed
+}
+public data Pages {
+    fixed: Page in Page::Sealed;
+    scratch: [u8; 4];
+}
+public boundary trait Native {
+    machine read(
+        stream: u64,
+        out: @mutable [u8],
+        length: u32
+    ) -> i32
+        reaches Native;
+}
+machine fill(
+    out: @mutable [u8]
+)
+    reaches Native
+{
+    _ = Native::read(0, out, 1);
+}
+machine relay(
+    pages: @mutable Pages
+)
+    reaches Native
+{
+    fill(@mutable pages.ARRAY[1..3]);
+}
+public machine main()
+    reaches Native + |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution
+{
+    mutable pages: Pages = Pages { fixed: seal_page(), scratch: [0, 0, 0, 0] };
+    relay(@mutable pages);
+}"#;
+    let build = r#"use main.omg as app;
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/memory/unsafe.omg as trust;
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "native_views" };
+    Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::Native::read>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "shlwapi.dll", export: "IStream_Read" }
+        }
+    );
+}"#;
+    for (label, field, allowed) in [
+        ("native-writable-slice", "scratch", true),
+        ("native-sealed-slice", "fixed.bytes", false),
+    ] {
+        let main = source.replace("ARRAY", field);
+        let (ok, report) = project::check(
+            label,
+            &[("main.omg", &main), ("build.omg", build)],
+            &["--check", "--target", "windows_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{label}: {report}");
+        if !allowed {
+            assert!(
+                report.contains("not allowed to write")
+                    || report.contains("memory accesses are unresolved"),
+                "{label}: {report}"
+            );
+        }
+    }
+}
+
+#[test]
 fn runtime_indexed_reference_borrows_enforce_domain_policies_in_loops() {
     let source = r#"
 use {omega}/language/core/memory/access.omg;

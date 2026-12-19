@@ -2066,22 +2066,33 @@ impl<'a> Permissions<'_, 'a> {
                 }
                 continue;
             }
-            // A direct shared byte slice lends just its backing bytes.
-            // The query below follows those bytes through callers, including
-            // views into arrays whose owners restrict reads. Nested loans
-            // still require their own account.
-            let shared_bytes = allowed_domains.is_empty()
-                && formal.access == terminal_psi::StructuralAccess::SharedBorrow
+            // A native byte slice has one backing loan, checked below with
+            // the access mode of the parameter. Keep opaque provider writes
+            // on the existing public-contract path.
+            let direct_bytes = allowed_domains.is_empty()
                 && formal.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted
                 && query.is_some()
                 && types.find(formal.structural_type).is_some_and(|ty| {
-                    matches!(
-                        ty.shape,
-                        terminal_psi::StructuralTypeShape::ByteSequence(carrier)
-                            if carrier.is_shared_readable_view()
-                    )
+                    let terminal_psi::StructuralTypeShape::ByteSequence(carrier) = ty.shape else {
+                        return false;
+                    };
+                    match formal.access {
+                        terminal_psi::StructuralAccess::SharedBorrow => {
+                            carrier.is_shared_readable_view()
+                        }
+                        terminal_psi::StructuralAccess::MutableBorrow => {
+                            matches!(
+                                carrier,
+                                terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                    access: None
+                                        | Some(terminal_psi::StructuralAccess::MutableBorrow)
+                                }
+                            ) && self.module.boundary_calling_abi(*boundary).is_ok()
+                        }
+                        _ => false,
+                    }
                 });
-            if !shared_bytes
+            if !direct_bytes
                 && !crate::borrowed_result_leaves(
                     types,
                     formal.structural_type,
