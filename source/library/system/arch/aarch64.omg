@@ -2252,6 +2252,7 @@ asm machine vudot(
     right: @Uint8x16
 )
     crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1))
+        || (|arm|::cpu_supports(|arm|::Feature::Neon) && !|arm|::cpu_supports(|arm|::Feature::DotProd))
 {
     vudot $destination, left.lanes, right.lanes;
     ret;

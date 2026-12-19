@@ -39,7 +39,7 @@ fn timings_leave_the_report_and_wire_unchanged() {
     for label in [
         "Product / Product/resolve:",
         "Product / Psi 05:",
-        "Product / Psi 06:",
+        "Product / Product/judge:",
         "Product / Product/publish:",
     ] {
         assert!(trace.contains(label), "{trace}");
