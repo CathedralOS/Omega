@@ -6488,8 +6488,8 @@ machine literal_qualification(
     let domain: u64 = inst.imm_u64;
     transition {
         source == 0 || source > slot || source > program.insts.length || inst.arg_b != 0 -> false,
-        domain == 0 || domain > typed.domain_predicates.length -> false,
-        |tside|::type_kind(@typed.pool, inst.type_id) != |tside|::TY_KIND_REFERENCE -> false,
+        domain == 0 || domain > typed.domain_predicates.length || domain > typed.sym_types.length -> false,
+        typed.sym_types[domain - 1] != |tside|::reference_carrier(@typed.pool, inst.type_id) -> false,
         _ -> {
             let literal: |lpir|::LoweredInst = program.insts[source - 1];
             let start: u64 = literal.arg_a as u64;

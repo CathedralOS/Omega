@@ -4,6 +4,7 @@ use service_ceilings.omg;
 use lower/build_prelude_lower.omg as prelude_lower;
 use read/typing/instance_types.omg;
 use read/bodies/saturating_shifts.omg;
+use read/bodies/casts.omg;
 use read/coverage/match_rows.omg as rows;
 use read/proofs/parameter_bounds.omg;
 use read/storage/record_storage.omg;
@@ -2736,42 +2737,11 @@ machine finish_lower_expr(
                                         true -> typed.membership_domains[slot],
                                         false -> 0u32
                                     };
-                                    let predicate: |tside|::DomainPredicate = match dom_sym > 0 && (dom_sym as u64) <= typed.domain_predicates.length {
-                                        true -> typed.domain_predicates[(dom_sym - 1) as u64],
-                                        false -> |tside|::DomainPredicate { .. }
+                                    let arity: u32 = match is_domain_add {
+                                        true -> expression.semantic_domain.arguments.count,
+                                        false -> 0
                                     };
-                                    let arity: u32 = expression.semantic_domain.arguments.count;
-                                    // A tag with no entry predicate has no runtime index check.
-                                    // An indexed predicate still needs every substituted fact.
-                                    let unchecked_param_domain: bool = is_domain_add && (arity > 0 || predicate.indices.count > 0) && (predicate.facts.count != 0
-                                        || predicate.subject == 0 || !|tside|::domain_arity_matches(typed, dom_sym, arity));
-                                    match unchecked_param_domain {
-                                        true -> {
-                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, dom_sym);
-                                            |lpir|::VALUE_NONE
-                                        },
-                                        false -> {
-                                            let domain: u64 = match is_domain_add && |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_REFERENCE {
-                                                true -> dom_sym as u64,
-                                                false -> 0
-                                            };
-                                            // Keep the declared domain on indexed entries. An unresolved
-                                            // carrier or index proof cannot become an ordinary integer cast.
-                                            let policy: bool = dom_sym != 0 && arity == 0 && predicate.indices.count == 0 && |policies|::establishes_entry(
-                                                resolved,
-                                                typed,
-                                                dom_sym,
-                                                instance
-                                            );
-                                            let expr_kind: u8 = |tside|::type_kind(@typed.pool, expr_ty);
-                                            let obligation: u32 = match !policy && (predicate.facts.count > 0 || arity > 0) && (expr_kind == |tside|::TY_KIND_INT
-                                                    || expr_kind == |tside|::TY_KIND_BOOL || expr_kind == |tside|::TY_KIND_ARRAY) {
-                                                true -> dom_sym,
-                                                false -> 0
-                                            };
-                                            |lpir|::append_inst(program, block_id, |lpir|::OP_CAST, expr_ty, src_val, obligation, domain)
-                                        }
-                                    }
+                                    |casts|::emit(resolved, typed, program, block_id, expr_ty, instance, src_val, dom_sym, arity, span_start, span_end)
                                 },
                                 |exprs|::ExpressionNode::Member { value } -> {
                                     let recv_val: u32 = projection_receiver(program, resolved, val_map, value.receiver);

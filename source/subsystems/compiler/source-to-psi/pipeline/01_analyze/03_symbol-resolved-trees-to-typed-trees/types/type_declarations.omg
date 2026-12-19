@@ -1737,9 +1737,10 @@ public machine type_domain_declaration(
             set_sym_type(typed, subject, target);
             retain_cleanup_selection(tables, resolved, declaration.cleanup_selection, symbol, target, typed);
             bind_const_parameters(tables, resolved, symbol, declaration.generics.type_parameters, 0, typed);
+            let kind: u8 = |tside|::type_kind(@typed.pool, target);
             typed.domain_predicates[(symbol - 1) as u64] = |tside|::DomainPredicate {
                 indices: declaration.index_arguments,
-                byte_mask: match |tside|::type_kind(@typed.pool, target) == |tside|::TY_KIND_SLICE && |tside|::type_data_a(@typed.pool, target) == |tside|::TYPE_U8 {
+                byte_mask: match (kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY) && |tside|::type_data_a(@typed.pool, target) == |tside|::TYPE_U8 {
                     true -> byte_mask,
                     false -> 0
                 },

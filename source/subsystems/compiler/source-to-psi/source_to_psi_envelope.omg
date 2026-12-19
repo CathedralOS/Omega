@@ -1070,35 +1070,6 @@ machine record_reference(
         || access == (|semantics|::REF_WRITE_ONLY as u32)) && |tside|::type_kind(@typed.pool, |tside|::type_data_a(@typed.pool, ty)) == |tside|::TY_KIND_DATA
 }
 
-machine direct_borrow(
-    roots: @|parser|::ParsedRootItems,
-    typed: @|tside|::TypedSyntaxSideTable,
-    expression: |values|::TableBorrowExpression,
-    ty: u32
-) -> bool {
-    let id: u64 = expression.target.arena_index as u64;
-    let target_ok: bool = id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length;
-    transition !target_ok || |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, ty) != expression.access as u32 {
-        true -> false,
-        false -> {
-            let referent: u32 = |tside|::type_data_a(@typed.pool, ty);
-            let target_node: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
-            let shared: bool = expression.access as u32 == |tside|::REF_ACCESS_SHARED;
-            let named: bool = target_node in |values|::ExpressionNode::Name;
-            let indexed: bool = target_node in |values|::ExpressionNode::Indexed;
-            let writable: bool = expression.access as u32 == |tside|::REF_ACCESS_MUTABLE || expression.access == |semantics|::REF_WRITE_ONLY;
-            (typed.expr_types[id - 1] == referent && ((record_reference(typed, ty) && (named || target_node in |values|::ExpressionNode::Member))
-                || (fixed_nested_scalar_array(typed, referent) && (shared || writable) && (named || target_node in |values|::ExpressionNode::Member))
-                || (|field_storage|::scalar_referent(typed, referent) && (shared || ((named || indexed) && writable))))) || (|tside|::type_kind(
-                @typed.pool,
-                referent
-            ) == |tside|::TY_KIND_SLICE && target_node in |values|::ExpressionNode::Range)
-                // An indexed window already has the shared reference type.
-                || (indexed && typed.expr_types[id - 1] == ty && shared && |tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE)
-        }
-    }
-}
-
 machine local_receiver(
     roots: @|parser|::ParsedRootItems,
     workspace: @Stage06Workspace,
@@ -1456,6 +1427,11 @@ machine supported_domain(
         !direct || declaration.generics.lifetime_parameters.count != 0 -> false,
         !(declaration.classification in |syntax_decl|::DomainClassification::Absent) || declaration.cleanup_selection.arena_index != 0 || declaration.access_policy.arena_index != 0 ->
             false,
+        // Typing has already identified the sealed whole-subject predicate.
+        // Membership still needs the matching checked cast at publication.
+        (|tside|::type_kind(@workspace.typed.pool, carrier) == |tside|::TY_KIND_ARRAY || |tside|::type_kind(@workspace.typed.pool, carrier) == |tside|::TY_KIND_SLICE) && |tside|::type_data_a(@workspace.typed.pool, carrier) == |tside|::TYPE_U8 ->
+            symbol > 0 && (symbol as u64) <= workspace.typed.domain_predicates.length && declaration.generics.type_parameters.count == 0 && declaration.index_arguments.count == 0
+                && (declaration.requires_facts.count == 0 || workspace.typed.domain_predicates[(symbol - 1) as u64].byte_mask != 0),
         // Record predicates are retained as field paths owned by the domain.
         // Require complete lowering, including every conjunct, before admission.
         |tside|::type_kind(@workspace.typed.pool, carrier) == |tside|::TY_KIND_DATA -> {
@@ -1752,20 +1728,6 @@ machine callable_alias_clause_fact(
     }
 }
 
-machine trait_clause_expression(
-    roots: @|parser|::ParsedRootItems,
-    index: u64
-) -> bool
-    requires index < roots.tables.expressions.nodes.length
-{
-    let synthetic: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
-        operator: |values|::BinaryOperator::Equal,
-        policy: |numeric|::ARITH_EXACT,
-        ..
-    };
-    callable_alias_clause_fact(roots, index, synthetic)
-}
-
 machine supported_boolean_operation(
     typed: @|tside|::TypedSyntaxSideTable,
     expression: |values|::TableBinaryExpression
@@ -1862,42 +1824,6 @@ machine supported_capture(
     }
 }
 
-// A window borrows storage rather than loading an element. For a
-// byte prefix Stage 07 checks the zero start and the exact end value
-// certified for this window by Stage 06.
-machine shared_window(
-    roots: @|parser|::ParsedRootItems,
-    typed: @|tside|::TypedSyntaxSideTable,
-    expression: |values|::TableIndexedExpression,
-    collection: u32,
-    result: u32
-) -> bool {
-    let selector: u64 = expression.index.arena_index as u64;
-    let slice: u32 = |tside|::type_data_a(@typed.pool, result);
-    let element: u32 = |tside|::type_data_a(@typed.pool, collection);
-    transition {
-        selector == 0 || selector > roots.tables.expressions.count || selector > roots.tables.expressions.nodes.length -> false,
-        collection == result && |views|::shared_bytes(@typed.pool, collection) ->
-            match roots.tables.expressions.nodes[selector - 1] {
-                |values|::ExpressionNode::Range { expression as bounds } ->
-                    bounds.start.arena_index != 0 && bounds.end.arena_index != 0 && !bounds.end_inclusive,
-                _ -> false
-            },
-        !(|tside|::array_length(@typed.pool, collection) in |tside|::FixedArrayLength::Literal) || !direct_value(typed, element) -> false,
-        |tside|::type_kind(@typed.pool, result) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, result) != |tside|::REF_ACCESS_SHARED ->
-            false,
-        |tside|::type_data_c(@typed.pool, result) != 0 || |tside|::type_kind(@typed.pool, slice) != |tside|::TY_KIND_SLICE || |tside|::type_data_a(@typed.pool, slice) != element ->
-            false,
-        _ ->
-            match roots.tables.expressions.nodes[selector - 1] {
-                |values|::ExpressionNode::Range { expression as bounds } ->
-                    !bounds.end_inclusive && ((bounds.start.arena_index == 0 && bounds.end.arena_index == 0) || (bounds.start.arena_index != 0
-                        && bounds.end.arena_index != 0)),
-                _ -> false
-            }
-    }
-}
-
 // Typing resolves the built-in length to a u64 with no field symbol.
 // Keep this read separate from direct_field, which also admits stores.
 machine argument_length(
@@ -1922,39 +1848,6 @@ machine argument_length(
     }
 }
 
-// The checked selector must be a scalar element index. Stage 07 measures
-// this exact place and must bind the checked minimum to the read. A slice
-// window, store or different result type cannot consume that evidence.
-machine argument_read(
-    roots: @|parser|::ParsedRootItems,
-    typed: @|tside|::TypedSyntaxSideTable,
-    expression: |values|::TableIndexedExpression,
-    result_type: u32
-) -> bool {
-    let source: u64 = expression.collection.arena_index as u64;
-    let selector: u64 = expression.index.arena_index as u64;
-    transition {
-        source == 0 || source > roots.tables.expressions.count || source > roots.tables.expressions.nodes.length || source > typed.expr_types.length -> false,
-        selector == 0 || selector > roots.tables.expressions.count || selector > roots.tables.expressions.nodes.length || selector > typed.expr_types.length ->
-            false,
-        typed.expr_types[selector - 1] != |tside|::TYPE_U64 || roots.tables.expressions.nodes[selector - 1] in |values|::ExpressionNode::Range -> false,
-        _ -> {
-            let ty: u32 = typed.expr_types[source - 1];
-            let slice: u32 = |tside|::reference_carrier(@typed.pool, ty);
-            let receiver: |values|::ExpressionNode = roots.tables.expressions.nodes[source - 1];
-            transition {
-                |tside|::type_data_a(@typed.pool, slice) != result_type -> false,
-                |views|::shared_byte_list(@typed.pool, ty) -> receiver in |values|::ExpressionNode::Name && |views|::shared_bytes(@typed.pool, result_type),
-                |views|::shared_bytes(@typed.pool, ty) ->
-                    result_type == |tside|::TYPE_U8 && (receiver in |values|::ExpressionNode::Name || receiver in |values|::ExpressionNode::Indexed),
-                _ -> false
-            }
-        }
-    }
-}
-
-// A block tail and a match arm carry the same kinds of results.
-// The checker owns access and lifetime checks for borrowed places.
 machine expression_result(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
@@ -1981,8 +1874,13 @@ machine supported_expressions(
         _ -> {
             let node: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
             let supported: bool = match node {
-                |values|::ExpressionNode::Borrow { expression } ->
-                    index < typed.expr_types.length && direct_borrow(roots, typed, expression, typed.expr_types[index]),
+                // A contract can observe a window without emitting an executable
+                // borrow or read. Stages 06 and 07 check the actual instructions
+                // and bind their proofs to the selected storage.
+                |values|::ExpressionNode::Borrow { .. } -> true,
+                |values|::ExpressionNode::Indexed { .. } -> true,
+                |values|::ExpressionNode::String { .. } -> true,
+                |values|::ExpressionNode::Cast { .. } -> true,
                 |values|::ExpressionNode::Member { value } ->
                     index < typed.expr_types.length && (direct_field(roots, typed, value, typed.expr_types[index], true) || direct_array_length(
                         roots,
@@ -1996,15 +1894,6 @@ machine supported_expressions(
                     index < typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[index]) == |tside|::TY_KIND_DATA,
                 // Stage 07 checks each owned array element against its declared
                 // storage and binds the selector to a fixed path or a checked index.
-                // Only fixed byte arrays have an owned direct representation.
-                // Use the decoded byte span, including embedded zero bytes.
-                |values|::ExpressionNode::String { byte_start, byte_end } ->
-                    index < typed.expr_types.length && byte_start <= byte_end && (|tside|::type_kind(@typed.pool, typed.expr_types[index]) == |tside|::TY_KIND_ARRAY
-                        || |tside|::type_kind(@typed.pool, typed.expr_types[index]) == |tside|::TY_KIND_REFERENCE) && |tside|::accepts_byte_literal(
-                        @typed.pool,
-                        typed.expr_types[index],
-                        (byte_end - byte_start) as u64
-                    ),
                 |values|::ExpressionNode::ArrayLiteral { elements } -> {
                     let array: u32 = typed.expr_types[index];
                     match |tside|::array_length(@typed.pool, array) {
@@ -2014,37 +1903,6 @@ machine supported_expressions(
                                 |tside|::type_data_a(@typed.pool, array)
                             )),
                         _ -> false
-                    }
-                },
-                |values|::ExpressionNode::Indexed { expression } -> {
-                    let source: u64 = expression.collection.arena_index as u64;
-                    match source > 0 && source <= typed.expr_types.length && index < typed.expr_types.length {
-                        false -> false,
-                        true -> {
-                            let collection: u32 = typed.expr_types[source - 1];
-                            let is_fixed: bool = |tside|::array_length(@typed.pool, collection) in |tside|::FixedArrayLength::Literal && typed.expr_types[index] == |tside|::type_data_a(
-                                @typed.pool,
-                                collection
-                            );
-                            let is_slice_ref: bool = |tside|::type_kind(@typed.pool, collection) == |tside|::TY_KIND_REFERENCE && |tside|::type_kind(
-                                @typed.pool,
-                                |tside|::type_data_a(@typed.pool, collection)
-                            ) == |tside|::TY_KIND_SLICE && typed.expr_types[index] == |tside|::type_data_a(
-                                @typed.pool,
-                                |tside|::type_data_a(@typed.pool, collection)
-                            );
-                            let is_array_ref: bool = |tside|::type_kind(@typed.pool, collection) == |tside|::TY_KIND_REFERENCE && |tside|::array_length(
-                                @typed.pool,
-                                |tside|::type_data_a(@typed.pool, collection)
-                            ) in |tside|::FixedArrayLength::Literal && typed.expr_types[index] == |tside|::type_data_a(
-                                @typed.pool,
-                                |tside|::type_data_a(@typed.pool, collection)
-                            );
-                            ((direct_value(typed, typed.expr_types[index]) || fixed_scalar_array(typed, typed.expr_types[index])) && (is_fixed
-                                || is_slice_ref || is_array_ref)) || shared_window(roots, typed, expression, collection, typed.expr_types[index])
-                                || argument_read(roots, typed, expression, typed.expr_types[index]) || (typed.expr_types[index] == |tside|::TYPE_NONE
-                                && trait_clause_expression(roots, index))
-                        }
                     }
                 },
                 |values|::ExpressionNode::Range { .. } -> index < typed.expr_types.length,
@@ -2071,14 +1929,6 @@ machine supported_expressions(
                         }
                     }
                 },
-                // Stage 07 checks the cast proof for conversions that can lose values.
-                |values|::ExpressionNode::Cast { expression } ->
-                    index < typed.expr_types.length && ((local_integer(typed, typed.expr_types[index]) && (expression.form.tag == |semantics|::CAST_FORM_VALUE
-                        || expression.form.tag == |semantics|::CAST_FORM_RECAST || expression.form.tag == |semantics|::CAST_FORM_ENTRY)) || (expression.form.tag == |semantics|::CAST_FORM_ENTRY
-                        && typed.expr_types[index] == |tside|::TYPE_UNTYPED_INT) || (expression.form.tag == |semantics|::CAST_FORM_RECAST && record_reference(
-                        typed,
-                        typed.expr_types[index]
-                    ))),
                 |values|::ExpressionNode::Unary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && expression.operator in |values|::UnaryOperator::LogicalNot)
                         || (local_integer(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot) || (|field_storage|::scalar_referent(

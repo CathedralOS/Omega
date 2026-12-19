@@ -4078,6 +4078,8 @@ public machine test_byte_domain_addition_checks_the_literal_and_constructor_fiel
     typed.data_parameters[(owner - 1) as u64].lifetimes = 1;
     typed.sym_types[(field - 1) as u64] = bytes;
     resolved.stored_view_owner[(field - 1) as u64] = owner;
+    typed.sym_types[(domain - 1) as u64] = slice;
+    typed.sym_types[(other - 1) as u64] = slice;
     typed.byte_field_domains[(field - 1) as u64] = domain;
     typed.domain_predicates[(domain - 1) as u64].byte_mask = 1;
     typed.domain_predicates[(other - 1) as u64].byte_mask = 1;
@@ -7045,6 +7047,45 @@ public machine test_published_lengths_of_a_local_array_and_a_byte_literal()
     require_ok(bufs.workspace.input.struct_args[0].access == |declaration|::ACCESS_SHARED_BORROW);
     bufs.workspace.input.struct_args[0].access = |declaration|::ACCESS_WRITE_ONLY_BORROW;
     require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@bufs.workspace.input, @mutable bufs.workspace.scratch, @mutable bufs.out_bytes[..]).ok);
+}
+
+public machine test_checked_byte_domain_preserves_owned_array_storage()
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable bufs: CanonicalPsiartTestBufs;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let scope: u32 = |resolved_table|::insert_symbol_raw(@mutable resolved, |resolved_table|::KIND_MODULE, |resolved_table|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    require_ok(scope != 0 && !|resolved_table|::contract_module(@resolved, scope));
+    let domain: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DOMAIN, scope, "[u8; 2]::Text");
+    require_ok(domain > 0 && (domain as u64) <= typed.domain_predicates.length && (domain as u64) <= typed.sym_types.length);
+    let array: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_U8, |typed_table|::FixedArrayLength::Literal { value: 2 });
+    typed.sym_types[(domain - 1) as u64] = array;
+    typed.domain_predicates[(domain - 1) as u64].byte_mask = 1;
+    let literal: u32 = |lowered_ir|::append_bytes(@mutable program, 1, array, "ok");
+    let value: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CAST, array, literal, 0, domain as u64);
+    require_ok(literal == 4 && value == 5);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    verdict.literal_domain[4] = domain;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.value_places[4].id != 0 && bufs.workspace.value_places[4].id == bufs.workspace.value_places[3].id);
+    require_ok(bufs.workspace.value_places[4].access == |declaration|::ACCESS_OWNED);
+    program.literal_bytes[0] = 255;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.literal_bytes[0] = 111;
+    typed.sym_types[(domain - 1) as u64] = |typed_table|::intern_array(
+        @mutable typed.pool,
+        |typed_table|::TYPE_U8,
+        |typed_table|::FixedArrayLength::Literal { value: 3 }
+    );
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
 public machine test_fixed_byte_literals_use_scalar_array_storage()
