@@ -2306,3 +2306,96 @@ fn small_map_rehashes_and_overwrites_past_inline_limit() {
     }
     assert_eq!(map.get(&9999), None);
 }
+
+#[test]
+fn map_loop_rejects_boundary_settlements_and_escaping_exit_edge_arguments() {
+    let target = NativeTarget::macos_arm64();
+    let (base_fn, structural, constraints, catalog) =
+        build_loop_fixture(target, TestLoopKind::U8Add);
+    let pass = LoopPass::Selection {
+        isa: LoopIsa::Neon,
+        allow_vector128_copy: false,
+    };
+
+    // Control: the unmodified U8Add loop vectorizes cleanly.
+    let mut control = base_fn.clone();
+    vectorize_scalar_loops(
+        &mut control,
+        Some(&structural),
+        pass,
+        target,
+        &constraints,
+        &catalog,
+    )
+    .unwrap();
+    assert_ne!(control, base_fn, "control U8Add loop must vectorize");
+
+    // 1. A boundary settlement anchored in the loop body must block vectorization.
+    let mut with_settlement = base_fn.clone();
+    let body_block_id = with_settlement.blocks[1].id;
+    with_settlement
+        .boundary_settlements
+        .push(selected_instructions::SelectedBoundarySettlement {
+            block: body_block_id,
+            instruction_index: 0,
+            settlement:
+                selected_instructions::SelectedBoundarySettlementPayload::HostedWriteByteI32 {
+                    operation: OperationId::new(1).unwrap(),
+                    execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                        target_vocabulary::CompilerBuiltinExecution::HostedWriteByteI32,
+                    ),
+                    boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                    source: ValueId::new(1).unwrap(),
+                },
+        });
+    let before_settlement = with_settlement.clone();
+    vectorize_scalar_loops(
+        &mut with_settlement,
+        Some(&structural),
+        pass,
+        target,
+        &constraints,
+        &catalog,
+    )
+    .unwrap();
+    assert_eq!(with_settlement, before_settlement);
+
+    // 2. An escaping loop-defined temporary on a non-loop outgoing edge must block vectorization.
+    let mut with_escape = base_fn;
+    let loop_temp = with_escape.blocks[1]
+        .instructions
+        .iter()
+        .find_map(|inst| inst.vreg_defs().next())
+        .expect("loop body defines a temporary");
+    let SelectedTerminator::ConditionalBranchU64LessThan { when_not_less, .. } =
+        &mut with_escape.blocks[0].terminator
+    else {
+        panic!("expected ConditionalBranchU64LessThan header terminator");
+    };
+    when_not_less
+        .bindings
+        .push(selected_instructions::SelectedValueBinding {
+            semantic: target_vocabulary::ValueBinding {
+                parameter: ValueId::new(99).unwrap(),
+                argument: ValueId::new(98).unwrap(),
+                scalar_type: ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                ),
+            },
+            transport: SelectedValueTransport::Registers {
+                argument: loop_temp,
+                parameter: VirtualRegisterId(0),
+            },
+        });
+    let before_escape = with_escape.clone();
+    vectorize_scalar_loops(
+        &mut with_escape,
+        Some(&structural),
+        pass,
+        target,
+        &constraints,
+        &catalog,
+    )
+    .unwrap();
+    assert_eq!(with_escape, before_escape);
+}

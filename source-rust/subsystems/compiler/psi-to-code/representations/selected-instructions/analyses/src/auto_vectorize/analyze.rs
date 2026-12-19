@@ -116,6 +116,17 @@ pub(super) fn analyze_loop_at_header(
     }
     let loop_blocks = &loop_blocks[..loop_block_count];
 
+    // A boundary can settle work between instructions. The packed vector path
+    // skips scalar loop iterations, so any settlement in the header or body
+    // would be silently dropped.
+    if function
+        .boundary_settlements
+        .iter()
+        .any(|settlement| settlement.block == header.id || loop_blocks.contains(&settlement.block))
+    {
+        return Err("loop_has_boundary_settlement");
+    }
+
     // Require a unit-stride load and identify the output (store or carried
     // sum) before allocating register tables. Track only observed auxiliaries.
     let mut has_select = false;
@@ -369,21 +380,19 @@ pub(super) fn analyze_loop_at_header(
     // and record local stack slots referenced outside the loop (when needed).
     let mut entry = None;
     let mut slots_used_outside_loop: Vec<LocalStorageSlotId> = Vec::new();
-    for block in function.blocks.iter() {
+    for (block_index, block) in function.blocks.iter().enumerate() {
         if loop_blocks.contains(&block.id) {
             continue;
         }
-        // An exact number of groups skips the scalar body entirely. An
-        // outgoing edge must not observe its last scalar temporary.
-        if recurrence.is_some() || widening.is_some() {
-            for edge in terminator_successors(&block.terminator) {
-                let mut escapes = false;
-                selected_instructions::compaction::successor_registers(edge, |_, register| {
-                    escapes |= register != iv && loop_defs.contains(&register);
-                });
-                if escapes {
-                    return Err("loop_def_live_out_edge");
-                }
+        // An exact number of vector groups skips the scalar body entirely. No
+        // outgoing edge outside the loop may observe a loop-defined temporary.
+        for edge in terminator_successors(&block.terminator) {
+            let mut escapes = false;
+            selected_instructions::compaction::successor_registers(edge, |_, register| {
+                escapes |= register != iv && loop_defs.contains(&register);
+            });
+            if escapes {
+                return Err("loop_def_live_out_edge");
             }
         }
         if promoted {
@@ -417,7 +426,7 @@ pub(super) fn analyze_loop_at_header(
             use selected_instructions::BlockSlotEvent;
             let summary = function
                 .blocks
-                .block_slot_summary(block.id.0 as usize)
+                .block_slot_summary(block_index)
                 .ok_or("missing_slot_summary")?;
             slots_used_outside_loop.extend(summary.events.iter().map(|event| match *event {
                 BlockSlotEvent::FrameAddress { slot, .. }

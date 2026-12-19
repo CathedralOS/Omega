@@ -155,13 +155,19 @@ impl PointerOrigin {
     }
 }
 
+#[derive(Clone, Copy)]
+enum CopyOrLoad0Def {
+    Unseen,
+    Unique(SelectedInstructionId, VirtualRegisterId),
+    Ambiguous,
+}
+
 pub(super) struct MemoryPlaceIndex {
     pub(super) pointer_origins: std::cell::OnceCell<Vec<PointerOrigin>>, // Populated lazily only when parameter-projection proofs are needed.
     // Memory rows are appended during emission, so their dense indices
     // remain stable while the function's access table grows.
     pub(super) access_by_inst: Vec<u32>, // Maps `SelectedInstructionId.0` to index in `function.memory_accesses` (`u32::MAX` if none).
-    copy_or_load0_def_by_vreg:
-        std::cell::OnceCell<Vec<Option<(SelectedInstructionId, VirtualRegisterId)>>>, // Lazily indexes first `CopyI64` / `Load64 { byte_offset: 0 }` def per vreg.
+    copy_or_load0_def_by_vreg: std::cell::OnceCell<Vec<CopyOrLoad0Def>>, // Lazily indexes unique `CopyI64` / `Load64 { byte_offset: 0 }` def per vreg.
 }
 
 impl MemoryPlaceIndex {
@@ -192,28 +198,70 @@ impl MemoryPlaceIndex {
         register: VirtualRegisterId,
     ) -> Option<(SelectedInstructionId, VirtualRegisterId)> {
         let table = self.copy_or_load0_def_by_vreg.get_or_init(|| {
+            use selected_instructions::{SelectedCasePayloadTransport, SelectedValueTransport};
             let vreg_len = function.virtual_registers.len();
-            let mut copy_or_load0_def_by_vreg = vec![None; vreg_len];
+            let mut defs = vec![CopyOrLoad0Def::Unseen; vreg_len];
             for block in &function.blocks {
-                for inst in &block.instructions {
-                    if inst.operands.len() == 2
+                for inst in block
+                    .instructions
+                    .iter()
+                    .chain(std::iter::once(terminator_instruction(&block.terminator)))
+                {
+                    let unique_copy_or_load0 = if let [src, dst] = inst.operands.as_slice()
                         && matches!(
                             inst.kind,
                             SelectedInstructionKind::CopyI64
                                 | SelectedInstructionKind::Load64 { byte_offset: 0 }
                         )
+                        && src.access == register_model::RegisterOperandAccess::Use
+                        && dst.access != register_model::RegisterOperandAccess::Use
                     {
-                        let dst_idx = inst.operands[1].virtual_register.0 as usize;
-                        if dst_idx < vreg_len && copy_or_load0_def_by_vreg[dst_idx].is_none() {
-                            copy_or_load0_def_by_vreg[dst_idx] =
-                                Some((inst.id, inst.operands[0].virtual_register));
+                        Some((dst.virtual_register, src.virtual_register))
+                    } else {
+                        None
+                    };
+                    for defined in inst.vreg_defs() {
+                        let Some(slot) = defs.get_mut(defined.0 as usize) else {
+                            continue;
+                        };
+                        *slot = match (*slot, unique_copy_or_load0) {
+                            (CopyOrLoad0Def::Unseen, Some((dst, src))) if dst == defined => {
+                                CopyOrLoad0Def::Unique(inst.id, src)
+                            }
+                            _ => CopyOrLoad0Def::Ambiguous,
+                        };
+                    }
+                }
+                for edge in terminator_successors(&block.terminator) {
+                    for binding in &edge.bindings {
+                        if let SelectedValueTransport::Registers { parameter, .. } =
+                            binding.transport
+                            && let Some(slot) = defs.get_mut(parameter.0 as usize)
+                        {
+                            *slot = CopyOrLoad0Def::Ambiguous;
+                        }
+                    }
+                    if let Some(case) = &edge.structural_case {
+                        for payload in &case.payloads {
+                            match payload.transport {
+                                SelectedCasePayloadTransport::Registers { parameter, .. }
+                                | SelectedCasePayloadTransport::Unmaterialized { parameter } => {
+                                    if let Some(slot) = defs.get_mut(parameter.0 as usize) {
+                                        *slot = CopyOrLoad0Def::Ambiguous;
+                                    }
+                                }
+                                SelectedCasePayloadTransport::Unused => {}
+                            }
                         }
                     }
                 }
             }
-            copy_or_load0_def_by_vreg
+            defs
         });
-        table.get(register.0 as usize).copied().flatten()
+        match table.get(register.0 as usize).copied() {
+            Some(CopyOrLoad0Def::Unique(inst_id, src)) => Some((inst_id, src)),
+            Some(CopyOrLoad0Def::Unseen | CopyOrLoad0Def::Ambiguous) | None => None,
+        }
     }
 
     pub(super) fn projected_parameter(
@@ -256,6 +304,12 @@ impl MemoryPlaceIndex {
         let BasePointerSource::Direct { .. } = base else {
             return None;
         };
+        if terminator_instruction(&entry.terminator)
+            .vreg_defs()
+            .any(|def| def == root)
+        {
+            return None;
+        }
         let load = entry
             .instructions
             .iter()
@@ -382,5 +436,90 @@ mod tests {
             cfg.predecessors[function.entry_block.0 as usize],
             BlockPredecessor::Single(SelectedBlockId(1))
         );
+    }
+
+    #[test]
+    fn copy_or_load0_def_rejects_multi_def_and_edge_parameter_registers() {
+        let (mut function, _, _, _) =
+            build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Copy);
+        let template_vreg = function.virtual_registers[0].clone();
+        let next_vreg = |func: &mut SelectedFunction| {
+            let id = VirtualRegisterId(func.virtual_registers.len() as u32);
+            let mut reg = template_vreg.clone();
+            reg.id = id;
+            func.virtual_registers.push(reg);
+            id
+        };
+        let unique_reg = next_vreg(&mut function);
+        let multi_reg = next_vreg(&mut function);
+        let param_reg = next_vreg(&mut function);
+        let copy_inst = |id: u32, src: VirtualRegisterId, dst: VirtualRegisterId| {
+            selected_instructions::SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind: SelectedInstructionKind::CopyI64,
+                constraint: RegisterConstraintKey::instruction(0),
+                operands: vec![
+                    selected_instructions::SelectedOperand {
+                        operand: 0,
+                        virtual_register: src,
+                        access: register_model::RegisterOperandAccess::Use,
+                        class: template_vreg.class,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    },
+                    selected_instructions::SelectedOperand {
+                        operand: 1,
+                        virtual_register: dst,
+                        access: register_model::RegisterOperandAccess::Def,
+                        class: template_vreg.class,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    },
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: selected_instructions::SelectedInstructionProvenance::default(),
+            }
+        };
+        function.blocks[0]
+            .instructions
+            .push(copy_inst(900, VirtualRegisterId(0), unique_reg));
+        function.blocks[0]
+            .instructions
+            .push(copy_inst(901, VirtualRegisterId(0), multi_reg));
+        function.blocks[0]
+            .instructions
+            .push(copy_inst(902, VirtualRegisterId(1), multi_reg));
+        function.blocks[0]
+            .instructions
+            .push(copy_inst(903, VirtualRegisterId(0), param_reg));
+        if let SelectedTerminator::ConditionalBranchU64LessThan { when_less, .. } =
+            &mut function.blocks[0].terminator
+        {
+            when_less
+                .bindings
+                .push(selected_instructions::SelectedValueBinding {
+                    semantic: target_vocabulary::ValueBinding {
+                        parameter: semantic_vocabulary::ValueId::new(90).unwrap(),
+                        argument: semantic_vocabulary::ValueId::new(91).unwrap(),
+                        scalar_type: template_vreg.scalar_type,
+                    },
+                    transport: selected_instructions::SelectedValueTransport::Registers {
+                        argument: VirtualRegisterId(1),
+                        parameter: param_reg,
+                    },
+                });
+        }
+
+        let index = MemoryPlaceIndex::build(&function);
+        assert_eq!(
+            index.copy_or_load0_def(&function, unique_reg),
+            Some((SelectedInstructionId(900), VirtualRegisterId(0)))
+        );
+        assert_eq!(index.copy_or_load0_def(&function, multi_reg), None);
+        assert_eq!(index.copy_or_load0_def(&function, param_reg), None);
     }
 }
