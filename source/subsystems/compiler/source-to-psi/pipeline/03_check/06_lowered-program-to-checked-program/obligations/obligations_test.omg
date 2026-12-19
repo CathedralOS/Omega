@@ -2,7 +2,7 @@
 // passes: LPT batch scheduling/cancellation and linear machine input prep.
 use machine_batch.omg as batch;
 use machine_inputs.omg as inputs;
-use obligations_entrypoints.omg as entrypoints;
+use obligations.omg as entrypoints;
 
 public data Trap {}
 

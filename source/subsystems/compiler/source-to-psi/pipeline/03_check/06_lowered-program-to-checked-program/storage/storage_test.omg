@@ -3,7 +3,7 @@
 use generic_storage.omg as gsto;
 use owned_cleanup.omg as own;
 use loan_tables.omg as lt;
-use storage_parent_entrypoints.omg as entrypoints;
+use storage.omg as entrypoints;
 
 public data Trap {}
 

@@ -1,5 +1,12 @@
-// Parent facade wiring direct modules (`arrivals`, `graph`, `rankings`) and
-// `stage06_joins_scope` (`scope`, `inference`) into `stage06_control_flow_check`.
+// Package entry point for Stage 06 `control_flow`.
+//
+// Directory map:
+// - `control_flow.omg`: package entry point wiring arrivals, graph, rankings, and joins scope.
+// - `arrivals.omg`: control-flow arrival checks.
+// - `graph.omg`: control-flow graph structure and traversal.
+// - `rankings.omg`: termination ranking checks.
+// - `joins_scope/`: join-scope inference subpackage.
+// - `control_flow_test.omg`: Psi + native verification suite.
 
 use {stage06_joins_scope}/inference.omg as j_inf;
 use {stage06_joins_scope}/scope.omg as j_scope;

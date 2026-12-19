@@ -1,9 +1,10 @@
-// Stage 06 compilation judgment acceptance, witness-only rejection isolation,
-// goal-form provision classification, and optimization recheck reclassification.
+// Package entry point for Stage 06 `publication/verdict_publication`.
+// Verdict publication, goal-form provision classification, and worklist cleanup.
 //
-// 1:1 port of source-rust/.../06_lowered-program-to-checked-program/src/
-// publication/publication.rs (`accept_compilation_judgment`,
-// `goal_form_provision`, `optimization_recheck_errors`).
+// Directory map:
+// - `verdict_publication.omg`: package entry point for verdict publication and scalar/loop worklists.
+// - `advisories_and_math.omg`: advisory aggregation and mathematical carrier publishing.
+// - `publication_test.omg`: Psi + native verification suite.
 
 use advisories_and_math.omg as am;
 

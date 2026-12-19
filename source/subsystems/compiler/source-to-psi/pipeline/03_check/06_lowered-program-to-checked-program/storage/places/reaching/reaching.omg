@@ -1,5 +1,10 @@
-// Unified package entrypoints for Stage 06 storage reaching-definition
-// lattice, equation solver predicates, and provenance lookups.
+// Package entry point for Stage 06 `storage/places/reaching`.
+//
+// Directory map:
+// - `reaching.omg`: package entry point wiring reaching-definition lattice and provenance modules.
+// - `lattice_and_solver.omg`: reaching-definition lattice merges and equation solver predicates.
+// - `provenance.omg`: storage provenance lookup helpers.
+// - `reaching_test.omg`: Psi + native verification suite.
 
 use lattice_and_solver.omg as lat;
 use provenance.omg as prov;

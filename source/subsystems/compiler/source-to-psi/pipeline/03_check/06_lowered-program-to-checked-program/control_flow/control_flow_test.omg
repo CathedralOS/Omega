@@ -1,7 +1,7 @@
 use graph.omg as g;
 use arrivals.omg as a;
 use rankings.omg as r;
-use control_flow_entrypoints.omg as entrypoints;
+use control_flow.omg as entrypoints;
 
 public trait ControlFlowTests {
     machine run()

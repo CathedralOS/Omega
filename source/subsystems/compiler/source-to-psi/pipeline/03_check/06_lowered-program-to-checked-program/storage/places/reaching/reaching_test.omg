@@ -3,7 +3,7 @@
 
 use lattice_and_solver.omg as lat;
 use provenance.omg as prov;
-use reaching_entrypoints.omg as ep;
+use reaching.omg as ep;
 
 public trait StorageReachingTests {
     machine run()

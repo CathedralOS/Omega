@@ -1,5 +1,11 @@
-// Unified package entrypoints for Stage 06 verdict checks, witness scheduling,
-// and examination diagnostics.
+// Package entry point for Stage 06 `verdict/verdict_checks`.
+//
+// Directory map:
+// - `verdict_checks.omg`: package entry point wiring verdict checking, witnesses, and diagnostics.
+// - `verdict.omg`: lowered-program verdict checks and refusal reasons.
+// - `witnesses.omg`: generic form and witness examination scheduling.
+// - `examination_and_diagnostics.omg`: examination diagnostics and reporting.
+// - `verdict_test.omg`, `examination_and_diagnostics_test.omg`: Psi + native suites.
 
 use examination_and_diagnostics.omg as ed;
 use verdict.omg as vd;

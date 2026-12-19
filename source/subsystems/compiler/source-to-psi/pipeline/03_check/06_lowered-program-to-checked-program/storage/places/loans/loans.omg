@@ -1,5 +1,12 @@
-// Unified package entrypoints for Stage 06 storage loans ancestry, conflicts,
-// sources/formation, and verification modules.
+// Package entry point for Stage 06 `storage/places/loans`.
+//
+// Directory map:
+// - `loans.omg`: package entry point wiring loan ancestry, conflict, formation, and verification modules.
+// - `ancestry.omg`: loan ancestry DFS and relation queries.
+// - `conflicts.omg`: exclusive and shared loan conflict checking.
+// - `sources_and_formation.omg`: loan source tracking and formation.
+// - `loans_verification.omg`: loan invariant verification.
+// - `loans_test.omg`, `loans_verification_test.omg`, `sources_and_formation_test.omg`: Psi + native suites.
 
 use ancestry.omg as anc;
 use conflicts.omg as conf;

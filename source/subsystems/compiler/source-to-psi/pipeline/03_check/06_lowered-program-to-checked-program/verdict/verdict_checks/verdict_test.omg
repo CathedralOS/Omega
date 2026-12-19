@@ -3,7 +3,7 @@
 
 use examination_and_diagnostics.omg as ed;
 use verdict.omg as vd;
-use verdict_checks_entrypoints.omg as ep;
+use verdict_checks.omg as ep;
 use witnesses.omg as wt;
 
 public trait VerdictTests {

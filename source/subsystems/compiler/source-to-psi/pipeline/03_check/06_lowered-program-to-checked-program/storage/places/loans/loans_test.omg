@@ -3,7 +3,7 @@
 
 use ancestry.omg as anc;
 use conflicts.omg as conf;
-use loans_entrypoints.omg as ep;
+use loans.omg as ep;
 use loans_verification.omg as lv;
 use sources_and_formation.omg as sf;
 

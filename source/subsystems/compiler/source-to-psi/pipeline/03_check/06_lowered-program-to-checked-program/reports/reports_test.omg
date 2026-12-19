@@ -1,7 +1,7 @@
 // Verification suite for Stage 06 reports (`branch_warnings` and `slow_check`).
 
 use branch_warnings.omg as bw;
-use reports_entrypoints.omg as ep;
+use reports.omg as ep;
 use slow_check.omg as sc;
 
 public trait Stage06ReportsTests {

@@ -1,7 +1,12 @@
-// Parent facade wiring `stage06_arrivals_and_captured_contracts`
-// (`arrivals`, `callable_arrivals`, `captured`) and direct `calls` modules
-// (`generic_storage`, `machine_inputs`, `nominal_calls`) into
-// `stage06_calls_and_storage_check`.
+// Package entry point for Stage 06 `calls`.
+//
+// Directory map:
+// - `calls.omg`: package entry point wiring arrival contracts, generic storage, inputs, and nominal calls.
+// - `generic_storage.omg`: generic storage call checking.
+// - `machine_inputs.omg`: machine input argument validation.
+// - `nominal_calls.omg`: nominal call checking.
+// - `arrivals_and_captured_contracts/`: arrival and captured-contract subpackage.
+// - `calls_test.omg`: Psi + native verification suite.
 
 use {stage06_arrivals_and_captured_contracts}/arrivals.omg as c_arrivals;
 use {stage06_arrivals_and_captured_contracts}/callable_arrivals.omg as c_callable;

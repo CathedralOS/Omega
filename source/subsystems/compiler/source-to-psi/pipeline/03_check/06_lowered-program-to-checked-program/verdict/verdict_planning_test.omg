@@ -1,5 +1,5 @@
 use verdict_planning.omg as vp;
-use verdict_entrypoints.omg as entrypoints;
+use verdict.omg as entrypoints;
 
 public trait Stage06VerdictTests {
     machine run()
