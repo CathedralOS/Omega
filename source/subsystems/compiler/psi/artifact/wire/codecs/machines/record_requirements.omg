@@ -1,3 +1,4 @@
+use codecs/layout/native_record_places.omg as homes;
 // Record and sum predicates name declaration fields, never caller SSA
 // values. A payload path must also name the selected case. Selection
 // zero denotes a record with no tag.
@@ -35,7 +36,7 @@ public machine payload_range(
 ) -> |ranges|::ScalarInterval {
     transition selected == 0 {
         true -> |ranges|::ScalarInterval { .. },
-        false -> field_range(clauses, |predicates|::Subject { root: 1, selected: selected }, false, id, ty)
+        false -> field_range(clauses, |predicates|::Subject { root: 1, selected: selected }, false, |homes|::direct_field(id), ty)
     }
 }
 
@@ -58,15 +59,15 @@ public machine field_range(
     clauses: @[u8],
     subject: |predicates|::Subject,
     numbered: bool,
-    id: u64,
+    key: |homes|::FieldKey,
     ty: |scalar|::ScalarType
 ) -> |ranges|::ScalarInterval {
     let full: |ranges|::ScalarInterval = |ranges|::full_range(ty);
     mutable fields: [|predicates|::Field; 1];
-    fields[0] = |predicates|::Field { id: id, value: full, .. };
+    fields[0] = |predicates|::Field { key: key, value: full, .. };
     mutable reader: |wire|::WireReader;
     let fact: Fact = evaluate(@mutable reader, clauses, subject, numbered, @fields[..], full);
-    transition id != 0 && fact.possible {
+    transition key.depth > 0 && key.ids[0] != 0 && fact.possible {
         true -> fact.bounds,
         false -> |ranges|::ScalarInterval { .. }
     }

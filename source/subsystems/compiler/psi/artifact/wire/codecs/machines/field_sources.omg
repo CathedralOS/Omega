@@ -65,14 +65,10 @@ machine walk(
                 write.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW && write.left == place && field == 1 ->
                     |conditions|::Term::Constant { bits: write.constant },
                 |scalar|::local_constructor(write.kind) && write.left == place -> {
-                    let span: |inputs|::Span = write.record_arguments;
-                    let pos: u64 = nested(@table.records, span, field, span.count as u64);
-                    transition {
-                        pos < table.records.count && pos < table.records.rows.length -> {
-                            let input: |inputs|::Input = table.records.rows[pos];
-                            walk(table, body, args, ops, input.place, field -| input.destination_field, block, end - 1, remaining - 1)
-                        },
-                        _ -> initializer(@table.records, args, write, field, write.argument_count)
+                    let term: |conditions|::Term = constructor(@table.records, args, write, field);
+                    transition term {
+                        |conditions|::Term::Field { place as child, slot } -> walk(table, body, args, ops, child, slot, block, end - 1, remaining - 1),
+                        _ -> term
                     }
                 },
                 // A copy may select an entire nested record. The checked
@@ -107,6 +103,25 @@ machine parameter(
         place == 0 || place >(span.count as u64) || slot >= records.count || slot >= records.rows.length -> |conditions|::Term::Invalid,
         records.rows[slot].place != place || field >= records.rows[slot].count || |inputs|::writable(records.rows[slot].access) -> |conditions|::Term::Invalid,
         _ -> |conditions|::Term::Field { place: place, slot: field }
+    }
+}
+
+// Constructor scalars and nested record operands share a destination
+// layout. Resolve a leaf by its offset before following its source.
+public machine constructor(
+    records: @|inputs|::Table,
+    args: @[u64],
+    op: |scalar|::ScalarOperation,
+    field: u64
+) -> |conditions|::Term {
+    let span: |inputs|::Span = op.record_arguments;
+    let pos: u64 = nested(records, span, field, span.count as u64);
+    transition {
+        pos < records.count && pos < records.rows.length -> {
+            let input: |inputs|::Input = records.rows[pos];
+            |conditions|::Term::Field { place: input.place, slot: field -| input.destination_field }
+        },
+        _ -> initializer(records, args, op, field, op.argument_count)
     }
 }
 

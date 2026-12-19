@@ -287,6 +287,23 @@ data BlockRoot [copy] {
     entered: bool;
 }
 
+// A predicate uses declaration field IDs, unlike an operand path
+// expressed in member identities. Keep every enclosing field so that
+// sibling records with the same child type remain distinct.
+public data FieldKey [copy] {
+    ids: [u64; |places|::PL_MAX_SEGMENTS];
+    depth: u64;
+}
+
+public machine direct_field(
+    id: u64
+) -> FieldKey {
+    mutable key: FieldKey;
+    key.depth = 1;
+    key.ids[0] = id;
+    key
+}
+
 // Preorder members retain both wire identities and the exact range of
 // scalar leaves they occupy. A record has children before its next sibling.
 // An array has several leaves but no child declarations.
@@ -330,6 +347,7 @@ public data Locals {
     cases: [CaseFields; 64];
     case_count: u64;
     // At most one member per scalar per representable path segment.
+    keys: [FieldKey; 64];
     members: [Member; 1024];
     member_count: u64;
     first_member: [u64; 64];
@@ -530,6 +548,7 @@ machine read_parameters(
                     home.multiplicity = records[row].header.multiplicity;
                     parameters[index].place = index + 1;
                     parameters[index].identity = records[row].header.identity;
+                    parameters[index].requirements = home.requirements;
                     parameters[index].count = home.count;
                     parameters[index].array_extent = home.extent;
                     match home.primitive && home.count == 1 && start < locals.scalars.length {
@@ -909,7 +928,7 @@ machine read_slots(
             }
         },
         !packed_record(row) -> false,
-        // Only whole records of scalar fields have a constructor proof.
+        // A clause-bearing layout requires a whole-record constructor proof.
         h.shape.declares_requires && (!allow_records || row.payload_end >= row.end || row.end > bytes.length) -> false,
         row.payload_end > bytes.length || h.shape.offset > row.payload_end || row.field_count == 0 || row.field_count > locals.scalars.length -> false,
         _ -> {
@@ -923,7 +942,7 @@ machine read_slots(
                 @mutable reader,
                 locals,
                 row.field_count,
-                allow_records && !h.shape.declares_requires,
+                allow_records,
                 allow_arrays && !h.shape.declares_requires
             ) && reader.offset == input.length
         }
@@ -1247,6 +1266,28 @@ data FieldCursor [copy] {
     parent: u64;
 }
 
+machine record_key(
+    key: @mutable FieldKey,
+    members: @[Member],
+    parents: @[FieldCursor],
+    depth: u64,
+    slot: u64,
+    parent: u64
+) -> bool
+    terminates by depth
+{
+    transition {
+        slot >= members.length || depth >= key.ids.length || depth > parents.length -> false,
+        _ -> {
+            key.ids[depth] = members[slot].id;
+            transition depth == 0 {
+                true -> true,
+                false -> record_key(key, members, parents, depth - 1, parent, parents[depth - 1].parent)
+            }
+        }
+    }
+}
+
 machine read_fields(
     module_bytes: @[u8],
     records: @[|catalog|::StructuralRow],
@@ -1324,7 +1365,7 @@ machine read_fields(
                     }
                 }
             },
-            slot >= locals.members.length || first >= locals.scalars.length || first >= locals.first_member.length -> false,
+            slot >= locals.members.length || first >= locals.scalars.length || first >= locals.first_member.length || first >= locals.keys.length -> false,
             |fields|::decode_field(@bytes[..current.end], current.offset, @mutable field) != |codec|::CODEC_OK -> false,
             field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || field.header.field_id <= current.previous -> false,
             _ -> {
@@ -1410,7 +1451,9 @@ machine read_fields(
                                 };
                                 locals.scalars[first] = value;
                                 locals.total = first + 1;
-                                local_scalar(value) && carrier.tag == value.tag && carrier.sub_tag == value.sub_tag && carrier.width_bits == value.width_bits
+                                locals.keys[first].depth = depth + 1;
+                                record_key(@mutable locals.keys[first], @locals.members[..], @parents[..], depth, slot, current.parent) && local_scalar(value)
+                                    && carrier.tag == value.tag && carrier.sub_tag == value.sub_tag && carrier.width_bits == value.width_bits
                             },
                             _ -> false
                         };

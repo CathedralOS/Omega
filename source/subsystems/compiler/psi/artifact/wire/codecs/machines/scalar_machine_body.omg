@@ -1,3 +1,5 @@
+use codecs/machines/record_requirements.omg as record_rules;
+use codecs/machines/integer_predicates.omg as predicates;
 use codecs/machines/record_results.omg as returns;
 use codecs/machines/closed_callbacks.omg as callbacks;
 use codecs/machines/scalar_policies.omg as policies;
@@ -381,7 +383,7 @@ public data FieldLayout [copy] {
     array_storage: [bool; |sets|::CAPACITY];
     byte_views: |sets|::PlaceSet;
     fields: [ScalarType; 64];
-    field_ids: [u64; 64];
+    field_keys: [|local_records|::FieldKey; 64];
     // A record element occupies at least one field. Its checked source
     // is a local place, separate from the dense scalar argument table.
     element_sources: [u16; 64];
@@ -418,17 +420,7 @@ machine field_layout(
             match index < locals.total && index < out.fields.length && index < locals.scalars.length {
                 true -> {
                     out.fields[index] = admitted_type(locals.scalars[index]);
-                    let slot: u64 = |local_records|::member_start(locals, index);
-                    match slot < locals.member_count && slot < locals.members.length && index < out.field_ids.length {
-                        true -> {
-                            let member: |local_records|::Member = locals.members[slot];
-                            out.field_ids[index] = match member.first == index && member.width == 1 && member.storage == 0 {
-                                true -> member.id,
-                                false -> 0
-                            };
-                        },
-                        false -> {}
-                    };
+                    out.field_keys[index] = locals.keys[index];
                 },
                 false -> {}
             };
@@ -1468,7 +1460,7 @@ machine read_operations(
                         !|obligations|::retain(locals, @mutable op) -> false,
                         !admit_operation(body, op, arguments.length, boundary) -> false,
                         _ -> {
-                            |obligations|::join_stores(rows, body.operation_count, op_index, @mutable op);
+                            |obligations|::join_stores(locals, rows, body.operation_count, op_index, @mutable op);
                             rows[op_index] = op;
                             read_operations(qualifications, locals, bytes, pos, rows, sites, block_id, body, records, arguments, count, op_index + 1)
                         }
@@ -4686,7 +4678,7 @@ machine check_array_reads(
             let result: bool = output > 0 && output <= body.layout.array_elements.length && body.layout.array_elements[output - 1].tag != 0;
             let construct: bool = scalar_array_constructor(@operation) || result;
             let slot: u64 = match read || construct || call {
-                true -> owner(table, body, index, body.block_count),
+                true -> operation_block(table, body, index, body.block_count),
                 false -> 0
             };
             let runtime: RuntimeIndex = operation.runtime_index;
@@ -4787,7 +4779,7 @@ public machine scalar_array_constructor(
     operation.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY || (operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && operation.constant == 0)
 }
 
-machine owner(
+public machine operation_block(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
     at: u64,
@@ -4802,7 +4794,7 @@ machine owner(
             let row: ScalarBlock = table.rows[index];
             transition at >= row.first_op && at - row.first_op < row.op_count {
                 true -> index,
-                _ -> owner(table, body, at, remaining - 1)
+                _ -> operation_block(table, body, at, remaining - 1)
             }
         }
     }
@@ -6320,7 +6312,7 @@ public machine call_at(
     recursive: bool
 ) -> bool {
     mutable none: [|prelude|::Coercion; 0];
-    let block: u64 = owner(table, @caller, op_index, caller.block_count);
+    let block: u64 = operation_block(table, @caller, op_index, caller.block_count);
     transition {
         !caller.ok || !callee.ok || block >= MAX_BLOCKS -> false,
         op_index >= caller.operation_count || op_index >= ops.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
@@ -6439,6 +6431,46 @@ machine argument_types(
     }
 }
 
+// A shared parameter's data requirements hold for the lifetime of
+// the loan, including across writes to disjoint storage.
+machine parameter_range(
+    bytes: @[u8],
+    layout: @FieldLayout,
+    records: @|inputs|::Table,
+    op: ScalarOperation,
+    known: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval {
+    let span: |inputs|::Span = layout.parameters.span;
+    let place: u64 = op.left;
+    let at: u64 = (span.first as u64) +| (place -| 1);
+    transition {
+        place == 0 || place >(span.count as u64) || place > layout.first.length || at >= records.count || at >= records.rows.length -> known,
+        _ -> {
+            let parameter: |inputs|::Input = records.rows[at];
+            let clauses: |inputs|::RequirementSpan = parameter.requirements;
+            let slot: u64 = (layout.first[place - 1] as u64) +| op.constant;
+            transition {
+                parameter.place != place || parameter.access != |tags|::ACCESS_SHARED_BORROW || op.constant >= parameter.count -> known,
+                clauses.start >= clauses.end || clauses.end > bytes.length || slot >= layout.field_keys.length -> known,
+                _ -> {
+                    let bound: |ranges|::ScalarInterval = |record_rules|::field_range(
+                        @bytes[clauses.start..clauses.end],
+                        |predicates|::Subject { root: 1, .. },
+                        false,
+                        layout.field_keys[slot],
+                        op.result.scalar_type
+                    );
+                    match {
+                        !bound.valid -> known,
+                        !known.valid -> bound,
+                        _ -> |ranges|::intersection(bound, known)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // The reader has checked SSA identity and dominance. Propagate only
 // unconditional facts. A block argument needs evidence from every edge.
 public machine result_interval(
@@ -6457,9 +6489,10 @@ public machine result_interval(
     let left: |ranges|::ScalarInterval = match projected {
         false -> |operand_ranges|::of_value(body, table, arguments, params, prior, op.left),
         true -> {
-            let slot: u64 = owner(table, body, prior.length, body.block_count);
+            let slot: u64 = operation_block(table, body, prior.length, body.block_count);
             let term: |conditions|::Term = |field_sources|::source(table, body, arguments, prior, op.left, op.constant, slot);
-            term_range(term, op.result.scalar_type, table, body, arguments, params, prior)
+            let known: |ranges|::ScalarInterval = term_range(term, op.result.scalar_type, table, body, arguments, params, prior);
+            parameter_range(bytes, @body.layout, @table.records, op, known)
         }
     };
     let right: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, prior, op.right);

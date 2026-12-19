@@ -20,6 +20,8 @@ public data Projection [copy] {
 }
 
 public data Input [copy] {
+    // Data-domain standing of the parameter's declared storage.
+    requirements: RequirementSpan;
     // Proof and frame checks always see the owner in place. A stored
     // projection already has a pointer bound to this reference local.
     via: u64;
