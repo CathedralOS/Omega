@@ -24,10 +24,19 @@ public machine parse_satisfies_traits(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |references|::Stack
 ) -> Result {
     let trait_start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    transition |references|::parse_type_reference_handle(source, stream, trait_start, generation, |references|::TypePosition::TraitApplication, table) {
+    transition |references|::parse_type_reference_handle_with_stack(
+            source,
+            stream,
+            trait_start,
+            generation,
+            |references|::TypePosition::TraitApplication,
+            table,
+            stack
+        ) {
         |references|::TypeResult::Incomplete -> Result::Incomplete,
         |references|::TypeResult::Refused { error, site } -> Result::Type { error: error, site: site },
         |references|::TypeResult::Parsed { handle, rest } -> {

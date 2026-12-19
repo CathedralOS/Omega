@@ -10,6 +10,8 @@ use {psi_tokens}/keywords.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/machine_items.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/conformances.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_statements_and_transitions}/sequence.omg as body;
 use {syntax_trees_text}/storage/owner.omg;
 use {syntax_trees_text}/mathematics.omg as math;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/mathematical_bindings.omg as bindings;
@@ -107,7 +109,19 @@ public machine parse_into(
             cursor.source_owner = |owner|::owner_retain(@mutable roots.tables.text, generation, 0u32, stream.source_len);
             mutable pending: |qualifiers|::Pending;
             pending.count = 0;
-            let result: ParseResult = parse_input_items(source, stream, cursor, generation, allow_primitives, roots, @mutable pending);
+            mutable ref_stack: |refs|::Stack;
+            mutable seq_stack: |body|::SequenceStack;
+            let result: ParseResult = parse_input_items(
+                source,
+                stream,
+                cursor,
+                generation,
+                allow_primitives,
+                roots,
+                @mutable ref_stack,
+                @mutable seq_stack,
+                @mutable pending
+            );
             match result {
                 ParseResult::Complete -> {},
                 _ -> {
@@ -191,13 +205,14 @@ machine parse_definition(
     word: u32,
     boundary_let: bool,
     allow_primitives: bool,
-    roots: @mutable ParsedRootItems
+    roots: @mutable ParsedRootItems,
+    ref_stack: @mutable |refs|::Stack
 ) -> DefinitionResult
     crashes? Trap
 {
     transition {
         word == |items|::ITEM_WORD_MEASURE -> {
-            transition |measures|::parse_measure_definition(source, stream, cursor, generation, @mutable roots.parameters, @mutable roots.tables) {
+            transition |measures|::parse_measure_definition(source, stream, cursor, generation, @mutable roots.parameters, @mutable roots.tables, ref_stack) {
                 |measures|::Result::Parsed { declaration, rest } -> DefinitionResult::Parsed { root: Root::Measure { declaration: declaration }, rest: rest },
                 |measures|::Result::Refused { error } -> DefinitionResult::Refused { error: error },
                 |measures|::Result::Incomplete -> DefinitionResult::Incomplete
@@ -212,7 +227,8 @@ machine parse_definition(
                     visible,
                     allow_primitives,
                     @mutable roots.parameters,
-                    @mutable roots.tables
+                    @mutable roots.tables,
+                    ref_stack
                 ) {
                 |propositions|::Result::Parsed { declaration, rest } ->
                     DefinitionResult::Parsed {
@@ -224,7 +240,7 @@ machine parse_definition(
             }
         },
         boundary_let || word == |items|::ITEM_WORD_LET -> {
-            transition |bindings|::parse_let_definition(source, stream, cursor, generation, visible, boundary_let, @mutable roots.tables) {
+            transition |bindings|::parse_let_definition(source, stream, cursor, generation, visible, boundary_let, @mutable roots.tables, ref_stack) {
                 |bindings|::Result::Parsed { declaration, rest } ->
                     DefinitionResult::Parsed {
                         root: Root::Mathematical { declaration: declaration },
@@ -235,7 +251,16 @@ machine parse_definition(
             }
         },
         word == |items|::ITEM_WORD_CAPABILITY -> {
-            transition |tc|::parse_capability(source, stream, cursor, generation, @mutable roots.parameters, @mutable roots.clauses, @mutable roots.tables) {
+            transition |tc|::parse_capability(
+                    source,
+                    stream,
+                    cursor,
+                    generation,
+                    @mutable roots.parameters,
+                    @mutable roots.clauses,
+                    @mutable roots.tables,
+                    ref_stack
+                ) {
                 |tc|::CapabilityResult::Parsed { declaration, rest } ->
                     DefinitionResult::Parsed {
                         root: Root::Capability { declaration: declaration },
@@ -246,14 +271,14 @@ machine parse_definition(
             }
         },
         word == |items|::ITEM_WORD_DOMAIN -> {
-            transition |domains|::parse_domain_definition(source, stream, cursor, generation, visible, @mutable roots.clauses, @mutable roots.tables) {
+            transition |domains|::parse_domain_definition(source, stream, cursor, generation, visible, @mutable roots.clauses, @mutable roots.tables, ref_stack) {
                 |domains|::Result::Parsed { declaration, rest } -> DefinitionResult::Parsed { root: Root::Domain { declaration: declaration }, rest: rest },
                 |domains|::Result::Refused { error } -> DefinitionResult::Refused { error: error },
                 |domains|::Result::Incomplete -> DefinitionResult::Incomplete
             }
         },
         word == |items|::ITEM_WORD_CONST -> {
-            transition |constants|::parse_const_definition(source, stream, cursor, generation, visible, @mutable roots.tables) {
+            transition |constants|::parse_const_definition(source, stream, cursor, generation, visible, @mutable roots.tables, ref_stack) {
                 |constants|::Result::Parsed { declaration, rest } -> DefinitionResult::Parsed {
                         root: Root::Constant { declaration: declaration },
                         rest: rest
@@ -275,7 +300,8 @@ machine parse_definition(
                     @mutable roots.signatures,
                     @mutable roots.parameters,
                     @mutable roots.clauses,
-                    @mutable roots.tables
+                    @mutable roots.tables,
+                    ref_stack
                 ) {
                 |records|::DataResult::Parsed { item, rest } -> DefinitionResult::Parsed { root: Root::Data { item: item }, rest: rest },
                 |records|::DataResult::Refused { error } -> DefinitionResult::Refused { error: error },
@@ -306,6 +332,8 @@ machine parse_input_items(
     generation: u32,
     allow_primitives: bool,
     roots: @mutable ParsedRootItems,
+    ref_stack: @mutable |refs|::Stack,
+    seq_stack: @mutable |body|::SequenceStack,
     pending: @mutable |qualifiers|::Pending
 ) -> ParseResult
     requires roots.count <= roots.items.length
@@ -367,13 +395,15 @@ machine parse_input_items(
                             @mutable roots.clauses,
                             @mutable roots.parameters,
                             @mutable roots.tables,
+                            ref_stack,
+                            seq_stack,
                             pending
                         ) {
                         |machine_items|::Result::Parsed { declaration, rest, next_member } -> {
                             roots.items[slot] = Root::Machine { declaration: declaration };
                             roots.used = next_member;
                             roots.count = slot + 1;
-                            parse_input_items(source, stream, rest, generation, allow_primitives, roots, pending)
+                            parse_input_items(source, stream, rest, generation, allow_primitives, roots, ref_stack, seq_stack, pending)
                         },
                         |machine_items|::Result::Refused { error } -> ParseResult::Refused { error: error },
                         |machine_items|::Result::Incomplete -> ParseResult::Incomplete
@@ -381,7 +411,18 @@ machine parse_input_items(
                 },
                 boundary_let || word == |items|::ITEM_WORD_LET || boundary_data || word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_DOMAIN || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY || word == |items|::ITEM_WORD_PROPOSITION || word == |items|::ITEM_WORD_MEASURE -> {
                     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(@roots.tables);
-                    let parsed: DefinitionResult = parse_definition(source, stream, head, generation, visible, word, boundary_let, allow_primitives, roots);
+                    let parsed: DefinitionResult = parse_definition(
+                        source,
+                        stream,
+                        head,
+                        generation,
+                        visible,
+                        word,
+                        boundary_let,
+                        allow_primitives,
+                        roots,
+                        ref_stack
+                    );
                     transition parsed {
                         DefinitionResult::Parsed { root, rest } -> {
                             let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
@@ -393,7 +434,7 @@ machine parse_input_items(
                                 _ -> {
                                     roots.items[slot] = root;
                                     roots.count = slot + 1;
-                                    parse_input_items(source, stream, rest, generation, allow_primitives, roots, pending)
+                                    parse_input_items(source, stream, rest, generation, allow_primitives, roots, ref_stack, seq_stack, pending)
                                 }
                             }
                         },
@@ -419,7 +460,7 @@ machine parse_input_items(
                                     roots.items[slot] = Root::Package { declaration: declaration };
                                     roots.used = used + member_count;
                                     roots.count = slot + 1;
-                                    parse_input_items(source, stream, rest, generation, allow_primitives, roots, pending)
+                                    parse_input_items(source, stream, rest, generation, allow_primitives, roots, ref_stack, seq_stack, pending)
                                 },
                                 _ -> ParseResult::Incomplete
                             }
@@ -442,7 +483,7 @@ machine parse_input_items(
                             roots.items[slot] = Root::Use { index: index };
                             roots.used = used + component_count;
                             roots.count = slot + 1;
-                            parse_input_items(source, stream, parsed.rest, generation, allow_primitives, roots, pending)
+                            parse_input_items(source, stream, parsed.rest, generation, allow_primitives, roots, ref_stack, seq_stack, pending)
                         },
                         _ -> ParseResult::Incomplete
                     }
@@ -460,6 +501,8 @@ machine parse_input_items(
                             @mutable roots.clauses,
                             @mutable roots.parameters,
                             @mutable roots.tables,
+                            ref_stack,
+                            seq_stack,
                             pending,
                             @mutable roots.signatures
                         ) {
@@ -469,7 +512,7 @@ machine parse_input_items(
                                     roots.used = next_member;
                                     roots.items[slot] = Root::Trait { declaration: declaration };
                                     roots.count = slot + 1;
-                                    parse_input_items(source, stream, rest, generation, allow_primitives, roots, pending)
+                                    parse_input_items(source, stream, rest, generation, allow_primitives, roots, ref_stack, seq_stack, pending)
                                 },
                                 false -> ParseResult::Incomplete
                             }
@@ -512,13 +555,15 @@ machine parse_input_items(
                             @mutable roots.clauses,
                             @mutable roots.parameters,
                             @mutable roots.tables,
+                            ref_stack,
+                            seq_stack,
                             pending,
                             @mutable roots.conformances
                         ) {
                         |conformances|::Result::Parsed { declaration, rest } -> {
                             roots.items[slot] = Root::Conformance { declaration: declaration };
                             roots.count = slot + 1;
-                            parse_input_items(source, stream, rest, generation, allow_primitives, roots, pending)
+                            parse_input_items(source, stream, rest, generation, allow_primitives, roots, ref_stack, seq_stack, pending)
                         },
                         |conformances|::Result::Refused { error } -> ParseResult::Refused { error: error },
                         |conformances|::Result::Incomplete -> ParseResult::Incomplete

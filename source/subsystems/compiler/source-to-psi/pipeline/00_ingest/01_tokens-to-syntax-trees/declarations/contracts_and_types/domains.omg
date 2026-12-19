@@ -32,11 +32,12 @@ public machine parse_domain_definition(
     generation: u32,
     visible: bool,
     clauses: @mutable |machine_decls|::ClausePage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
-    transition |generics|::parse_generic_parameters(source, stream, cursor, generation, |generics|::Syntax::StaticBinders, tables) {
+    transition |generics|::parse_generic_parameters_with_stack(source, stream, cursor, generation, |generics|::Syntax::StaticBinders, tables, stack) {
         |generics|::Result::Incomplete -> Result::Incomplete,
         |generics|::Result::Refused { error, site } -> Result::Refused { error: |expected|::generic_error(stream, site, error) },
         |generics|::Result::Parsed { binders, after_header } -> {
@@ -53,7 +54,7 @@ public machine parse_domain_definition(
                         true -> |refs|::TypePosition::Ordinary,
                         false -> |refs|::TypePosition::DomainTarget
                     };
-                    transition |refs|::parse_type_reference_handle(source, stream, after_header, generation, position, tables) {
+                    transition |refs|::parse_type_reference_handle_with_stack(source, stream, after_header, generation, position, tables, stack) {
                         |refs|::TypeResult::Incomplete -> Result::Incomplete,
                         |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                         |refs|::TypeResult::Parsed { handle, rest } -> {
@@ -86,7 +87,7 @@ public machine parse_domain_definition(
                                         is_public: visible,
                                         ..
                                     };
-                                    segment(source, stream, |input|::cursor_advance(stream, rest), generation, declaration, target, clauses, tables)
+                                    segment(source, stream, |input|::cursor_advance(stream, rest), generation, declaration, target, clauses, tables, stack)
                                 }
                             }
                         }
@@ -130,14 +131,15 @@ machine segment(
     declaration: |decl|::DomainDefinition,
     target: |ids|::Identifier,
     clauses: @mutable |machine_decls|::ClausePage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
-            transition |refs|::parse_domain_argument_handles(source, stream, rest, generation, tables) {
+            transition |refs|::parse_domain_argument_handles_with_stack(source, stream, rest, generation, tables, stack) {
                 |refs|::DomainArguments::Incomplete -> Result::Incomplete,
                 |refs|::DomainArguments::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                 |refs|::DomainArguments::Parsed { arguments, rest as tail } -> {
@@ -153,7 +155,8 @@ machine segment(
                                 cursor.pos,
                                 arguments,
                                 clauses,
-                                tables
+                                tables,
+                                stack
                             ),
                         false -> {
                             mutable complete: |decl|::DomainDefinition = declaration;
@@ -161,7 +164,7 @@ machine segment(
                             complete.name = exposed_name(source, declaration, @tables.expressions.path_members[..0], member, @mutable tables.type_references);
                             transition complete.name.kind == |ids|::IDENT_KIND_MISSING {
                                 true -> Result::Incomplete,
-                                false -> classification(source, stream, tail, generation, complete, clauses, tables)
+                                false -> classification(source, stream, tail, generation, complete, clauses, tables, stack)
                             }
                         }
                     }
@@ -186,7 +189,8 @@ machine refinement(
     first_parent: u64,
     parent_arguments: |spans|::PageHandleSpan,
     clauses: @mutable |machine_decls|::ClausePage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -195,7 +199,7 @@ machine refinement(
         false -> Result::Incomplete,
         true -> {
             parents[0] = first_parent as u32;
-            next_segment(source, stream, cursor, generation, declaration, target, @mutable parents[..], 1, parent_arguments, clauses, tables)
+            next_segment(source, stream, cursor, generation, declaration, target, @mutable parents[..], 1, parent_arguments, clauses, tables, stack)
         }
     }
 }
@@ -211,7 +215,8 @@ machine next_segment(
     count: u64,
     parent_arguments: |spans|::PageHandleSpan,
     clauses: @mutable |machine_decls|::ClausePage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     requires count <= parents.length
     terminates by parents.length - count
@@ -220,7 +225,7 @@ machine next_segment(
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
-            transition |refs|::parse_domain_argument_handles(source, stream, rest, generation, tables) {
+            transition |refs|::parse_domain_argument_handles_with_stack(source, stream, rest, generation, tables, stack) {
                 |refs|::DomainArguments::Incomplete -> Result::Incomplete,
                 |refs|::DomainArguments::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                 |refs|::DomainArguments::Parsed { arguments, rest as tail } -> {
@@ -229,7 +234,7 @@ machine next_segment(
                             mutable complete: |decl|::DomainDefinition = declaration;
                             complete.index_arguments = arguments;
                             let path: |spans|::PageHandleSpan = parent_path(stream, cursor, generation, target, @parents[..count], @mutable tables.expressions);
-                            finish_refinement(source, stream, tail, generation, complete, member, path, count, parent_arguments, clauses, tables)
+                            finish_refinement(source, stream, tail, generation, complete, member, path, count, parent_arguments, clauses, tables, stack)
                         },
                         count >= parents.length || cursor.pos >= |tokens|::COMPACT_MAX_TOKENS -> Result::Incomplete,
                         _ -> {
@@ -245,7 +250,8 @@ machine next_segment(
                                 count + 1,
                                 arguments,
                                 clauses,
-                                tables
+                                tables,
+                                stack
                             )
                         }
                     }
@@ -266,7 +272,8 @@ machine finish_refinement(
     ancestor_count: u64,
     parent_arguments: |spans|::PageHandleSpan,
     clauses: @mutable |machine_decls|::ClausePage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -292,7 +299,7 @@ machine finish_refinement(
                     complete.requires_facts = parent_membership(generation, path, parent_arguments, site, clauses, @mutable tables.expressions);
                     transition complete.requires_facts.count == 0u32 {
                         true -> Result::Incomplete,
-                        false -> classification(source, stream, cursor, generation, complete, clauses, tables)
+                        false -> classification(source, stream, cursor, generation, complete, clauses, tables, stack)
                     }
                 }
             }
@@ -614,7 +621,8 @@ machine classification(
     generation: u32,
     declaration: |decl|::DomainDefinition,
     clauses: @mutable |machine_decls|::ClausePage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -624,7 +632,7 @@ machine classification(
         code == |input|::PUNCT_LEFT_PAREN -> Result::Refused {
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::SubjectBinder)
             },
-        !|keywords|::lexeme_equals(word, "satisfies") -> cleanup(source, stream, cursor, generation, declaration, clauses, tables),
+        !|keywords|::lexeme_equals(word, "satisfies") -> cleanup(source, stream, cursor, generation, declaration, clauses, tables, stack),
         _ -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition |input|::take_identifier(stream, start, generation) {
@@ -643,7 +651,7 @@ machine classification(
                         _ -> {
                             mutable owner: |decl|::DomainDefinition = declaration;
                             owner.classification = |decl|::DomainClassification::ProgressProfile;
-                            cleanup(source, stream, rest, generation, owner, clauses, tables)
+                            cleanup(source, stream, rest, generation, owner, clauses, tables, stack)
                         }
                     }
                 }
@@ -659,11 +667,12 @@ machine cleanup(
     generation: u32,
     declaration: |decl|::DomainDefinition,
     clauses: @mutable |machine_decls|::ClausePage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
-    transition parse_cleanup_selection(source, stream, cursor, generation, tables) {
+    transition parse_cleanup_selection(source, stream, cursor, generation, tables, stack) {
         Selection::Incomplete -> Result::Incomplete,
         Selection::Refused { error } -> Result::Refused { error: error },
         Selection::Parsed { handle, rest } -> {
@@ -673,7 +682,7 @@ machine cleanup(
                 true -> Result::Refused {
                         error: |expected|::domain_error(stream, rest, |expected|::DomainError::RefinementAlias)
                     },
-                false -> predicate(source, stream, rest, generation, owner, clauses, tables)
+                false -> predicate(source, stream, rest, generation, owner, clauses, tables, stack)
             }
         }
     }
@@ -692,7 +701,8 @@ public machine parse_cleanup_selection(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Selection {
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     transition |keywords|::lexeme_equals(word, "dropped") {
@@ -703,7 +713,8 @@ public machine parse_cleanup_selection(
                 false -> Selection::Refused {
                         error: |expected|::domain_error(stream, by_word, |expected|::DomainError::ExpectedBy)
                     },
-                true -> selection(source, stream, |input|::cursor_advance(stream, by_word), generation, tables, |expected|::DomainError::CleanupApplication)
+                true ->
+                    selection(source, stream, |input|::cursor_advance(stream, by_word), generation, tables, stack, |expected|::DomainError::CleanupApplication)
             }
         }
     }
@@ -715,9 +726,10 @@ machine selection(
     cursor: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     invalid: |expected|::DomainError
 ) -> Selection {
-    transition |refs|::parse_static_selection(source, stream, cursor, generation, tables) {
+    transition |refs|::parse_static_selection_with_stack(source, stream, cursor, generation, tables, stack) {
         |refs|::TypeResult::Incomplete -> Selection::Incomplete,
         |refs|::TypeResult::Refused { error, site } -> {
             transition error in |refs|::TypeError::Expression {
@@ -735,9 +747,10 @@ machine access_policy(
     cursor: |input|::ParserCursor,
     generation: u32,
     declaration: |decl|::DomainDefinition,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result {
-    transition selection(source, stream, cursor, generation, tables, |expected|::DomainError::PolicyApplication) {
+    transition selection(source, stream, cursor, generation, tables, stack, |expected|::DomainError::PolicyApplication) {
         Selection::Incomplete -> Result::Incomplete,
         Selection::Refused { error } -> Result::Refused { error: error },
         Selection::Parsed { handle, rest } -> {
@@ -769,26 +782,27 @@ machine predicate(
     generation: u32,
     declaration: |decl|::DomainDefinition,
     clauses: @mutable |machine_decls|::ClausePage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
     transition |facts|::starts_requirement(source, stream, cursor) {
-        false -> finish(source, stream, cursor, generation, declaration, tables),
+        false -> finish(source, stream, cursor, generation, declaration, tables, stack),
         true -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let first: u32 = match declaration.requires_facts.count <= clauses.fact_count {
                 true -> clauses.fact_count - declaration.requires_facts.count,
                 false -> clauses.fact_count
             };
-            let result: |facts|::Result = |facts|::parse_domain_facts(source, stream, start, generation, clauses, tables);
+            let result: |facts|::Result = |facts|::parse_domain_facts(source, stream, start, generation, clauses, tables, stack);
             transition |expected|::fact_result(stream, start, result) {
                 |expected|::FactResult::Refused { error } -> Result::Refused { error: error },
                 |expected|::FactResult::Incomplete -> Result::Incomplete,
                 |expected|::FactResult::Parsed { rest } -> {
                     mutable complete: |decl|::DomainDefinition = declaration;
                     complete.requires_facts = |facts|::row_span(first, clauses.fact_count, generation);
-                    finish(source, stream, rest, generation, complete, tables)
+                    finish(source, stream, rest, generation, complete, tables, stack)
                 }
             }
         }
@@ -801,7 +815,8 @@ machine finish(
     cursor: |input|::ParserCursor,
     generation: u32,
     declaration: |decl|::DomainDefinition,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
@@ -820,12 +835,12 @@ machine finish(
             Result::Refused {
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RetiredEstablished)
             },
-        |keywords|::lexeme_equals(word, "access") -> access_policy(source, stream, after, generation, declaration, tables),
+        |keywords|::lexeme_equals(word, "access") -> access_policy(source, stream, after, generation, declaration, tables, stack),
         |keywords|::lexeme_equals(word, "dropped") -> Result::Refused {
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::ExpectedEnd)
             },
         // Never drop a body or late requires clause.
-        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL -> parse_alias_targets(source, stream, after, generation, declaration, tables, 64),
+        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL -> parse_alias_targets(source, stream, after, generation, declaration, tables, stack, 64),
         code == |input|::PUNCT_LEFT_BRACE || |keywords|::lexeme_equals(word, "requires") -> Result::Incomplete,
         // The fact parser can finish at EOF or the first token of a successor.
         declaration.requires_facts.count > 0u32 -> Result::Parsed { declaration: declaration, rest: cursor },
@@ -842,6 +857,7 @@ machine parse_alias_targets(
     generation: u32,
     declaration: |decl|::DomainDefinition,
     tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> Result
     terminates by remaining
@@ -849,7 +865,7 @@ machine parse_alias_targets(
     transition remaining == 0 {
         true -> Result::Incomplete,
         false -> {
-            transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables) {
+            transition |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables, stack) {
                 |refs|::TypeResult::Incomplete -> Result::Incomplete,
                 |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                 |refs|::TypeResult::Parsed { handle, rest } -> {
@@ -857,7 +873,7 @@ machine parse_alias_targets(
                     let after_sep: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
                     transition {
                         next_code == |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND ->
-                            parse_alias_targets(source, stream, after_sep, generation, declaration, tables, remaining - 1),
+                            parse_alias_targets(source, stream, after_sep, generation, declaration, tables, stack, remaining - 1),
                         next_code == |input|::PUNCT_SEMICOLON -> Result::Parsed { declaration: declaration, rest: after_sep },
                         _ -> Result::Refused {
                                 error: |expected|::token(stream, rest, |input|::PUNCT_SEMICOLON)

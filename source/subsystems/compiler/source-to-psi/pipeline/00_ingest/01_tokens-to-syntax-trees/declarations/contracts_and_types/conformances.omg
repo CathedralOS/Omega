@@ -8,6 +8,7 @@ use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_statements_and_transitions}/sequence.omg as body;
 use {stage01_machines_and_math_bindings}/clauses/clauses.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as decl;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -75,15 +76,17 @@ public machine parse(
     contracts: @mutable |decl|::ClausePage,
     parameters: @mutable |decl|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
+    ref_stack: @mutable |refs|::Stack,
+    seq_stack: @mutable |body|::SequenceStack,
     pending: @mutable |qualifiers|::Pending,
     page: @mutable |decl|::ConformancePage
 ) -> Result
     crashes? Trap
 {
-    transition header(source, stream, cursor, visible, generation, tables, pending) {
+    transition header(source, stream, cursor, visible, generation, tables, ref_stack, pending) {
         Result::Parsed { declaration, rest } -> {
             let base: u32 = page.used;
-            members(source, stream, rest, generation, names, used, contracts, parameters, tables, pending, page, declaration, base, base)
+            members(source, stream, rest, generation, names, used, contracts, parameters, tables, ref_stack, seq_stack, pending, page, declaration, base, base)
         },
         Result::Refused { error } -> Result::Refused { error: error },
         Result::Incomplete -> Result::Incomplete
@@ -97,6 +100,7 @@ machine header(
     visible: bool,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     pending: @mutable |qualifiers|::Pending
 ) -> Result
     crashes? Trap
@@ -105,7 +109,7 @@ machine header(
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
-            transition |generics|::parse_generic_parameters(source, stream, rest, generation, |generics|::Syntax::StaticBinders, tables) {
+            transition |generics|::parse_generic_parameters_with_stack(source, stream, rest, generation, |generics|::Syntax::StaticBinders, tables, stack) {
                 |generics|::Result::Incomplete -> Result::Incomplete,
                 |generics|::Result::Refused { error, site } -> Result::Refused { error: |expected|::generic_error(stream, site, error) },
                 |generics|::Result::Parsed { binders, after_header } -> {
@@ -120,7 +124,15 @@ machine header(
                             },
                         _ -> {
                             let head: |input|::ParserCursor = |input|::cursor_advance(stream, after_header);
-                            transition |refs|::parse_type_reference_handle(source, stream, head, generation, |refs|::TypePosition::TraitApplication, tables) {
+                            transition |refs|::parse_type_reference_handle_with_stack(
+                                    source,
+                                    stream,
+                                    head,
+                                    generation,
+                                    |refs|::TypePosition::TraitApplication,
+                                    tables,
+                                    stack
+                                ) {
                                 |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                                 |refs|::TypeResult::Incomplete -> Result::Incomplete,
                                 |refs|::TypeResult::Parsed { handle, rest as opening } -> {
@@ -170,6 +182,8 @@ machine members(
     contracts: @mutable |decl|::ClausePage,
     parameters: @mutable |decl|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
+    ref_stack: @mutable |refs|::Stack,
+    seq_stack: @mutable |body|::SequenceStack,
     pending: @mutable |qualifiers|::Pending,
     page: @mutable |decl|::ConformancePage,
     item: |decl|::ConformanceItem,
@@ -228,6 +242,8 @@ machine members(
                         contracts,
                         parameters,
                         tables,
+                        ref_stack,
+                        seq_stack,
                         pending
                     );
                     inline_machine(stream, cursor, result, names, used)
@@ -239,7 +255,24 @@ machine members(
                 MemberResult::Refused { error } -> Result::Refused { error: error },
                 MemberResult::Parsed { member, rest } -> {
                     page.items[index as u64] = member;
-                    members(source, stream, rest, generation, names, used, contracts, parameters, tables, pending, page, item, base, index + 1u32)
+                    members(
+                        source,
+                        stream,
+                        rest,
+                        generation,
+                        names,
+                        used,
+                        contracts,
+                        parameters,
+                        tables,
+                        ref_stack,
+                        seq_stack,
+                        pending,
+                        page,
+                        item,
+                        base,
+                        index + 1u32
+                    )
                 }
             }
         }

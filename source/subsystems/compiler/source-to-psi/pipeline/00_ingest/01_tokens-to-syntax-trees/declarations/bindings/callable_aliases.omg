@@ -32,7 +32,8 @@ public machine parse_carrier(
     signatures: @mutable |declarations|::MachinePage,
     parameters: @mutable |declarations|::ParameterPage,
     page: @mutable |declarations|::ClausePage,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -41,7 +42,7 @@ public machine parse_carrier(
     let first: u32 = $used;
     transition {
         |input|::cursor_code(stream, cursor) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> {
-            transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, table) {
+            transition |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, table, stack) {
                 |refs|::TypeResult::Incomplete -> Result::Incomplete,
                 |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                 |refs|::TypeResult::Parsed { handle, rest } -> Result::Parsed { handle: handle, rest: rest }
@@ -53,7 +54,7 @@ public machine parse_carrier(
             },
         first == 4294967295u32 || (first as u64) >= members.length -> Result::Incomplete,
         _ -> {
-            transition |generics|::parse_generic_parameters(source, stream, next, generation, |generics|::Syntax::CallableSignature, table) {
+            transition |generics|::parse_generic_parameters_with_stack(source, stream, next, generation, |generics|::Syntax::CallableSignature, table, stack) {
                 |generics|::Result::Incomplete -> Result::Incomplete,
                 |generics|::Result::Refused { error, site } -> Result::Refused { error: |expected|::generic_error(stream, site, error) },
                 |generics|::Result::Parsed { binders, after_header } -> {
@@ -69,11 +70,11 @@ public machine parse_carrier(
                     };
                     members[first as u64] = name;
                     $used = first + 1u32;
-                    transition |callable|::parse_signature(source, stream, after_header, initial, generation, false, parameters, table) {
+                    transition |callable|::parse_signature_with_stack(source, stream, after_header, initial, generation, false, parameters, table, stack) {
                         |callable|::Result::Incomplete -> Result::Incomplete,
                         |callable|::Result::Refused { error, site } -> Result::Refused { error: |expected|::parameter_error(stream, site, error) },
                         |callable|::Result::Parsed { declaration, after_signature } ->
-                            parse_signature_clauses(source, stream, cursor, after_signature, declaration, page, signatures, table)
+                            parse_signature_clauses(source, stream, cursor, after_signature, declaration, page, signatures, table, stack)
                     }
                 }
             }
@@ -89,11 +90,12 @@ machine parse_signature_clauses(
     initial: |declarations|::Machine,
     page: @mutable |declarations|::ClausePage,
     signatures: @mutable |declarations|::MachinePage,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
-    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, |clauses|::Owner::Signature, page, table) {
+    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, |clauses|::Owner::Signature, page, table, stack) {
         |clauses|::Result::Expected { site, code } -> Result::Refused { error: |expected|::token(stream, site, code) },
         |clauses|::Result::Type { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
         |clauses|::Result::Expression { error, site } -> Result::Refused { error: |expected|::expression_error(stream, site, error) },

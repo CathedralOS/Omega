@@ -33,15 +33,28 @@ public machine parse_expression_list(
     kind: ListKind,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result {
+    mutable parser: |refs|::Stack;
+    parse_expression_list_with_stack(source, stream, cursor, generation, kind, table, @mutable parser)
+}
+
+public machine parse_expression_list_with_stack(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    kind: ListKind,
+    table: @mutable |trees|::SyntaxTreeTables,
+    parser: @mutable |refs|::Stack
+) -> Result {
     let parenthesized: bool = (kind in ListKind::Tuple) || (kind in ListKind::TypeApplication);
     let opening: u8 = match parenthesized {
         true -> |input|::PUNCT_LEFT_PAREN,
         false -> |input|::PUNCT_LEFT_BRACE
     };
     transition {
-        kind in ListKind::Subject -> operands(source, stream, cursor, generation, kind, table),
+        kind in ListKind::Subject -> operands(source, stream, cursor, generation, kind, table, parser),
         |input|::cursor_code(stream, cursor) != opening -> Result::Expected { code: opening, site: cursor },
-        _ -> operands(source, stream, |input|::cursor_advance(stream, cursor), generation, kind, table)
+        _ -> operands(source, stream, |input|::cursor_advance(stream, cursor), generation, kind, table, parser)
     }
 }
 
@@ -51,7 +64,8 @@ machine operands(
     cursor: |input|::ParserCursor,
     generation: u32,
     kind: ListKind,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    parser: @mutable |refs|::Stack
 ) -> Result {
     let empty: bool = match kind {
         ListKind::Lexicographic -> |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE,
@@ -64,13 +78,13 @@ machine operands(
                 rest: |input|::cursor_advance(stream, cursor)
             },
         false -> {
-            mutable parser: |refs|::Stack;
+            |refs|::initialize(parser);
             parser.expressions.goal = match kind {
                 ListKind::Tuple -> |expressions|::Goal::NoStructLiteral { logical: false },
                 ListKind::Subject -> |expressions|::Goal::NoStructLiteralOrMembership,
                 _ -> |expressions|::Goal::Expression
             };
-            collect(source, stream, cursor, generation, kind, table, @mutable parser, |values|::EXPRESSION_HANDLE_CAPACITY)
+            collect(source, stream, cursor, generation, kind, table, parser, |values|::EXPRESSION_HANDLE_CAPACITY)
         }
     }
 }

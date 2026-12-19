@@ -39,7 +39,21 @@ public machine term(
 ) -> Read
     crashes? Trap
 {
-    transition |refs|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::Expression, tables) {
+    mutable stack: |refs|::Stack;
+    term_with_stack(source, stream, cursor, generation, tables, @mutable stack)
+}
+
+public machine term_with_stack(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
+) -> Read
+    crashes? Trap
+{
+    transition |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expressions|::Goal::Expression, tables, stack) {
         |expressions|::ExpressionResult::Incomplete -> Read::Incomplete,
         |expressions|::ExpressionResult::Expected { code, site } -> Read::Refused { error: Error::Expected { code: code }, site: site },
         |expressions|::ExpressionResult::Refused { error, site } -> Read::Refused { error: Error::Expression { issue: error }, site: site },
@@ -75,9 +89,10 @@ machine application(
     cursor: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     callee: |spans|::PageHandle
 ) -> Read {
-    transition |lists|::parse_expression_list(source, stream, cursor, generation, |lists|::ListKind::TypeApplication, tables) {
+    transition |lists|::parse_expression_list_with_stack(source, stream, cursor, generation, |lists|::ListKind::TypeApplication, tables, stack) {
         |lists|::Result::Parsed { span, rest } -> {
             let node: |math|::TypeNode = |math|::TypeNode::Application { callee: callee, arguments: span };
             push_type(@mutable tables.mathematics, node, generation, rest)
@@ -116,8 +131,22 @@ public machine annotation(
 ) -> Read
     crashes? Trap
 {
+    mutable stack: |refs|::Stack;
+    annotation_with_stack(source, stream, cursor, generation, tables, @mutable stack)
+}
+
+public machine annotation_with_stack(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
+) -> Read
+    crashes? Trap
+{
     mutable frames: [Frame; 1024];
-    walk(source, stream, cursor, generation, tables, @mutable frames[..], 0, Step::Atom, |tokens|::COMPACT_MAX_TOKENS)
+    walk(source, stream, cursor, generation, tables, stack, @mutable frames[..], 0, Step::Atom, |tokens|::COMPACT_MAX_TOKENS)
 
     machine walk(
         source: @[u8],
@@ -125,6 +154,7 @@ public machine annotation(
         cursor: |input|::ParserCursor,
         generation: u32,
         tables: @mutable |trees|::SyntaxTreeTables,
+        stack: @mutable |refs|::Stack,
         frames: @mutable [Frame],
         depth: u64,
         step: Step,
@@ -136,11 +166,11 @@ public machine annotation(
         transition fuel == 0 || depth > frames.length {
             true -> Read::Incomplete,
             false -> {
-                let next: Progress = advance(source, stream, cursor, generation, tables, frames, depth, step);
+                let next: Progress = advance(source, stream, cursor, generation, tables, stack, frames, depth, step);
                 transition next {
                     Progress::Done { result } -> result,
                     Progress::Next { cursor as tail, depth as level, step as action } ->
-                        walk(source, stream, tail, generation, tables, frames, level, action, fuel - 1)
+                        walk(source, stream, tail, generation, tables, stack, frames, level, action, fuel - 1)
                 }
             }
         }
@@ -153,6 +183,7 @@ machine advance(
     cursor: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     frames: @mutable [Frame],
     depth: u64,
     step: Step
@@ -189,7 +220,7 @@ machine advance(
                     }
                 },
                 _ -> {
-                    transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables) {
+                    transition |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables, stack) {
                         |refs|::TypeResult::Incomplete -> Progress::Done { result: Read::Incomplete },
                         |refs|::TypeResult::Refused { error, site } ->
                             Progress::Done {
@@ -224,7 +255,7 @@ machine advance(
                 code == ARROW -> Progress::Done { result: Read::Incomplete },
                 binder.kind != |ids|::IDENT_KIND_MISSING -> Progress::Done { result: Read::Refused { error: Error::Arrow, site: cursor } },
                 code == OPEN -> {
-                    let applied: Read = application(source, stream, cursor, generation, tables, handle);
+                    let applied: Read = application(source, stream, cursor, generation, tables, stack, handle);
                     transition applied {
                         Read::Parsed { handle as node, rest } ->
                             Progress::Next {

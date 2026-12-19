@@ -31,10 +31,11 @@ public machine parse(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     carrier: |spans|::PageHandle,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result {
     let initial: |decl|::QuotientDefinition = |decl|::QuotientDefinition { carrier: carrier, .. };
-    application(source, stream, cursor, tables, initial, Part::Relation, 4)
+    application(source, stream, cursor, tables, stack, initial, Part::Relation, 4)
 }
 
 machine application(
@@ -42,6 +43,7 @@ machine application(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     quotient: |decl|::QuotientDefinition,
     part: Part,
     remaining: u64
@@ -60,7 +62,7 @@ machine application(
                 error: |expected|::token(stream, cursor, |tokens|::KIND_IDENTIFIER)
             },
         _ -> {
-            transition |refs|::parse_type_reference_handle(source, stream, cursor, quotient.carrier.generation, position, tables) {
+            transition |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, quotient.carrier.generation, position, tables, stack) {
                 |refs|::TypeResult::Incomplete -> Result::Incomplete,
                 |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                 |refs|::TypeResult::Parsed { handle, rest } -> {
@@ -71,7 +73,7 @@ machine application(
                         Part::Relation -> {
                             next.relation = handle;
                             transition |facts|::starts_requirement(source, stream, rest) {
-                                true -> application(source, stream, after, tables, next, Part::SelectedRelation, remaining - 1),
+                                true -> application(source, stream, after, tables, stack, next, Part::SelectedRelation, remaining - 1),
                                 false -> finish(stream, rest, next)
                             }
                         },
@@ -81,7 +83,7 @@ machine application(
                                     |text|::spelling(source, |tokens|::stream_span(stream, rest.pos)),
                                     "satisfies"
                                 ) {
-                                true -> application(source, stream, after, tables, next, Part::Trait, remaining - 1),
+                                true -> application(source, stream, after, tables, stack, next, Part::Trait, remaining - 1),
                                 false -> Result::Refused {
                                         error: |expected|::conformance_error(stream, rest, |expected|::ConformanceError::ExpectedSatisfies)
                                     }
@@ -98,7 +100,7 @@ machine application(
                                     Result::Refused {
                                         error: |expected|::token(stream, rest, |tokens|::KEYWORD_BASE + |keywords|::KW_AS)
                                     },
-                                _ -> application(source, stream, after, tables, next, Part::Conformance, remaining - 1)
+                                _ -> application(source, stream, after, tables, stack, next, Part::Conformance, remaining - 1)
                             }
                         },
                         Part::Conformance -> {

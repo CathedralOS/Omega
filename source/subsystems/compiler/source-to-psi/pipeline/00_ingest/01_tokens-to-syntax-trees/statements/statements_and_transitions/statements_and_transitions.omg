@@ -64,7 +64,8 @@ public machine parse_assembly_machine_body(
 ) -> |asm|::Result
     crashes? Trap
 {
-    |asm|::parse_machine_body(source, stream, cursor, generation, table)
+    mutable stack: |refs|::Stack;
+    |asm|::parse_machine_body(source, stream, cursor, generation, table, @mutable stack)
 }
 
 public machine copy_compound_assignment_target(
@@ -112,7 +113,8 @@ public machine try_parse_proof_output_binding(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |proofs|::Result {
-    |proofs|::try_parse_proof_output_binding(source, stream, opening, generation, table)
+    mutable stack: |refs|::Stack;
+    |proofs|::try_parse_proof_output_binding(source, stream, opening, generation, table, @mutable stack)
 }
 
 public machine parse_transition_block(

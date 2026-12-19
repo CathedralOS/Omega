@@ -114,12 +114,13 @@ public machine parse(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     pending: @mutable Pending,
     clause: Clause
 ) -> Result {
     transition {
         pending.handles.argument_count > pending.handles.arguments.length -> Result::Incomplete,
-        clause in Clause::Invokes -> members(source, stream, cursor, generation, table, pending, clause, 1),
+        clause in Clause::Invokes -> members(source, stream, cursor, generation, table, stack, pending, clause, 1),
         _ -> {
             let bound: bool = |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS_EQUAL;
             let none: bool = !bound && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "none");
@@ -147,7 +148,7 @@ public machine parse(
                 _ -> {
                     pending.bound = bound;
                     let capacity: u64 = pending.handles.arguments.length;
-                    members(source, stream, first, generation, table, pending, clause, capacity)
+                    members(source, stream, first, generation, table, stack, pending, clause, capacity)
                 }
             }
         }
@@ -160,6 +161,7 @@ machine members(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     pending: @mutable Pending,
     clause: Clause,
     remaining: u64
@@ -176,7 +178,7 @@ machine members(
                 site: |input|::cursor_advance(stream, cursor)
             },
         _ -> {
-            transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, |refs|::TypePosition::Effect, table) {
+            transition |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Effect, table, stack) {
                 |refs|::TypeResult::Incomplete -> Result::Incomplete,
                 |refs|::TypeResult::Refused { error, site } -> Result::Type { error: error, site: site },
                 |refs|::TypeResult::Parsed { handle, rest } -> {
@@ -191,7 +193,7 @@ machine members(
                             };
                             transition |facts|::clause_boundary(source, stream, next, clause in Clause::Refinement) {
                                 true -> Result::Parsed { kind: |syntax|::ClauseKind::Reaches, rest: next },
-                                false -> members(source, stream, next, generation, table, pending, clause, remaining - 1)
+                                false -> members(source, stream, next, generation, table, stack, pending, clause, remaining - 1)
                             }
                         }
                     }

@@ -58,14 +58,31 @@ public machine parse_signature(
 ) -> Result
     crashes? Trap
 {
-    transition parse_optional_parameters(source, stream, cursor, generation, trait_requirement, parameters, table) {
+    mutable stack: |refs|::Stack;
+    parse_signature_with_stack(source, stream, cursor, declaration, generation, trait_requirement, parameters, table, @mutable stack)
+}
+
+public machine parse_signature_with_stack(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    declaration: |syntax|::Machine,
+    generation: u32,
+    trait_requirement: bool,
+    parameters: @mutable |syntax|::ParameterPage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
+) -> Result
+    crashes? Trap
+{
+    transition parse_optional_parameters_with_stack(source, stream, cursor, generation, trait_requirement, parameters, table, stack) {
         Parameters::Refused { error, site } -> Result::Refused { error: error, site: site },
         Parameters::Incomplete -> Result::Incomplete,
         Parameters::Parsed { inputs, callbacks, rest } -> {
             mutable item: |syntax|::Machine = declaration;
             item.parameters = inputs;
             item.native_callback_parameters = callbacks;
-            parse_optional_return_type(source, stream, rest, item, generation, table)
+            parse_optional_return_type(source, stream, rest, item, generation, table, stack)
         }
     }
 }
@@ -83,10 +100,26 @@ public machine parse_optional_parameters(
 ) -> Parameters
     crashes? Trap
 {
+    mutable stack: |refs|::Stack;
+    parse_optional_parameters_with_stack(source, stream, cursor, generation, trait_requirement, parameters, table, @mutable stack)
+}
+
+public machine parse_optional_parameters_with_stack(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    trait_requirement: bool,
+    parameters: @mutable |syntax|::ParameterPage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
+) -> Parameters
+    crashes? Trap
+{
     let open: bool = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN;
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition open && |input|::cursor_code(stream, next) != |input|::PUNCT_RIGHT_PAREN {
-        true -> parse_parameters(source, stream, next, generation, trait_requirement, parameters, table, 0u32, 0u32),
+        true -> parse_parameters(source, stream, next, generation, trait_requirement, parameters, table, stack, 0u32, 0u32),
         false -> {
             let rest: |input|::ParserCursor = match open {
                 true -> |input|::cursor_advance(stream, next),
@@ -107,13 +140,14 @@ machine parse_optional_return_type(
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
     generation: u32,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result {
     transition |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW {
         false -> Result::Parsed { declaration: declaration, after_signature: cursor },
         true -> {
             let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |refs|::parse_type_reference_handle(source, stream, next, generation, |refs|::TypePosition::Ordinary, table) {
+            transition |refs|::parse_type_reference_handle_with_stack(source, stream, next, generation, |refs|::TypePosition::Ordinary, table, stack) {
                 |refs|::TypeResult::Parsed { handle, rest } -> {
                     mutable item: |syntax|::Machine = declaration;
                     item.return_type = handle;
@@ -137,6 +171,7 @@ machine parse_parameters(
     trait_requirement: bool,
     parameters: @mutable |syntax|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     ordinal: u32,
     callbacks: u32
 ) -> Parameters
@@ -150,7 +185,7 @@ machine parse_parameters(
             let native: bool = trait_requirement && at_word(source, stream, cursor, "native");
             let next_slot: Slot = match native {
                 true -> parse_callback(source, stream, cursor, generation, parameters, ordinal, callbacks),
-                false -> parse_parameter(source, stream, cursor, generation, parameters, runtime, table)
+                false -> parse_parameter(source, stream, cursor, generation, parameters, runtime, table, stack)
             };
             transition next_slot {
                 Slot::Stop { result } -> result,
@@ -164,7 +199,7 @@ machine parse_parameters(
                     let trailing: bool = trait_requirement && code == |input|::PUNCT_COMMA && |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN;
                     transition {
                         code == |input|::PUNCT_COMMA && !trailing ->
-                            parse_parameters(source, stream, next, generation, trait_requirement, parameters, table, ordinal + 1u32, count),
+                            parse_parameters(source, stream, next, generation, trait_requirement, parameters, table, stack, ordinal + 1u32, count),
                         code == |input|::PUNCT_RIGHT_PAREN || trailing -> {
                             let inputs: u32 = ordinal + 1u32 - count;
                             let first: u32 = parameters.used;
@@ -311,7 +346,8 @@ machine parse_parameter(
     generation: u32,
     parameters: @mutable |syntax|::ParameterPage,
     runtime: u32,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Slot
     crashes? Trap
 {
@@ -353,7 +389,7 @@ machine parse_parameter(
             transition |input|::take_identifier(stream, name, generation) {
                 |input|::IdentifierResult::Refused { .. } -> Slot::Stop { result: expected(name, |tokens|::KIND_IDENTIFIER) },
                 |input|::IdentifierResult::Taken { member, rest } -> {
-                    transition parse_binding_annotation(source, stream, rest, generation, table) {
+                    transition parse_binding_annotation_with_stack(source, stream, rest, generation, table, stack) {
                         BindingAnnotation::Missing { site } -> Slot::Stop {
                                 result: expected(site, |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON)
                             },
@@ -403,9 +439,21 @@ public machine parse_binding_annotation(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> BindingAnnotation {
+    mutable stack: |refs|::Stack;
+    parse_binding_annotation_with_stack(source, stream, cursor, generation, table, @mutable stack)
+}
+
+public machine parse_binding_annotation_with_stack(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
+) -> BindingAnnotation {
     transition parse_relevance(source, stream, cursor) {
         Relevance::Refused { error, site } -> BindingAnnotation::Refused { error: error, site: site },
-        Relevance::Parsed { erased, rest } -> parse_annotation(source, stream, rest, generation, erased, table)
+        Relevance::Parsed { erased, rest } -> parse_annotation(source, stream, rest, generation, erased, table, stack)
     }
 }
 
@@ -467,13 +515,14 @@ machine parse_annotation(
     cursor: |input|::ParserCursor,
     generation: u32,
     erased: bool,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> BindingAnnotation {
     transition |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON {
         false -> BindingAnnotation::Missing { site: cursor },
         true -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |refs|::parse_type_reference_handle(source, stream, start, generation, |refs|::TypePosition::BindingAnnotation, table) {
+            transition |refs|::parse_type_reference_handle_with_stack(source, stream, start, generation, |refs|::TypePosition::BindingAnnotation, table, stack) {
                 |refs|::TypeResult::Refused { error, site } -> BindingAnnotation::Refused { error: Error::Type { issue: error }, site: site },
                 |refs|::TypeResult::Incomplete -> BindingAnnotation::Incomplete,
                 |refs|::TypeResult::Parsed { handle, rest } -> BindingAnnotation::Parsed { handle: handle, erased: erased, rest: rest }

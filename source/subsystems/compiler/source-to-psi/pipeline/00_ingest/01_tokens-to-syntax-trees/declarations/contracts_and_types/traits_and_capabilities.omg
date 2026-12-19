@@ -9,6 +9,7 @@ use {stage01_parameters_and_properties}/callable.omg;
 use {stage01_machines_and_math_bindings}/clauses/facts.omg;
 use {stage01_data_and_domain_declarations}/domain_and_import_rules.omg as rules;
 use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_statements_and_transitions}/sequence.omg as body;
 use {stage01_types_and_cast_entries}/arguments/arguments.omg as args;
 use {stage01_unary_prefixes_and_constants}/unary_prefixes_and_constants.omg as heads;
 use {syntax_trees_text}/declarations.omg as decl;
@@ -54,6 +55,8 @@ public machine parse_trait(
     clauses: @mutable |declarations|::ClausePage,
     parameters: @mutable |declarations|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
+    ref_stack: @mutable |refs|::Stack,
+    seq_stack: @mutable |body|::SequenceStack,
     pending: @mutable |qualifiers|::Pending,
     signatures: @mutable |declarations|::MachinePage
 ) -> TraitResult
@@ -63,7 +66,7 @@ public machine parse_trait(
         |input|::IdentifierResult::Refused { refusal } -> TraitResult::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let before: |qualifiers|::Start = |qualifiers|::begin_declaration(tables);
-            transition trait_header(source, stream, rest, generation, tables) {
+            transition trait_header(source, stream, rest, generation, tables, ref_stack) {
                 TraitHeader::Incomplete -> TraitResult::Incomplete,
                 TraitHeader::Refused { error } -> TraitResult::Refused { error: error },
                 TraitHeader::Parsed { binders, parents, refines, after_header } -> {
@@ -124,6 +127,8 @@ public machine parse_trait(
                                         clauses,
                                         parameters,
                                         tables,
+                                        ref_stack,
+                                        seq_stack,
                                         pending,
                                         signatures,
                                         first,
@@ -152,11 +157,12 @@ machine trait_header(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> TraitHeader
     crashes? Trap
 {
-    transition |generics|::parse_generic_parameters(source, stream, cursor, generation, |generics|::Syntax::TraitRequirements, tables) {
+    transition |generics|::parse_generic_parameters_with_stack(source, stream, cursor, generation, |generics|::Syntax::TraitRequirements, tables, stack) {
         |generics|::Result::Incomplete -> TraitHeader::Incomplete,
         |generics|::Result::Refused { error, site } -> TraitHeader::Refused { error: |expected|::generic_error(stream, site, error) },
         |generics|::Result::Parsed { binders, after_header } -> {
@@ -164,7 +170,7 @@ machine trait_header(
             transition {
                 code == PUNCT_EQUAL -> {
                     let start: |input|::ParserCursor = |input|::cursor_advance(stream, after_header);
-                    transition |refs|::parse_type_reference_handle(source, stream, start, generation, |refs|::TypePosition::Ordinary, tables) {
+                    transition |refs|::parse_type_reference_handle_with_stack(source, stream, start, generation, |refs|::TypePosition::Ordinary, tables, stack) {
                         |refs|::TypeResult::Incomplete -> TraitHeader::Incomplete,
                         |refs|::TypeResult::Refused { error, site } -> TraitHeader::Refused { error: |expected|::type_error(stream, site, error) },
                         |refs|::TypeResult::Parsed { handle, rest } -> TraitHeader::Parsed { binders: binders, refines: handle, after_header: rest, .. }
@@ -172,10 +178,9 @@ machine trait_header(
                 },
                 code != PUNCT_COLON -> TraitHeader::Parsed { binders: binders, after_header: after_header, .. },
                 _ -> {
-                    mutable stack: |refs|::Stack;
-                    |refs|::initialize(@mutable stack);
+                    |refs|::initialize(stack);
                     let limit: u64 = stack.pending_arguments.arguments.length;
-                    parse_trait_parents(source, stream, after_header, generation, tables, binders, @mutable stack, limit)
+                    parse_trait_parents(source, stream, after_header, generation, tables, binders, stack, limit)
                 }
             }
         }
@@ -242,6 +247,8 @@ machine trait_body(
     clauses: @mutable |declarations|::ClausePage,
     parameters: @mutable |declarations|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
+    ref_stack: @mutable |refs|::Stack,
+    seq_stack: @mutable |body|::SequenceStack,
     pending: @mutable |qualifiers|::Pending,
     signatures: @mutable |declarations|::MachinePage,
     first: u32,
@@ -302,7 +309,7 @@ machine trait_body(
         (index as u64) >= signatures.items.length || index == 4294967295u32 -> TraitResult::Incomplete,
         _ -> {
             let result: |machine_items|::Result = match initial.refines.arena_index != 0 {
-                true -> |refinements|::parse(source, stream, next, initial.refines, generation, members, used, clauses, tables, pending),
+                true -> |refinements|::parse(source, stream, next, initial.refines, generation, members, used, clauses, tables, ref_stack, pending),
                 false ->
                     |machine_items|::parse(
                         source,
@@ -318,6 +325,8 @@ machine trait_body(
                         clauses,
                         parameters,
                         tables,
+                        ref_stack,
+                        seq_stack,
                         pending
                     )
             };
@@ -336,6 +345,8 @@ machine trait_body(
                         clauses,
                         parameters,
                         tables,
+                        ref_stack,
+                        seq_stack,
                         pending,
                         signatures,
                         first,
@@ -364,7 +375,8 @@ public machine parse_capability(
     generation: u32,
     parameters: @mutable |declarations|::ParameterPage,
     clauses: @mutable |declarations|::ClausePage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> CapabilityResult
     crashes? Trap
 {
@@ -389,7 +401,8 @@ public machine parse_capability(
                         tables.capability_member_count,
                         parameters,
                         clauses,
-                        tables
+                        tables,
+                        stack
                     )
             }
         }
@@ -407,7 +420,8 @@ machine capability_body(
     slot: u64,
     parameters: @mutable |declarations|::ParameterPage,
     clauses: @mutable |declarations|::ClausePage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> CapabilityResult
     requires slot <= tables.capability_members.length
     terminates by tables.capability_members.length - slot
@@ -441,12 +455,12 @@ machine capability_body(
         },
         slot >= tables.capability_members.length -> CapabilityResult::Incomplete,
         _ -> {
-            transition parse_capability_member(source, stream, cursor, generation, parameters, clauses, tables) {
+            transition parse_capability_member(source, stream, cursor, generation, parameters, clauses, tables, stack) {
                 MemberResult::Incomplete -> CapabilityResult::Incomplete,
                 MemberResult::Refused { error } -> CapabilityResult::Refused { error: error },
                 MemberResult::Parsed { entry, rest } -> {
                     tables.capability_members[slot] = entry;
-                    capability_body(source, stream, start, rest, name, generation, first, slot + 1, parameters, clauses, tables)
+                    capability_body(source, stream, start, rest, name, generation, first, slot + 1, parameters, clauses, tables, stack)
                 }
             }
         }
@@ -466,7 +480,8 @@ machine parse_capability_member(
     generation: u32,
     parameters: @mutable |declarations|::ParameterPage,
     clauses: @mutable |declarations|::ClausePage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> MemberResult
     crashes? Trap
 {
@@ -479,7 +494,7 @@ machine parse_capability_member(
     };
     transition {
         kind == |heads|::CAP_MEMBER_STATE ->
-            parse_capability_state(source, stream, |input|::cursor_advance(stream, cursor), generation, parameters, clauses, tables),
+            parse_capability_state(source, stream, |input|::cursor_advance(stream, cursor), generation, parameters, clauses, tables, stack),
         kind == |heads|::CAP_MEMBER_ERR_REMOVED_ENTRY ->
             MemberResult::Refused {
                 error: |expected|::retired_capability_entry(span.start as u64, span.end as u64)
@@ -490,7 +505,7 @@ machine parse_capability_member(
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     transition |input|::cursor_code(stream, rest) == PUNCT_COLON {
                         false -> MemberResult::Refused { error: |expected|::token(stream, rest, PUNCT_COLON) },
-                        true -> parse_capability_field(source, stream, |input|::cursor_advance(stream, rest), generation, member, tables)
+                        true -> parse_capability_field(source, stream, |input|::cursor_advance(stream, rest), generation, member, tables, stack)
                     }
                 }
             }
@@ -504,9 +519,10 @@ machine parse_capability_field(
     cursor: |input|::ParserCursor,
     generation: u32,
     name: |ids|::Identifier,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> MemberResult {
-    transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables) {
+    transition |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables, stack) {
         |refs|::TypeResult::Incomplete -> MemberResult::Incomplete,
         |refs|::TypeResult::Refused { error, site } -> MemberResult::Refused { error: |expected|::type_error(stream, site, error) },
         |refs|::TypeResult::Parsed { handle, rest } -> {
@@ -531,7 +547,8 @@ machine parse_capability_state(
     generation: u32,
     parameters: @mutable |declarations|::ParameterPage,
     clauses: @mutable |declarations|::ClausePage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> MemberResult
     crashes? Trap
 {
@@ -539,7 +556,7 @@ machine parse_capability_state(
         |input|::IdentifierResult::Refused { refusal } -> MemberResult::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let initial: |declarations|::Machine = |declarations|::Machine { .. };
-            transition |callable|::parse_signature(source, stream, rest, initial, generation, false, parameters, tables) {
+            transition |callable|::parse_signature_with_stack(source, stream, rest, initial, generation, false, parameters, tables, stack) {
                 |callable|::Result::Incomplete -> MemberResult::Incomplete,
                 |callable|::Result::Refused { error, site } -> MemberResult::Refused { error: |expected|::parameter_error(stream, site, error) },
                 |callable|::Result::Parsed { declaration, after_signature } -> {
@@ -561,7 +578,8 @@ machine parse_capability_state(
                         first,
                         first,
                         clauses,
-                        tables
+                        tables,
+                        stack
                     )
                 }
             }
@@ -583,7 +601,8 @@ machine state_contracts(
     first: u32,
     index: u32,
     clauses: @mutable |declarations|::ClausePage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> MemberResult
     terminates by 4294967295u32 - index
     crashes? Trap
@@ -617,7 +636,7 @@ machine state_contracts(
         _ -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let base: u32 = clauses.fact_count;
-            let result: |facts|::Result = |facts|::parse_capability_facts(source, stream, start, generation, clauses, tables);
+            let result: |facts|::Result = |facts|::parse_capability_facts(source, stream, start, generation, clauses, tables, stack);
             transition |expected|::fact_result(stream, start, result) {
                 |expected|::FactResult::Parsed { rest } -> {
                     let kind: |declarations|::ClauseKind = match head in |rules|::CapabilityContractHead::Requires {
@@ -637,7 +656,7 @@ machine state_contracts(
                         true -> |input|::cursor_advance(stream, rest),
                         false -> rest
                     };
-                    state_contracts(source, stream, next, generation, name, parameters, return_type, braced, first, index + 1u32, clauses, tables)
+                    state_contracts(source, stream, next, generation, name, parameters, return_type, braced, first, index + 1u32, clauses, tables, stack)
                 },
                 |expected|::FactResult::Refused { error } -> MemberResult::Refused { error: error },
                 |expected|::FactResult::Incomplete -> MemberResult::Incomplete
