@@ -378,6 +378,7 @@ mod tests {
                 prepared
                     .specs
                     .push(prepared_source::side_table::SpecializationEntry {
+                        enclosing_method: None,
                         declaration_symbol_id: 1,
                         declaration_index: slot,
                         is_nested: false,

@@ -67,6 +67,7 @@ pub(super) fn plan_machine_states(
             machine_decl,
             state,
         )?;
+
         if let Some(conformance_item) = source.conformance() {
             restrict_conformance_member_crash_ceiling(
                 context,
@@ -1021,16 +1022,10 @@ pub(super) fn resolve_machine_type_param_reference(
             .items
             .type_parameters(machine_decl.type_parameters);
         if !machine_tparams.is_empty() {
-            // Default specializations store the applied trait first and the
-            // method's own parameters last. A method-local ordinal starts at zero.
+            // The lexical prefix precedes local arguments in every prepared
+            // specialization, including a nested helper shadowing a trait binder.
             let method_args =
-                if context.defaults.iter().any(|entry| {
-                    entry.machine.name.source_span() == machine_decl.name.source_span()
-                }) {
-                    &spec_type_args[spec_type_args.len().saturating_sub(machine_tparams.len())..]
-                } else {
-                    spec_type_args
-                };
+                &spec_type_args[spec_type_args.len().saturating_sub(machine_tparams.len())..];
             let target_ref = match context
                 .syntax
                 .type_references

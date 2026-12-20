@@ -6467,7 +6467,7 @@ fn lower_from_side_tables_internal(
         &mut elaboration.module,
         &mut identities,
     );
-    access::publish_conformers(&mut elaboration.module, &mut identities, &domains)?;
+    access::publish_conformers(&context, &mut elaboration.module, &mut identities, &domains)?;
     elaboration.module.identities = identities.build();
     views::publish(&context, entry, &signatures, &mut elaboration.module)?;
     // The initial outcome predates assembly and boundary reach propagation.
