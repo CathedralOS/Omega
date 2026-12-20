@@ -1439,6 +1439,62 @@ fn resolves_and_types_data_requires_self_and_callable_data_alias_invokes() {
 }
 
 #[test]
+fn scalar_binding_arithmetic_requires_a_declared_operator() {
+    let addition = "
+        machine + Small::add(left: u64 in Small, right: u64 in Small) -> u64 in Small {
+            ((left as -Small) +% (right as -Small)) as +Small
+        }";
+    for body in [
+        "let y: u64 in Small = n + n;",
+        "mutable y: u64 in Small = n; y = y + n;",
+    ] {
+        let source = format!(
+            "domain u64::Small; domain u64::Other; machine read(n: u64 in Small) {{ {body} }}"
+        );
+        let valid = parse_resolve_and_type(&format!("{source} {addition}"));
+        assert!(valid.is_ok(), "{source}: {:?}", valid.typing_diagnostics());
+        for invalid in [
+            source.clone(),
+            format!("{source} {}", addition.replace("Small", "Other")),
+        ] {
+            let typed = parse_resolve_and_type(&invalid);
+            assert!(typed.resolved.is_ok(), "{invalid}");
+            assert!(
+                typed
+                    .typing_diagnostics()
+                    .iter()
+                    .any(|diagnostic| { diagnostic.message.contains("no declared `+` overload") }),
+                "{invalid}: {:?}",
+                typed.typing_diagnostics()
+            );
+        }
+    }
+}
+
+#[test]
+fn domain_arithmetic_keeps_the_selected_operator_result() {
+    let source = "
+        domain u32::Small;
+        machine + Small::wide(left: u32 in Small, right: u32 in Small) -> u64 {
+            ((left as -Small) as u64) + ((right as -Small) as u64)
+        }
+        machine read(left: u32 in Small, right: u32 in Small) -> u64 { left + right }
+    ";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let narrow = parse_resolve_and_type(&source.replace("-> u64 { left", "-> u32 { left"));
+    assert!(
+        narrow.refusals().iter().any(|refusal| {
+            refusal.kind == TypeRefusalKind::TypeMismatch
+                && refusal.expected_type == Some(TypeId::U32)
+                && refusal.found_type == Some(TypeId::U64)
+        }),
+        "{:?}",
+        narrow.typing_diagnostics()
+    );
+}
+
+#[test]
 fn scalar_bindings_require_the_selected_domain_at_each_write() {
     for (body, valid) in [
         ("let x: u64 in Small = 4u64;", false),
@@ -1456,8 +1512,6 @@ fn scalar_bindings_require_the_selected_domain_at_each_write() {
             true,
         ),
         ("let ok: bool = 4u64 in Small;", true),
-        ("let y: u64 in Small = n + n;", true),
-        ("mutable y: u64 in Small = n; y = y + n;", true),
     ] {
         let source = format!(
             "domain u64::Small; domain u64::Other; machine read(n: u64 in Small) {{ {body} }}"
