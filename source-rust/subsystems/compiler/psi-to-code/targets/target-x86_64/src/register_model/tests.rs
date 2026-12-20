@@ -52,7 +52,7 @@ fn aggregate_result_fragments_are_definitions_not_unknown_clobbers() {
         &catalog,
         &AggregateFragmentRoster {
             keys: x86_64_system_v_aggregate_call_keys(),
-            keys_per_group: 7,
+            keys_per_group: 10,
             second_view: "rdx",
             scratch_view: "rcx",
         },

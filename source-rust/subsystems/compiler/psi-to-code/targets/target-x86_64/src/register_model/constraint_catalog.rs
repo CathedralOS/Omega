@@ -895,7 +895,7 @@ pub fn x86_64_register_constraint_catalog(
         ],
     ));
     constraints.extend(register_access_rows);
-    const SYSV_ARGS: &[&str] = &["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+    const SYSV_ARGS: &[&str] = &["rdi", "rsi", "rdx", "rcx", "r8", "r9", "r10", "r11", "rax"];
     const MICROSOFT_ARGS: &[&str] = &["rcx", "rdx", "r8", "r9"];
     const RETURN_REGS: &[&str] = &["rax", "rdx"];
     for (arity, key) in x86_64_system_v_register_call_keys().into_iter().enumerate() {
@@ -909,8 +909,8 @@ pub fn x86_64_register_constraint_catalog(
         .into_iter()
         .enumerate()
     {
-        let arity = ordinal % 7;
-        let fragments = ordinal / 7 + 1;
+        let arity = ordinal % (SYSV_ARGS.len() + 1);
+        let fragments = ordinal / (SYSV_ARGS.len() + 1) + 1;
         constraints.push(register_call_row(
             key,
             sysv,

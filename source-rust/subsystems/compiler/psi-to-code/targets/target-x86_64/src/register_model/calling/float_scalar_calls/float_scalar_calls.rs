@@ -9,9 +9,9 @@
 // Provenance: unit tests live in `float_scalar_calls/tests.rs`.
 
 use super::{
-    X86_64_MICROSOFT_RETURN, X86_64_SYSTEM_V_RETURN, x86_64_microsoft_mixed_unit_call_keys,
-    x86_64_microsoft_register_unit_call_keys, x86_64_system_v_mixed_unit_call_keys,
-    x86_64_system_v_register_unit_call_keys,
+    X86_64_MICROSOFT_RETURN, X86_64_SYSTEM_V_RETURN, call_keys::system_v_abi_unit_keys,
+    x86_64_microsoft_mixed_unit_call_keys, x86_64_microsoft_register_unit_call_keys,
+    x86_64_system_v_mixed_unit_call_keys,
 };
 use register_model::{
     FloatScalarCallRoster, RegisterConstraintKey as Key, RegisterInstructionConstraint,
@@ -40,7 +40,7 @@ fn input_keys(microsoft: bool) -> Vec<Key> {
     (if microsoft {
         x86_64_microsoft_register_unit_call_keys()
     } else {
-        x86_64_system_v_register_unit_call_keys()
+        system_v_abi_unit_keys()
     })
     .into_iter()
     .chain(mixed_keys(microsoft))

@@ -19,7 +19,13 @@ pub fn evaluate_call_plan(
     policy: CallingPolicy,
     signature: &CallSignature,
 ) -> Result<CallPlan, PlanDiagnostic> {
-    evaluate_signature(policy, signature, LargeArguments::Inline)
+    evaluate_signature(policy, signature, SystemVInputs::External)
+}
+
+#[derive(Clone, Copy)]
+enum SystemVInputs {
+    External,
+    DirectOnly,
 }
 
 #[derive(Clone, Copy)]
@@ -31,7 +37,7 @@ enum LargeArguments {
 fn evaluate_signature(
     policy: CallingPolicy,
     signature: &CallSignature,
-    system_v_arguments: LargeArguments,
+    system_v_arguments: SystemVInputs,
 ) -> Result<CallPlan, PlanDiagnostic> {
     validate_signature_shapes(policy, signature)?;
     let has_zst_param = signature
@@ -98,7 +104,7 @@ const RISCV64_SYSCALL_ARGUMENTS: [MachineRegister; 6] = [
 fn evaluate_policy_call_plan(
     policy: CallingPolicy,
     signature: &CallSignature,
-    system_v_arguments: LargeArguments,
+    system_v_arguments: SystemVInputs,
 ) -> Result<CallPlan, PlanDiagnostic> {
     match policy {
         CallingPolicy::MicrosoftX64 => evaluate_microsoft_x64(signature),
@@ -771,7 +777,7 @@ fn evaluate_microsoft_x64(signature: &CallSignature) -> Result<CallPlan, PlanDia
 
 fn evaluate_system_v_amd64(
     signature: &CallSignature,
-    large_arguments: LargeArguments,
+    inputs: SystemVInputs,
 ) -> Result<CallPlan, PlanDiagnostic> {
     let integer = [
         MachineRegister::X86Rdi,
@@ -780,11 +786,35 @@ fn evaluate_system_v_amd64(
         MachineRegister::X86Rcx,
         MachineRegister::X86R8,
         MachineRegister::X86R9,
+        MachineRegister::X86R10,
+        MachineRegister::X86R11,
+        MachineRegister::X86Rax,
     ];
+    // Direct calls consume the last input before defining the result in rax.
+    // Indirect dispatch uses both scratch registers. Only the direct GPR
+    // constraint bank admits these extra inputs.
+    let (registers, large_arguments) = match inputs {
+        SystemVInputs::External => (&integer[..6], LargeArguments::Inline),
+        SystemVInputs::DirectOnly => {
+            let integer_only = signature
+                .result
+                .is_none_or(|shape| shape.class.is_integer())
+                && signature
+                    .parameters
+                    .iter()
+                    .all(|shape| shape.class.is_integer() || borrowed_class(shape.class));
+            let registers = if integer_only {
+                &integer[..]
+            } else {
+                &integer[..6]
+            };
+            (registers, LargeArguments::IndirectCopy)
+        }
+    };
     let mut plan = evaluate_split_bank_call(
         CallingPolicy::SystemVAMD64,
         signature,
-        &integer,
+        registers,
         8,
         MachineRegister::X86Xmm,
         NativeCallingConvention::SystemVAMD64.integer_result_registers(),
@@ -842,14 +872,14 @@ const AARCH64_INTEGER_INPUTS: [MachineRegister; 15] = [
 
 /// Both endpoints of a direct-only call are lowered together. System V can
 /// pass a pointer to a private by-value copy for memory-class arguments,
-/// avoiding one placement and virtual register per eightbyte. AAPCS64 can
-/// use a larger general-purpose bank. Neither changes external ABI plans.
+/// avoiding one placement and virtual register per eightbyte. Both System V
+/// and AAPCS64 can use a larger general-purpose bank on private calls.
 pub fn evaluate_direct_only_call_plan(
     policy: CallingPolicy,
     signature: &CallSignature,
 ) -> Result<CallPlan, PlanDiagnostic> {
     if policy == CallingPolicy::SystemVAMD64 {
-        return evaluate_signature(policy, signature, LargeArguments::IndirectCopy);
+        return evaluate_signature(policy, signature, SystemVInputs::DirectOnly);
     }
     let mut integer_slots = 0usize;
     if !policy.is_aapcs64()
@@ -1934,14 +1964,14 @@ mod stack_placement_tests {
 
     #[test]
     fn private_system_v_stack_pointers_precede_aligned_copies() {
-        let mut parameters = vec![ValueShape::integer(8, 8); 6];
+        let mut parameters = vec![ValueShape::integer(8, 8); 9];
         parameters.extend([ValueShape::integer(17, 1), ValueShape::integer(32, 16)]);
         let signature = CallSignature {
             parameters,
             result: None,
         };
         let plan = evaluate_direct_only_call_plan(CallingPolicy::SystemVAMD64, &signature).unwrap();
-        for (index, pointer_offset, copy_offset) in [(6, 0, 16), (7, 8, 48)] {
+        for (index, pointer_offset, copy_offset) in [(9, 0, 16), (10, 8, 48)] {
             let placement = &plan.parameters[index];
             assert_eq!(
                 placement.locations,

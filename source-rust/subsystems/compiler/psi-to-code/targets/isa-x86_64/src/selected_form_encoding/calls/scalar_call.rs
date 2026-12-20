@@ -266,7 +266,13 @@ fn expected_call_mechanics(
         let row = catalog
             .constraints
             .iter()
-            .find(|r| row_matches_views(r, operand_views) && keys.binary_search(&r.key).is_ok())
+            .find(|row| {
+                row_matches_views(row, operand_views) && keys.binary_search(&row.key).is_ok()
+            })
+            .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
+        // The same catalog includes private direct calls. Check the dispatch
+        // scratch registers before using a matching row as an indirect call.
+        selected_instructions::calls::dynamic::instantiate_constraint(row, physical)
             .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
         let rsp = physical
             .model()
@@ -496,4 +502,121 @@ pub fn encode_x86_64_selected_dynamic_call_template(
         0x1c, 0x13, 0x4d, 0x85, 0xdb, 0x75, 0x02, 0x0f, 0x0b, 0x41, 0xff, 0xd3,
     ];
     Ok((bytes.to_vec(), effects.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selected_instructions::SelectedCallTarget;
+
+    #[test]
+    fn ninth_input_is_read_before_the_scalar_result_redefines_rax() {
+        let physical = target_x86_64::validated_x86_64_physical_register_model();
+        let catalog = x86_64_register_constraint_catalog_for(physical);
+        let key = x86_64_system_v_register_call_keys()[9];
+        let row = catalog
+            .constraints
+            .iter()
+            .find(|row| row.key == key)
+            .unwrap();
+        let views: Vec<_> = row
+            .operands
+            .iter()
+            .map(|operand| operand.fixed_view.unwrap())
+            .collect();
+        let result = physical.model().view_named("rax").unwrap().id;
+        assert_eq!(&views[8..], &[result, result]);
+        let mut effects = expected_effects(X86_64SelectedAbi::SystemV, physical, 9);
+        let kind = SelectedInstructionKind::CallScalar {
+            target: SelectedCallTarget::Machine(MachineId::new(1).unwrap()),
+        };
+        let encode = |effects: &MachineEncodedEffects| {
+            encode_x86_64_selected_scalar_call_template(
+                NativeTarget::windows_x64(),
+                key,
+                physical,
+                kind,
+                kind.call_alternative_key(),
+                &views,
+                effects,
+            )
+        };
+        encode(&effects).unwrap();
+        assert_eq!(effects.external_operand_reads.pop(), Some(8));
+        assert_eq!(
+            encode(&effects).unwrap_err(),
+            X86_64ScalarCallTemplateError::EffectMismatch
+        );
+    }
+
+    #[test]
+    fn private_registers_are_valid_only_for_direct_call_templates() {
+        let physical = target_x86_64::validated_x86_64_physical_register_model();
+        let catalog = x86_64_register_constraint_catalog_for(physical);
+        let stack_pointer = physical.model().view_named("rsp").unwrap().id;
+        let keys = target_x86_64::x86_64_call_bank(X86_64SelectedAbi::SystemV);
+        let direct = SelectedInstructionKind::CallUnit {
+            target: SelectedCallTarget::Machine(MachineId::new(1).unwrap()),
+        };
+        let dynamic = SelectedInstructionKind::CallUnit {
+            target: SelectedCallTarget::Callable {
+                contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
+            },
+        };
+        assert_eq!(keys.call_unit.len(), 10);
+        for (count, &key) in keys.call_unit.iter().enumerate().skip(6) {
+            let row = catalog
+                .constraints
+                .iter()
+                .find(|row| row.key == key)
+                .unwrap();
+            let mut views: Vec<_> = row
+                .operands
+                .iter()
+                .map(|operand| operand.fixed_view.unwrap())
+                .collect();
+            let effects = crate::machine_effects::user_direct_call_effects(row, stack_pointer);
+            for target in [
+                NativeTarget::windows_x64(),
+                NativeTarget::linux_x64(),
+                NativeTarget::macos_x64(),
+            ] {
+                let encoded = encode_x86_64_selected_scalar_call_template(
+                    target,
+                    key,
+                    physical,
+                    direct,
+                    direct.call_alternative_key(),
+                    &views,
+                    &effects,
+                )
+                .unwrap();
+                assert_eq!(encoded.bytes(), &[0xe8, 0, 0, 0, 0]);
+            }
+            let indirect =
+                expected_call_mechanics(X86_64SelectedAbi::SystemV, physical, dynamic, &views);
+            if count == 6 {
+                assert_eq!(indirect.unwrap(), effects);
+            } else {
+                assert_eq!(
+                    indirect.unwrap_err(),
+                    X86_64ScalarCallTemplateError::OperandViewMismatch
+                );
+                views.swap(5, 6);
+                assert_eq!(
+                    encode_x86_64_selected_scalar_call_template(
+                        NativeTarget::windows_x64(),
+                        key,
+                        physical,
+                        direct,
+                        direct.call_alternative_key(),
+                        &views,
+                        &effects,
+                    )
+                    .unwrap_err(),
+                    X86_64ScalarCallTemplateError::OperandViewMismatch
+                );
+            }
+        }
+    }
 }
