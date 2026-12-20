@@ -774,7 +774,16 @@ def storage_window_cases(encode):
 
     # These declarations reserve/check large regions, but main never calls
     # reserve or initializes a giant value. Seed execution remains tiny.
+    # One unused parameter plus its result cell exactly fills an invocation.
+    # The next machine has its own base. Three such layouts exceed even a
+    # signed byte counter if they are incorrectly accumulated together.
+    frame = b"data Reserve [copy]{bytes:[u8;1073741816];}"
+    owners = (b"machine a(r:Reserve)->u8{7}machine b(r:Reserve)->u8{7}"
+              b"machine c(r:Reserve)->u8{7}")
+    call = (b"machine read(b:u8)->u8{b}"
+            b"machine main()->u8 terminates?{read(42)}")
     for name, source in [
+        ("storage-independent-invocations", frame + owners + call),
         ("storage-array-last-valid", b"data Region{bytes:[u8;1073741824];}machine main()->u8{42}"),
         ("storage-record-last-valid", b"data Region{left:[u8;536870912];right:[u8;536870912];}machine main()->u8{42}"),
         ("storage-payload-last-valid", b"data Region [copy]{case Value(bytes:[u8;1073741816]);}machine main()->u8{42}"),
@@ -784,6 +793,13 @@ def storage_window_cases(encode):
         yield name, packet(source)[0], 42
 
     for name, source, marker in [
+        ("storage-invocation-first-invalid",
+         frame.replace(b"1816", b"1817") + b"machine a(r:Reserve)->u8{7}machine main()->u8 terminates?{42}",
+         b"machine a"),
+        ("storage-invocation-shared-owner",
+         b"data Reserve{bytes:[u8;536870912];}machine main()->u8 terminates?{"
+         b"let a:Reserve;transition{_->child()}machine child()->u8{let b:Reserve;42}}",
+         b"machine main"),
         ("storage-array-first-invalid", b"data Region{bytes:[u8;1073741825];}machine main()->u8{42}", b"data Region"),
         ("storage-record-first-invalid", b"data Region{left:[u8;536870912];right:[u8;536870912];tail:u8;}machine main()->u8{42}", b"data Region"),
         ("storage-payload-first-invalid", b"data Region [copy]{case Value(bytes:[u8;1073741817]);}machine main()->u8{42}", b"bytes:"),
