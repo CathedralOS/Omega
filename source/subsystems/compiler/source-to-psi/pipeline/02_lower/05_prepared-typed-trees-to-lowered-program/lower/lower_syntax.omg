@@ -1,3 +1,4 @@
+use lower/positivity.omg;
 use read/binary_operators.omg as binary;
 use read/proofs/numeric_policy.omg as policies;
 use service_ceilings.omg;
@@ -235,6 +236,16 @@ public machine is_ok(
     program: @|lpir|::LoweredProgram
 ) -> bool {
     |lpir|::is_ok(program)
+}
+
+// Check the shared symbol types once, before record layout or proof erasure.
+public machine begin_lowered_program(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    init_lowered_program(program);
+    |positivity|::check(resolved, typed, program);
 }
 
 public machine init_lowered_program(
@@ -4749,6 +4760,12 @@ machine is_recursive_inductive_type(
             },
             slot >= resolved.symbol_kind.length || slot >= typed.sym_types.length -> false,
             _ -> {
+                let field_type: u32 = typed.sym_types[slot];
+                let recursive_result: bool = resolved.symbol_kind[slot] == |rside|::KIND_FIELD && field_type != 0 && |positivity|::occurrences(
+                    @typed.pool,
+                    |positivity|::data_parent(resolved, owner),
+                    field_type
+                ).recursive_result;
                 let child: u32 = match resolved.symbol_kind[slot] {
                     |rside|::KIND_VARIANT -> member,
                     |rside|::KIND_FIELD -> data_owner(typed, typed.sym_types[slot]),
@@ -4756,6 +4773,7 @@ machine is_recursive_inductive_type(
                 };
                 let child_slot: u64 = (child as u64) -| 1u64;
                 transition {
+                    recursive_result -> true,
                     child == 0 || child > resolved.symbol_count || child_slot >= incoming.length ->
                         walk(resolved, typed, root, owner, member, incoming, fuel - 1u64),
                     incoming[child_slot] == 4294967295u32 -> walk(resolved, typed, root, owner, member, incoming, fuel - 1u64),

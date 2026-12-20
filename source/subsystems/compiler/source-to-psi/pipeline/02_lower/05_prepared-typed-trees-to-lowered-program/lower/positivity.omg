@@ -1,0 +1,233 @@
+// Every stored field is checked, including constructors after a direct recursive
+// child. A type shared by a result and an input must be visited in both contexts.
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+
+const LIMIT: u64 = |types|::MAX_TYPES * 2u64;
+
+data Pending {
+    ids: [u32; LIMIT];
+    inputs: [bool; LIMIT];
+    seen: [bool; LIMIT];
+    count: u64;
+    recursive_result: bool;
+}
+
+machine enqueue(
+    pending: @mutable Pending,
+    subject: u32,
+    input: bool
+) -> bool {
+    let key: u64 = ((subject as u64) -| 1u64) * 2u64 + (
+        match input {
+            true -> 1u64,
+            false -> 0u64
+        }
+    );
+    let slot: u64 = pending.count;
+    transition {
+        subject == 0 || key >= pending.seen.length -> false,
+        pending.seen[key] -> true,
+        slot >= pending.ids.length || slot >= pending.inputs.length -> false,
+        _ -> {
+            pending.seen[key] = true;
+            pending.ids[slot] = subject;
+            pending.inputs[slot] = input;
+            pending.count = slot + 1u64;
+            true
+        }
+    }
+}
+
+machine arguments(
+    pool: @|types|::TypePool,
+    pending: @mutable Pending,
+    first: u64,
+    remaining: u64,
+    input: bool
+) -> bool
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        first >= pool.args.length || first >= (pool.args_count as u64) -> false,
+        !enqueue(pending, pool.args[first], input) -> false,
+        _ -> arguments(pool, pending, first + 1u64, remaining - 1u64, input)
+    }
+}
+
+machine leaf(
+    kind: u8
+) -> bool {
+    match kind {
+        |types|::TY_KIND_DATA -> true,
+        |types|::TY_KIND_UNIT -> true,
+        |types|::TY_KIND_BOOL -> true,
+        |types|::TY_KIND_NEVER -> true,
+        |types|::TY_KIND_STR -> true,
+        |types|::TY_KIND_INT -> true,
+        |types|::TY_KIND_FLOAT -> true,
+        |types|::TY_KIND_UNTYPED_INT -> true,
+        |types|::TY_KIND_UNTYPED_FLOAT -> true,
+        |types|::TY_KIND_GENERIC_PARAM -> true,
+        |types|::TY_KIND_MATHEMATICAL_SORT -> true,
+        |types|::TY_KIND_MATHEMATICAL_INTEGER -> true,
+        |types|::TY_KIND_POLICY_INTEGER -> true,
+        |types|::TY_KIND_CONST_INTEGER -> true,
+        |types|::TY_KIND_CONST_IMPLEMENTATION -> true,
+        |types|::TY_KIND_INPUT_INDEX -> true,
+        _ -> false
+    }
+}
+
+machine visit(
+    pool: @|types|::TypePool,
+    pending: @mutable Pending,
+    owner: u32,
+    subject: u32,
+    input: bool
+) -> u8 {
+    let kind: u8 = |types|::type_kind(pool, subject);
+    let first: u32 = |types|::type_data_a(pool, subject);
+    let second: u32 = |types|::type_data_b(pool, subject);
+    let third: u32 = |types|::type_data_c(pool, subject);
+    transition {
+        input && first == owner && (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) -> |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        _ -> {
+            let valid: bool = match kind {
+                |types|::TY_KIND_MACHINE -> {
+                    match third != 0 && |types|::type_kind(pool, third) == |types|::TY_KIND_DATA && |types|::type_data_a(pool, third) == owner {
+                        true -> {
+                            pending.recursive_result = true;
+                        },
+                        false -> {}
+                    };
+                    // A second function input cannot restore strict positivity.
+                    (third == 0 || enqueue(pending, third, input)) && arguments(pool, pending, first as u64, second as u64, true)
+                },
+                |types|::TY_KIND_TUPLE -> arguments(pool, pending, first as u64, second as u64, input),
+                |types|::TY_KIND_GENERIC_INSTANCE -> arguments(pool, pending, second as u64, third as u64, input),
+                |types|::TY_KIND_REFERENCE -> enqueue(pending, first, input),
+                |types|::TY_KIND_SLICE -> enqueue(pending, first, input),
+                |types|::TY_KIND_ARRAY -> enqueue(pending, first, input),
+                _ -> leaf(kind)
+            };
+            match valid {
+                true -> |ir|::LOWER_REFUSAL_NONE,
+                false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE
+            }
+        }
+    }
+}
+
+public data Occurrences [copy] {
+    refusal: u8;
+    recursive_result: bool;
+}
+
+public machine occurrences(
+    pool: @|types|::TypePool,
+    owner: u32,
+    field_type: u32
+) -> Occurrences {
+    transition leaf(|types|::type_kind(pool, field_type)) {
+        true -> Occurrences { refusal: |ir|::LOWER_REFUSAL_NONE, .. },
+        false -> inspect(pool, owner, field_type)
+    }
+}
+
+machine inspect(
+    pool: @|types|::TypePool,
+    owner: u32,
+    field_type: u32
+) -> Occurrences {
+    mutable pending: Pending;
+    pending.count = 0;
+    pending.recursive_result = false;
+    pending.seen = zero_value::<[bool; LIMIT]>();
+    transition enqueue(@mutable pending, field_type, false) {
+        true -> walk(pool, @mutable pending, owner, 0),
+        false -> Occurrences { refusal: |ir|::LOWER_REFUSAL_INVALID_HANDLE, .. }
+    }
+
+    machine walk(
+        pool: @|types|::TypePool,
+        pending: @mutable Pending,
+        owner: u32,
+        slot: u64
+    ) -> Occurrences
+        requires slot <= LIMIT
+        terminates by LIMIT - slot {
+        transition {
+            slot == pending.count -> Occurrences {
+                    refusal: |ir|::LOWER_REFUSAL_NONE,
+                    recursive_result: pending.recursive_result
+                },
+            slot >= LIMIT -> Occurrences { refusal: |ir|::LOWER_REFUSAL_CAPACITY, .. },
+            _ -> {
+                let subject: u32 = pending.ids[slot];
+                let input: bool = pending.inputs[slot];
+                let refusal: u8 = visit(pool, pending, owner, subject, input);
+                transition refusal == |ir|::LOWER_REFUSAL_NONE {
+                    true -> walk(pool, pending, owner, slot + 1u64),
+                    false -> Occurrences { refusal: refusal, .. }
+                }
+            }
+        }
+    }
+}
+
+public machine data_parent(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    parent: u32
+) -> u32 {
+    let slot: u64 = (parent as u64) -| 1u64;
+    transition {
+        parent == 0 || parent > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length -> 0,
+        resolved.symbol_kind[slot] == |symbols|::KIND_VARIANT -> resolved.symbol_parent[slot],
+        resolved.symbol_kind[slot] == |symbols|::KIND_DATA -> parent,
+        _ -> 0
+    }
+}
+
+// At the batch boundary, check even declarations with no runtime machine.
+public machine check(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram
+) {
+    fields(resolved, typed, program, 0)
+
+    machine fields(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @mutable |ir|::LoweredProgram,
+        slot: u64
+    )
+        terminates by 18446744073709551615u64 - slot {
+        transition {
+            !|ir|::is_ok(program) || slot >= (resolved.symbol_count as u64) -> {},
+            slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length || slot >= typed.sym_types.length ->
+                |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+            _ -> {
+                match resolved.symbol_kind[slot] == |symbols|::KIND_FIELD && typed.sym_types[slot] != |types|::TYPE_NONE {
+                    true -> {
+                        let owner: u32 = data_parent(resolved, resolved.symbol_parent[slot]);
+                        match owner != 0 {
+                            true -> {
+                                let result: Occurrences = occurrences(@typed.pool, owner, typed.sym_types[slot]);
+                                match result.refusal != |ir|::LOWER_REFUSAL_NONE {
+                                    true -> |ir|::record_refusal(program, result.refusal, 0, 0, (slot + 1u64) as u32),
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                fields(resolved, typed, program, slot + 1u64)
+            }
+        }
+    }
+}
