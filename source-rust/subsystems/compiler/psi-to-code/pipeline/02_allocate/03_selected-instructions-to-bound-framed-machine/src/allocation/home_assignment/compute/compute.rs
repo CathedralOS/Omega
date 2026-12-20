@@ -507,7 +507,7 @@ pub(crate) fn compute_terminal_register_homes(
             let index = entry.index;
             let ipra_eligible = entry.ipra_eligible;
             let (avoid_mask, avoid_views) = if entry.preserve_arg_regs {
-                (ctx.arg_views_mask(), ctx.arg_views())
+                ctx.argument_views(selected_plan, legality.plan().functions[index].machine)
             } else {
                 (0, &[][..])
             };

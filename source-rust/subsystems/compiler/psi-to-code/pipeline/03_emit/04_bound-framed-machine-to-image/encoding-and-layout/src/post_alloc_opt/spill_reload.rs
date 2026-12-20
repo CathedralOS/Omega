@@ -732,15 +732,15 @@ fn step_row_rewrite(
     if is_rewritable_row(row, foreign_sites) {
         match architecture {
             Architecture::X86_64 => {
-                if let Some((dst, disp)) = match_x86_64_load_rsp64(&row.bytes)
-                    && let Some(key) = SlotKey::new(disp, 8)
-                {
-                    if state.get(usize::from(dst)) == Some(key) {
+                if let Some((dst, key)) = match_x86_64_stack_operand(&row.bytes, 0x8b) {
+                    // A dword store establishes only the low bits. Even a
+                    // same-register reload must zero the high half.
+                    if key.size.get() == 8 && state.get(usize::from(dst)) == Some(key) {
                         row.bytes.clear();
                         return true;
                     }
                     if let Some(src) = state.find_reg_holding(key, reg_count) {
-                        encode_x86_64_mov_r64_r64(src, dst, &mut row.bytes);
+                        encode_x86_64_copy(src, dst, key.size.get(), &mut row.bytes);
                         state.set(usize::from(dst), Some(key));
                         return true;
                     }
@@ -808,13 +808,13 @@ fn apply_call_effect(state: &mut SlotState, architecture: Architecture, escape: 
 }
 
 fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeInfo) {
-    if let Some((dst, disp)) = match_x86_64_load_rsp64(bytes) {
-        state.set(usize::from(dst), SlotKey::new(disp, 8));
+    if let Some((dst, key)) = match_x86_64_stack_operand(bytes, 0x8b) {
+        state.set(usize::from(dst), Some(key));
         return;
     }
-    if let Some((src, disp)) = match_x86_64_store_rsp64(bytes) {
-        state.invalidate_overlapping_slot(disp, 8);
-        state.set(usize::from(src), SlotKey::new(disp, 8));
+    if let Some((src, key)) = match_x86_64_stack_operand(bytes, 0x89) {
+        state.invalidate_overlapping_slot(i64::from(key.offset), key.size.get());
+        state.set(usize::from(src), Some(key));
         return;
     }
     if let Some((src, dst)) = match_x86_64_mov_r64_r64(bytes) {
@@ -839,7 +839,9 @@ fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeIn
         return;
     }
 
-    let d = decode_x86_64(bytes);
+    // Register-only BMI2 shifts and copy/ALU spans have known clobbers
+    // even when the scheduler keeps their instruction boundaries fixed.
+    let d = super::x86_decode::decode_liveness(bytes);
     if d.is_barrier {
         match classify_vex_simd_mem(bytes) {
             Some(VexMemEffect::NoneOrLoad) => return,
@@ -924,47 +926,30 @@ fn step_aarch64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeI
     state.clear_mask(written_gprs);
 }
 
-/// Match `mov [rsp + disp], r64` (`REX.W 0x8b /r` with SIB `0x24`, `dst != rsp`).
-fn match_x86_64_load_rsp64(bytes: &[u8]) -> Option<(u8, i64)> {
-    match_x86_64_rsp64_mem(bytes, 0x8b)
-}
-
-/// Match `mov r64, [rsp + disp]` (`REX.W 0x89 /r` with SIB `0x24`, `src != rsp`).
-fn match_x86_64_store_rsp64(bytes: &[u8]) -> Option<(u8, i64)> {
-    match_x86_64_rsp64_mem(bytes, 0x89)
-}
-
-fn match_x86_64_rsp64_mem(bytes: &[u8], opcode: u8) -> Option<(u8, i64)> {
-    if bytes.len() < 4 {
+/// Exact dword/qword MOV or LEA with no index and an unextended RSP base.
+fn match_x86_64_stack_operand(bytes: &[u8], opcode: u8) -> Option<(u8, SlotKey)> {
+    let (rex, body) = match bytes {
+        [prefix @ (0x40 | 0x44 | 0x48 | 0x4c), rest @ ..] => (*prefix, rest),
+        _ => (0, bytes),
+    };
+    let &[operation, modrm, 0x24, ref displacement @ ..] = body else {
         return None;
-    }
-    let rex = bytes[0];
-    // Require REX.W=1, REX.X=0, REX.B=0 (so SIB base=4 is RSP, index=4 is none).
-    if rex != 0x48 && rex != 0x4c {
-        return None;
-    }
-    if bytes[1] != opcode {
-        return None;
-    }
-    let modrm = bytes[2];
-    let mode = modrm >> 6;
-    if mode == 3 || (modrm & 7) != 4 {
-        return None;
-    }
-    if bytes[3] != 0x24 {
+    };
+    if operation != opcode || modrm & 7 != 4 {
         return None;
     }
     let reg = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
     if reg == X86_RSP {
         return None;
     }
-    let disp = match (mode, bytes.len()) {
-        (0, 4) => 0i64,
-        (1, 5) => i64::from(bytes[4] as i8),
-        (2, 8) => i64::from(i32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]])),
+    let offset = match (modrm >> 6, displacement) {
+        (0, []) => 0,
+        (1, [byte]) => i64::from(*byte as i8),
+        (2, bytes) => i64::from(i32::from_le_bytes(bytes.try_into().ok()?)),
         _ => return None,
     };
-    Some((reg, disp))
+    let size = if rex & 8 == 0 { 4 } else { 8 };
+    Some((reg, SlotKey::new(offset, size)?))
 }
 
 /// Match 64-bit `mov dst, src` (`REX.W 0x89 /r` or `REX.W 0x8b /r` with `mod == 3`).
@@ -985,12 +970,14 @@ fn match_x86_64_mov_r64_r64(bytes: &[u8]) -> Option<(u8, u8)> {
     }
 }
 
-/// Encode 3-byte `mov r64_dst, r64_src` (`REX.W 0x89 /r`, `reg = src`, `rm = dst`).
-fn encode_x86_64_mov_r64_r64(src: u8, dst: u8, out: &mut Vec<u8>) {
-    let rex = 0x48 | (((src >> 3) & 1) << 2) | ((dst >> 3) & 1);
+fn encode_x86_64_copy(src: u8, dst: u8, size: u8, out: &mut Vec<u8>) {
+    let rex = 0x40 | (size & 8) | ((src >> 3) << 2) | (dst >> 3);
     let modrm = 0xc0 | ((src & 7) << 3) | (dst & 7);
     out.clear();
-    out.extend_from_slice(&[rex, 0x89, modrm]);
+    if rex != 0x40 {
+        out.push(rex);
+    }
+    out.extend_from_slice(&[0x89, modrm]);
 }
 
 /// Recognize register-only x86-64 instructions not covered by `decode_x86_64`
@@ -1027,8 +1014,10 @@ fn match_x86_64_reg_only_write(bytes: &[u8]) -> Option<u8> {
 fn match_frame_address_sp_offset(bytes: &[u8], architecture: Architecture) -> Option<i64> {
     match architecture {
         Architecture::X86_64 => {
-            if let Some((_, disp)) = match_x86_64_rsp64_mem(bytes, 0x8d) {
-                return Some(disp);
+            if let Some((_, address)) = match_x86_64_stack_operand(bytes, 0x8d)
+                && address.size.get() == 8
+            {
+                return Some(i64::from(address.offset));
             }
             if let Some((src, _)) = match_x86_64_mov_r64_r64(bytes)
                 && src == X86_RSP

@@ -255,15 +255,24 @@ pub(super) fn optimize_x86_64_region(
             && let Some((src, dst)) = match_mov_r64_r64(&region[i].bytes)
             && src != dst
             && dst != 4
-            && let Some((rewritten, overwrites_dst)) =
-                try_fold_mov_r64_into_next(&region[j].bytes, src, dst)
-            && (overwrites_dst || is_gpr_dead_from(region, j + 1, dst, live_gpr_at_end))
         {
-            region[i].bytes.clear();
-            rewritten.write_into(&mut region[j].bytes);
-            changed = true;
-            i = j + 1;
-            continue;
+            // Copying back cannot change the source, even when both
+            // registers remain live. Keep the first definition in that case.
+            if match_mov_r64_r64(&region[j].bytes) == Some((dst, src)) {
+                region[j].bytes.clear();
+                changed = true;
+                continue;
+            }
+            if let Some((rewritten, overwrites_dst)) =
+                try_fold_mov_r64_into_next(&region[j].bytes, src, dst)
+                && (overwrites_dst || is_gpr_dead_from(region, j + 1, dst, live_gpr_at_end))
+            {
+                region[i].bytes.clear();
+                rewritten.write_into(&mut region[j].bytes);
+                changed = true;
+                i = j;
+                continue;
+            }
         }
         i += 1;
     }
@@ -456,25 +465,17 @@ pub(super) fn optimize_x86_64_region(
         i += 1;
     }
 
-    // Pass 4 (Rule C): `mov mem, %tmp; cmp/add/sub/and/or/xor/imul` -> `op mem, %dst`.
-    let mut i = 0;
-    while i < len {
-        if region[i].bytes.is_empty() {
-            i += 1;
-            continue;
-        }
-        if let Some(j) = next_non_empty(region, i + 1)
-            && let Some(load) = match_mov_mem_to_gpr(&region[i].bytes)
+    // Rule C: fold each load at its first use, including separated pairs.
+    for index in 0..len {
+        if let Some(load) = match_mov_mem_to_gpr(&region[index].bytes)
             && load.dst != 4
-            && let Some(rewritten) = try_fold_mov_into_alu_or_cmp(region, j, load, live_gpr_at_end)
+            && let Some((consumer, rewritten)) =
+                fold_scalar_load(region, index, load, live_gpr_at_end)
         {
-            region[i].bytes.clear();
-            rewritten.write_into(&mut region[j].bytes);
+            region[index].bytes.clear();
+            rewritten.write_into(&mut region[consumer].bytes);
             changed = true;
-            i = j + 1;
-            continue;
         }
-        i += 1;
     }
 
     changed
@@ -1336,6 +1337,21 @@ fn try_fold_mov_r64_into_next(bytes: &[u8], src: u8, dst: u8) -> Option<(Encoded
     let op = bytes[1];
     let modrm = bytes[2];
 
+    // Two-operand IMUL reads its destination. Only replace the other input.
+    if let [_, 0x0f, 0xaf, operands] = *bytes
+        && rex_x == 0
+        && operands >> 6 == 3
+        && (operands & 7) | (rex_b << 3) == dst
+        && ((operands >> 3) & 7) | (rex_r << 3) != dst
+    {
+        let prefix = (rex & !1) | (src >> 3);
+        let source = (operands & 0xf8) | (src & 7);
+        return Some((
+            EncodedInsn16::from_slice(&[prefix, 0x0f, 0xaf, source]),
+            false,
+        ));
+    }
+
     if (modrm >> 6) != 3 || rex_x != 0 {
         return None;
     }
@@ -2192,6 +2208,36 @@ fn match_mov_mem_to_gpr(bytes: &[u8]) -> Option<GprMemLoad> {
     })
 }
 
+/// Sink the read past independent register work only. Never cross a second
+/// memory access, an unknown span, a use of the value or an address change.
+fn fold_scalar_load(
+    region: &[FunctionFragmentInstructionSpan],
+    index: usize,
+    load: GprMemLoad,
+    live_gpr_at_end: u16,
+) -> Option<(usize, EncodedInsn16)> {
+    let temporary = 1u16 << load.dst;
+    let dependencies = load.addr.gpr_reads() | temporary | (1 << 4);
+    for (consumer, row) in region.iter().enumerate().skip(index + 1).take(8) {
+        if row.bytes.is_empty() {
+            continue;
+        }
+        if let Some(folded) = try_fold_mov_into_alu_or_cmp(region, consumer, load, live_gpr_at_end)
+        {
+            return Some((consumer, folded));
+        }
+        let decoded = decode_x86_64(&row.bytes);
+        if decoded.is_barrier
+            || decoded.mem != MemAccess::None
+            || decoded.reads as u16 & temporary != 0
+            || decoded.writes as u16 & dependencies != 0
+        {
+            break;
+        }
+    }
+    None
+}
+
 /// Rule C: Fold `mov mem, %tmp; cmp/add/sub/and/or/xor/imul %tmp, %dst` into
 /// `cmp/add/sub/and/or/xor/imul mem, %dst` when widths match and `%tmp` is dead afterward.
 fn try_fold_mov_into_alu_or_cmp(
@@ -2200,7 +2246,24 @@ fn try_fold_mov_into_alu_or_cmp(
     load: GprMemLoad,
     live_gpr_at_end: u16,
 ) -> Option<EncodedInsn16> {
-    let bytes = &region[j].bytes;
+    // A selected two-address operation can include its input copy in
+    // the same span. Only consume an exact copy + register ALU pair.
+    let mut bytes = region[j].bytes.as_slice();
+    let copy = if load.is_64
+        && bytes.len() >= 6
+        && let Some((source, destination)) = match_mov_r64_r64(&bytes[..3])
+    {
+        if destination == 4
+            || destination == load.dst
+            || load.addr.gpr_reads() & (1 << destination) != 0
+        {
+            return None;
+        }
+        bytes = &bytes[3..];
+        Some((source, destination))
+    } else {
+        None
+    };
     let mut idx = 0;
     let mut rex = 0u8;
     if idx < bytes.len() && (bytes[idx] & 0xf0) == 0x40 {
@@ -2236,6 +2299,15 @@ fn try_fold_mov_into_alu_or_cmp(
     let reg = ((modrm >> 3) & 7) | (rex_r << 3);
     let rm = (modrm & 7) | (rex_b << 3);
 
+    if copy.is_some()
+        && !matches!(
+            op,
+            0x01 | 0x03 | 0x09 | 0x0b | 0x21 | 0x23 | 0x29 | 0x2b | 0x31 | 0x33 | 0x0f
+        )
+    {
+        return None;
+    }
+
     // CMP /7 and TEST /0 read the loaded value and write only flags. Their
     // ModRM.reg is an opcode extension, never a destination register.
     let comparison = match op {
@@ -2262,13 +2334,33 @@ fn try_fold_mov_into_alu_or_cmp(
     }
 
     // Determine (lhs/dst, rhs/src) in `lhs OP rhs`.
-    let (lhs, rhs) = match op {
-        0x01 | 0x09 | 0x21 | 0x29 | 0x31 | 0x39 => (rm, reg),
-        0x03 | 0x0b | 0x23 | 0x2b | 0x33 | 0x3b | 0x0f | 0x69 | 0x6b => (reg, rm),
+    let (lhs, mut rhs) = match op {
+        0x01 | 0x09 | 0x21 | 0x29 | 0x31 | 0x39 | 0x89 => (rm, reg),
+        0x03 | 0x0b | 0x23 | 0x2b | 0x33 | 0x3b | 0x0f | 0x69 | 0x6b | 0x8b => (reg, rm),
         _ => return None,
     };
 
+    let mut out = EncodedInsn16::empty();
+    if let Some((source, destination)) = copy {
+        if destination != lhs || rhs == destination {
+            return None;
+        }
+        // mov dst, tmp; op dst, other -> mov dst, other; op dst, [mem].
+        // The destination and all flags stay the same. SUB cannot commute.
+        let mut input = source;
+        if input == load.dst && !matches!(op, 0x29 | 0x2b) {
+            std::mem::swap(&mut input, &mut rhs);
+        }
+        if input == load.dst {
+            return None;
+        }
+        if input != destination {
+            out = encode_mov_r64_r64(input, destination);
+        }
+    }
+
     let (new_op, new_reg) = match op {
+        0x89 | 0x8b if rhs == load.dst && lhs != 4 => (0x8b, lhs),
         // `cmp`: computes `lhs - rhs` and writes only RFLAGS.
         0x39 | 0x3b => {
             if lhs == rhs {
@@ -2298,7 +2390,7 @@ fn try_fold_mov_into_alu_or_cmp(
         _ => return None,
     };
 
-    let replaces_load = immediate_len != 0 && new_reg == load.dst;
+    let replaces_load = (immediate_len != 0 || new_op == 0x8b) && new_reg == load.dst;
     if !replaces_load && !is_gpr_dead_from(region, j + 1, load.dst, live_gpr_at_end) {
         return None;
     }
@@ -2307,7 +2399,6 @@ fn try_fold_mov_into_alu_or_cmp(
     let new_rex_r = (new_reg >> 3) & 1;
     let new_rex =
         0x40 | (new_rex_w << 3) | (new_rex_r << 2) | (load.addr.rex_x << 1) | load.addr.rex_b;
-    let mut out = EncodedInsn16::empty();
     if new_rex != 0x40 {
         out.push(new_rex);
     }

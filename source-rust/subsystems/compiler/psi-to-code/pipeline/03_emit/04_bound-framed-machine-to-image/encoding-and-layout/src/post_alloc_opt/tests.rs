@@ -1206,6 +1206,121 @@ fn x86_peephole_rule_b_folds_vex_load_into_alu_and_chains_with_rule_a() {
 }
 
 #[test]
+fn x86_dword_forwarding_preserves_zero_extension_and_invalidates_overlaps() {
+    let store: &[u8] = &[0x44, 0x89, 0x54, 0x24, 0xf0]; // [rsp-16] <- r10d
+    let reload: &[u8] = &[0x8b, 0x44, 0x24, 0xf0];
+    let optimize = |instructions: &[&[u8]]| {
+        let mut fragment = make_x86_single_block_fragment(instructions);
+        optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None, None)
+            .unwrap();
+        fragment.bytes
+    };
+    assert_eq!(
+        optimize(&[store, reload]),
+        [store, &[0x44, 0x89, 0xd0]].concat()
+    );
+    let self_reload = &[0x44, 0x8b, 0x54, 0x24, 0xf0];
+    assert_eq!(
+        optimize(&[store, self_reload]),
+        [store, &[0x45, 0x89, 0xd2]].concat()
+    );
+    for conflict in [
+        &[0x89, 0x4c, 0x24, 0xf2][..], // overlapping store
+        &[0x49, 0x83, 0xc2, 1],        // r10 changed
+    ] {
+        let instructions = [store, conflict, reload];
+        assert_eq!(optimize(&instructions), instructions.concat());
+    }
+    for different in [
+        &[0x48, 0x8b, 0x44, 0x24, 0xf0][..], // wider
+        &[0x41, 0x8b, 0x44, 0x24, 0xf0],     // r12 base
+        &[0x42, 0x8b, 0x44, 0x24, 0xf0],     // r12 index
+    ] {
+        assert_eq!(optimize(&[store, different]), [store, different].concat());
+    }
+}
+
+#[test]
+fn x86_scalar_load_folding_respects_dependencies_and_operand_order() {
+    use super::x86_peephole::optimize_x86_64_region;
+    let optimize = |instructions: &[&[u8]], live| {
+        let mut fragment = make_x86_single_block_fragment(instructions);
+        let rows = &mut fragment.blocks[0].instructions;
+        optimize_x86_64_region(rows, false, live);
+        rows.iter()
+            .flat_map(|row| row.bytes.iter().copied())
+            .collect::<Vec<_>>()
+    };
+    let dead_temp = u16::MAX ^ (1 << 9);
+    let load: &[u8] = &[0x4f, 0x8b, 0x4c, 0x93, 0x20]; // r9 <- [r11+r10*4+32]
+    let shift: &[u8] = &[0x48, 0xc1, 0xe8, 3];
+    for (opcode, memory) in [
+        (0x01, 0x03),
+        (0x09, 0x0b),
+        (0x21, 0x23),
+        (0x29, 0x2b),
+        (0x31, 0x33),
+        (0x39, 0x3b),
+        (0x3b, 0x39),
+    ] {
+        let operation = [0x4c, opcode, 0xc8];
+        let inputs = [load, shift, &operation];
+        assert_eq!(
+            optimize(&inputs, dead_temp),
+            [shift, &[0x4b, memory, 0x44, 0x93, 0x20]].concat()
+        );
+        assert_eq!(optimize(&inputs, u16::MAX), inputs.concat());
+    }
+    let compare: &[u8] = &[0x4c, 0x39, 0xc8];
+    for intervening in [
+        &[0x49, 0x83, 0xc2, 1][..], // index
+        &[0x49, 0x83, 0xc3, 1],     // base
+        &[0x4c, 0x01, 0xc8],        // second use
+        &[0x48, 0x89, 0x08],        // possible alias
+        &[0x0f, 0xae, 0xe8],        // fence
+    ] {
+        let inputs = [load, intervening, compare];
+        assert_eq!(optimize(&inputs, dead_temp), inputs.concat());
+    }
+    // A two-address span first copies r9 into rax, then combines it with rdx.
+    for (suffix, folded) in [
+        (&[0x48, 0x01, 0xd0][..], &[0x4b, 0x03, 0x44, 0x93, 0x20][..]),
+        (&[0x48, 0x09, 0xd0], &[0x4b, 0x0b, 0x44, 0x93, 0x20]),
+        (&[0x48, 0x21, 0xd0], &[0x4b, 0x23, 0x44, 0x93, 0x20]),
+        (&[0x48, 0x31, 0xd0], &[0x4b, 0x33, 0x44, 0x93, 0x20]),
+        (
+            &[0x48, 0x0f, 0xaf, 0xc2],
+            &[0x4b, 0x0f, 0xaf, 0x44, 0x93, 0x20],
+        ),
+    ] {
+        let pair = [&[0x4c, 0x89, 0xc8], suffix].concat();
+        assert_eq!(
+            optimize(&[load, &pair], dead_temp),
+            [&[0x48, 0x89, 0xd0], folded].concat()
+        );
+    }
+    for pair in [
+        &[0x4c, 0x89, 0xc8, 0x48, 0x29, 0xd0][..], // subtraction in the wrong order
+        &[0x4d, 0x89, 0xcb, 0x49, 0x01, 0xd3],     // overwrites the address
+        &[0x4c, 0x89, 0xc8, 0x48, 0x01, 0xd0, 0x90], // extra instruction
+    ] {
+        assert_eq!(optimize(&[load, pair], dead_temp), [load, pair].concat());
+    }
+    let copy: &[u8] = &[0x4c, 0x89, 0xc8];
+    let reverse: &[u8] = &[0x49, 0x89, 0xc1];
+    assert_eq!(optimize(&[copy, reverse], u16::MAX), copy);
+    // mov rax, r9; imul rdx, rax -> imul rdx, r9
+    assert_eq!(
+        optimize(&[copy, &[0x48, 0x0f, 0xaf, 0xd0]], u16::MAX ^ 1),
+        [0x49, 0x0f, 0xaf, 0xd1]
+    );
+    assert_eq!(
+        optimize(&[load, copy], dead_temp),
+        [0x4b, 0x8b, 0x44, 0x93, 0x20]
+    );
+}
+
+#[test]
 fn x86_peephole_folds_dead_reloads_into_immediate_comparisons() {
     // Reload r9 from [rsp+24], then compare against a sign-extended -1.
     let reload: &[u8] = &[0x4c, 0x8b, 0x4c, 0x24, 0x18];
@@ -2642,6 +2757,23 @@ fn x86_dead_vector_load_elision_respects_vmovss_and_vmovsd_vvvv_read() {
             "stack load into xmm0 must not be elided when read as vvvv by scalar merge move"
         );
     }
+}
+
+#[test]
+fn x86_liveness_sees_the_input_copy_and_variable_shift_count() {
+    use super::aarch64_decode::REG_FLAGS;
+    use super::x86_decode::decode_liveness;
+    // mov r10, rdi; shr r10, cl. A masked count of zero leaves flags live.
+    let pair = [0x49, 0x89, 0xfa, 0x49, 0xd3, 0xea];
+    let effects = decode_liveness(&pair);
+    assert_eq!(effects.reads, (1 << 7) | (1 << 1) | REG_FLAGS);
+    assert_eq!(effects.writes, (1 << 10) | REG_FLAGS);
+    assert!(decode_x86_64(&pair).is_barrier);
+    assert!(decode_liveness(&pair[..5]).is_barrier);
+    assert!(decode_liveness(&[0x48, 0xd3, 0x28]).is_barrier);
+    let fixed = decode_liveness(&[0x49, 0xd1, 0xea]);
+    assert_eq!(fixed.reads, 1 << 10);
+    assert_eq!(fixed.writes, (1 << 10) | REG_FLAGS);
 }
 
 #[test]

@@ -247,7 +247,7 @@ fn recover_over_unsealed(
                                   preserve_arg_regs: bool|
          -> Result<(), RuntimeSpillAllocationError> {
             let (avoid_mask, avoid_views) = if preserve_arg_regs && let Some(ctx) = &ipra_ctx {
-                (ctx.arg_views_mask(), ctx.arg_views())
+                ctx.argument_views(selected_plan, legality_functions[index].machine)
             } else {
                 (0, &[][..])
             };
