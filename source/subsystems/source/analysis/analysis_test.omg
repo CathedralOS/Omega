@@ -1148,8 +1148,6 @@ public machine test_layout_ordering_constraints_and_standalone_padding()
     mutable c_nodes: [|constraints|::ConstraintNode; 1] = [|constraints|::ConstraintNode { type_id: 41u64, has_declaration_identity: true, declaration_identity: 1u32, is_toolchain_contract: false, shape_kind: |constraints|::SHAPE_PACKED_RECORD, child_type_id: 0u64, fields_start: 0u64, fields_count: 0u64 }];
     let empty_c_refs: [|constraints|::ConstraintFieldRef; 1] = [|constraints|::ConstraintFieldRef { has_structural_type: false, structural_type_id: 0u64 }];
     let empty_seeds: [u64; 1] = [0u64];
-    let empty_unique: [|model|::TextSlice; 1] = [|model|::empty_text_slice()];
-    let empty_metas: [|analysis|::MachineDedupMeta; 1] = [|analysis|::MachineDedupMeta { machine_id: 0u64, has_entry_jump_body: false, entry_jump_target: 0u64, tail_body_hash: 0u64 }];
     mutable rec_scratch: [|layout|::MeasuredRecord; 4];
     mutable plc_scratch: [|ordering|::Placement; 16];
     mutable pend_scratch: [u64; 8];
@@ -1178,10 +1176,6 @@ public machine test_layout_ordering_constraints_and_standalone_padding()
         @empty_seeds[..],
         0u64,
         4u64,
-        @empty_unique[..],
-        0u64,
-        @empty_metas[..],
-        0u64,
         @pool[..],
         pool_used,
         @mutable rec_scratch[..],
@@ -1228,10 +1222,6 @@ public machine test_layout_ordering_constraints_and_standalone_padding()
         @empty_seeds[..],
         0u64,
         4u64,
-        @empty_unique[..],
-        0u64,
-        @empty_metas[..],
-        0u64,
         @pool[..],
         pool_used,
         @mutable rec_scratch[..],
@@ -1266,10 +1256,6 @@ public machine test_layout_ordering_constraints_and_standalone_padding()
         @empty_seeds[..],
         0u64,
         4u64,
-        @empty_unique[..],
-        0u64,
-        @empty_metas[..],
-        0u64,
         @pool[..],
         pool_used,
         @mutable rec_scratch[..],
@@ -2143,25 +2129,27 @@ public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
     require_true(af.allocation.has_via && |entrypoints|::text_slice_equals_bytes(@pool[..], af.allocation.via, "helper (operation 42)"));
 }
 
-// Mirrors `analysis.rs::duplicate` and `timings.rs` behavior.
-public machine test_timings_and_finding_deduplication()
+public machine test_stage_timings()
     satisfies SourceAnalysisTests::run
     crashes? Trap {
-    // 1. Timings counters only increment when enabled, while peak scratch always updates monotonically.
+    // Timings counters only increment when enabled, while peak scratch always updates monotonically.
     mutable stage: |timings|::StageTiming = |timings|::stage_timing_default();
     stage = |timings|::stage_record_measurement(stage, false, 100u64, 256u64);
     require_true(stage.calls == 0u64 && stage.elapsed_nanos == 0u64 && stage.peak_scratch_bytes == 256u64);
     stage = |timings|::stage_record_measurement(stage, true, 50u64, 128u64);
     require_true(stage.calls == 1u64 && stage.elapsed_nanos == 50u64 && stage.peak_scratch_bytes == 256u64);
+}
 
-    // 2. Mutually recursive entry-jump family deduplication in `analysis.omg`.
+public machine test_distinct_entries_require_identical_loop_bodies()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap {
     mutable pool: [u8; 128];
     mutable pool_used: u32 = 0u32;
-    let s_m1: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "entry_a");
-    let s_m2: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "entry_b");
-    let f_a: |model|::Finding = |model|::Finding {
+    let first_name: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "entry_a");
+    let second_name: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "entry_b");
+    let first_finding: |model|::Finding = |model|::Finding {
         subject_id: 1u64,
-        subject: s_m1,
+        subject: first_name,
         has_location: false,
         location: |model|::empty_location(),
         observation: |model|::CONFIDENCE_ESTABLISHED,
@@ -2185,50 +2173,63 @@ public machine test_timings_and_finding_deduplication()
             lifetime: |model|::LIFETIME_ACTIVATION
         }
     };
-    mutable f_b: |model|::Finding = f_a;
-    f_b.subject_id = 2u64;
-    f_b.subject = s_m2;
+    mutable second_finding: |model|::Finding = first_finding;
+    second_finding.subject_id = 2u64;
+    second_finding.subject = second_name;
 
-    let metas: [|analysis|::MachineDedupMeta; 2] = [
-        |analysis|::MachineDedupMeta {
-            machine_id: 1u64,
-            has_entry_jump_body: true,
-            entry_jump_target: 2u64,
-            tail_body_hash: 777u64
-        },
-        |analysis|::MachineDedupMeta {
-            machine_id: 2u64,
-            has_entry_jump_body: true,
-            entry_jump_target: 3u64,
-            tail_body_hash: 777u64
-        }
+    mutable bodies: [|analysis|::EntryJumpBody; 2] = [
+        |analysis|::entry_jump_body(1, 2, 1, 4),
+        |analysis|::entry_jump_body(2, 3, 5, 8)
     ];
-    let empty_fields: [|model|::Field; 1] = [|model|::Field { name: |model|::empty_text_slice(), offset: 0u32, size: 0u32, alignment: 1u32 }];
-    let empty_orders: [u32; 1] = [0u32];
-    let empty_sparse: [|model|::TextSlice; 1] = [|model|::empty_text_slice()];
-    let empty_decls: [|layout|::RecordDeclSpec; 1] = [|layout|::RecordDeclSpec { type_id: 0u64, name: |model|::empty_text_slice(), has_declaration_identity: false, declaration_identity: 0u32, has_location: false, location: |model|::empty_location(), shape_kind: 0u8, fields_start: 0u64, fields_count: 0u64 }];
-    let empty_unique: [|model|::TextSlice; 1] = [|model|::empty_text_slice()];
+    mutable semantic: [u8; 8] = [2, 1, 0, 8, 3, 1, 0, 9];
+    mutable empty_fields: [|model|::Field; 0];
+    mutable empty_orders: [u32; 0];
+    mutable empty_sparse: [|model|::TextSlice; 0];
+    mutable list: [|model|::Finding; 2] = [second_finding, first_finding];
+    |analysis|::sort_findings_display_order(@pool[..], @empty_fields[..], @empty_orders[..], @empty_sparse[..], @mutable list[..], 0, 2);
+    require_true(list[0].subject_id == 1 && list[1].subject_id == 2);
 
-    mutable list: [|model|::Finding; 2] = [f_b, f_a];
-    |analysis|::sort_findings_display_order(@pool[..], @empty_fields[..], @empty_orders[..], @empty_sparse[..], @mutable list[..], 0u64, 2u64);
-    require_true(list[0u64].subject_id == 1u64 && list[1u64].subject_id == 2u64);
-    let kept: u64 = |analysis|::dedup_sorted_findings(
-        @pool[..],
-        @empty_fields[..],
-        @empty_orders[..],
-        @empty_sparse[..],
-        @empty_decls[..],
-        0u64,
-        @empty_unique[..],
-        0u64,
-        @metas[..],
-        2u64,
-        @mutable list[..],
-        0u64,
-        0u64,
-        2u64
-    );
-    require_true(kept == 1u64);
+    // Keep both findings for unequal bodies, truncated bytes, missing metadata,
+    // and a shared jump target. Only the last comparison may compact the list.
+    require_true(keep_loop_findings(@pool[..], @bodies[..], @semantic[..], @mutable list[..]) == 2);
+    semantic[7] = 8;
+    require_true(keep_loop_findings(@pool[..], @bodies[..], @semantic[..7], @mutable list[..]) == 2);
+    require_true(keep_loop_findings(@pool[..], @bodies[..1], @semantic[..], @mutable list[..]) == 2);
+    bodies[1].target = 2;
+    require_true(keep_loop_findings(@pool[..], @bodies[..], @semantic[..], @mutable list[..]) == 2);
+    bodies[1].target = 3;
+    list[1].allocation.requested = 33;
+    require_true(keep_loop_findings(@pool[..], @bodies[..], @semantic[..], @mutable list[..]) == 2);
+    list[1].allocation.requested = 32;
+    require_true(keep_loop_findings(@pool[..], @bodies[..], @semantic[..], @mutable list[..]) == 1);
+    require_true(list[0].subject_id == 1);
+
+    machine keep_loop_findings(
+        text: @[u8],
+        entries: @[|analysis|::EntryJumpBody],
+        bytes: @[u8],
+        findings: @mutable [|model|::Finding]
+    ) -> u64 {
+        mutable fields: [|model|::Field; 0];
+        mutable orders: [u32; 0];
+        mutable sparse: [|model|::TextSlice; 0];
+        mutable declarations: [|layout|::RecordDeclSpec; 0];
+        mutable paths: [|model|::TextSlice; 0];
+        |analysis|::dedup_sorted_findings(
+            text,
+            @fields[..],
+            @orders[..],
+            @sparse[..],
+            @declarations[..],
+            @paths[..],
+            entries,
+            bytes,
+            findings,
+            0,
+            0,
+            findings.length
+        )
+    }
 }
 
 public machine test_wired_all_source_analysis_modules()
@@ -3135,8 +3136,6 @@ public machine test_analysis_constraints_layout_allocation_and_model_hardening()
     let c_nodes: [|constraints|::ConstraintNode; 1] = [|constraints|::ConstraintNode { type_id: 10u64, has_declaration_identity: true, declaration_identity: 3u32, is_toolchain_contract: false, shape_kind: |constraints|::SHAPE_PACKED_RECORD, child_type_id: 0u64, fields_start: 0u64, fields_count: 0u64 }];
     let empty_c_refs: [|constraints|::ConstraintFieldRef; 1] = [|constraints|::ConstraintFieldRef { has_structural_type: false, structural_type_id: 0u64 }];
     let ext_seeds: [u64; 1] = [10u64];
-    let empty_unique: [|model|::TextSlice; 1] = [|model|::empty_text_slice()];
-    let empty_metas: [|analysis|::MachineDedupMeta; 1] = [|analysis|::MachineDedupMeta { machine_id: 0u64, has_entry_jump_body: false, entry_jump_target: 0u64, tail_body_hash: 0u64 }];
     let empty_sparse_out: [|model|::TextSlice; 1] = [|model|::empty_text_slice()];
 
     mutable cfg: |model|::Config = |model|::config_default();
@@ -3172,10 +3171,6 @@ public machine test_analysis_constraints_layout_allocation_and_model_hardening()
         @ext_seeds[..],
         1u64,
         4u64,
-        @empty_unique[..],
-        0u64,
-        @empty_metas[..],
-        0u64,
         @pool[..],
         pool_used,
         @mutable rec_scratch[..],
@@ -3210,10 +3205,6 @@ public machine test_analysis_constraints_layout_allocation_and_model_hardening()
         @ext_seeds[..],
         1u64,
         4u64,
-        @empty_unique[..],
-        0u64,
-        @empty_metas[..],
-        0u64,
         @pool[..],
         pool_used,
         @mutable rec_scratch[..],

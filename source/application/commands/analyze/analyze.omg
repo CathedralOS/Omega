@@ -108,7 +108,7 @@ public data AnalyzeScratch {
     constraint_nodes: [|constraints|::ConstraintNode; 256];
     constraint_field_refs: [|constraints|::ConstraintFieldRef; 2048];
     external_seeds: [u64; 2048];
-    machine_metas: [|sa|::MachineDedupMeta; 512];
+    entry_bodies: [|sa|::EntryJumpBody; 512];
     machine_names: [|model|::TextSlice; 512];
     // Layout / constraint / padding scratch
     records_scratch: [|layout|::MeasuredRecord; 256];
@@ -1536,12 +1536,6 @@ machine populate_machine_names_loop(
                 false -> append_u64_text(@mutable scratch.text_pool[..], text_used, "machine #", m.body.machine_id)
             };
             scratch.machine_names[idx] = name_res.slice;
-            scratch.machine_metas[idx] = |sa|::MachineDedupMeta {
-                machine_id: m.body.machine_id,
-                has_entry_jump_body: false,
-                entry_jump_target: 0u64,
-                tail_body_hash: 0u64
-            };
             populate_machine_names_loop(idx + 1u64, mcount, semantic, id_count, scratch, name_res.next_used)
         }
     }
@@ -1952,31 +1946,8 @@ machine scan_machine_blocks_loop(
 }
 
 // ============================================================================
-// Machine dedup hashing & Allocation rule extraction (mirrors allocation.rs)
+// Allocation rule extraction (mirrors allocation.rs)
 // ============================================================================
-
-machine fnv1a_hash_loop(
-    data: @[u8],
-    idx: u64,
-    hash: u64
-) -> u64
-    requires idx <= data.length
-    terminates by data.length - idx {
-    transition idx >= data.length {
-        true -> hash,
-        false -> {
-            let mixed: u64 = hash ^ (data [idx] as u64);
-            let next_h: u64 = mixed *% 1099511628211u64;
-            fnv1a_hash_loop(data, idx + 1u64, next_h)
-        }
-    }
-}
-
-machine fnv1a_hash(
-    data: @[u8]
-) -> u64 {
-    fnv1a_hash_loop(data, 0u64, 14695981039346656037u64)
-}
 
 machine skip_u32_count_loop(
     reader: @mutable |wire|::WireReader,
@@ -4904,18 +4875,10 @@ machine analyze_single_machine_cycles(
             cycle_failure(entry.body.machine_id, |control_cycles|::Outcome::Capacity),
         graph.status != |codec|::CODEC_OK -> cycle_failure(entry.body.machine_id, |control_cycles|::Outcome::InvalidGraph),
         _ -> {
-            // Populate MachineDedupMeta for identical-tail deduplication
-            match graph.entry_jump_only && block_count >= 2u64 && graph.block1_offset <= entry.body.blocks_end && entry.body.blocks_end <= semantic.length {
-                true -> {
-                    let thash: u64 = fnv1a_hash(@semantic[graph.block1_offset..entry.body.blocks_end]);
-                    scratch.machine_metas[midx] = |sa|::MachineDedupMeta {
-                        machine_id: entry.body.machine_id,
-                        has_entry_jump_body: true,
-                        entry_jump_target: graph.entry_jump_target,
-                        tail_body_hash: thash
-                    };
-                },
-                false -> {}
+            // Borrow the canonical bytes only when comparing matching loop evidence.
+            scratch.entry_bodies[midx] = match graph.entry_jump_only && block_count >= 2 && graph.block1_offset < entry.body.blocks_end && entry.body.blocks_end <= semantic.length {
+                true -> |sa|::entry_jump_body(entry.body.machine_id, graph.entry_jump_target, graph.block1_offset, entry.body.blocks_end),
+                false -> |sa|::EntryJumpBody { .. }
             };
             let result: |control_cycles|::Outcome = |control_cycles|::classify(
                 @scratch.blk_ids[..block_count],
@@ -5363,11 +5326,9 @@ machine run_analysis_on_module(
                                 @scratch.padding_orders[..],
                                 @scratch.sparse_fields[..],
                                 @scratch.declarations[..type_count],
-                                type_count,
                                 @empty_paths[..0],
-                                0u64,
-                                @scratch.machine_metas[..machine_count],
-                                machine_count,
+                                @scratch.entry_bodies[..machine_count],
+                                @artifact_bytes[sem_start..sem_start + sem_len],
                                 @mutable scratch.findings[..],
                                 0u64,
                                 0u64,

@@ -317,15 +317,6 @@ public machine test_canonical_analysis_wire_and_rules_twins(
     mutable empty_refs: [|an_constraints|::ConstraintFieldRef; 1];
     empty_refs[0u64] = |an_constraints|::ConstraintFieldRef { has_structural_type: false, structural_type_id: 0u64 };
     let empty_seeds: [u64; 1] = [0u64];
-    mutable unique_paths: [|an_model|::TextSlice; 1];
-    unique_paths[0u64] = source_path;
-    mutable machine_metas: [|an_driver|::MachineDedupMeta; 1];
-    machine_metas[0u64] = |an_driver|::MachineDedupMeta {
-        machine_id: 1u64,
-        has_entry_jump_body: false,
-        entry_jump_target: 0u64,
-        tail_body_hash: 0u64
-    };
 
     let default_config: |an_model|::Config = |src|::default_analysis_config();
     require_true(|src|::validate_analysis_config(default_config) == |an_model|::CONFIG_OK);
@@ -349,10 +340,6 @@ public machine test_canonical_analysis_wire_and_rules_twins(
         @empty_seeds[..],
         0u64,
         4u64,
-        @unique_paths[..],
-        1u64,
-        @machine_metas[..],
-        1u64,
         @workspace.text_pool[..],
         pool_used,
         @mutable workspace.records_scratch[..],
@@ -457,10 +444,6 @@ public machine test_canonical_analysis_wire_and_rules_twins(
         @empty_seeds[..],
         0u64,
         4u64,
-        @unique_paths[..],
-        1u64,
-        @machine_metas[..],
-        1u64,
         @workspace.text_pool[..],
         pool_used,
         @mutable workspace.records_scratch[..],
@@ -494,10 +477,6 @@ public machine test_canonical_analysis_wire_and_rules_twins(
         @empty_seeds[..],
         0u64,
         4u64,
-        @unique_paths[..],
-        1u64,
-        @machine_metas[..],
-        1u64,
         @workspace.text_pool[..],
         pool_used,
         @mutable workspace.records_scratch[..],
