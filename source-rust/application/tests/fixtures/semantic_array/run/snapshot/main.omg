@@ -1,0 +1,13 @@
+data Pair { left: u32; right: u32; }
+machine change(pair: @mutable Pair)
+requires pair.left < 100u32
+ensures pair.right == old(pair.right) {
+    pair.left = pair.left + 1u32;
+}
+machine main() crashes? Trap {
+    mutable pair: Pair = Pair { left: 41u32, right: 7u32 };
+    change(@mutable pair);
+    transition pair.left == 42u32 && pair.right == 7u32 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

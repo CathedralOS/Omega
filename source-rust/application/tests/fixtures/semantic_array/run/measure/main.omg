@@ -1,0 +1,17 @@
+domain u32::Distance;
+data Reading { case Measured(value: u32); case Missing; }
+machine scale(value: u32 in Distance) -> Reading reaches none suspends? {
+    Reading::Measured { value: (value as -Distance) *% 2u32 }
+}
+machine main() crashes? Trap suspends? {
+    let sample: Reading = suspends? scale(21u32 as +Distance);
+    transition sample {
+        Reading::Measured { value } -> verify(value),
+        Reading::Missing -> wrong()
+    }
+    machine verify(value: u32) crashes? Trap {
+        transition value == 42u32 { true -> done(), false -> wrong() }
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

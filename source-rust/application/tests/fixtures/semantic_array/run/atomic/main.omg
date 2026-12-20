@@ -1,0 +1,15 @@
+domain u32::Small requires self <= 42u32;
+data State { word: Atomic<u32 in Small>; }
+machine exchange(word: @Atomic<u32 in Small>, next: u32 in Small) -> u32 {
+    let previous: u32 in Small = word.swap(next, ReceivePublish);
+    previous as -Small
+}
+machine main() crashes? Trap {
+    let state: State;
+    state.word.store(7u32 as +Small, Publish);
+    let previous: u32 = exchange(@state.word, 42u32 as +Small);
+    let observed: u32 = state.word.load(Receive) as -Small;
+    transition previous == 7u32 && observed == 42u32 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

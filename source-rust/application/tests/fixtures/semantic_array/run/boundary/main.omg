@@ -1,0 +1,12 @@
+boundary trait Service {
+    machine read() -> u64 reaches Service ensures result >= 42u64;
+}
+Actual satisfies Service {
+    machine read() -> u64 ensures result >= 42u64 { 42u64 }
+}
+machine difference() -> u64 reaches Service { Service::read() - 42u64 }
+machine main() reaches Service crashes? Trap {
+    transition difference() == 0u64 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

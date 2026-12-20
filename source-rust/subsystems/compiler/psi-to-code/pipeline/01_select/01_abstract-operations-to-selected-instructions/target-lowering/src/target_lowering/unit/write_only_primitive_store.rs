@@ -159,7 +159,9 @@ pub(crate) fn lower_write_only_primitive_store(
     let runs = projection.selector_runs();
     let indices =
         runtime_indices(runs, function, scalar_sources, structural_types).map_err(|_| invalid())?;
-    let stored = calling_conventions::terminal_layout::register_storage_shape(value.scalar_type)
+    let stored = calling_conventions::terminal_layout::scalar_shape(value.scalar_type)
+        .ok()
+        .filter(|shape| u8::try_from(shape.byte_size).is_ok())
         .ok_or_else(invalid)?;
     let source = if let Some(block_value) = block_value {
         if block_value.value != value.value || block_value.scalar_type != value.scalar_type {
