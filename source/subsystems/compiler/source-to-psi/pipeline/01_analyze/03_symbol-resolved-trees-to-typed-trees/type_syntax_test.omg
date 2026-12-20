@@ -1,6 +1,7 @@
 use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;
 use expressions/finish_expression.omg as finish;
 use types/type_declarations.omg;
+use types/record_fields.omg as records;
 use types/input_indices.omg;
 use type_syntax.omg as typer;
 use type_syntax_entrypoints.omg as entry;
@@ -166,7 +167,7 @@ public machine test_package_openings_do_not_add_public_arguments()
     let tagged_parameters: |rel|::PageHandleSpan = make_span(1, 2);
     let reader_storage: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, reader, 0, false, 0, 0, 0);
     let tagged_storage: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, tagged, 0, false, 1, 0, 0);
-    _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, tagged, 0, false, 2, 0, 0);
+    let tag_parameter: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, tagged, 0, false, 2, 0, 0);
     match reader_storage > 0 && (reader_storage as u64) <= |rside|::MAX_SYMBOLS && tagged_storage > 0 && (tagged_storage as u64) <= |rside|::MAX_SYMBOLS {
         true -> {
             resolved.parameter_role[(reader_storage - 1) as u64] = |rside|::PARAMETER_WITNESS;
@@ -233,6 +234,14 @@ public machine test_package_openings_do_not_add_public_arguments()
     require_ok(named == |tside|::find_generic_instance(@typed.pool, tagged, @public_types[..]));
     require_ok(|tside|::valid_data_application(@typed, named));
     require_ok(typed.pool.args_count -| start == 1);
+
+    // A record literal gets its destination from the public Tag argument.
+    // A width in that position cannot accept u32 as a literal length.
+    require_ok(|records|::record_destination(@resolved, @typed, tagged, named) == named);
+    let tag_type: u32 = |type_declarations|::get_sym_type(@typed, tag_parameter);
+    |type_declarations|::set_sym_type(@mutable typed, tag_parameter, |tside|::TYPE_U64);
+    require_ok(|records|::record_destination(@resolved, @typed, tagged, named) == |type_declarations|::get_sym_type(@typed, tagged));
+    |type_declarations|::set_sym_type(@mutable typed, tag_parameter, tag_type);
 
     // An opening does not fill the required Tag parameter.
     tables.type_references.nodes[6] = |types|::TypeReferenceNode::Generic { arguments: make_span(1, 1), .. };

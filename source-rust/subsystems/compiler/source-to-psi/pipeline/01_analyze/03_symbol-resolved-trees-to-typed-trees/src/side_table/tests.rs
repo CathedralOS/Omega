@@ -2517,6 +2517,33 @@ fn substitution_reuses_unchanged_parameter_spans_and_rebuilds_changed_children()
 }
 
 #[test]
+fn record_destination_keeps_the_public_type_after_a_package_witness() {
+    let source = r#"
+        data Tagged<'source, some Storage, Tag> { state: @'source Storage; tag: Tag; }
+        machine inspect(payload: @u8) -> u32 {
+            let tagged: Tagged<u32> = Tagged { state: payload, tag: 42 };
+            tagged.tag
+        }
+    "#;
+    let program = parse_resolve_and_type(source);
+    assert!(
+        program.is_ok(),
+        "{:?} {:?}",
+        program.resolved.refusals(),
+        program.refusals()
+    );
+    let wrong_tag = parse_resolve_and_type(&source.replace("tag: 42", "tag: true"));
+    assert!(
+        wrong_tag
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+        "{:?}",
+        wrong_tag.refusals()
+    );
+}
+
+#[test]
 fn field_substitution_skips_the_package_witness_before_a_public_parameter() {
     let source = r#"
         data Tagged<'source, some Storage, Tag> { state: @'source Storage; tag: Tag; }
