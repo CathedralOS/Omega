@@ -2263,6 +2263,100 @@ pub(crate) fn validate_native_access_provider_arguments(
                 .find(|&handle| resolved.item_symbol(dense, handle) == Some(symbol))
         };
 
+    let resolve_named_decl_in_source = |author_source: SourceId,
+                                        authored_path: &str,
+                                        expected_type_arguments: usize,
+                                        expected_lifetimes: usize|
+     -> Option<(
+        syntax_trees::item::ItemHandle,
+        symbol_resolved_trees::side_table::SymbolId,
+    )> {
+        let scope = files.get(author_source)?.dependency_scope;
+        if authored_path.starts_with('|') {
+            let (decl_span, _) = resolve_product_type_declaration(
+                syntax,
+                resolved,
+                files,
+                scope,
+                author_source,
+                authored_path,
+                expected_type_arguments,
+                expected_lifetimes,
+            )
+            .ok()?;
+            return find_item_by_span(decl_span);
+        }
+        let mut matches = syntax
+            .root_item_handles()
+            .iter()
+            .copied()
+            .filter_map(|handle| {
+                let (identifier, lifetime_count, type_param_count) = match syntax.root_item(handle)
+                {
+                    Item::Data(definition) => (
+                        &definition.name,
+                        definition.lifetime_parameters.len(),
+                        definition.type_parameters.len(),
+                    ),
+                    Item::TypeAlias(definition) => (
+                        &definition.name,
+                        definition.lifetime_parameters.len(),
+                        definition.type_parameters.len(),
+                    ),
+                    Item::Trait(definition) => (
+                        &definition.name,
+                        definition.lifetime_parameters.len(),
+                        definition.type_parameters.len(),
+                    ),
+                    Item::Domain(definition) => {
+                        (&definition.name, 0, definition.type_parameters.len())
+                    }
+                    _ => return None,
+                };
+                let span = identifier.source_span();
+                (span.source_id == author_source
+                    && identifier.as_str(syntax) == authored_path
+                    && lifetime_count == expected_lifetimes
+                    && type_param_count == expected_type_arguments)
+                    .then(|| resolved.item_symbol(dense, handle).map(|sym| (handle, sym)))
+                    .flatten()
+            });
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
+    };
+
+    // `PackageHandoffDeclarations::capture` runs `index_product_declarations`
+    // without resolving type references inside alias bodies, so fall back to
+    // source-anchored declaration lookup when `resolved.type_symbol` is absent.
+    let resolve_type_ref_symbol =
+        |handle: syntax_trees::types::TypeReferenceHandle| -> Option<symbol_resolved_trees::side_table::SymbolId> {
+            if let Some(sym) = resolved.type_symbol(dense, handle) {
+                return Some(sym);
+            }
+            match syntax.type_references.type_reference(handle) {
+                TypeReferenceNode::Named(ident) => resolve_named_decl_in_source(
+                    ident.source_span().source_id,
+                    ident.as_str(syntax),
+                    0,
+                    0,
+                )
+                .map(|(_, sym)| sym),
+                TypeReferenceNode::Generic {
+                    base_name,
+                    arguments,
+                    lifetime_arguments,
+                    ..
+                } => resolve_named_decl_in_source(
+                    base_name.source_span().source_id,
+                    base_name.as_str(syntax),
+                    syntax.type_references.type_reference_handles(*arguments).len(),
+                    lifetime_arguments.len(),
+                )
+                .map(|(_, sym)| sym),
+                _ => None,
+            }
+        };
+
     let unwrap_alias_type_ref =
         |mut handle: syntax_trees::types::TypeReferenceHandle| -> syntax_trees::types::TypeReferenceHandle {
             for _ in 0..16 {
@@ -2270,7 +2364,7 @@ pub(crate) fn validate_native_access_provider_arguments(
                     break;
                 }
                 if let TypeReferenceNode::Named(_) = syntax.type_references.type_reference(handle)
-                    && let Some(sym) = resolved.type_symbol(dense, handle)
+                    && let Some(sym) = resolve_type_ref_symbol(handle)
                     && let Some(item) = find_item_by_symbol(sym)
                     && let Item::TypeAlias(alias_def) = syntax.root_item(item)
                     && alias_def.type_parameters.is_empty()
@@ -2315,7 +2409,7 @@ pub(crate) fn validate_native_access_provider_arguments(
     let resolve_operand_symbol =
         |type_handle: Handle<ProductOperandType>| -> Option<symbol_resolved_trees::side_table::SymbolId> {
             if let Some(expanded) = unwrap_operand_to_alias_ref(type_handle) {
-                return resolved.type_symbol(dense, expanded);
+                return resolve_type_ref_symbol(expanded);
             }
             let op_ty = graph.types.try_get(type_handle)?;
             match op_ty {
@@ -2381,7 +2475,7 @@ pub(crate) fn validate_native_access_provider_arguments(
                     let args = syntax.type_references.type_reference_handles(*arguments);
                     let first = args.first().copied().map(unwrap_alias_type_ref);
                     first.map(|arg_ref| {
-                        let sym = resolved.type_symbol(dense, arg_ref);
+                        let sym = resolve_type_ref_symbol(arg_ref);
                         let label = match syntax.type_references.type_reference(arg_ref) {
                             TypeReferenceNode::Named(ident)
                             | TypeReferenceNode::Generic {
@@ -2455,24 +2549,59 @@ pub(crate) fn validate_native_access_provider_arguments(
             } = syntax.type_references.type_reference(expanded)
             {
                 let base_ref = unwrap_alias_type_ref(*base);
-                let base_sym = resolved.type_symbol(dense, base_ref);
-                let constraint_count = syntax.type_references.constraints(*constraints).len();
-                let has_policy = (0..constraint_count).any(|idx| {
-                    resolved
-                        .constraint_domain(dense, expanded, idx)
-                        .or_else(|| {
-                            (constraint_count == 1)
-                                .then(|| resolved.type_symbol(dense, expanded))
-                                .flatten()
-                        })
-                        .and_then(find_item_by_symbol)
-                        .is_some_and(|item| {
+                let base_sym = resolve_type_ref_symbol(base_ref);
+                let base_name = match syntax.type_references.type_reference(base_ref) {
+                    TypeReferenceNode::Named(ident)
+                    | TypeReferenceNode::Generic {
+                        base_name: ident, ..
+                    } => Some(ident.as_str(syntax)),
+                    _ => None,
+                };
+                let constraint_slice = syntax.type_references.constraints(*constraints);
+                let constraint_count = constraint_slice.len();
+                let has_policy = constraint_slice
+                    .iter()
+                    .enumerate()
+                    .any(|(idx, constraint)| {
+                        let domain_item = resolved
+                            .constraint_domain(dense, expanded, idx)
+                            .or_else(|| {
+                                (constraint_count == 1)
+                                    .then(|| resolved.type_symbol(dense, expanded))
+                                    .flatten()
+                            })
+                            .and_then(find_item_by_symbol)
+                            .or_else(|| {
+                                let authored = constraint.name.as_str(syntax);
+                                let author_source = constraint.name.source_span().source_id;
+                                let arg_count = syntax
+                                    .type_references
+                                    .type_reference_handles(constraint.arguments)
+                                    .len();
+                                resolve_named_decl_in_source(author_source, authored, arg_count, 0)
+                                    .or_else(|| {
+                                        if !authored.starts_with('|') && !authored.contains("::") {
+                                            let owner = base_name?;
+                                            let qualified = format!("{owner}::{authored}");
+                                            resolve_named_decl_in_source(
+                                                author_source,
+                                                &qualified,
+                                                arg_count,
+                                                0,
+                                            )
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .map(|(item, _)| item)
+                            });
+                        domain_item.is_some_and(|item| {
                             matches!(
                                 syntax.root_item(item),
                                 Item::Domain(dom) if dom.access_policy.is_some()
                             )
                         })
-                });
+                    });
                 (has_policy, base_sym)
             } else {
                 (false, None)
