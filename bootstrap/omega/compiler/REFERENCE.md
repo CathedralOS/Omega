@@ -678,6 +678,13 @@ restores the root profile for Product compilation. The current Alpha publisher
 reports Incomplete at the first selected operation if a completed Build needs
 an optimization profile. [Build selections](packages/build/optimizations.epsilon)
 
+The [ground Build evaluator](packages/build/build.epsilon) starts with the
+Build's direct imports. A declaration lookup in a helper can demand another
+Product file. Independent operations in that pass can queue more files.
+The evaluator discards the provisional choices and retries with the expanded
+set. Completed suppliers keep their selections across retries. Only a pass
+with no outstanding file demands can commit its choices.
+
 The ground Build evaluator resolves immutable locals within the declaring machine. A
 local can have a target's name. A bare target value in a provider selection or
 native binding must still resolve to the toolchain target at that statement.
@@ -2650,9 +2657,9 @@ For standalone process entry lowering,
   propagation, transitive `reaches StandardInput` / `reaches StandardOutput` /
   `reaches ProcessExit`, and Build-owned provider selection (refusing ambient
   I/O or exit power when uninstalled);
-- resolve the sixteen ordinary Build target values for provider selection.
-  The Alpha target, seven native targets, and five WebAssembly targets have
-  `ProgramEntry` slots. Entries and providers are distinct per target.
+- resolve the seventeen ordinary Build target values for provider selection.
+  Alpha, eight native targets including `linux_riscv64`, and five WebAssembly
+  targets have `ProgramEntry` slots. Entries and providers are distinct per target.
   Each executed binding retains the resolved machine declaration in its
   target's slot. The request must match both its file and its name. Only
   an executed Alpha choice supplies the standalone process.
