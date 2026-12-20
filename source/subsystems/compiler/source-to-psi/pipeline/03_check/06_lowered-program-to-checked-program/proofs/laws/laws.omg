@@ -46,3 +46,40 @@ public machine make_constant_node(
 ) -> |proving_and_family|::LawTermNode {
     |proving_and_family|::make_constant_node(declaration_id, universe_level)
 }
+
+public machine is_internal_helper_law_name(
+    law_name: @[u8]
+) -> bool
+    reaches none {
+    |citations|::is_internal_helper_law_name(law_name)
+}
+
+public machine direct_law_citation_target_allowed(
+    is_boundary: bool,
+    void_or_discarded: bool,
+    same_carrier: bool,
+    target_is_public: bool,
+    has_existing_law_statement: bool
+) -> bool
+    reaches none {
+    |citations|::direct_law_citation_target_allowed(is_boundary, void_or_discarded, same_carrier, target_is_public, has_existing_law_statement)
+}
+
+public machine law_entry_citable_in_direct_call(
+    same_machine: bool,
+    formal_count: u64,
+    operand_count: u64,
+    law_name: @[u8]
+) -> bool
+    reaches none {
+    |citations|::law_entry_citable_in_direct_call(same_machine, formal_count, operand_count, law_name)
+}
+
+public machine law_entry_matches_existing_statement(
+    same_machine: bool,
+    clause_index: u64,
+    law_name: @[u8]
+) -> bool
+    reaches none {
+    |citations|::law_entry_matches_existing_statement(same_machine, clause_index, law_name)
+}
