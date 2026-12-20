@@ -79,6 +79,21 @@ public DarwinFloatSliceWorkerEntry satisfies DarwinFloatSliceThreadEntry {
     }
 }
 
+public DarwinByteSliceWorkerEntry satisfies DarwinFloatSliceThreadEntry {
+    machine run(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort {
+        let _priority_status: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
+        blocks? |pool|::worker_pool_run_byte_slice_loop(pool);
+        0u64
+    }
+}
+
 boundary trait DarwinThreadIo {
     machine pthread_create_slice_worker<const Entry: DarwinFloatSliceThreadEntry::run>(
         thread_out: @mutable u64,
@@ -220,6 +235,23 @@ public DarwinFloatSliceThreadHost satisfies |thread|::FloatSliceThreadHost {
         let _qos: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
         mutable handle: u64 = 0u64;
         let create_status: i32 = DarwinThreadIo::pthread_create_slice_worker::<DarwinFloatSliceWorkerEntry::run>(@mutable handle, 0u64, pool);
+        transition create_status == 0i32 {
+            true -> handle,
+            false -> 0u64
+        }
+    }
+}
+
+public DarwinByteSliceThreadHost satisfies |thread|::ByteSliceThreadHost {
+    machine spawn_byte_slice_worker(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort {
+        let _qos: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
+        mutable handle: u64 = 0u64;
+        let create_status: i32 = DarwinThreadIo::pthread_create_slice_worker::<DarwinByteSliceWorkerEntry::run>(@mutable handle, 0u64, pool);
         transition create_status == 0i32 {
             true -> handle,
             false -> 0u64
