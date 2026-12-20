@@ -374,6 +374,13 @@ machine unused_exclusion(builder: @mutable BuildPlan) {{
         "SilentLogger",
         "Build::exclude_service::<|app|::Console>(builder);",
     );
+    let (reviewed, report) = execute(
+        "review-silent-logger-service-exclusion",
+        &exclude_console,
+        &logger_program,
+        &["packages", "update", "--target", host_name],
+    );
+    assert!(reviewed, "{report}");
     for command in ["run", "build"] {
         let (passed, report) = execute(
             "silent-logger-passes-service-exclusion",

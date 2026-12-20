@@ -1132,6 +1132,28 @@ pub(super) fn project(
                         && *requirement == application.requirement
                 })
         });
+    // Exclusions constrain executable admission without narrowing the package's
+    // callable ceilings. Account for the published choices and join each service
+    // to its exact checked owner, never to a matching display name.
+    let has_unique_owner = |owner| {
+        let mut matches = reviewed_services.iter().filter(|service| {
+            let index = (service.id.get() - 1) as usize;
+            declarations.service_owners.get(index) == Some(&Some(owner))
+                && service.identity.application.is_none()
+        });
+        matches!((matches.next(), matches.next()), (Some(_), None))
+    };
+    let exclusions_covered = checked.retains_behavior_exclusions(target.target_name())
+        && policy.exclusions.iter().all(|exclusion| {
+            use source_compiler::compile_product::SideTableBehaviorExclusionKind;
+            match &exclusion.kind {
+                SideTableBehaviorExclusionKind::Service { symbol, .. } => {
+                    has_unique_owner(symbol.raw())
+                }
+                SideTableBehaviorExclusionKind::CrashCause(_)
+                | SideTableBehaviorExclusionKind::PhysicalAuthorityClass(_) => true,
+            }
+        });
     // Fail closed on any inventory category that this side-table policy projection
     // does not yet emit into `PackagePolicyBaseline`, so nothing silently drops out.
     let unsupported = [
@@ -1147,7 +1169,7 @@ pub(super) fn project(
             "published provider candidates",
         ),
         (!policy.grants.is_empty(), "grants"),
-        (!policy.exclusions.is_empty(), "exclusions"),
+        (!exclusions_covered, "exclusions"),
 
         (!all_native_bindings_covered, "native bindings"),
         (

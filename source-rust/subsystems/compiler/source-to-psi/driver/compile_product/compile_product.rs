@@ -236,6 +236,19 @@ pub struct ReviewedProduct {
 }
 
 impl ReviewedProduct {
+    /// Exclusions constrain the selected executable. Package review must
+    /// account for every authored choice in that deployment's publication.
+    pub fn retains_behavior_exclusions(&self, target: &str) -> bool {
+        let authored = &self.prepared.policy.exclusions;
+        let published = &self.completed.exclusions;
+        authored.len() == published.len()
+            && (authored.is_empty()
+                || matches!(self.completed.deployments.as_slice(), [selected] if selected == target))
+            && authored.iter().zip(published).all(|(request, retained)| {
+                publication::publish_side_table_behavior_exclusion(request) == *retained
+            })
+    }
+
     pub fn declared_only_for_other_targets(
         &self,
         target: &str,
