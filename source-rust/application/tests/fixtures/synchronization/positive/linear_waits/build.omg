@@ -1,0 +1,15 @@
+use {omega}/language/core/concurrency/synchronization.omg;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/concurrency/wait_wake.omg;
+use main.omg as application;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "linear_waits" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|wait_wake|::WaitWake>(builder)];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |application|::main);
+    Build::select_provider::<|synchronization|::AtomicWaitWake, |application|::HostedWaitWake>(builder, linux_x86_64);
+}

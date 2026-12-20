@@ -19,6 +19,7 @@ mod atomic_exchange_outcomes;
 mod atomic_guard;
 mod controlled_schedule;
 mod inspected_synchronization;
+mod token_rules;
 
 // Polling without a live token is allowed in a terminates? machine. Giving
 // the same retry loop a termination guarantee requires an ordinary ranking.

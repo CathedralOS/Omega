@@ -1,5 +1,5 @@
 // We verify single-package atomic lock acquisition, compare-exchange, RMW bit
-// locks, helper-returned retry values, and deadlock rejection through the CLI.
+// locks, helper-returned retry values, and termination through the CLI.
 
 use super::{assert_unranked_retry, program};
 
@@ -9,6 +9,7 @@ const RELEASED: &str =
 #[test]
 fn releasing_the_flag_allows_reacquisition_in_psi_and_native_code() {
     program::assert_silent_return(RELEASED);
+    assert_unranked_retry(RELEASED);
 }
 
 #[test]
@@ -35,6 +36,7 @@ const DECISIVE: &str =
 #[test]
 fn a_decisive_exchange_acquires_the_released_flag() {
     program::assert_silent_return(DECISIVE);
+    assert_unranked_retry(DECISIVE);
 }
 
 #[test]
@@ -208,7 +210,7 @@ fn a_private_bit_lock_tracks_its_bit_and_ignores_other_status_bits() {
 }
 
 #[test]
-fn only_a_mismatch_forever_blocks_a_single_attempt_lock() {
+fn single_attempt_exchange_retries_require_a_ranking() {
     for (member, outcome, mismatch, acquired) in [
         (
             "compare_exchange_once",

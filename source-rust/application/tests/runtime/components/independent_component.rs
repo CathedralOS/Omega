@@ -7,7 +7,7 @@
     all(target_os = "windows", target_arch = "aarch64"),
 ))]
 
-use super::{components, project};
+use super::project;
 
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::{fs, path::Path, process::Command};
@@ -359,8 +359,20 @@ machine main() crashes? Trap {
 }
 
 #[cfg(target_os = "linux")]
+fn supplier_for_poll(source: &str, require_termination: bool) -> String {
+    if require_termination {
+        source.replace(
+            "wait_for_clear(signal: @Signal) terminates?",
+            "wait_for_clear(signal: @Signal)",
+        )
+    } else {
+        source.to_owned()
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[test]
-fn independent_wait_uses_the_selected_export_and_the_callers_private_cell() {
+fn independent_poll_requires_a_ranking_even_for_a_clear_cell() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/synchronization/run/independent_wait");
     let read = |name: &str| fs::read_to_string(fixture.join(name)).unwrap();
@@ -368,8 +380,9 @@ fn independent_wait_uses_the_selected_export_and_the_callers_private_cell() {
     let supplier = read("supplier/main.omg");
     let build = read("application/build.omg");
     let main = read("application/main.omg");
-    for (provider, value, stuck) in [
+    for (provider, value, require_termination) in [
         ("ObservedWait", "1", true),
+        ("ObservedWait", "0", true),
         ("ObservedWait", "0", false),
         ("ImmediateWait", "1", false),
     ] {
@@ -377,7 +390,10 @@ fn independent_wait_uses_the_selected_export_and_the_callers_private_cell() {
             "independent-atomic-wait",
             &[
                 ("supplier/build.omg", &supplier_build),
-                ("supplier/main.omg", &supplier),
+                (
+                    "supplier/main.omg",
+                    &supplier_for_poll(&supplier, require_termination),
+                ),
                 (
                     "application/build.omg",
                     &build.replace("ObservedWait", provider),
@@ -400,7 +416,10 @@ fn independent_wait_uses_the_selected_export_and_the_callers_private_cell() {
                 "build.omg",
             ],
         ));
-        assert_eq!(built, !stuck, "{provider}, {value}: {diagnostic}");
+        assert_eq!(
+            built, !require_termination,
+            "{provider}, {value}: {diagnostic}"
+        );
         let (ran, psi_diagnostic) = project::status(&project::omega(
             &application,
             &[
@@ -412,14 +431,13 @@ fn independent_wait_uses_the_selected_export_and_the_callers_private_cell() {
                 "build.omg",
             ],
         ));
-        assert_eq!(ran, !stuck, "{provider}, {value}: {psi_diagnostic}");
-        if stuck {
+        assert_eq!(
+            ran, !require_termination,
+            "{provider}, {value}: {psi_diagnostic}"
+        );
+        if require_termination {
             for report in [&diagnostic, &psi_diagnostic] {
-                assert!(
-                    report.contains("synchronization deadlock")
-                        && report.contains("unchanged private atomic"),
-                    "{report}"
-                );
+                assert!(report.contains("termination proof"), "{report}");
             }
         } else {
             let suppliers =
@@ -437,28 +455,12 @@ fn independent_wait_uses_the_selected_export_and_the_callers_private_cell() {
 }
 
 #[test]
-fn selected_component_wait_needs_progress_for_the_receivers_actual_input() {
-    use psi_provider_selections::{ProgressScope, invocation_progress_failure};
-    use terminal_semantics::synchronization::ProgressFailure;
-
+fn provider_calls_do_not_rank_retries_through_descriptors() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/synchronization/run/independent_wait");
     let read = |file: &str| fs::read_to_string(fixture.join(file)).unwrap();
     let supplier_build = read("supplier/build.omg");
-    let mut supplier = read("supplier/main.omg");
-    supplier.push_str(
-        "
-public TwoWaits satisfies Wait {
-    machine until_clear(signal: @Signal) terminates? { wait_for_clear(signal); wait_for_clear(signal); }
-}
-public UnprojectedWait satisfies Wait {
-    machine until_clear(signal: @Signal) terminates? {
-        mutable local: Signal;
-        local.word.store(signal.word.load(Receive), Publish);
-        wait_for_clear(@local);
-    }
-}",
-    );
+    let supplier = read("supplier/main.omg");
     let build = read("application/build.omg");
     let application = read("application/main.omg");
     for (requires, lend_before_wait, use_descriptor) in [
@@ -496,6 +498,14 @@ machine dispatch(signal: @|signals|::Signal) reaches |signals|::Wait invokes |si
 }",
             );
         }
+        let work = work.replace(
+            "signal.word.store(input, Publish);",
+            "signal.word.store(input, Publish); retry(@signal);",
+        ) + "
+machine retry(signal: @|signals|::Signal) terminates? {
+    transition signal.word.load(Receive) == 1 { true -> retry(signal), _ -> done() }
+    machine done() {}
+}";
         let scratch = project::stage(
             "selected-component-wait-progress",
             &[
@@ -505,109 +515,14 @@ machine dispatch(signal: @|signals|::Signal) reaches |signals|::Wait invokes |si
                 ("application/main.omg", &work),
             ],
         );
-        let receiver = components::inspect(&scratch.path().join("application"), "work");
-        let supplier = components::inspect(&scratch.path().join("supplier"), "wait_for_clear");
-        let module = supplier.semantic_module();
-        let root = receiver.semantic_module();
-        let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = root.entry else {
-            panic!("expected the selected work entry");
-        };
-        assert_eq!(module.interfaces.provider_candidates.len(), 4);
-        for candidate in &module.interfaces.provider_candidates {
-            let provider = module.identities.text(candidate.provider_identity).unwrap();
-            let admitted = components::admit(&receiver, &supplier, candidate);
-            if components::is_provider(provider, "ObservedWait") {
-                assert_eq!(
-                    invocation_progress_failure(
-                        supplier.view(),
-                        candidate.candidate,
-                        ProgressScope::OpenInterface,
-                        [],
-                        |_| None
-                    ),
-                    None
-                );
-                let standalone = invocation_progress_failure(
-                    supplier.view(),
-                    candidate.candidate,
-                    ProgressScope::Executable,
-                    [],
-                    |_| None,
-                )
-                .expect("a standalone provider has no incoming progress premise");
-                assert_eq!(standalone.cause, ProgressFailure::UnprovedExternal);
-            }
-            let failure = invocation_progress_failure(
-                receiver.view(),
-                entry,
-                ProgressScope::Executable,
-                [&admitted],
-                |_| None,
-            );
-            if components::is_provider(provider, "UnprojectedWait") {
-                let failure = failure
-                    .expect("an unprojected local wait cannot be proved from receiver input");
-                assert_eq!(failure.cause, ProgressFailure::Unproved);
-                if !use_descriptor {
-                    assert_eq!(failure.machine, entry);
-                }
-                let ambiguous = invocation_progress_failure(
-                    receiver.view(),
-                    entry,
-                    ProgressScope::Executable,
-                    [&admitted, &admitted],
-                    |_| None,
-                )
-                .expect("a duplicate import selection must stay unresolved");
-                assert_eq!(ambiguous.cause, ProgressFailure::UnprovedImport);
-                if !use_descriptor {
-                    assert_eq!(ambiguous.machine, entry);
-                }
-            } else if (components::is_provider(provider, "ObservedWait")
-                || components::is_provider(provider, "TwoWaits"))
-                && (requires.is_empty() || lend_before_wait)
-            {
-                let failure =
-                    failure.expect("the installed provider may never see an enabled value");
-                assert_eq!(failure.cause, ProgressFailure::Unproved);
-                if !use_descriptor {
-                    assert_eq!(failure.machine, entry);
-                }
-                let call = root
-                    .machine(failure.machine)
-                    .unwrap()
-                    .operations()
-                    .find(|op| op.id == failure.operation)
-                    .unwrap();
-                if use_descriptor {
-                    assert!(
-                        call.kind.callable_invocation().is_some()
-                            || call.declared_invocation().is_some_and(|inv| {
-                                inv.callee
-                                    == terminal_psi::TargetMachineCallable::Boundary(
-                                        admitted.receiving_boundary(),
-                                    )
-                            }),
-                        "{call:?}"
-                    );
-                } else {
-                    assert_eq!(
-                        call.declared_invocation().unwrap().callee,
-                        terminal_psi::TargetMachineCallable::Boundary(
-                            admitted.receiving_boundary()
-                        )
-                    );
-                }
-            } else {
-                assert_eq!(failure, None, "{provider} with {requires}");
-            }
-        }
+        let application = scratch.path().join("application");
+        super::reject_unranked_wait(&application, &work);
     }
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_fused_wait_uses_the_body_selected_by_the_actual_target() {
+fn a_fused_supplier_cannot_publish_an_unranked_wait() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/synchronization/run/independent_wait");
     let read = |file: &str| fs::read_to_string(fixture.join(file)).unwrap();
@@ -616,12 +531,15 @@ fn a_fused_wait_uses_the_body_selected_by_the_actual_target() {
     let build = read("application/build.omg")
         .replace("CompositionMode::Independent", "CompositionMode::Fused");
     let main = read("application/main.omg").replace("store(0", "store(1");
-    for (provider, blocked) in [("ObservedWait", true), ("ImmediateWait", false)] {
+    for (provider, require_termination) in [("ObservedWait", true), ("ImmediateWait", false)] {
         let scratch = project::stage(
             "fused-selected-wait",
             &[
                 ("supplier/build.omg", &supplier_build),
-                ("supplier/main.omg", &supplier),
+                (
+                    "supplier/main.omg",
+                    &supplier_for_poll(&supplier, require_termination),
+                ),
                 (
                     "application/build.omg",
                     &build.replace("ObservedWait", provider),
@@ -649,12 +567,12 @@ fn a_fused_wait_uses_the_body_selected_by_the_actual_target() {
             ][..],
         ] {
             let (ok, diagnostic) = project::status(&project::omega(&project_dir, command));
-            assert_eq!(ok, !blocked, "{provider} {command:?}: {diagnostic}");
-            if blocked {
-                assert!(
-                    diagnostic.contains("synchronization deadlock"),
-                    "{diagnostic}"
-                );
+            assert_eq!(
+                ok, !require_termination,
+                "{provider} {command:?}: {diagnostic}"
+            );
+            if require_termination {
+                assert!(diagnostic.contains("termination proof"), "{diagnostic}");
             }
         }
     }

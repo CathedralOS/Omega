@@ -1244,6 +1244,35 @@ public machine main() blocks? reaches none {
     let _: |core_wait|::WaitOutcome = blocks? |core_wait|::WaitWake::wait(@word, 1u64);
 }"#,
         ),
+    ];
+
+    for (label, source) in cases {
+        fs::write(app_dir.join("main.omg"), source).unwrap();
+        let output = omega_command(&app_dir)
+            .args(["--check", "build.omg"])
+            .output()
+            .expect("run omega --check");
+        assert_no_ice(label, &output);
+
+        assert!(
+            !output.status.success(),
+            "negative twin `{label}` unexpectedly succeeded!\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
+}
+
+#[test]
+fn raw_atomic_retries_need_an_ordinary_termination_proof() {
+    let scratch = ScratchDir::new("unranked-atomic-retries");
+    let root = scratch.path();
+    fs::write(
+        root.join("build.omg"),
+        hosted_build_plan("unranked_atomic_retries"),
+    )
+    .unwrap();
+    for (label, source) in [
         (
             "unranked retry reacquiring held atomic lock before release",
             r#"use {omega}/language/core/memory/layout.omg;
@@ -1288,24 +1317,17 @@ public machine main() {
     acquire(@flag);
 }"#,
         ),
-    ];
-
-    for (label, source) in cases {
-        fs::write(app_dir.join("main.omg"), source).unwrap();
-        let output = omega_command(&app_dir)
-            .args(["build", "--check", "build.omg"])
+    ] {
+        fs::write(root.join("main.omg"), source).unwrap();
+        let output = omega_command(root)
+            .args(["--check", "build.omg"])
             .output()
-            .expect("run omega build --check");
+            .expect("run omega --check");
         assert_no_ice(label, &output);
-        if label.starts_with("unranked retry") {
-            let diagnostic = String::from_utf8_lossy(&output.stderr);
-            assert!(diagnostic.contains("termination proof"), "{label}: {diagnostic}");
-        }
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
         assert!(
-            !output.status.success(),
-            "negative twin `{label}` unexpectedly succeeded!\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
+            !output.status.success() && diagnostic.contains("termination proof"),
+            "{label}: {diagnostic}"
         );
     }
 }
